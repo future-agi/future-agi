@@ -1,18 +1,12 @@
 /* eslint-disable react/prop-types */
-import {
-  Box,
-  Button,
-  Drawer,
-  IconButton,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import { Box, Button, IconButton, Typography, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SelectionBar from "src/components/selection-bar";
+import SideDrawer from "src/components/side-drawer";
 import { evalDetailQuery } from "src/sections/evals/hooks/useEvalDetail";
 import EvalPickerProvider from "./context/EvalPickerProvider";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
@@ -46,6 +40,11 @@ const EvalPickerContent = ({
     isEditMode,
     keepOpenAfterSave,
     keepOpenAfterEditSave,
+    ownsSelection,
+    selectedEvals,
+    setSelectedEvals,
+    batch,
+    setBatch,
   } = useEvalPickerContext();
 
   const queryClient = useQueryClient();
@@ -120,16 +119,76 @@ const EvalPickerContent = ({
     ],
   );
 
+  // "Add selected" on the multi-select bar adds every ticked eval in one
+  // pass. With skipConfig, the picks that need no model are added at once
+  // and the rest get the config screen; otherwise each pick gets its config
+  // screen in turn. Either way the picker isn't reopened between evals.
+  const handleAddSelected = useCallback(async () => {
+    const picks = selectedEvals;
+    if (!picks.length) return;
+    let toConfigure = picks;
+    if (skipConfig) {
+      setIsSaving(true);
+      try {
+        const needsConfig = await Promise.all(
+          picks.map((evalData) => needsModelSelection(evalData)),
+        );
+        toConfigure = picks.filter((_, i) => needsConfig[i]);
+        for (const evalData of picks.filter((_, i) => !needsConfig[i])) {
+          await onEvalAdded?.(normalizeEvalPickerEval(evalData));
+          setSelectedEvals((prev) => prev.filter((e) => e.id !== evalData.id));
+        }
+      } catch {
+        // Parent handles error display; remaining picks stay ticked for retry.
+        return;
+      } finally {
+        setIsSaving(false);
+      }
+      if (!toConfigure.length) {
+        onClose?.();
+        return;
+      }
+    }
+    setSelectedEvals([]);
+    setBatch({ queue: toConfigure.slice(1), total: toConfigure.length });
+    setSelectedEval(toConfigure[0]);
+    setStep("config");
+  }, [
+    selectedEvals,
+    skipConfig,
+    needsModelSelection,
+    onEvalAdded,
+    onClose,
+    setSelectedEvals,
+    setBatch,
+    setSelectedEval,
+    setStep,
+  ]);
+
   // In edit mode, back closes the drawer (returns to the SavedEvalsList).
-  // In create mode, back returns to the list step.
+  // In create mode, back returns to the list step. Mid-pass, the picks not
+  // yet added go back to being ticked so the user can change them.
   const handleBackToList = useCallback(() => {
     if (isEditMode) {
       onClose?.();
       return;
     }
+    if (batch && selectedEval) {
+      setSelectedEvals([selectedEval, ...batch.queue]);
+    }
+    setBatch(null);
     setSelectedEval(null);
     setStep("list");
-  }, [isEditMode, onClose, setSelectedEval, setStep]);
+  }, [
+    isEditMode,
+    onClose,
+    batch,
+    selectedEval,
+    setSelectedEvals,
+    setBatch,
+    setSelectedEval,
+    setStep,
+  ]);
 
   const handleSaveEval = useCallback(
     async (evalConfig) => {
@@ -140,7 +199,12 @@ const EvalPickerContent = ({
           // Edit mode closes on save unless the host is walking a queue of
           // pre-selected evals (keepOpenAfterEditSave) and owns the close.
           if (!keepOpenAfterEditSave) onClose?.();
+        } else if (batch?.queue.length) {
+          // Mid multi-select pass: on to the next pick's config screen.
+          setSelectedEval(batch.queue[0]);
+          setBatch({ ...batch, queue: batch.queue.slice(1) });
         } else {
+          setBatch(null);
           setSelectedEval(null);
           setStep("list");
           // When the host wants the picker to stay open (e.g. dataset
@@ -159,12 +223,23 @@ const EvalPickerContent = ({
       isEditMode,
       onEvalAdded,
       onClose,
+      batch,
+      setBatch,
       setSelectedEval,
       setStep,
       keepOpenAfterSave,
       keepOpenAfterEditSave,
     ],
   );
+
+  // Where the user is in a multi-select pass, on each config screen. A
+  // host's own progress takes precedence.
+  const batchProgress =
+    batch?.total > 1 ? (
+      <Typography variant="body2" color="text.secondary" noWrap>
+        Evaluation {batch.total - batch.queue.length} of {batch.total}
+      </Typography>
+    ) : null;
 
   return (
     <Box
@@ -186,21 +261,36 @@ const EvalPickerContent = ({
             mb: 2,
           }}
         >
-          <Typography variant="h6" fontWeight={600} sx={{ fontSize: "16px" }}>
+          <Typography variant="h6" fontWeight={600} sx={{ fontSize: "14px" }}>
             {STEP_TITLES[step]}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             {headerAction}
+            {ownsSelection && (
+              <SelectionBar
+                count={selectedEvals.length}
+                noun="evaluation"
+                actions={[
+                  {
+                    label: "Add selected",
+                    icon: "solar:add-linear",
+                    onClick: handleAddSelected,
+                    disabled: isSaving,
+                  },
+                ]}
+                onCancel={() => setSelectedEvals([])}
+              />
+            )}
             <Button
               variant="outlined"
               size="small"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={() => setStep("create")}
             >
               Create New Eval
             </Button>
             <IconButton onClick={onClose} size="small" sx={{ p: 0.5 }}>
-              <Iconify icon="solar:close-linear" width={20} />
+              <Iconify icon="solar:close-linear" width={18} />
             </IconButton>
           </Box>
         </Box>
@@ -223,7 +313,7 @@ const EvalPickerContent = ({
             >
               <Iconify
                 icon="solar:danger-circle-linear"
-                width={40}
+                width={36}
                 sx={{ color: "error.main" }}
               />
               <Typography
@@ -261,7 +351,7 @@ const EvalPickerContent = ({
               onBack={handleBackToList}
               onSave={handleSaveEval}
               isSaving={isSaving}
-              progress={progress}
+              progress={progress ?? batchProgress}
               primaryLabel={primaryLabel}
               showClose={showClose}
             />
@@ -303,6 +393,7 @@ const EvalPickerDrawer = ({
   sourceId = "",
   sourceRowType = null,
   sourceColumns = [],
+  excludeModels = null,
   onSourceColumnSearchChange,
   sourceColumnInventoryControls,
   extraColumns = [],
@@ -338,7 +429,10 @@ const EvalPickerDrawer = ({
   // driven by `selectedIds`/`onToggleSelect`; `headerAction` sits in the
   // list header; `progress`/`primaryLabel` decorate the config step's
   // action bar/primary button; `showClose` adds a close control to the
-  // config header for hosts that walk a queue.
+  // config header for hosts that walk a queue. With `multiSelect` and no
+  // `onToggleSelect`, the picker keeps the selection itself: a selection
+  // bar's "Add selected" adds every ticked eval in one pass, calling
+  // `onEvalAdded` once per eval and closing after the last.
   multiSelect = false,
   selectedIds = null,
   onToggleSelect = null,
@@ -368,30 +462,32 @@ const EvalPickerDrawer = ({
   defaultContextOptions = null,
 }) => {
   const [currentStep, setCurrentStep] = useState("list");
-  const covered = useDrawerCovered(open);
+  const drawerSize =
+    currentStep === "config" || currentStep === "create"
+      ? "lg"
+      : typeof width === "number" && width <= 480
+        ? "sm"
+        : typeof width === "number" && width >= 900
+          ? "lg"
+          : "md";
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size={drawerSize}
       open={open}
       variant={drawerType}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
       PaperProps={{
         sx: (theme) => ({
-          width:
-            currentStep === "config" || currentStep === "create"
-              ? "90vw"
-              : typeof width === "number"
-                ? `${width}px`
-                : width,
-          maxWidth: "95vw",
+          // The config and create steps need more room than the DS "lg" width.
+          ...(currentStep === "config" || currentStep === "create"
+            ? { width: "min(1120px, 90vw)", maxWidth: "min(1120px, 95vw)" }
+            : {}),
           height: "100vh",
           position: "fixed",
           zIndex: 10,
           boxShadow: theme.customShadows?.drawer || theme.shadows[16],
           borderRadius: "0px !important",
-          backgroundColor: "background.paper",
           ...paperSx,
         }),
       }}
@@ -409,6 +505,7 @@ const EvalPickerDrawer = ({
         sourceId={sourceId}
         sourceRowType={sourceRowType}
         sourceColumns={sourceColumns}
+        excludeModels={excludeModels}
         onSourceColumnSearchChange={onSourceColumnSearchChange}
         sourceColumnInventoryControls={sourceColumnInventoryControls}
         extraColumns={extraColumns}
@@ -442,7 +539,7 @@ const EvalPickerDrawer = ({
           showClose={showClose}
         />
       </EvalPickerProvider>
-    </Drawer>
+    </SideDrawer>
   );
 };
 
@@ -453,6 +550,7 @@ EvalPickerDrawer.propTypes = {
   sourceId: PropTypes.string,
   sourceRowType: PropTypes.string,
   sourceColumns: PropTypes.array,
+  excludeModels: PropTypes.arrayOf(PropTypes.string),
   onSourceColumnSearchChange: PropTypes.func,
   sourceColumnInventoryControls: PropTypes.node,
   extraColumns: PropTypes.array,

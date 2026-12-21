@@ -113,7 +113,7 @@ const TurnCell = ({ turn, colors, content, isPlaceholder }) => {
         sx={{
           minHeight: 36,
           fontStyle: "italic",
-          fontSize: 12,
+          fontSize: 11,
           // `text.disabled` + opacity:0.4 was washing the placeholder
           // out completely on light backgrounds. `text.secondary` reads
           // clearly in both themes.
@@ -162,7 +162,7 @@ const TurnCell = ({ turn, colors, content, isPlaceholder }) => {
           />
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               textTransform: "none",
               letterSpacing: 0,
@@ -173,7 +173,7 @@ const TurnCell = ({ turn, colors, content, isPlaceholder }) => {
           </Typography>
         </Box>
         {turn.timeStamp && isValid(new Date(turn.timeStamp)) && (
-          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+          <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
             {format(new Date(turn.timeStamp), "HH:mm:ss")}
           </Typography>
         )}
@@ -181,7 +181,7 @@ const TurnCell = ({ turn, colors, content, isPlaceholder }) => {
       <Typography
         component="div"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: "text.primary",
           lineHeight: 1.5,
           whiteSpace: "pre-wrap",
@@ -219,7 +219,7 @@ const SpeakerLegend = ({ colors }) => (
         />
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             textTransform: "capitalize",
           }}
@@ -251,7 +251,7 @@ const CountPill = ({ tone, count, label }) => {
         display: "inline-flex",
         alignItems: "center",
         gap: 0.5,
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 600,
         color: fg,
         bgcolor: bg,
@@ -381,7 +381,7 @@ const ChatCompareTranscript = ({ data, isLoading }) => {
           borderRadius: "4px",
         }}
       >
-        <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+        <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
           No comparison transcript available
         </Typography>
       </Box>
@@ -399,7 +399,7 @@ const ChatCompareTranscript = ({ data, isLoading }) => {
       >
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.primary",
             flexShrink: 0,
@@ -431,13 +431,13 @@ const ChatCompareTranscript = ({ data, isLoading }) => {
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.secondary" }}
                   />
                 </InputAdornment>
               ),
               sx: {
-                fontSize: 12,
+                fontSize: 11,
                 height: 28,
                 "& input": { p: "4px 0" },
               },
@@ -462,7 +462,7 @@ const ChatCompareTranscript = ({ data, isLoading }) => {
             label={
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.primary",
                   fontWeight: 500,
                 }}
@@ -483,7 +483,7 @@ const ChatCompareTranscript = ({ data, isLoading }) => {
             >
               <Iconify
                 icon="solar:info-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.disabled" }}
               />
             </Box>
@@ -524,7 +524,7 @@ const ChatCompareTranscript = ({ data, isLoading }) => {
             >
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   color: "text.primary",
                   textTransform: "none",
@@ -545,7 +545,7 @@ const ChatCompareTranscript = ({ data, isLoading }) => {
             >
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   color: "text.primary",
                   textTransform: "none",
@@ -573,7 +573,7 @@ const ChatCompareTranscript = ({ data, isLoading }) => {
                 textAlign: "center",
               }}
             >
-              <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+              <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                 No turns match “{query}”
               </Typography>
             </Box>

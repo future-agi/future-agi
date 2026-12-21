@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "flagsmith-mcp"
+version: "1.0.0"
+name: "Flagsmith Flags MCP"
+description: "Remote MCP server for Flagsmith feature flags, remote configs, segments, and change requests."
+vendor:
+  name: "Flagsmith"
+  domains:
+    - "flagsmith.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "feature-flags"
+  - "open-source"
+  - "mcp"
+tags:
+  - "flagsmith"
+  - "flags"
+  - "segments"
+  - "mcp"
+docsUrl: "https://docs.flagsmith.com/clients/rest"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.flagsmith.com/clients/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -20,7 +20,7 @@ func TestInspectionR3AllRegisteredUnknownRoutesHTTP(t *testing.T) {
 	upstream := &dialectUpstream{reply: "uninspected-provider-content"}
 	up := httptest.NewServer(upstream)
 	defer up.Close()
-	cfg := &tenant.GuardrailConfig{FailOpen: true, KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("runtime-post", "enforce", "block", true, nil)}}
+	cfg := &tenant.GuardrailConfig{FailOpen: boolPtr(true), KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("runtime-post", "enforce", "block", true, nil)}}
 	base, _ := runtimePolicyServer(t, up.URL, cfg, nil)
 	base.asyncWorker.Stop()
 	// Enable route expansion without configuring remote tools/agents. Every

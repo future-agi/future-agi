@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://openapi-v2.exoscale.com/",
+    "sha256": "76998a1d775b980311ca484d98c2a6ada0a80eafef272ffced58395511f6c6b4"
+  },
+  "tools": [
+    {
+      "name": "list_exo_instances",
+      "title": "List Exoscale exo instances",
+      "description": "Retrieve a paginated list of exo instances from Exoscale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/instance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exo instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exo_instance",
+      "title": "Get Exoscale exo instance",
+      "description": "Fetch full details for one Exoscale exo instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/instance/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Exoscale exo instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exo_instance",
+      "title": "Create Exoscale exo instance",
+      "description": "Create a new exo instance record in Exoscale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/instance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "instance_type": {
+            "type": "object",
+            "description": "Size specification"
+          },
+          "template": {
+            "type": "object",
+            "description": "OS template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "name",
+          "instance_type",
+          "template"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_exo_instance",
+      "title": "Update Exoscale exo instance",
+      "description": "Update fields on an existing Exoscale exo instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/instance/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Exoscale exo instance identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "instance_type": {
+            "type": "object",
+            "description": "Size specification"
+          },
+          "template": {
+            "type": "object",
+            "description": "OS template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_exo_instance",
+      "title": "Delete Exoscale exo instance",
+      "description": "Permanently delete a exo instance from Exoscale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/instance/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Exoscale exo instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sks_clusters",
+      "title": "List Exoscale sks clusters",
+      "description": "Retrieve a paginated list of sks clusters from Exoscale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sks-cluster"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sks clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sks_cluster",
+      "title": "Get Exoscale sks cluster",
+      "description": "Fetch full details for one Exoscale sks cluster by sks_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sks-cluster/{sks_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sks_id": {
+            "type": "string",
+            "description": "Exoscale sks cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "sks_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sks_cluster",
+      "title": "Create Exoscale sks cluster",
+      "description": "Create a new sks cluster record in Exoscale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/sks-cluster"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SKS cluster name"
+          },
+          "version": {
+            "type": "string",
+            "description": "Kubernetes version"
+          },
+          "service_level": {
+            "type": "string",
+            "description": "starter or pro"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "name",
+          "version",
+          "service_level"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sks_cluster",
+      "title": "Delete Exoscale sks cluster",
+      "description": "Permanently delete a sks cluster from Exoscale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/sks-cluster/{sks_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sks_id": {
+            "type": "string",
+            "description": "Exoscale sks cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "sks_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exo_nlbs",
+      "title": "List Exoscale exo nlbs",
+      "description": "Retrieve a paginated list of exo nlbs from Exoscale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/load-balancer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exo nlbs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exo_nlb",
+      "title": "Get Exoscale exo nlb",
+      "description": "Fetch full details for one Exoscale exo nlb by nlb_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/load-balancer/{nlb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nlb_id": {
+            "type": "string",
+            "description": "Exoscale exo nlb identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "nlb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exo_nlb",
+      "title": "Create Exoscale exo nlb",
+      "description": "Create a new exo nlb record in Exoscale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/load-balancer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Network load balancer name"
+          },
+          "description": {
+            "type": "string",
+            "description": "NLB description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_exo_nlb",
+      "title": "Delete Exoscale exo nlb",
+      "description": "Permanently delete a exo nlb from Exoscale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/load-balancer/{nlb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nlb_id": {
+            "type": "string",
+            "description": "Exoscale exo nlb identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "nlb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anti_affinity_groups",
+      "title": "List Exoscale anti affinity groups",
+      "description": "Retrieve a paginated list of anti affinity groups from Exoscale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/anti-affinity-group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anti affinity groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anti_affinity_group",
+      "title": "Get Exoscale anti affinity group",
+      "description": "Fetch full details for one Exoscale anti affinity group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/anti-affinity-group/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Exoscale anti affinity group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anti_affinity_group",
+      "title": "Create Exoscale anti affinity group",
+      "description": "Create a new anti affinity group record in Exoscale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/anti-affinity-group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Group name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Placement purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_anti_affinity_group",
+      "title": "Delete Exoscale anti affinity group",
+      "description": "Permanently delete a anti affinity group from Exoscale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/anti-affinity-group/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Exoscale anti affinity group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scale_exo_instance",
+      "title": "Scale Exoscale compute instance",
+      "description": "Resize an Exoscale VM instance to a larger or smaller CPU/RAM tier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v2/instance/{instance_id}:scale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Exoscale instance UUID"
+          },
+          "instance_type": {
+            "type": "object",
+            "description": "Target instance type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "instance_id",
+          "instance_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_sks_kubeconfig",
+      "title": "Generate SKS kubeconfig",
+      "description": "Issue a time-limited kubeconfig certificate for an Exoscale SKS cluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/sks-cluster/{sks_id}/kubeconfig"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sks_id": {
+            "type": "string",
+            "description": "SKS cluster UUID"
+          },
+          "user": {
+            "type": "string",
+            "description": "Kubernetes username"
+          },
+          "groups": {
+            "type": "array",
+            "description": "RBAC groups",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-ch-gva-2.exoscale.com",
+        "required": [
+          "sks_id",
+          "user",
+          "groups"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

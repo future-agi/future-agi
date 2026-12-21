@@ -56,6 +56,7 @@ vi.mock("src/api/simulate-environments/runPolicy", () => ({
 
 vi.mock("src/api/simulate-environments/rerunScenarios", () => ({
   useRerunCallsInRun: () => ({ mutate: vi.fn(), isPending: false }),
+  useRerunEvalsInRun: () => ({ mutate: vi.fn(), isPending: false }),
   useResumeRun: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 

@@ -373,7 +373,7 @@ export function useDashboardList() {
   return useQuery({
     queryKey: DASHBOARD_KEYS.list(),
     queryFn: () => axios.get(endpoints.dashboard.list),
-    select: (res) => res.data?.result || [],
+    select: (res) => (Array.isArray(res?.data?.result) ? res.data.result : []),
   });
 }
 
@@ -383,6 +383,31 @@ export function useDashboardDetail(id) {
     queryFn: () => axios.get(endpoints.dashboard.detail(id)),
     select: (res) => res.data?.result || null,
     enabled: Boolean(id),
+    // A 404 here means the dashboard isn't in the current workspace (or
+    // doesn't exist) — retrying just delays the cross-workspace recovery.
+    // Only give transient failures (network errors, 5xx) one extra attempt.
+    retry: (failureCount, error) => {
+      const status = error?.statusCode;
+      const transient = status == null || status >= 500;
+      return transient && failureCount < 1;
+    },
+    // The dashboards views render their own inline not-found state and
+    // auto-recover across workspaces; keep the global query error toast
+    // (app.jsx) out of the way.
+    meta: { errorHandled: true },
+  });
+}
+
+export function useResolveDashboardWorkspace(id) {
+  return useQuery({
+    queryKey: [...DASHBOARD_KEYS.all, "resolveWorkspace", id],
+    queryFn: () => axios.get(endpoints.dashboard.resolveWorkspace(id)),
+    select: (res) => res.data?.result || null,
+    enabled: false,
+    retry: false,
+    // The recovery flow renders its own inline error state; don't also fire
+    // the global query error toast (app.jsx) for the same failure.
+    meta: { errorHandled: true },
   });
 }
 
@@ -644,18 +669,19 @@ export function usePropertyCatalog({
       fallbackScopeKey &&
       legacyFallbackScopeKey === fallbackScopeKey,
   );
+  const catalogKey = DASHBOARD_KEYS.propertyCatalog(
+    category,
+    boundedSearch,
+    source,
+    canonicalProjectIds,
+    agentDefinitionId,
+    perEvalConfig,
+    role,
+    pageSize,
+    cacheScopeKey,
+  );
   const query = useInfiniteQuery({
-    queryKey: DASHBOARD_KEYS.propertyCatalog(
-      category,
-      boundedSearch,
-      source,
-      canonicalProjectIds,
-      agentDefinitionId,
-      perEvalConfig,
-      role,
-      pageSize,
-      cacheScopeKey,
-    ),
+    queryKey: catalogKey,
     queryFn: ({ pageParam, signal }) =>
       readQuery(endpoints.dashboard.metrics, {
         signal,
@@ -786,6 +812,8 @@ export function usePropertyCatalog({
 
   return {
     ...query,
+    // The walk's own cache key, so a caller refused the read can drop it.
+    catalogKey,
     continuationKey:
       !cursorChainStopped && query.hasNextPage
         ? checkedPages.at(-1)?.next_cursor || null

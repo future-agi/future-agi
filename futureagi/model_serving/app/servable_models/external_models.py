@@ -12,7 +12,6 @@ import structlog
 from huggingface_hub import HfApi, constants, hf_hub_download
 from huggingface_hub.utils import RepositoryNotFoundError, _http
 from sentence_transformers import SentenceTransformer
-from transformers.utils import hub as transformers_hub
 
 from app.utils.request_params import (
     MAX_MODULES_JSON_BYTES,
@@ -48,7 +47,11 @@ class OpenAIEmbeddingModel(ModelServing):
             self.client = openai.OpenAI(api_key=self.api_key)
             logger.info(f"Initialized OpenAI client for model: {model}")
         except Exception as e:
-            logger.error(f"Failed to initialize OpenAI client: {e}")
+            logger.error(
+                "openai_client_init_failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None),
+            )
             raise
 
     def preprocess(self, data: list[str]) -> list[str]:
@@ -66,7 +69,11 @@ class OpenAIEmbeddingModel(ModelServing):
             embeddings = [item.embedding for item in response.data]
             return embeddings
         except Exception as e:
-            logger.error(f"Error during OpenAI inference: {e}")
+            logger.error(
+                "openai_inference_failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None),
+            )
             raise
 
     def postprocess(self, output: Any) -> Any:
@@ -316,19 +323,26 @@ _hub_load_lock = threading.Lock()
 
 def _construct_offline(path: str, **kwargs) -> _BuiltInModulesOnly:
     hub_offline = constants.HF_HUB_OFFLINE
-    transformers_offline = transformers_hub._is_offline_mode
-    backend = _http._GLOBAL_BACKEND_FACTORY
+    set_client_factory = getattr(_http, "set_client_factory", None)
+    default_client_factory = getattr(_http, "default_client_factory", None)
+    client_factory = getattr(_http, "_GLOBAL_CLIENT_FACTORY", None)
+    configure_http_backend = getattr(_http, "configure_http_backend", None)
+    backend = getattr(_http, "_GLOBAL_BACKEND_FACTORY", None)
     try:
         constants.HF_HUB_OFFLINE = True
-        transformers_hub._is_offline_mode = True
-        # Hub 0.24.6 chooses its offline adapter at session creation. Drop
-        # sessions cached during fetch and use the flag-aware default factory.
-        _http.configure_http_backend()
+        # Drop cached HTTP clients from the fetch phase and use the default
+        # factory/backend so requests enforce constants.HF_HUB_OFFLINE.
+        if callable(set_client_factory) and default_client_factory is not None:
+            set_client_factory(default_client_factory)
+        elif callable(configure_http_backend):
+            configure_http_backend()
         return _BuiltInModulesOnly(path, trust_remote_code=False, **kwargs)
     finally:
         constants.HF_HUB_OFFLINE = hub_offline
-        transformers_hub._is_offline_mode = transformers_offline
-        _http.configure_http_backend(backend)  # Also drops cached offline sessions.
+        if callable(set_client_factory) and client_factory is not None:
+            set_client_factory(client_factory)
+        elif callable(configure_http_backend) and backend is not None:
+            configure_http_backend(backend)
 
 
 def _load_checked(model: str) -> SentenceTransformer:

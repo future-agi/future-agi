@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "confluence"
+version: "1.0.0"
+name: "Confluence"
+description: "Read and publish Confluence Cloud spaces, pages, comments, and CQL wiki search via Confluence."
+vendor:
+  name: "Confluence"
+  domains:
+    - "atlassian.net"
+    - "atlassian.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "knowledge-base"
+  - "documentation"
+tags:
+  - "documentation"
+  - "knowledge-base"
+  - "productivity"
+docsUrl: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

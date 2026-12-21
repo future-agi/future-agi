@@ -112,8 +112,12 @@ class ModelHandlerFactory:
             logger.debug("Using TTSHandler")
             return TTSHandler(context)
 
-        # 4. Custom models (check if registered as CustomAIModel)
-        if cls._is_custom_model(context.model, context.organization_id):
+        # 4. Custom models (check if registered as CustomAIModel in caller workspace)
+        if cls._is_custom_model(
+            context.model,
+            context.organization_id,
+            workspace_id=getattr(context, "workspace_id", None),
+        ):
             from .handlers.custom_model_handler import CustomModelHandler
 
             logger.debug("Using CustomModelHandler")
@@ -132,30 +136,22 @@ class ModelHandlerFactory:
         return LLMHandler(context)
 
     @staticmethod
-    def _is_custom_model(model: str, organization_id: str) -> bool:
+    def _is_custom_model(
+        model: str, organization_id: str, workspace_id: str | None = None
+    ) -> bool:
         """
-        Check if model is a truly custom HTTP-endpoint model (provider="custom").
-
-        Models stored in CustomAIModel with known LiteLLM providers (bedrock,
-        vertex_ai, azure, etc.) should be handled by LLMHandler via LiteLLM,
-        not CustomModelHandler (which requires an endpoint_url).
-
-        Args:
-            model: Model name (user_model_id in database)
-            organization_id: Organization ID
-
-        Returns:
-            True only if model is a custom HTTP-endpoint model (provider="custom")
+        Check if model is a truly custom HTTP-endpoint model (provider="custom")
+        visible in ``workspace_id`` (or legacy org-wide NULL workspace rows).
         """
         try:
-            from model_hub.models.custom_models import CustomAIModel
-
-            custom_model = CustomAIModel.objects.get(
-                user_model_id=model,
-                organization_id=organization_id,
-                deleted=False,
+            from agentic_eval.core_evals.run_prompt.litellm_models import (
+                resolve_scoped_custom_model,
             )
-            return custom_model.provider == "custom"
+
+            custom_model = resolve_scoped_custom_model(
+                organization_id, model, workspace_id=workspace_id
+            )
+            return custom_model is not None and custom_model.provider == "custom"
         except Exception:
             # Model doesn't exist or error accessing database
             return False

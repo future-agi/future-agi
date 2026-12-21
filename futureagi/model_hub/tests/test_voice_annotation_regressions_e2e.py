@@ -319,11 +319,11 @@ class TestVoiceAnnotationRegressionE2E:
             format="json",
         )
 
-        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
         result = resp.data["result"]
         assert result["added"] == 0
         assert result["duplicates"] == 0
-        assert "still in progress" in result["errors"][0]
+        assert "still in progress" in result["errors"][0]["error"]
         assert not QueueItem.objects.filter(
             queue=queue,
             trace=in_progress_trace,
@@ -381,7 +381,11 @@ class TestVoiceAnnotationRegressionE2E:
         assert result["duplicates"] == 0
         assert result["total_matching"] == 2
         assert result["errors"] == [
-            "1 trace is still in progress and was not added to the annotation queue."
+            {
+                "source_type": "trace",
+                "code": "unavailable",
+                "error": "1 trace is still in progress and was not added to the annotation queue.",
+            }
         ]
         assert QueueItem.objects.filter(
             queue=queue,

@@ -360,9 +360,9 @@ func TestPerOrg_TeamLevelBlocks(t *testing.T) {
 
 	// Record team spend.
 	rc := makeRC("gpt-4o", "openai", map[string]string{
-		"key_org_id":     "org-1",
-		"key_team":       "engineering",
-		"cost":           "50.00",
+		"key_org_id": "org-1",
+		"key_team":   "engineering",
+		"cost":       "50.00",
 	})
 	rc.Response = &models.ChatCompletionResponse{}
 	p.ProcessResponse(context.Background(), rc)
@@ -687,13 +687,15 @@ func TestPerOrg_SummaryBetweenInvalidationAndConfigChanged(t *testing.T) {
 			if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
 				t.Fatalf("under-budget org: got %v, want continue", result)
 			}
+			p.releaseOrgHolds(rc)
 			if got := rc.Metadata["org_budget_remaining"]; got != want {
 				t.Fatalf("org remaining = %q, want %q", got, want)
 			}
 		}
 		store.SetOnChange(func(id string) {
 			// MergeBulk has published the first config. Model a response before
-			// the gateway's invalidation callback runs; its local charge is lost.
+			// the gateway's invalidation callback runs; InvalidateOrg keeps live
+			// period spend intact so mid-period config changes never erase spend.
 			rc := makeRC("model", "provider", map[string]string{tenant.MetadataKeyOrgID: id, "cost": "11"})
 			p.ProcessResponse(context.Background(), rc)
 			checkOrgRemaining("39.00")
@@ -705,7 +707,7 @@ func TestPerOrg_SummaryBetweenInvalidationAndConfigChanged(t *testing.T) {
 					id: {TotalSpend: 8, PerUser: map[string]float64{"alice": 8}},
 				},
 			})
-			checkOrgRemaining("50.00") // not claimed until the callback signals readiness
+			checkOrgRemaining("39.00") // live spend of 11 is preserved; snapshot not claimed until ConfigChanged
 			restore.ConfigChanged(id)
 		})
 		budgets := &tenant.BudgetsConfig{
@@ -716,7 +718,7 @@ func TestPerOrg_SummaryBetweenInvalidationAndConfigChanged(t *testing.T) {
 			Users:         map[string]*tenant.BudgetLevelConfig{"alice": {Limit: 8}},
 		}
 		store.MergeBulk(map[string]*tenant.OrgConfig{orgID: {Budgets: budgets}}, map[string]struct{}{orgID: {}})
-		checkOrgRemaining("42.00") // snapshot of 8, not the discarded live balance of 11
+		checkOrgRemaining("39.00") // seed floor never lowers live spend of 11 below snapshot 8
 		rc := makeRC("model", "provider", map[string]string{
 			tenant.MetadataKeyOrgID: orgID, "auth_key_owner": "alice",
 		})
@@ -757,6 +759,7 @@ func TestPerOrg_SummaryFirstRestoresMonthlyOrgAndKeyButNotDailyUser(t *testing.T
 		if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
 			t.Fatalf("under-budget monthly org: got %v, want continue", result)
 		}
+		p.releaseOrgHolds(rc)
 		if got := rc.Metadata["org_budget_remaining"]; got != "50.00" {
 			t.Errorf("monthly org remaining = %q, want 50.00 after replay", got)
 		}
@@ -766,6 +769,7 @@ func TestPerOrg_SummaryFirstRestoresMonthlyOrgAndKeyButNotDailyUser(t *testing.T
 		if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
 			t.Fatalf("monthly replay blocked a request: %v", result)
 		}
+		p.releaseOrgHolds(rc)
 		if got := rc.Metadata["org_budget_remaining"]; got != "10.00" {
 			t.Errorf("daily user remaining = %q, want 10.00", got)
 		}
@@ -775,6 +779,7 @@ func TestPerOrg_SummaryFirstRestoresMonthlyOrgAndKeyButNotDailyUser(t *testing.T
 		if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
 			t.Fatalf("under-budget monthly key: got %v, want continue", result)
 		}
+		p.releaseOrgHolds(rc)
 		if got := rc.Metadata["org_budget_remaining"]; got != "2.00" {
 			t.Errorf("monthly key remaining = %q, want 2.00 after replay", got)
 		}
@@ -840,6 +845,7 @@ func TestPerOrg_RestartOrgAndUserWindows(t *testing.T) {
 						if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
 							t.Fatalf("user %q: got %v, want continue", user, result)
 						}
+						p.releaseOrgHolds(rc)
 						if got := rc.Metadata["org_budget_remaining"]; got != want {
 							t.Errorf("user %q: remaining = %q, want %q", user, got, want)
 						}
@@ -963,9 +969,9 @@ func TestPerOrg_TagLevelBlocks(t *testing.T) {
 	p := New(nil, testPricing(), false, store)
 
 	rc := makeRC("gpt-4o", "openai", map[string]string{
-		"key_org_id":   "org-1",
-		"tag:project":  "alpha",
-		"cost":         "20.00",
+		"key_org_id":  "org-1",
+		"tag:project": "alpha",
+		"cost":        "20.00",
 	})
 	rc.Response = &models.ChatCompletionResponse{}
 	p.ProcessResponse(context.Background(), rc)
@@ -1180,5 +1186,23 @@ func TestPlugin_NoSpendCallIsNotRefused(t *testing.T) {
 	rc.Flags.NoSpend = true
 	if result := p.ProcessRequest(context.Background(), rc); result.Error != nil {
 		t.Fatalf("a call that cannot spend was refused: %v", result.Error.Message)
+	}
+}
+
+func TestOME1479_UnpricedModelRecordsAlertCounterAndStructuredWarning(t *testing.T) {
+	buf := captureSlog(t)
+	p := New(testTracker(), testPricing(), true, nil)
+
+	p.ProcessResponse(context.Background(), rcWithUsage("unpriced-byok-model", 1000, 500))
+	p.ProcessResponse(context.Background(), rcWithUsage("unpriced-byok-model", 1000, 500))
+
+	if got := p.UnpricedAlertCount(); got != 2 {
+		t.Fatalf("UnpricedAlertCount() = %d, want 2", got)
+	}
+	out := buf.String()
+	for _, want := range []string{"alert=budget_cost_source_unpriced", "cost_source=unpriced", "model=unpriced-byok-model"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("unpriced alert log missing %q:\n%s", want, out)
+		}
 	}
 }

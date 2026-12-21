@@ -47,13 +47,13 @@ def _owner_scope(context: ToolContext, prefix: str = ""):
     """
     from django.db.models import Q
 
-    from model_hub.utils.workspace_scope import workspace_filter
+    from model_hub.utils.workspace_scope import request_workspace_filter
 
     if context.organization is None:
         return Q(pk__in=[])
-    return Q(**{f"{prefix}organization": context.organization}) & workspace_filter(
-        context.workspace, field_name=f"{prefix}workspace"
-    )
+    return Q(
+        **{f"{prefix}organization": context.organization}
+    ) & request_workspace_filter(context, field_name=f"{prefix}workspace")
 
 
 @register_tool

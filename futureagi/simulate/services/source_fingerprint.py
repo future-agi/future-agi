@@ -58,6 +58,9 @@ class SourceFingerprint:
         self._digest.update(name)
         self._digest.update(data)
 
+    def add_symlink(self, relative: str, target: str) -> None:
+        self.add(relative, b"\0symlink\0" + target.encode(errors="surrogateescape"))
+
     def hexdigest(self) -> str | None:
         """None when two of the names cannot be unpacked together, or one is not text."""
         return self._digest.hexdigest() if self._readable else None

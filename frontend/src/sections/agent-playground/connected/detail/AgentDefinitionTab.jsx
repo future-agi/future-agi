@@ -8,6 +8,7 @@ import {
   toVersion,
   useAgentEnvironments,
   useAgentVersion,
+  useAgentVersionValues,
   useStoredAgent,
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
@@ -19,6 +20,7 @@ import { isPlatformSource, sourceLabel } from "../connectedAgentLabels";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import {
+  TOOL_SHAPES_DOCS_HREF,
   factsOf,
   hostedConfigurationRows,
   identityRows,
@@ -34,6 +36,7 @@ import ParticipantsCard from "./ParticipantsCard";
 import ObservabilityToggle, {
   ObservabilityToggleSkeleton,
 } from "./ObservabilityToggle";
+import ToolBindingFlag from "./ToolBindingFlag";
 import AgentEnvValues from "./AgentEnvValues";
 import useAgentRoute from "./useAgentRoute";
 import useClampOverflow from "./useClampOverflow";
@@ -75,7 +78,7 @@ function DefinitionRow({ row }) {
           color: "text.subtitle",
           width: 128,
           flexShrink: 0,
-          lineHeight: "24px",
+          lineHeight: "22px",
         }}
       >
         {row.label}
@@ -91,6 +94,7 @@ function DefinitionRow({ row }) {
                   height: 24,
                   display: "inline-flex",
                   alignItems: "center",
+                  gap: 0.5,
                   borderRadius: "4px",
                   bgcolor: "action.selected",
                 }}
@@ -105,6 +109,9 @@ function DefinitionRow({ row }) {
                 >
                   {item}
                 </Typography>
+                {row.flags?.[item] && (
+                  <ToolBindingFlag flag={row.flags[item]} />
+                )}
               </Box>
             ))}
           </Stack>
@@ -118,7 +125,7 @@ function DefinitionRow({ row }) {
               title={row.multiline ? undefined : String(row.value)}
               sx={{
                 typography: "s1",
-                lineHeight: "24px",
+                lineHeight: "22px",
                 fontFamily: row.mono ? MONO : undefined,
                 ...(row.multiline && {
                   whiteSpace: "pre-wrap",
@@ -174,7 +181,7 @@ function PromptPanel({ row }) {
         data-testid="prompt-text"
         sx={{
           typography: "s1",
-          lineHeight: "24px",
+          lineHeight: "22px",
           whiteSpace: "pre-wrap",
           ...(!open && { maxHeight: 144, overflow: "hidden" }),
         }}
@@ -195,7 +202,7 @@ function PromptPanel({ row }) {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={16}
+              width={14}
             />
           }
           sx={{ mt: 1 }}
@@ -226,11 +233,11 @@ function DefinitionRowSkeleton({ value }) {
       }}
     >
       <Typography
-        sx={{ typography: "s1", lineHeight: "24px", width: 150, flexShrink: 0 }}
+        sx={{ typography: "s1", lineHeight: "22px", width: 150, flexShrink: 0 }}
       >
         <LineSkeleton width={80} />
       </Typography>
-      <Typography sx={{ typography: "s1", lineHeight: "24px", flex: 1 }}>
+      <Typography sx={{ typography: "s1", lineHeight: "22px", flex: 1 }}>
         <LineSkeleton width={value} />
       </Typography>
     </Stack>
@@ -295,11 +302,20 @@ export default function AgentDefinitionTab() {
   // Only an agent with a kind ever stored an Agent; asking for the others
   // would always 404.
   const stored = useStoredAgent(agentId, versionId, { enabled: !!kind });
+  const versionValues = useAgentVersionValues(
+    kind === "source" ? agentId : null,
+    kind === "source" ? versionId : null,
+  );
+  const configuredEnvNames = useMemo(
+    () => (versionValues.data?.names ?? []).map((one) => one.name),
+    [versionValues.data],
+  );
 
   const loading =
     !agent ||
     isLoading ||
     stored.isLoading ||
+    versionValues.isLoading ||
     (!versionId && versionsList.isLoading);
   const versionLabel = version?.label ?? newest?.label ?? null;
   const isCode = kind === "source";
@@ -354,7 +370,13 @@ export default function AgentDefinitionTab() {
       <Note>{stored.error?.message || "Couldn't load the stored Agent"}</Note>
     );
   } else if (details) {
-    configRows = storedAgentRows(details);
+    const isCurrentVersion =
+      version?.isActive === true ||
+      (agent?.activeVersionId != null && versionId === agent.activeVersionId);
+    configRows = storedAgentRows(details, {
+      observeProject: isCurrentVersion ? (agent?.observeProject ?? null) : null,
+      configuredEnvNames,
+    });
     configNote = (
       <>
         <Note>{storedNote(details, source)}</Note>
@@ -381,7 +403,7 @@ export default function AgentDefinitionTab() {
     node: observe ? (
       <Typography
         data-testid="observe-project-link"
-        sx={{ typography: "s2_1", lineHeight: "24px" }}
+        sx={{ typography: "s2_1", lineHeight: "22px" }}
       >
         {observe.name}
         <Box component="span" sx={{ color: "text.secondary" }}>
@@ -407,7 +429,7 @@ export default function AgentDefinitionTab() {
         <Typography
           sx={{
             typography: "s2_1",
-            lineHeight: "24px",
+            lineHeight: "22px",
             color: "text.secondary",
           }}
         >
@@ -419,8 +441,12 @@ export default function AgentDefinitionTab() {
         </Typography>
         {isCode && (
           <CustomTooltip
-            show={!canEdit}
-            title="You don't have permission to link a project."
+            show={!canEdit || Boolean(agent?.managedByEnvironment)}
+            title={
+              agent?.managedByEnvironment
+                ? "An environment manages this agent; change it from there."
+                : "You don't have permission to link a project."
+            }
             size="small"
             arrow
           >
@@ -429,7 +455,7 @@ export default function AgentDefinitionTab() {
                 size="small"
                 variant="outlined"
                 color="inherit"
-                disabled={!canEdit}
+                disabled={!canEdit || Boolean(agent?.managedByEnvironment)}
                 onClick={() => setConnecting(true)}
               >
                 {traced
@@ -449,7 +475,7 @@ export default function AgentDefinitionTab() {
     {
       label: "Environments",
       node: environments.isLoading ? (
-        <Typography sx={{ typography: "s2", lineHeight: "24px" }}>
+        <Typography sx={{ typography: "s2", lineHeight: "22px" }}>
           <LineSkeleton width={120} />
         </Typography>
       ) : envs.length ? (
@@ -459,7 +485,7 @@ export default function AgentDefinitionTab() {
           useFlexGap
           columnGap={1.5}
           rowGap={0.5}
-          sx={{ lineHeight: "24px" }}
+          sx={{ lineHeight: "22px" }}
         >
           {envs.map((env) => (
             <Link
@@ -477,7 +503,7 @@ export default function AgentDefinitionTab() {
         <Typography
           sx={{
             typography: "s2_1",
-            lineHeight: "24px",
+            lineHeight: "22px",
             color: "text.secondary",
           }}
         >
@@ -494,6 +520,7 @@ export default function AgentDefinitionTab() {
   const promptRow = configRows.find(isPrompt);
   const flowRow = configRows.find(isFlow);
   const toolsRow = configRows.find(isTools);
+  const flaggedToolsCount = Object.keys(toolsRow?.flags ?? {}).length;
   const seen = new Set();
   const detailRows = [
     ...configRows.filter(
@@ -549,11 +576,28 @@ export default function AgentDefinitionTab() {
               key={versionId}
               behaviour={flowRow.flow.behaviour}
               gaps={flowRow.flow.gaps}
+              toolFlags={toolsRow?.flags}
             />
           )}
           {toolsRow && !isEmptyRow(toolsRow) && (
             <Box sx={{ mx: -1.5 }}>
               <DefinitionRow row={toolsRow} />
+              {flaggedToolsCount > 0 && (
+                <Note tone="warning">
+                  {flaggedToolsCount === 1
+                    ? "1 tool can't be bound to the test world. Builds that need it will stop at Validating environment."
+                    : `${flaggedToolsCount} tools can't be bound to the test world. Builds that need them will stop at Validating environment.`}{" "}
+                  <Link
+                    href={TOOL_SHAPES_DOCS_HREF}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    underline="hover"
+                    sx={{ fontWeight: 500 }}
+                  >
+                    Supported tool shapes
+                  </Link>
+                </Note>
+              )}
             </Box>
           )}
           {/* Every other field, as one dense two-column table. */}
@@ -618,7 +662,7 @@ export default function AgentDefinitionTab() {
           mode={traceMode}
           open={connecting}
           onClose={() => setConnecting(false)}
-          canEdit={canEdit}
+          canEdit={canEdit && !agent?.managedByEnvironment}
         />
       )}
     </Stack>

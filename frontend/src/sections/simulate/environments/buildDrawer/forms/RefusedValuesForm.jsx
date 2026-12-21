@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import AgentKeysForm from "src/sections/agent-playground/connected/detail/AgentKeysForm";
+import { isSecretEnvName } from "../buildDraft";
 import { INPUT_SX, OUTLINED_BTN_SX, ROW_BOX_SX, T12 } from "../drawerStyles";
 import { REASON_TEXT, VALUE_KIND, VALUE_REASON } from "./refusedValues";
 import CredentialFileInput from "./CredentialFileInput";
@@ -47,7 +48,7 @@ function ValuesForm({ rows, atBuild, busy, onSubmit }) {
       >
         <Iconify
           icon="solar:key-linear"
-          width={16}
+          width={14}
           sx={{ color: "error.main", flexShrink: 0, mt: 0.25 }}
         />
         <Box flex={1} minWidth={0}>
@@ -106,8 +107,10 @@ function ValuesForm({ rows, atBuild, busy, onSubmit }) {
                   id={`value-to-update-${row.name}`}
                   fullWidth
                   size="small"
-                  type="password"
-                  autoComplete="new-password"
+                  type={isSecretEnvName(row.name) ? "password" : "text"}
+                  autoComplete={
+                    isSecretEnvName(row.name) ? "new-password" : "off"
+                  }
                   placeholder={`New value for ${row.name}`}
                   value={values[row.name] || ""}
                   onChange={(e) =>
@@ -151,8 +154,8 @@ ValuesForm.propTypes = {
   onSubmit: PropTypes.func.isRequired,
 };
 
-export default function RefusedValuesForm({ build, canEdit }) {
-  const rows = build.valuesToFix || [];
+export default function RefusedValuesForm({ build, canEdit, valuesInline }) {
+  const rows = valuesInline ? [] : build.valuesToFix || [];
   const agentRows = build.agentValuesToFix || [];
   const busy = build.status === "running" || build.committing;
   if (!canEdit || !build.updateValues) return null;
@@ -184,4 +187,5 @@ export default function RefusedValuesForm({ build, canEdit }) {
 RefusedValuesForm.propTypes = {
   build: PropTypes.object.isRequired,
   canEdit: PropTypes.bool,
+  valuesInline: PropTypes.bool,
 };

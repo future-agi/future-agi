@@ -30,6 +30,17 @@ MISSING_SHA = "ab" * 20
 TESTED_COMMIT = "cd" * 20
 LATEST = "v1.59.0"
 BRANCH = "release/dev-1a2b3c4"
+# Release line branches (release/vX.Y) are release branches; the deployment
+# branch form, partial or suffixed lines and a non-ASCII digit are not.
+RELEASE_LINES = ("release/v1.67", "release/v10.0")
+NOT_RELEASE_LINES = (
+    "release/v1.67.0",
+    "release/v0.0.0",
+    "release/v1",
+    "release/v1.67-rc",
+    "release/v1.6" + chr(0x667),  # Arabic-Indic digit seven
+    "release/vx.y",
+)
 WORKFLOW = ".github/workflows/update-ci.yml"
 CHART = "deploy/helm/futureagi/Chart.yaml"
 ABC_JOB = "Real one-opt-in v1.53.0 to v1.54.0 to v1.55.0"
@@ -779,7 +790,7 @@ class ProvenProbeTest(ProvenTestCase):
 
         # The listing keeps only markers of runs from release/dev-<sha>
         # branches; the release-please branch is not one.
-        for branch in ("feature/x", "dev", "release-please--branches--main", None):
+        for branch in ("feature/x", "dev", "release-please--branches--main", None, *NOT_RELEASE_LINES):
             w = self.world()
             w["abc_listing"][0]["workflow_run"]["head_branch"] = branch
             result, calls, _, _ = self.probe(w)
@@ -797,6 +808,26 @@ class ProvenProbeTest(ProvenTestCase):
         w = self.world()
         w["upgrades"][0][2]["tested_tree"] = "e" * 40
         self.assertNotProven(self.probe(w)[0], "upgrade marker 502 records another tree")
+
+    def test_a_release_line_proof_binds_to_the_tested_code_not_the_branch(self):
+        # A release line keeps its name across its patches, so a proof for an
+        # earlier head of the same branch never stands for a later head.
+        for line in RELEASE_LINES:
+            with self.subTest(line=line, case="marker of an earlier head"):
+                w = self.world()
+                w["abc_listing"][0]["workflow_run"]["head_branch"] = line
+                w["run"].update(head_branch=line)
+                w["abc_marker"]["tested_tree"] = "e" * 40
+                result, _, _, _ = self.probe(w)
+                self.assertNotProven(result, "no qualifying proof among 1 candidates")
+                self.assertIn("a-b-c marker %d records another tree than BASE's" % ABC_ID, result.stderr)
+            with self.subTest(line=line, case="run of an earlier head"):
+                w = self.world()
+                w["abc_listing"][0]["workflow_run"]["head_branch"] = line
+                w["run"].update(head_branch=line, head_sha=self.reviewed_head)
+                w["distributed_marker"]["tested_head"] = self.reviewed_head
+                result, _, _, _ = self.probe(w)
+                self.assertNotProven(result, "the head of run %d differs from BASE beyond release metadata" % RUN)
 
     def test_a_malformed_marker_is_not_a_proof(self):
         w = self.world()
@@ -1011,11 +1042,38 @@ class ProvenProbeTest(ProvenTestCase):
         self.assertNotProven(result, "no qualifying proof among 10 candidates")
         self.assertNotIn(zip_call(ABC_ID), calls)
 
+        # A newer marker from a release line is listed and tried, and the older
+        # proof still qualifies behind it.
+        for line in RELEASE_LINES:
+            w = self.world()
+            other = self.world(run=RUN + 1, first_id=701, created="2026-12-02T10:00:00Z")
+            other["abc_listing"][0]["workflow_run"]["head_branch"] = line
+            other["abc_marker"]["tested_tree"] = "e" * 40
+            w["others"].append(other)
+            result, calls, _, _ = self.probe(w)
+            self.assertProven(result)
+            self.assertIn(zip_call(701), calls, line)
+            self.assertLess(calls.index(zip_call(701)), calls.index(zip_call(ABC_ID)))
+
+        # Markers of refused forms are not listed, so they never use up the window.
+        w = self.world()
+        for i, line in enumerate(NOT_RELEASE_LINES):
+            other = self.world(
+                run=RUN + 1 + i, first_id=701 + 10 * i, created="2026-12-02T%02d:00:00Z" % i
+            )
+            other["abc_listing"][0]["workflow_run"]["head_branch"] = line
+            w["others"].append(other)
+        result, calls, _, _ = self.probe(w)
+        self.assertProven(result)
+        for i in range(len(NOT_RELEASE_LINES)):
+            self.assertNotIn(zip_call(701 + 10 * i), calls, i)
+
     def test_only_pull_requests_from_release_branches_prove(self):
         for event_name, branch, reason in (
             ("pull_request", "feature/x", "not a release branch"),
             ("pull_request", "release/dev-xyz1234", "not a release branch"),
             ("pull_request", "release/dev-1a2b3c", "not a release branch"),
+            *(("pull_request", line, "not a release branch") for line in NOT_RELEASE_LINES),
             # Its name is reused across releases, so it is never the proof.
             ("pull_request", "release-please--branches--main", "not a release branch"),
             ("push", "dev", "was not started by a pull request"),
@@ -1033,6 +1091,15 @@ class ProvenProbeTest(ProvenTestCase):
         w["abc_listing"][0]["workflow_run"]["head_branch"] = branch
         w["run"].update(head_branch=branch)
         self.assertProven(self.probe(w)[0])
+
+        # A release line branch qualifies the same way.
+        for line in RELEASE_LINES:
+            w = self.world()
+            w["abc_listing"][0]["workflow_run"]["head_branch"] = line
+            w["run"].update(head_branch=line)
+            result, calls, _, _ = self.probe(w)
+            self.assertProven(result)
+            self.assertIn(["gh", "api", pulls_path(line)], calls)
 
         # A release-please run is rejected even when its marker is listed
         # under a release/dev-<sha> branch.

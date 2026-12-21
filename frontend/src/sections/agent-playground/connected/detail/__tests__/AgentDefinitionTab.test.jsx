@@ -51,6 +51,8 @@ vi.mock("src/utils/axios", () => ({
       versions: (id) => `/simulate/agent-definitions/${id}/versions/`,
       storedAgent: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/agent/`,
+      versionValues: (id, v) =>
+        `/simulate/agent-definitions/${id}/versions/${v}/values/`,
     },
     project: { getCodeBlockTracer: "/tracer/project/project_sdk_code/" },
   },
@@ -75,7 +77,13 @@ const NOT_STORED = {
 
 // The agent, each version's detail, and the stored Agent of the versions in
 // `stored` (any other version answers 404, as the backend does).
-const serve = (detail, versions, stored = {}, versionsList = []) =>
+const serve = (
+  detail,
+  versions,
+  stored = {},
+  versionsList = [],
+  versionValues = {},
+) =>
   axios.get.mockImplementation((url) => {
     const agentOf = url.match(/\/versions\/([^/]+)\/agent\/$/);
     if (agentOf) {
@@ -83,6 +91,12 @@ const serve = (detail, versions, stored = {}, versionsList = []) =>
       return body
         ? Promise.resolve({ data: body })
         : Promise.reject(NOT_STORED);
+    }
+    const valuesOf = url.match(/\/versions\/([^/]+)\/values\/$/);
+    if (valuesOf) {
+      return Promise.resolve({
+        data: versionValues[valuesOf[1]] ?? { names: [] },
+      });
     }
     if (url.endsWith("/versions/")) {
       return Promise.resolve({
@@ -924,5 +938,327 @@ describe("AgentDefinitionTab", () => {
     await waitFor(() => expect(axios.put).toHaveBeenCalled());
     // The refetched agent still says false (no observe project yet).
     await waitFor(() => expect(toggle).not.toBeChecked());
+  });
+
+  it("flags unbindable tools with warning icons, tooltip reasons, and a warning note", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...STORED_AGENT,
+          agent: {
+            ...STORED_AGENT.agent,
+            extension: {
+              framework: { name: "omega", version: null },
+              tool_binding: {
+                tools: [
+                  {
+                    name: "create_guest_rider",
+                    binding: "factory_created",
+                    path: "src/tools.ts",
+                    line: 12,
+                  },
+                  {
+                    name: "get_saved_places",
+                    binding: "factory_created",
+                    path: "src/tools.ts",
+                    line: 28,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+
+    const firstFlag = await screen.findByRole("img", {
+      name: /create_guest_rider: Built inside a function per conversation.*src\/tools\.ts:12/,
+    });
+    const secondFlag = screen.getByRole("img", {
+      name: /get_saved_places: Built inside a function per conversation.*src\/tools\.ts:28/,
+    });
+    expect(firstFlag).toBeInTheDocument();
+    expect(secondFlag).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /2 tools can't be bound to the test world\. Builds that need them will stop at Validating environment\./,
+      ),
+    ).toBeInTheDocument();
+    const docsLink = screen.getByRole("link", {
+      name: "Supported tool shapes",
+    });
+    expect(docsLink).toHaveAttribute(
+      "href",
+      "https://docs.futureagi.com/docs/environments/reference/supported-agents#tool-shapes",
+    );
+  });
+
+  it("shows no tool binding warning icon or note when every tool is bound or tool_binding is absent", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...STORED_AGENT,
+          agent: {
+            ...STORED_AGENT.agent,
+            extension: {
+              tool_binding: {
+                tools: [
+                  {
+                    name: "create_guest_rider",
+                    binding: "bound",
+                    path: "src/tools.ts",
+                    line: 12,
+                  },
+                  {
+                    name: "get_saved_places",
+                    binding: "bound",
+                    path: "src/tools.ts",
+                    line: 28,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    );
+    const { unmount } = renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByText("Tools · 2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: /create_guest_rider|get_saved_places/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/can't be bound to the test world/i)).toBeNull();
+    unmount();
+
+    // Also when tool_binding is explicitly null
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...STORED_AGENT,
+          agent: {
+            ...STORED_AGENT.agent,
+            extension: { tool_binding: null },
+          },
+        },
+      },
+    );
+    const { unmount: unmountNull } = renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByText("Tools · 2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: /create_guest_rider|get_saved_places/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/can't be bound to the test world/i)).toBeNull();
+    unmountNull();
+
+    // Also when tool_binding is absent
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: STORED_AGENT },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByText("Tools · 2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: /create_guest_rider|get_saved_places/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/can't be bound to the test world/i)).toBeNull();
+  });
+
+  it("shows tool binding warning icons inside the multi-agent flow inspector", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...MULTI_AGENT_STORED_AGENT,
+          agent: {
+            ...MULTI_AGENT_STORED_AGENT.agent,
+            extension: {
+              tool_binding: {
+                tools: [
+                  {
+                    name: "web_search",
+                    binding: "factory_created",
+                    path: "src/search.ts",
+                    line: 9,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    const section = await screen.findByTestId("agent-flow");
+    fireEvent.click(
+      within(section).getByRole("button", { name: /^Researcher\./ }),
+    );
+    const panel = within(screen.getByTestId("agent-flow-details"));
+    expect(
+      panel.getByRole("img", {
+        name: /web_search: Built inside a function per conversation.*src\/search\.ts:9/,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("disables observability toggle and link-project button for environment-managed agents", async () => {
+    const managedHosted = {
+      ...HOSTED_AGENT_DETAIL,
+      managed_by_environment: true,
+    };
+    serve(managedHosted, { "v2-id": HOSTED_VERSION_DETAIL });
+    renderAt(managedHosted);
+    expect(
+      await screen.findByRole("checkbox", { name: "Observability" }),
+    ).toBeDisabled();
+  });
+  it("notes configured model_source env and shows Observe trace hint when has_traces is true on the active version", async () => {
+    const linked = {
+      ...CODE_AGENT_DETAIL,
+      observe_project: {
+        id: "p-observe",
+        name: "react-agent-observe",
+        has_traces: true,
+      },
+    };
+    const storedWithModelSource = {
+      ...STORED_AGENT,
+      agent: {
+        ...STORED_AGENT.agent,
+        kind: "source",
+        model: { name: "anthropic/claude-sonnet-4-5-20250929" },
+        extension: {
+          model_source: {
+            setting: "MODEL",
+            path: "src/react_agent/configuration.py",
+            line: 21,
+          },
+        },
+        instrumentation: "none",
+      },
+    };
+    serve(
+      linked,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: storedWithModelSource },
+      [],
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          names: [
+            { name: "ANTHROPIC_API_KEY", required: true },
+            { name: "MODEL", required: true },
+          ],
+        },
+      },
+    );
+    renderAt(linked);
+    expect(
+      await screen.findByText(
+        "Set by MODEL in src/react_agent/configuration.py:21 (configured in env · default anthropic/claude-sonnet-4-5-20250929)",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("None · traces received in react-agent-observe"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Not set:.*Tracing library/i)).toBeNull();
+  });
+
+  it("keeps Not set: Tracing library when linked Observe project has no traces or when viewing an older version", async () => {
+    const linkedNoTraces = {
+      ...CODE_AGENT_DETAIL,
+      observe_project: {
+        id: "p-observe",
+        name: "react-agent-observe",
+        has_traces: false,
+      },
+    };
+    const storedUntraced = {
+      ...STORED_AGENT,
+      agent: {
+        ...STORED_AGENT.agent,
+        kind: "source",
+        instrumentation: "none",
+      },
+    };
+    serve(
+      linkedNoTraces,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: storedUntraced },
+    );
+    const { unmount } = renderAt(linkedNoTraces);
+    expect(
+      await screen.findByText(/Not set:.*Tracing library/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/traces received/i)).toBeNull();
+    unmount();
+
+    const olderVersionId = "older-version-id";
+    const olderVersion = {
+      ...CODE_VERSION_DETAIL,
+      id: olderVersionId,
+      version_number: 0,
+      version_name_display: "v0",
+      is_active: false,
+      is_latest: false,
+    };
+    const linkedWithTraces = {
+      ...CODE_AGENT_DETAIL,
+      observe_project: {
+        id: "p-observe",
+        name: "react-agent-observe",
+        has_traces: true,
+      },
+    };
+    serve(
+      linkedWithTraces,
+      { [olderVersionId]: olderVersion },
+      { [olderVersionId]: storedUntraced },
+    );
+    renderAt(linkedWithTraces, `?v=${olderVersionId}`);
+    expect(
+      await screen.findByText(/Not set:.*Tracing library/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/traces received/i)).toBeNull();
+  });
+
+  it("keeps loading skeletons until version env values finish loading for a code agent", async () => {
+    const storedWithModelSource = {
+      ...STORED_AGENT,
+      agent: {
+        ...STORED_AGENT.agent,
+        kind: "source",
+        model: { name: "anthropic/claude-sonnet-4-5-20250929" },
+        extension: {
+          model_source: {
+            setting: "MODEL",
+            path: "src/react_agent/configuration.py",
+            line: 21,
+          },
+        },
+        instrumentation: "none",
+      },
+    };
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: storedWithModelSource },
+    );
+    const served = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      /\/values\/$/.test(url) ? new Promise(() => {}) : served(url),
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("definition-row-skeleton")).toHaveLength(4),
+    );
+    expect(screen.queryByText(/Set by MODEL/)).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 eval_id: 26
 name: contains_all
+display_name: "Contains All"
 description: Verifies text contains all specified keywords
 eval_tags:
 - Output Validation

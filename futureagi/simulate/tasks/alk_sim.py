@@ -53,6 +53,7 @@ from simulate.services.scoring_status import (
     settle_run,
 )
 from simulate.types import CallWorkersRead
+from simulate.utils.recording_visibility import call_recordings_kept
 from tfc.logging.temporal import try_activity_info
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.storage_client import server_reachable_url
@@ -226,7 +227,15 @@ def calculate_alk_voice_csat_score(call_execution_id: str) -> None:
         if is_cua:
             csat_score = _score_from_cua_evidence(call, evidence=cua_evidence)
         else:
-            csat_score = _score_from_recording(call)
+            recording_url = _recording_url_to_score(call)
+            if not recording_url and not _build_transcript_text(call):
+                _set_csat_state(call, "skipped", REASON_CSAT_NO_EVIDENCE)
+                logger.info(
+                    "alk_csat_skipped_no_evidence", call_execution_id=str(call.id)
+                )
+                settle_run(call.test_execution_id)
+                return
+            csat_score = _score_from_recording(call, recording_url)
             if csat_score is None:
                 csat_score = _score_from_transcript(call)
         if csat_score is None:
@@ -263,6 +272,23 @@ def calculate_alk_voice_csat_score(call_execution_id: str) -> None:
         update_fields.append("overall_score")
     call.save(update_fields=update_fields)
     _set_csat_state(call, "completed")
+    try:
+        from simulate.utils.websocket_notifications import (
+            EnvironmentUpdateResource,
+            schedule_environment_update,
+        )
+
+        schedule_environment_update(
+            organization_id=call.test_execution.run_test.organization_id,
+            workspace_id=call.test_execution.run_test.workspace_id,
+            resource=EnvironmentUpdateResource.SIMULATION_RUN,
+            run_test_id=call.test_execution.run_test_id,
+            test_execution_id=call.test_execution_id,
+            call_execution_id=call.id,
+            state=str(call.status),
+        )
+    except Exception:  # noqa: BLE001 - notification failures must not block settlement
+        logger.exception("alk_csat_notify_failed", call_execution_id=str(call.id))
     settle_run(call.test_execution_id)
     logger.info(
         "alk_csat_scored",
@@ -422,8 +448,16 @@ def _format_expected_checks(
     timeline: Any,
     meta: Mapping[str, Any],
 ) -> list[str]:
+    from simulate.services.hosted_harness_ingestion import graded_call_receipt
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.utils.processing_outcomes import (
+        SILENT_AGENT_SKIP_REASON,
+        is_harness_verdict_withheld,
+    )
+
     lines: list[str] = []
     seen_names: set[str] = set()
+    withheld = is_harness_verdict_withheld(meta)
 
     raw_checks = visual_map.get("expected_checks")
     if not isinstance(raw_checks, list) and isinstance(timeline, Mapping):
@@ -448,6 +482,9 @@ def _format_expected_checks(
                 else:
                     outcome = "recorded"
                 reason = chk.get("reason") or chk.get("detail") or chk.get("message")
+                if withheld and outcome.lower() in HARNESS_PASSED:
+                    outcome = "inconclusive"
+                    reason = SILENT_AGENT_SKIP_REASON
                 reason_str = (
                     f" ({_truncate_text(str(reason), 180)})"
                     if isinstance(reason, str) and reason.strip()
@@ -458,7 +495,7 @@ def _format_expected_checks(
                 seen_names.add(chk.strip().lower())
                 lines.append(f"- {chk.strip()}")
 
-    receipt = meta.get("hosted_harness_receipt")
+    receipt = graded_call_receipt(meta)
     if isinstance(receipt, Mapping) and isinstance(receipt.get("sub_goals"), list):
         for sg in receipt["sub_goals"]:
             if len(lines) >= _MAX_CUA_CHECKS:
@@ -475,7 +512,10 @@ def _format_expected_checks(
                 outcome = "passed" if sg["held"] else "failed"
             else:
                 outcome = str(
-                    sg.get("result") or sg.get("status") or "recorded"
+                    sg.get("verdict")
+                    or sg.get("result")
+                    or sg.get("status")
+                    or "recorded"
                 ).strip()
             reason = sg.get("reason") or sg.get("detail") or sg.get("message")
             reason_str = (
@@ -686,16 +726,34 @@ def _score_from_cua_evidence(
     return score
 
 
-def _score_from_recording(call: CallExecution) -> float | None:
-    """Priority-1 CSAT via audio-native AgentEvaluator (turing_large).
+def _recording_url_to_score(call: CallExecution) -> str | None:
+    """The call's ``recording_url``, or None where its run keeps no recordings
+    (``call_recordings_kept``), so such a run's audio is never fetched or scored.
 
-    Runs only when the SDK supplied a public ``recording_url`` — otherwise
-    the transcript-text path is used.
+    The run is asked only when the call has a recording; a lookup that fails
+    raises so the task's normal error handler records and settles on the last
+    attempt.
     """
     if not call.recording_url:
         return None
+    if not call_recordings_kept(call):
+        return None
+    return call.recording_url
+
+
+def _score_from_recording(
+    call: CallExecution, recording_url: str | None
+) -> float | None:
+    """Priority-1 CSAT via audio-native AgentEvaluator (turing_large).
+
+    Runs only on a ``recording_url`` from ``_recording_url_to_score`` (one the
+    SDK supplied, on a run that keeps recordings) — otherwise the
+    transcript-text path is used.
+    """
+    if not recording_url:
+        return None
     # Addressed for a server-side fetch; an unreachable URL is sniffed as text and scored as a link.
-    score = _run_agent_csat(server_reachable_url(call.recording_url))
+    score = _run_agent_csat(server_reachable_url(recording_url))
     if score is None:
         logger.warning("alk_csat_recording_failed", call_execution_id=str(call.id))
     return score

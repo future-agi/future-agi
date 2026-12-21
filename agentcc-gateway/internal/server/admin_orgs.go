@@ -1,14 +1,20 @@
 package server
 
 import (
+	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
+	"github.com/futureagi/agentcc-gateway/internal/toolcatalog"
 )
 
 // redactAPIKey masks an API key, showing only the first 8 and last 4 characters.
@@ -48,7 +54,112 @@ func redactOrgConfig(cfg *tenant.OrgConfig) *tenant.OrgConfig {
 		}
 		redacted.Providers = rp
 	}
+	redacted.ManagedModels = redactManagedModels(redacted.ManagedModels)
+	if r := redacted.Routing; r != nil && r.Rollout != nil && r.Rollout.ManagedModels != nil &&
+		len(r.Rollout.ManagedModels.UpstreamKeys) > 0 {
+		routing := *r
+		rollout := *r.Rollout
+		rollout.ManagedModels = redactManagedModels(rollout.ManagedModels)
+		routing.Rollout = &rollout
+		redacted.Routing = &routing
+	}
+	redacted.MCP = redactMCP(redacted.MCP)
 	return &redacted
+}
+
+// mcpSecretMask replaces an MCP secret in every admin GET.
+const mcpSecretMask = "****"
+
+// redactMCP masks every MCP secret an org config can carry: a server's
+// legacy auth.token and auth.key, and the push-only credential.secret and
+// managed_tools.credentials.*.secret values (assembled at push, never
+// returned). It copies before masking, so the live config is never changed.
+func redactMCP(m *tenant.MCPOrgConfig) *tenant.MCPOrgConfig {
+	if m == nil {
+		return nil
+	}
+	cp := *m
+	if len(m.Servers) > 0 {
+		cp.Servers = make(map[string]*tenant.MCPServerOrgConfig, len(m.Servers))
+		for id, srv := range m.Servers {
+			if srv == nil {
+				cp.Servers[id] = nil
+				continue
+			}
+			s := *srv
+			if srv.Auth != nil {
+				a := *srv.Auth
+				a.Token, a.Key = maskSet(a.Token), maskSet(a.Key)
+				s.Auth = &a
+			}
+			if srv.Credential != nil {
+				c := *srv.Credential
+				c.Secret = maskSecret(c.Secret)
+				s.Credential = &c
+			}
+			cp.Servers[id] = &s
+		}
+	}
+	if mt := m.ManagedTools; mt != nil && len(mt.Credentials) > 0 {
+		tools := *mt
+		tools.Credentials = make(map[string]*tenant.MCPManagedToolCredential, len(mt.Credentials))
+		for id, cred := range mt.Credentials {
+			if cred == nil {
+				tools.Credentials[id] = nil
+				continue
+			}
+			c := *cred
+			c.Secret = maskSecret(c.Secret)
+			tools.Credentials[id] = &c
+		}
+		cp.ManagedTools = &tools
+	}
+	return &cp
+}
+
+func maskSecret(sec *tenant.MCPCredentialSecret) *tenant.MCPCredentialSecret {
+	if sec == nil {
+		return nil
+	}
+	c := *sec
+	c.Value = maskSet(c.Value)
+	if len(sec.Parts) > 0 {
+		// A copy: the live config's parts keep their values.
+		c.Parts = make([]tenant.MCPCredentialSecretPart, len(sec.Parts))
+		for i, part := range sec.Parts {
+			part.Value = maskSet(part.Value)
+			c.Parts[i] = part
+		}
+	}
+	return &c
+}
+
+// maskSet masks a set value and leaves an empty one empty.
+func maskSet(v string) string {
+	if v == "" {
+		return ""
+	}
+	return mcpSecretMask
+}
+
+// redactManagedModels masks every pushed per-org upstream key (contract 6.14:
+// redacted from every GET) and keeps key_hash. It copies before masking, so
+// the live config is never changed.
+func redactManagedModels(mm *tenant.ManagedModelsConfig) *tenant.ManagedModelsConfig {
+	if mm == nil || len(mm.UpstreamKeys) == 0 {
+		return mm
+	}
+	cp := *mm
+	cp.UpstreamKeys = make(map[string]*tenant.ManagedUpstreamKey, len(mm.UpstreamKeys))
+	for id, k := range mm.UpstreamKeys {
+		if k == nil {
+			continue
+		}
+		masked := *k
+		masked.APIKey = redactAPIKey(masked.APIKey)
+		cp.UpstreamKeys[id] = &masked
+	}
+	return &cp
 }
 
 func gatewayContractOrgConfigToTenant(cfg *gatewayadmin.OrgConfig) (*tenant.OrgConfig, error) {
@@ -78,18 +189,84 @@ func gatewayContractOrgConfigMapToTenant(configs map[string]*gatewayadmin.OrgCon
 // OrgConfigHandlers provides admin CRUD for per-org gateway configurations.
 type OrgConfigHandlers struct {
 	store            *tenant.Store
-	checkBearer      adminBearerCheck
+	adminToken       string
 	orgProviderCache *providers.OrgProviderCache // nil-safe
 	onConfigChange   func(orgID string)          // called after org config changes (e.g. invalidate caches)
+	// toolCatalog is the tool catalog the gateway loads (tools on); nil skips the
+	// managed opt-in check.
+	toolCatalog *toolcatalog.Catalog
+	// connectorCatalog is the connector catalog the gateway embeds
+	// (dist/catalog.json): a catalog_ref server's shared secret is checked
+	// against the parts its provider declares, as the MCP pool checks it;
+	// nil refuses such a server.
+	connectorCatalog credtemplate.Catalog
+	// capLedgerStatus reports the runtime admission-cap spend ledger status
+	// ("ready", "absent", or "unavailable") on PUT /-/orgs/{org_id}/config
+	// so the control plane refreshes its cached status on config pushes.
+	capLedgerStatus func(context.Context) string
+	adminAuth       adminBearerCheck
 }
 
 // NewOrgConfigHandlers creates org config admin handlers.
-func NewOrgConfigHandlers(store *tenant.Store, checkBearer adminBearerCheck, orgProviderCache *providers.OrgProviderCache) *OrgConfigHandlers {
+func NewOrgConfigHandlers(store *tenant.Store, adminToken string, orgProviderCache *providers.OrgProviderCache) *OrgConfigHandlers {
 	return &OrgConfigHandlers{
 		store:            store,
-		checkBearer:      checkBearer,
+		adminToken:       adminToken,
 		orgProviderCache: orgProviderCache,
 	}
+}
+
+// SetAdminAuth configures a live admin bearer check (supporting token rotation and config reloads).
+func (h *OrgConfigHandlers) SetAdminAuth(check adminBearerCheck) {
+	h.adminAuth = check
+}
+
+// SetConnectorCatalog gives the handlers the connector catalog, so a config
+// pushed by any path is refused at the PUT or bulk load when the MCP pool
+// would refuse one of its catalog_ref servers. The
+// wiring calls it at startup, whether or not MCP is on.
+func (h *OrgConfigHandlers) SetConnectorCatalog(cat credtemplate.Catalog) {
+	h.connectorCatalog = cat
+}
+
+// SetToolCatalog gives the handlers the tool catalog, so a config pushed by
+// any path (not only Django's save) cannot give a byok_only vendor a managed
+// opt-in. The wiring calls it when tools are enabled.
+func (h *OrgConfigHandlers) SetToolCatalog(cat *toolcatalog.Catalog) {
+	h.toolCatalog = cat
+}
+
+// refuseManagedByokOnly answers 400 capability_managed_not_allowed when the
+// config's mcp.managed_tools allows a byok_only vendor; with no catalog set
+// nothing is checked.
+func (h *OrgConfigHandlers) refuseManagedByokOnly(w http.ResponseWriter, orgID string, cfg *tenant.OrgConfig) bool {
+	if h.toolCatalog == nil {
+		return false
+	}
+	if err := h.toolCatalog.CheckOrgConfig(cfg); err != nil {
+		slog.Warn("org config refused: managed opt-in for a byok_only vendor", "org_id", orgID, "error", err)
+		models.WriteError(w, models.ErrBadRequest(toolcatalog.CodeManagedNotAllowed, "org "+orgID+": "+err.Error()))
+		return true
+	}
+	return false
+}
+
+// refuseUnappliedPlacement answers 400 mcp_credential_placement_unsupported,
+// with the field as param, when a pushed MCP credential secret of the config
+// cannot be placed as it states (the credential templates, and the
+// header-only rule for a managed tool credential): the config is not stored,
+// so the credential is never sent elsewhere or in part.
+func (h *OrgConfigHandlers) refuseUnappliedPlacement(w http.ResponseWriter, orgID string, cfg *tenant.OrgConfig) bool {
+	perr := cfg.UnappliedMCPCredentialPlacement(h.connectorCatalog)
+	if perr == nil {
+		return false
+	}
+	slog.Warn("org config refused: an MCP credential placement this gateway does not apply", "org_id", orgID, "field", perr.Field)
+	apiErr := models.ErrBadRequest(tenant.CodeMCPCredentialPlacementUnsupported, "org "+orgID+": "+perr.Error())
+	field := perr.Field
+	apiErr.Param = &field
+	models.WriteError(w, apiErr)
+	return true
 }
 
 // SetOnConfigChange registers a callback invoked after any org config change.
@@ -97,14 +274,36 @@ func (h *OrgConfigHandlers) SetOnConfigChange(fn func(orgID string)) {
 	h.onConfigChange = fn
 }
 
+// SetCapLedgerStatus installs the runtime admission-cap spend ledger probe
+// reported in PUT /-/orgs/{org_id}/config responses.
+func (h *OrgConfigHandlers) SetCapLedgerStatus(fn func(context.Context) string) {
+	h.capLedgerStatus = fn
+}
+
 func (h *OrgConfigHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
-	configured, authorized := h.checkBearer(r.Header.Get("Authorization"))
-	if !configured {
+	if h.adminAuth != nil {
+		configured, ok := h.adminAuth(r.Header.Get("Authorization"))
+		if !configured {
+			slog.Warn("admin request denied: no admin token configured")
+			http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
+			return false
+		}
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error":"unauthorized - admin token required"}`))
+			return false
+		}
+		return true
+	}
+	if h.adminToken == "" {
 		slog.Warn("admin request denied: no admin token configured")
 		http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
 		return false
 	}
-	if !authorized {
+	token := r.Header.Get("Authorization")
+	expected := "Bearer " + h.adminToken
+	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"unauthorized - admin token required"}`))
@@ -125,20 +324,28 @@ func (h *OrgConfigHandlers) SetOrgConfig(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	var contractCfg gatewayadmin.OrgConfig
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&contractCfg); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+err.Error()))
+	var contractCfg searchOrgContract
+	if tooLarge, err := decodeBoundedJSON(w, r, maxAdminOrgBodyBytes, &contractCfg, true); err != nil {
+		if tooLarge {
+			models.WriteError(w, errRequestTooLarge(maxAdminOrgBodyBytes))
+			return
+		}
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+models.DescribeJSONError(err)))
 		return
 	}
-	cfg, err := gatewayContractOrgConfigToTenant(&contractCfg)
+	cfg, err := contractCfg.runtime()
 	if err != nil {
 		models.WriteError(w, models.ErrBadRequest("invalid_contract", "Invalid gateway org config: "+err.Error()))
 		return
 	}
+	if h.refuseManagedByokOnly(w, orgID, cfg) || h.refuseUnappliedPlacement(w, orgID, cfg) {
+		return
+	}
 
-	h.store.Set(orgID, cfg)
+	if err := h.store.Set(orgID, cfg); err != nil {
+		writeOrgPublicationError(w, err)
+		return
+	}
 
 	// Evict cached provider instances so they pick up new API keys.
 	if h.orgProviderCache != nil {
@@ -149,12 +356,18 @@ func (h *OrgConfigHandlers) SetOrgConfig(w http.ResponseWriter, r *http.Request)
 		h.onConfigChange(orgID)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	resp := map[string]interface{}{
 		"status": "ok",
 		"org_id": orgID,
-	})
+	}
+	if h.capLedgerStatus != nil {
+		if status := h.capLedgerStatus(r.Context()); status != "" {
+			resp["admission_cap_ledger"] = status
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(resp)
 }
 
 // GetOrgConfig handles GET /-/orgs/{org_id}/config — get an org config.
@@ -196,7 +409,10 @@ func (h *OrgConfigHandlers) DeleteOrgConfig(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	h.store.Delete(orgID)
+	if err := h.store.Delete(orgID); err != nil {
+		writeOrgPublicationError(w, err)
+		return
+	}
 
 	// Evict cached provider instances for this org.
 	if h.orgProviderCache != nil {
@@ -243,29 +459,37 @@ func (h *OrgConfigHandlers) BulkLoadOrgConfigs(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	var contractConfigs map[string]*gatewayadmin.OrgConfig
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&contractConfigs); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+err.Error()))
+	var contractConfigs map[string]*searchOrgContract
+	if tooLarge, err := decodeBoundedJSON(w, r, maxAdminBulkBodyBytes, &contractConfigs, true); err != nil {
+		if tooLarge {
+			models.WriteError(w, errRequestTooLarge(maxAdminBulkBodyBytes))
+			return
+		}
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+models.DescribeJSONError(err)))
 		return
 	}
-	configs, err := gatewayContractOrgConfigMapToTenant(contractConfigs)
+	configs, err := searchOrgContractsRuntime(contractConfigs)
 	if err != nil {
 		models.WriteError(w, models.ErrBadRequest("invalid_contract", "Invalid gateway org config map: "+err.Error()))
 		return
 	}
+	for _, orgID := range slices.Sorted(maps.Keys(configs)) {
+		if h.refuseManagedByokOnly(w, orgID, configs[orgID]) || h.refuseUnappliedPlacement(w, orgID, configs[orgID]) {
+			return
+		}
+	}
 
-	// The store reports the orgs the load removed, read under the same lock
-	// as the swap, so an org written concurrently is never missed.
-	removed := h.store.LoadBulk(configs)
+	removed, err := h.store.LoadBulkReturningRemoved(configs)
+	if err != nil {
+		writeOrgPublicationError(w, err)
+		return
+	}
 
 	// Evict all cached provider instances since all configs changed.
 	if h.orgProviderCache != nil {
 		h.orgProviderCache.EvictAll()
 	}
-	// Invalidate all dynamic guardrail caches, including those of orgs the
-	// new set drops: their guardrail snapshots must be replaced as well.
+	// Invalidate all dynamic guardrail caches for both loaded and removed orgs.
 	if h.onConfigChange != nil {
 		for orgID := range configs {
 			h.onConfigChange(orgID)
@@ -281,4 +505,23 @@ func (h *OrgConfigHandlers) BulkLoadOrgConfigs(w http.ResponseWriter, r *http.Re
 		"status": "ok",
 		"loaded": len(configs),
 	})
+}
+
+// SetOrgSectionsEnforced records the org config sections this node enforces,
+// as cmd/agentcc reads them off the plugins it installed: GET /-/config
+// reports them as org_sections_enforced. Call after New and
+// before Start. A server it is never called on leaves the field out, which the
+// console reads as "enforcement unknown".
+func (s *Server) SetOrgSectionsEnforced(sections []string) {
+	s.orgSectionsEnforced = append([]string{}, sections...)
+}
+
+// SetOrgSectionsNotEnforced records, for GET /-/config's
+// org_sections_not_enforced, each org config section this node does not
+// enforce with the reason. An empty or nil map leaves the field out. Call after New and before Start.
+func (s *Server) SetOrgSectionsNotEnforced(reasons map[string]string) {
+	s.orgSectionsNotEnforced = make(map[string]string, len(reasons))
+	for section, reason := range reasons {
+		s.orgSectionsNotEnforced[section] = reason
+	}
 }

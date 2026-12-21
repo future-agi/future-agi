@@ -1,5 +1,6 @@
 eval_id: 113
 name: customer_agent_context_retention
+display_name: "Customer Agent Context Retention"
 description: Checks if the bot remembers context from earlier in the conversation
 criteria: "You are evaluating whether the agent remembers and uses context from earlier in the conversation.\n\n## Criteria\n\
   \n1. Detail recall: The agent should remember user-provided details (name, account, issue) without re-asking.\n   - Good:\

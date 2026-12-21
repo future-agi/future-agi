@@ -1386,6 +1386,8 @@ export default function AnnotateWorkspaceView() {
   const footerProgress = resolveAnnotationFooterProgress({
     progress: detail?.progress,
     isReviewMode: isReviewWorkspaceMode,
+    hasPrev: canNavigatePrev,
+    hasNext: canNavigateNext,
   });
 
   const handleFocusCommentScope = useCallback(
@@ -1499,11 +1501,15 @@ export default function AnnotateWorkspaceView() {
     queueStatus === "completed" && detail?.item?.status === "skipped";
   const canEditCompletedItem =
     queueStatus === "completed" && detail?.item?.status === "completed";
+  const canViewCompletedSubmissions =
+    queueStatus === "completed" &&
+    (isReviewWorkspaceMode || includeCompletedItems);
   if (
     queueStatus &&
     queueStatus !== "active" &&
     !canResumeCompletedSkipped &&
-    !canEditCompletedItem
+    !canEditCompletedItem &&
+    !canViewCompletedSubmissions
   ) {
     return (
       <Box
@@ -1752,7 +1758,7 @@ export default function AnnotateWorkspaceView() {
                 >
                   <Iconify
                     icon="solar:lock-linear"
-                    width={48}
+                    width={43}
                     color="text.disabled"
                   />
                   <Typography variant="subtitle1" color="text.secondary">

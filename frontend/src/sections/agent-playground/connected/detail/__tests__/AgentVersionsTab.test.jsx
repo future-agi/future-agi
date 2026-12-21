@@ -16,29 +16,19 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import axios from "src/utils/axios";
+import axios, { endpoints } from "src/utils/axios";
 import { HOSTED_AGENT_DETAIL } from "src/api/agents/_fixtures/agentDetail";
 import AgentVersionsTab from "../AgentVersionsTab";
+import { findSameScenarioComparePair } from "../ConfigCompareCard";
 
-vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn(), post: vi.fn() },
-  endpoints: {
-    agentDefinitions: {
-      detail: (id) => `/simulate/agent-definitions/${id}/`,
-      versions: (id) => `/simulate/agent-definitions/${id}/versions/`,
-      versionDetail: (id, v) =>
-        `/simulate/agent-definitions/${id}/versions/${v}/`,
-      activateVersion: (id, v) =>
-        `/simulate/agent-definitions/${id}/versions/${v}/activate/`,
-      productionVersion: (id, v) =>
-        `/simulate/agent-definitions/${id}/versions/${v}/production/`,
-      retryVersion: (id, v) =>
-        `/simulate/agent-definitions/${id}/versions/${v}/retry/`,
-      discardVersion: (id, v) =>
-        `/simulate/agent-definitions/${id}/versions/${v}/discard/`,
-    },
-  },
-}));
+vi.mock("src/utils/axios", async () => {
+  const actual = await vi.importActual("src/utils/axios");
+  return {
+    ...actual,
+    default: { get: vi.fn(), post: vi.fn() },
+    endpoints: actual.endpoints,
+  };
+});
 
 const auth = { role: "Owner" };
 vi.mock("src/auth/hooks", () => ({ useAuthContext: () => auth }));
@@ -83,8 +73,76 @@ const renderTab = (search = "") =>
 const [V2, V1] = [...HOSTED_AGENT_DETAIL.versions].sort(
   (a, b) => b.version_number - a.version_number,
 );
+const DEFAULT_VERSION_DIFF = {
+  base_version: { id: V1.id, version_number: 1, version_name: "v1" },
+  target_version: { id: V2.id, version_number: 2, version_name: "v2" },
+  prompt_diff: {
+    has_changes: true,
+    added_lines: 1,
+    removed_lines: 1,
+    unified_diff: "",
+    chunks: [
+      { type: "removed", line: "Always ask for order ID." },
+      { type: "added", line: "Always verify order ID and email." },
+    ],
+  },
+  parameter_diffs: [
+    {
+      key: "model",
+      change_type: "modified",
+      base_value: "gpt-4o-mini",
+      target_value: "gpt-4o",
+    },
+  ],
+  performance_delta: {
+    score: { base: 0.7, target: 0.85, delta: 0.15 },
+    pass_rate: { base: 70, target: 85, delta: 15 },
+    test_count: { base: 10, target: 10, delta: 0 },
+  },
+  summary: ["Prompt updated (+1/-1 lines)", "model changed"],
+};
+
+const DEFAULT_AGENT_RUNS = {
+  results: [
+    {
+      kind: "run",
+      test_execution_id: "run-v2",
+      run_number: 2,
+      status: "completed",
+      environment: { id: "env-1", name: "Support env" },
+      environment_version: { id: "env-v1", version_number: 1, label: "v1" },
+      agent_version: { id: V2.id, version_number: 2, label: "v2" },
+      graded_pass_rate: 85,
+    },
+    {
+      kind: "run",
+      test_execution_id: "run-v1",
+      run_number: 1,
+      status: "completed",
+      environment: { id: "env-1", name: "Support env" },
+      environment_version: { id: "env-v1", version_number: 1, label: "v1" },
+      agent_version: { id: V1.id, version_number: 1, label: "v1" },
+      graded_pass_rate: 70,
+    },
+  ],
+};
+
 const servePages = (pages) =>
   axios.get.mockImplementation((url, config) => {
+    if (url.endsWith("/versions/diff/")) {
+      return Promise.resolve({ data: DEFAULT_VERSION_DIFF });
+    }
+    if (url.endsWith("/runs/")) {
+      if ((config?.params?.limit ?? 0) > 20) {
+        return Promise.reject({
+          response: {
+            status: 400,
+            data: { limit: ["Ensure this value is less than or equal to 20."] },
+          },
+        });
+      }
+      return Promise.resolve({ data: DEFAULT_AGENT_RUNS });
+    }
     if (url.endsWith("/versions/")) {
       const page = config.params.page;
       return Promise.resolve({
@@ -98,7 +156,9 @@ const servePages = (pages) =>
         },
       });
     }
-    const one = [V2, V1].find((v) => url.endsWith(`/versions/${v.id}/`));
+    const one = [...pages.flat(), V2, V1].find((v) =>
+      url.endsWith(`/versions/${v.id}/`),
+    );
     if (one) return Promise.resolve({ data: one });
     return Promise.resolve({ data: HOSTED_AGENT_DETAIL });
   });
@@ -488,14 +548,203 @@ describe("AgentVersionsTab", () => {
     expect(currentLocation.search).toBe("");
   });
 
-  it("shows Compare as a plain Coming soon card", async () => {
+  it("shows non-code version diff and links Compare scores to same-scenario run compare", async () => {
+    renderTab();
+    const region = await screen.findByRole("region", { name: "Compare" });
+    expect(within(region).queryByLabelText("Coming soon")).toBeNull();
+    expect(await within(region).findByText("model")).toBeInTheDocument();
+    expect(within(region).getByText("gpt-4o-mini")).toBeInTheDocument();
+    expect(within(region).getByText("gpt-4o")).toBeInTheDocument();
+    expect(
+      within(region).getByText("+ Always verify order ID and email."),
+    ).toBeInTheDocument();
+    expect(
+      within(region).getByText("- Always ask for order ID."),
+    ).toBeInTheDocument();
+
+    const compareScoresBtn = within(region).getByRole("button", {
+      name: "Compare scores",
+    });
+    expect(axios.get).toHaveBeenCalledWith(
+      `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/runs/`,
+      { params: { limit: 20 } },
+    );
+    fireEvent.click(compareScoresBtn);
+    await waitFor(() => {
+      expect(currentLocation.pathname).toBe(
+        "/dashboard/simulate/environments/env-1/compare",
+      );
+      expect(currentLocation.search).toBe("?runs=run-v1,run-v2");
+    });
+  });
+
+  it("lets a non-code version row's Compare action select that version against its predecessor", async () => {
+    const V3 = {
+      ...V2,
+      id: "v3-id",
+      version_number: 3,
+      version_name_display: "v3",
+      commit_message: "Latest version",
+      is_active: true,
+      is_latest: true,
+    };
+    const V2Older = { ...V2, is_active: false, is_latest: false };
+    servePages([[V3, V2Older, V1]]);
+    renderTab("?v=v3-id");
+
+    const entries = await screen.findAllByTestId("version-entry");
+    expect(entries).toHaveLength(3);
+    const [, v2Row, v1Row] = entries;
+    expect(within(v1Row).queryByRole("button", { name: "Compare" })).toBeNull();
+
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(
+        `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/versions/diff/`,
+        { params: { base_version_id: V2.id, target_version_id: V3.id } },
+      ),
+    );
+
+    fireEvent.click(within(v2Row).getByRole("button", { name: "Compare" }));
+
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(
+        `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/versions/diff/`,
+        { params: { base_version_id: V1.id, target_version_id: V2.id } },
+      ),
+    );
+    const region = screen.getByRole("region", { name: "Compare" });
+    const [baseSelect, targetSelect] = within(region).getAllByRole("combobox");
+    expect(baseSelect).toHaveTextContent("v1");
+    expect(targetSelect).toHaveTextContent("v2");
+  });
+
+  it("shows an error state when the versionDiff endpoint is missing", async () => {
+    const originalVersionDiff = endpoints.agentDefinitions.versionDiff;
+    endpoints.agentDefinitions.versionDiff = undefined;
+    try {
+      renderTab();
+      const region = await screen.findByRole("region", { name: "Compare" });
+      expect(
+        await within(region).findByText("Version diff endpoint is unavailable."),
+      ).toBeInTheDocument();
+      expect(
+        within(region).queryByText(/No configuration or prompt changes/),
+      ).toBeNull();
+    } finally {
+      endpoints.agentDefinitions.versionDiff = originalVersionDiff;
+    }
+  });
+
+  it("ignores score-delta summary lines in the no-changes empty state", async () => {
+    const ok = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url, config) =>
+      url.endsWith("/versions/diff/")
+        ? Promise.resolve({
+            data: {
+              ...DEFAULT_VERSION_DIFF,
+              prompt_diff: {
+                has_changes: false,
+                added_lines: 0,
+                removed_lines: 0,
+                unified_diff: "",
+                chunks: [],
+              },
+              parameter_diffs: [],
+              summary: ["Score +15%"],
+            },
+          })
+        : ok(url, config),
+    );
     renderTab();
     const region = await screen.findByRole("region", { name: "Compare" });
     expect(
-      within(region).getByText(/Compare any two versions/),
+      await within(region).findByText(
+        "No configuration or prompt changes between v1 and v2.",
+      ),
     ).toBeInTheDocument();
-    expect(within(region).getByLabelText("Coming soon")).toBeInTheDocument();
-    expect(within(region).queryByText(/prompts\/system\.md/)).toBeNull();
+    expect(within(region).queryByText("Score +15%")).toBeNull();
+  });
+
+  it("pairs only completed runs on the same environment and environment version", () => {
+    const baseRun = (overrides) => ({
+      testExecutionId: "run-1",
+      status: "completed",
+      environment: { id: "env-1", name: "Support env" },
+      environmentVersion: { id: "env-v2", number: 2 },
+      agentVersion: { id: V1.id, number: 1 },
+      ...overrides,
+    });
+
+    // Running / failed runs are ignored.
+    expect(
+      findSameScenarioComparePair(
+        [
+          baseRun({
+            testExecutionId: "run-v2-running",
+            status: "running",
+            agentVersion: { id: V2.id, number: 2 },
+          }),
+          baseRun({
+            testExecutionId: "run-v1-done",
+            status: "completed",
+            agentVersion: { id: V1.id, number: 1 },
+          }),
+        ],
+        V1.id,
+        V2.id,
+      ),
+    ).toBeNull();
+
+    // Completed runs from different environment versions are not paired.
+    expect(
+      findSameScenarioComparePair(
+        [
+          baseRun({
+            testExecutionId: "run-v2-env3",
+            environmentVersion: { id: "env-v3", number: 3 },
+            agentVersion: { id: V2.id, number: 2 },
+          }),
+          baseRun({
+            testExecutionId: "run-v1-env2",
+            environmentVersion: { id: "env-v2", number: 2 },
+            agentVersion: { id: V1.id, number: 1 },
+          }),
+        ],
+        V1.id,
+        V2.id,
+      ),
+    ).toBeNull();
+
+    // Matching completed runs on the same environment version pair with base first.
+    expect(
+      findSameScenarioComparePair(
+        [
+          baseRun({
+            testExecutionId: "run-v2-failed",
+            status: "failed",
+            agentVersion: { id: V2.id, number: 2 },
+          }),
+          baseRun({
+            testExecutionId: "run-v2-ok",
+            status: "completed",
+            agentVersion: { id: V2.id, number: 2 },
+          }),
+          baseRun({
+            testExecutionId: "run-v1-ok",
+            status: "completed",
+            agentVersion: { id: V1.id, number: 1 },
+          }),
+        ],
+        V1.id,
+        V2.id,
+      ),
+    ).toEqual({
+      envId: "env-1",
+      envName: "Support env",
+      baseRunId: "run-v1-ok",
+      headRunId: "run-v2-ok",
+      url: "/dashboard/simulate/environments/env-1/compare?runs=run-v1-ok,run-v2-ok",
+    });
   });
 
   describe("a version whose check failed", () => {
@@ -580,6 +829,34 @@ describe("AgentVersionsTab", () => {
       );
       await waitFor(() =>
         expect(axios.post).toHaveBeenCalledWith(`${base}/retry/`, {}),
+      );
+    });
+
+    it("shows a fallback reason when a failed check has no check_failure detail", async () => {
+      renderTab();
+      const [, oldest] = await screen.findAllByTestId("version-entry");
+      expect(within(oldest).getByTestId("version-check-failure")).toHaveTextContent(
+        "Check failed without returning a detail. Try Retry to check again.",
+      );
+    });
+
+    it("shows the structured check_failure reason instead of the fallback when present", async () => {
+      const withReason = {
+        ...V1,
+        preflight_status: "failed",
+        check_failure: {
+          code: "credentials_missing",
+          message: "Missing credentials: OPENAI_API_KEY",
+          retryable: false,
+        },
+      };
+      servePages([[withReason]]);
+      renderTab();
+      const [entry] = await screen.findAllByTestId("version-entry");
+      const reason = within(entry).getByTestId("version-check-failure");
+      expect(reason).toHaveTextContent("Missing credentials: OPENAI_API_KEY");
+      expect(reason).not.toHaveTextContent(
+        "Check failed without returning a detail.",
       );
     });
   });

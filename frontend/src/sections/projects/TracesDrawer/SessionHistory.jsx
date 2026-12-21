@@ -12,6 +12,7 @@ const SessionHistory = ({
   isFetchingNextPage,
   activeSessionId,
   onTraceClick,
+  turnFields,
 }) => {
   const interactions =
     traceDetail?.map((trace) => ({
@@ -20,6 +21,7 @@ const SessionHistory = ({
       AI: trace.output,
       systemMetrics: trace.system_metrics,
       evaluationMetrics: trace.evals_metrics,
+      contentUnavailable: trace.content_unavailable,
       traceData: { traceId: trace.trace_id },
     })) || [];
 
@@ -41,14 +43,16 @@ const SessionHistory = ({
         gap={2}
         sx={{ minWidth: 0, maxWidth: "100%" }}
       >
-        {interactions.map((interaction, index) => (
+        {interactions.map((interaction) => (
           <ShowTrace
-            key={index}
+            key={interaction.traceId}
+            turnFields={turnFields}
             traceId={interaction.traceId}
             human={interaction.Human}
             ai={interaction.AI}
             systemMetrics={interaction.systemMetrics}
             evaluationMetrics={interaction.evaluationMetrics}
+            contentUnavailable={interaction.contentUnavailable}
             activeSessionId={activeSessionId}
             onTraceClick={onTraceClick}
           />
@@ -62,7 +66,8 @@ const SessionHistory = ({
 };
 
 SessionHistory.propTypes = {
-  traceDetail: PropTypes.object,
+  traceDetail: PropTypes.array,
+  turnFields: PropTypes.array,
   loading: PropTypes.bool,
   isFetchingNextPage: PropTypes.bool,
   activeSessionId: PropTypes.string,

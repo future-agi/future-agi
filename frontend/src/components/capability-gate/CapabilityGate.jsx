@@ -20,6 +20,10 @@ const CAPABILITY_PREVIEW = Object.freeze({
   [CAPABILITY.FALCON_AI]: "falconAI",
   [CAPABILITY.INSTANT_EVAL]: "instantEval",
   [CAPABILITY.INSIGHTS]: "insights",
+  [CAPABILITY.FIX_MY_AGENT]: "fixMyAgent",
+  [CAPABILITY.OPTIMIZATION]: "optimization",
+  [CAPABILITY.DATA_MASKING]: "dataMasking",
+  [CAPABILITY.PROTECT]: "protect",
 });
 
 const GateLoading = () => (
@@ -53,7 +57,7 @@ export default function CapabilityGate({ feature, label, children }) {
       >
         <Iconify
           icon="solar:cloud-cross-linear"
-          sx={{ width: 48, height: 48, color: "text.secondary" }}
+          sx={{ width: 43, height: 43, color: "text.secondary" }}
         />
         <Typography variant="body1">
           Couldn&apos;t verify feature access.

@@ -141,13 +141,14 @@ export default function Folder({
         {hasChildren && (
           <IconButton
             size="small"
+            aria-label={`Show or hide folders in ${label}`}
             onClick={handleToggleClick}
             sx={{ zIndex: 1 }} // Ensure it's above the link
           >
             <SvgColor
               sx={{
-                height: 14,
-                width: 14,
+                height: 13,
+                width: 13,
                 color: "text.primary",
                 transform: isActive ? "rotate(0deg)" : "rotate(-90deg)",
                 transition: "transform 0.2s ease",
@@ -168,8 +169,8 @@ export default function Folder({
             sx={{
               position: "absolute",
               inset: 0,
-              width: 16,
-              height: 16,
+              width: 14,
+              height: 14,
               opacity: isLinkActive ? 0 : 1,
               transition: "opacity 0.2s ease-in-out",
               color: "text.secondary",
@@ -181,8 +182,8 @@ export default function Folder({
               color: "text.primary",
               position: "absolute",
               inset: 0,
-              width: 16,
-              height: 16,
+              width: 14,
+              height: 14,
               opacity: isLinkActive ? 1 : 0,
               transition: "opacity 0.2s ease-in-out",
             }}
@@ -190,8 +191,8 @@ export default function Folder({
         </Box>
 
         <Typography
-          fontSize={12}
-          lineHeight="20px"
+          fontSize={11}
+          lineHeight="18px"
           fontWeight={isLinkActive ? 500 : 400}
           color={isLinkActive ? "text.primary" : "text.secondary"}
           sx={{
@@ -212,6 +213,8 @@ export default function Folder({
         <IconButton
           size="small"
           disabled={isSample || !isChildren}
+          aria-label={`More actions for ${label}`}
+          aria-hidden={isSample || !isChildren ? true : undefined}
           sx={{
             opacity: isSample || !isChildren ? 0 : 1,
             flexShrink: 0,
@@ -222,9 +225,9 @@ export default function Folder({
         >
           <SvgColor
             sx={{
-              color: "text.disabled",
-              height: 16,
-              width: 16,
+              color: "text.secondary",
+              height: 14,
+              width: 14,
               rotate: "90deg",
             }}
             src="/assets/icons/ic_ellipsis.svg"

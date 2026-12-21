@@ -1,0 +1,616 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.camunda.io",
+    "sha256": "7c3c40aeda390b5bfb457db9de0faef4ba6f1147ddde1e77eb8b5e3e9cd75a1b"
+  },
+  "tools": [
+    {
+      "name": "list_process_instances",
+      "title": "List Camunda process instances",
+      "description": "Retrieve a paginated list of process instances from Camunda.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/process-instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum process instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_process_instance",
+      "title": "Get Camunda process instance",
+      "description": "Fetch full details for one Camunda process instance by process_instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/process-instances/{process_instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "process_instance_id": {
+            "type": "string",
+            "description": "Camunda process instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io",
+        "required": [
+          "process_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_process_instance",
+      "title": "Create Camunda process instance",
+      "description": "Create a new process instance record in Camunda.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/process-instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bpmn_process_id": {
+            "type": "string",
+            "description": "BPMN process key"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Initial process variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io",
+        "required": [
+          "bpmn_process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_process_instance",
+      "title": "Update Camunda process instance",
+      "description": "Update fields on an existing Camunda process instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/process-instances/{process_instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "process_instance_id": {
+            "type": "string",
+            "description": "Camunda process instance identifier"
+          },
+          "bpmn_process_id": {
+            "type": "string",
+            "description": "BPMN process key"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Initial process variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io",
+        "required": [
+          "process_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_process_instance",
+      "title": "Delete Camunda process instance",
+      "description": "Permanently delete a process instance from Camunda.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/process-instances/{process_instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "process_instance_id": {
+            "type": "string",
+            "description": "Camunda process instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io",
+        "required": [
+          "process_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_user_tasks",
+      "title": "List Camunda user tasks",
+      "description": "Retrieve a paginated list of user tasks from Camunda.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/user-tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum user tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_user_task",
+      "title": "Get Camunda user task",
+      "description": "Fetch full details for one Camunda user task by user_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/user-tasks/{user_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_task_id": {
+            "type": "string",
+            "description": "Camunda user task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io",
+        "required": [
+          "user_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_user_task",
+      "title": "Create Camunda user task",
+      "description": "Create a new user task record in Camunda.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/user-tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assignee": {
+            "type": "string",
+            "description": "Task assignee username"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Form completion variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_user_task",
+      "title": "Update Camunda user task",
+      "description": "Update fields on an existing Camunda user task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/user-tasks/{user_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_task_id": {
+            "type": "string",
+            "description": "Camunda user task identifier"
+          },
+          "assignee": {
+            "type": "string",
+            "description": "Task assignee username"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Form completion variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io",
+        "required": [
+          "user_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bpmn_deployments",
+      "title": "List Camunda bpmn deployments",
+      "description": "Retrieve a paginated list of bpmn deployments from Camunda.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bpmn deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bpmn_deployment",
+      "title": "Get Camunda bpmn deployment",
+      "description": "Fetch full details for one Camunda bpmn deployment by bpmn_deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/deployments/{bpmn_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bpmn_deployment_id": {
+            "type": "string",
+            "description": "Camunda bpmn deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io",
+        "required": [
+          "bpmn_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bpmn_deployment",
+      "title": "Create Camunda bpmn deployment",
+      "description": "Create a new bpmn deployment record in Camunda.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resources": {
+            "type": "array",
+            "description": "BPMN or DMN XML payloads",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io",
+        "required": [
+          "resources"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_process_incidents",
+      "title": "List Camunda process incidents",
+      "description": "Retrieve a paginated list of process incidents from Camunda.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE or RESOLVED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum process incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_process_incident",
+      "title": "Get Camunda process incident",
+      "description": "Fetch full details for one Camunda process incident by process_incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/incidents/{process_incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE or RESOLVED"
+          },
+          "process_incident_id": {
+            "type": "string",
+            "description": "Camunda process incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io",
+        "required": [
+          "process_incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_process_incidents",
+      "title": "Search Camunda process incidents",
+      "description": "Search and filter Camunda process incidents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/incidents/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE or RESOLVED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for process incidents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "evaluate_dmn_decision",
+      "title": "Evaluate Camunda DMN decision",
+      "description": "Run a deployed DMN business rule decision table with input variables.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/decision-definitions/evaluation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "decision_definition_id": {
+            "type": "string",
+            "description": "DMN decision ID"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Decision inputs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io",
+        "required": [
+          "decision_definition_id",
+          "variables"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_zeebe_message",
+      "title": "Correlate Camunda Zeebe message",
+      "description": "Publish a correlation message to advance waiting BPMN catch events.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/messages/publication"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Message name"
+          },
+          "correlation_key": {
+            "type": "string",
+            "description": "Instance correlation key"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Message variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.camunda.io",
+        "required": [
+          "name",
+          "correlation_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,706 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.avoma.com/docs",
+    "sha256": "650bbb53360df912f18df371de00e307587f4d3c933df6792effe41df67970ab"
+  },
+  "tools": [
+    {
+      "name": "list_avoma_meetings",
+      "title": "List Avoma avoma meetings",
+      "description": "Retrieve a paginated list of avoma meetings from Avoma.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meetings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum avoma meetings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_avoma_meeting",
+      "title": "Get Avoma avoma meeting",
+      "description": "Fetch full details for one Avoma avoma meeting by meeting_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/meetings/{meeting_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_uuid": {
+            "type": "string",
+            "description": "Avoma avoma meeting identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "meeting_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_avoma_meeting",
+      "title": "Create Avoma avoma meeting",
+      "description": "Create a new avoma meeting record in Avoma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/meetings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Meeting subject"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          },
+          "attendees": {
+            "type": "array",
+            "description": "Attendee list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "subject",
+          "start_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_avoma_meeting",
+      "title": "Update Avoma avoma meeting",
+      "description": "Update fields on an existing Avoma avoma meeting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/meetings/{meeting_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_uuid": {
+            "type": "string",
+            "description": "Avoma avoma meeting identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Meeting subject"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          },
+          "attendees": {
+            "type": "array",
+            "description": "Attendee list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "meeting_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_avoma_meeting",
+      "title": "Delete Avoma avoma meeting",
+      "description": "Permanently delete a avoma meeting from Avoma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/meetings/{meeting_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_uuid": {
+            "type": "string",
+            "description": "Avoma avoma meeting identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "meeting_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_meeting_templates",
+      "title": "List Avoma meeting templates",
+      "description": "Retrieve a paginated list of meeting templates from Avoma.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum meeting templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_meeting_template",
+      "title": "Get Avoma meeting template",
+      "description": "Fetch full details for one Avoma meeting template by template_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates/{template_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_uuid": {
+            "type": "string",
+            "description": "Avoma meeting template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "template_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_meeting_template",
+      "title": "Create Avoma meeting template",
+      "description": "Create a new meeting template record in Avoma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Agenda template name"
+          },
+          "sections": {
+            "type": "array",
+            "description": "Note section headings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "name",
+          "sections"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_meeting_template",
+      "title": "Update Avoma meeting template",
+      "description": "Update fields on an existing Avoma meeting template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/templates/{template_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_uuid": {
+            "type": "string",
+            "description": "Avoma meeting template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agenda template name"
+          },
+          "sections": {
+            "type": "array",
+            "description": "Note section headings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "template_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_call_insights",
+      "title": "List Avoma call insights",
+      "description": "Retrieve a paginated list of call insights from Avoma.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/insights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum call insights per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_call_insight",
+      "title": "Get Avoma call insight",
+      "description": "Fetch full details for one Avoma call insight by insight_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/insights/{insight_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "insight_uuid": {
+            "type": "string",
+            "description": "Avoma call insight identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "insight_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_call_insight",
+      "title": "Create Avoma call insight",
+      "description": "Create a new call insight record in Avoma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/insights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_uuid": {
+            "type": "string",
+            "description": "Meeting UUID"
+          },
+          "category": {
+            "type": "string",
+            "description": "Insight type"
+          },
+          "text": {
+            "type": "string",
+            "description": "Extracted insight"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "meeting_uuid",
+          "category",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_call_insight",
+      "title": "Delete Avoma call insight",
+      "description": "Permanently delete a call insight from Avoma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/insights/{insight_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "insight_uuid": {
+            "type": "string",
+            "description": "Avoma call insight identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "insight_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_smart_categories",
+      "title": "List Avoma smart categories",
+      "description": "Retrieve a paginated list of smart categories from Avoma.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/smart-categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smart categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smart_category",
+      "title": "Get Avoma smart category",
+      "description": "Fetch full details for one Avoma smart category by category_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/smart-categories/{category_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_uuid": {
+            "type": "string",
+            "description": "Avoma smart category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "category_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smart_category",
+      "title": "Create Avoma smart category",
+      "description": "Create a new smart category record in Avoma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/smart-categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Smart category name"
+          },
+          "keywords": {
+            "type": "array",
+            "description": "Keywords to track",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_smart_category",
+      "title": "Update Avoma smart category",
+      "description": "Update fields on an existing Avoma smart category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/smart-categories/{category_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_uuid": {
+            "type": "string",
+            "description": "Avoma smart category identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Smart category name"
+          },
+          "keywords": {
+            "type": "array",
+            "description": "Keywords to track",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "category_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_avoma_transcription",
+      "title": "Get Avoma meeting transcript",
+      "description": "Download speaker-attributed transcript and AI notes for an Avoma meeting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transcriptions/{meeting_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_uuid": {
+            "type": "string",
+            "description": "Meeting UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "meeting_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_avoma_crm_notes",
+      "title": "Sync Avoma notes to CRM",
+      "description": "Push structured Avoma meeting notes to the linked CRM deal record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/meetings/{meeting_uuid}/crm-sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_uuid": {
+            "type": "string",
+            "description": "Meeting UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.avoma.com",
+        "required": [
+          "meeting_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

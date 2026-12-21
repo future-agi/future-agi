@@ -337,6 +337,25 @@ class NoCompleteRelease(ManifestError):
     """The release list was read, and no stable release in it has both the manifest and its signature bundle."""
 
 
+class NoSignedRelease(ManifestError):
+    """The release list was read, and no stable release in it has the update manifest at all.
+
+    No older release can stand in for the newest one, so the message gives the
+    manual upgrade steps rather than only asking to retry.
+    """
+
+
+def no_signed_release_message(owner: str, repo: str, asset: str, newest: str) -> str:
+    """Why `check` cannot run when no stable release in the list has `asset`, and what to do instead."""
+    return (f"Signed updates are not available yet: none of the recent stable releases of {owner}/{repo} "
+            f"(newest {newest}) has an update manifest ({asset}), so ./bin/update has no release to check, "
+            "download or apply. Upgrade manually instead, as INSTALLATION.md \"Upgrading\" describes "
+            f"(git fetch --tags && git checkout {newest}, then ./bin/install; version keys set in .env keep "
+            "their versions). A production install follows deploy/README.md \"Upgrading a production install\", "
+            "and one enrolled in automatic updates first follows \"Safe handoff to manual operations\" in "
+            "deploy/update/README.md. Or pass --manifest with the manifest URL of a release you trust that has one")
+
+
 @dataclass
 class FetchedManifest:
     source: str  # where the manifest was actually read from
@@ -627,7 +646,12 @@ def _newest_release_with_manifest(latest_url: str, owner: str, repo: str,
         if chosen is None and has_release_assets(release, *required):
             chosen = tag
     if chosen is None:
-        raise ManifestError(missing) if required_bundle is None else NoCompleteRelease(missing)
+        if required_bundle is not None:
+            raise NoCompleteRelease(missing)
+        if newest is not None:
+            # Stable releases exist and none of them has a manifest: none is coming for them either.
+            raise NoSignedRelease(no_signed_release_message(owner, repo, asset, newest))
+        raise ManifestError(missing)
     newer = newest if newest is not None and parse_version(newest) > parse_version(chosen) else None
     if newer is not None:
         note = (f"the newest release {newer} has no complete update manifest and signature bundle yet"
@@ -637,6 +661,30 @@ def _newest_release_with_manifest(latest_url: str, owner: str, repo: str,
                 if required_bundle else "the latest GitHub release has no update manifest")
     note += f"; using {chosen}, the newest release that has one"
     return f"https://github.com/{owner}/{repo}/releases/download/{chosen}/{asset}", note, newer
+
+
+def signed_updates_unavailable(source: str, *, download=None, timeout: float = 10.0) -> Optional[str]:
+    """Why automatic updates cannot find a release yet, or None when one may (or this cannot tell).
+
+    Only for the GitHub latest-release source: the release list is read once,
+    and when it has stable releases but none with the manifest this is
+    NoSignedRelease's text. Any other source, or a list that cannot be read,
+    gives None: this is advice, never a reason to refuse.
+    """
+
+    latest = _GITHUB_LATEST_RE.fullmatch(source or "")
+    if not latest:
+        return None
+    if download is None:  # advice only: a shorter wait than a check's
+        def download(url, **kwargs):
+            return _download(url, timeout=timeout, **kwargs)
+    try:
+        _newest_release_with_manifest(source, *latest.groups(), source.rsplit("/", 1)[1], download=download)
+    except NoSignedRelease as exc:
+        return str(exc)
+    except (ManifestError, OSError, ValueError):
+        return None
+    return None
 
 
 def fetch_manifest(source: str, workdir: Path, *, cwd: Path, bundle: Optional[str] = None,

@@ -11,8 +11,11 @@ from collections.abc import Mapping, MutableMapping
 from urllib.parse import urlsplit, urlunsplit
 
 # One Redis db per worker, skipping the serial dbs 0 (REDIS_URL) and 2 (locks).
-_WORKER_REDIS_DBS = (1, *range(3, 16))
-MAX_XDIST_WORKERS = len(_WORKER_REDIS_DBS)
+# gw0..gw13 fit Redis's default 16 dbs; gw14 and up need the test Redis's
+# --databases (docker-compose.test.yml).
+BASE_REDIS_DBS = 16
+_WORKER_REDIS_DBS = (1, *range(3, BASE_REDIS_DBS))
+MAX_XDIST_WORKERS = 32
 BASE_CH_DATABASE_VARIABLE = "FI_XDIST_BASE_CH_DATABASE"
 _WORKER_ID = re.compile(r"^gw(\d+)$")
 
@@ -77,7 +80,7 @@ def isolate_xdist_worker(environ: MutableMapping[str, str] = os.environ) -> str 
             "own Redis db; rerun with --max-worker-restart=0 or fewer workers"
         )
     # Serial runs keep these on dbs 0 and 2; a worker shares one db for all.
-    redis_db = _WORKER_REDIS_DBS[index]
+    redis_db = _WORKER_REDIS_DBS[index] if index < len(_WORKER_REDIS_DBS) else index + 2
     for variable in (
         "REDIS_URL",
         "REDIS_LOCK_URL",

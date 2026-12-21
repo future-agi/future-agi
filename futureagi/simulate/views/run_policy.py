@@ -19,6 +19,7 @@ from simulate.services.hosted_harness import HostedHarnessError
 from tfc.permissions.rbac import IsOrganizationAdminOrWorkspaceAdmin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.base_viewset import withholds_workspace_rows
 from tfc.utils.general_methods import GeneralMethods
 
 
@@ -27,6 +28,9 @@ def _resolve_org_and_workspace(request):
         request.user, "organization", None
     )
     workspace = getattr(request, "workspace", None)
+    # A caller with no workspace access does not fall back to the default workspace.
+    if workspace is None and withholds_workspace_rows(request):
+        return organization, None
     if workspace is None and organization is not None:
         workspace = Workspace.objects.filter(
             organization=organization, is_default=True, is_active=True

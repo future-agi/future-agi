@@ -1,6 +1,7 @@
 import React, { useRef } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Divider, Stack, Typography } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 import {
   DndContext,
   closestCenter,
@@ -18,6 +19,9 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 
+// Shown on a control this release keeps visible but cannot run.
+const NOT_IN_RELEASE = "Not available in this release";
+
 // Shared 24px bordered pill button
 export const ToolbarPill = React.forwardRef(
   ({ icon, label, onClick, sx }, ref) => (
@@ -34,7 +38,7 @@ export const ToolbarPill = React.forwardRef(
         borderColor: "divider",
         borderRadius: "4px",
         bgcolor: "transparent",
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 400,
         fontFamily: "'Inter', sans-serif",
         color: "text.primary",
@@ -47,7 +51,7 @@ export const ToolbarPill = React.forwardRef(
         ...sx,
       }}
     >
-      {icon && <Iconify icon={icon} width={14} />}
+      {icon && <Iconify icon={icon} width={13} />}
       {label && <span>{label}</span>}
     </ButtonBase>
   ),
@@ -74,7 +78,19 @@ const TabPill = ({
 }) => {
   const pill = (
     <Box
+      // A view tab: reachable and operable from the keyboard, and the
+      // selected state names the active one.
+      role="tab"
+      tabIndex={0}
+      aria-selected={!!isActive}
       onClick={onClick}
+      onKeyDown={(e) => {
+        // Only a key aimed at the pill itself, not at something inside it.
+        if (e.target !== e.currentTarget) return;
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        onClick?.();
+      }}
       sx={{
         display: "inline-flex",
         alignItems: "center",
@@ -91,14 +107,14 @@ const TabPill = ({
       {icon && (
         <Iconify
           icon={icon}
-          width={14}
+          width={13}
           color={isActive ? "primary.main" : "text.secondary"}
         />
       )}
       <Typography
         variant="body2"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: isActive ? 600 : 400,
           color: isActive ? "primary.main" : "text.secondary",
           whiteSpace: "nowrap",
@@ -112,7 +128,7 @@ const TabPill = ({
       {!isDefault && onClose && (
         <Iconify
           icon="solar:close-linear"
-          width={12}
+          width={11}
           color="text.disabled"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
@@ -195,6 +211,7 @@ const DrawerToolbar = ({
   onTabChange,
   onCloseTab,
   onCreateTab,
+  createTabPending = false,
   onCreateImagineTab,
   onReorderTabs,
   onFilterOpen,
@@ -211,6 +228,8 @@ const DrawerToolbar = ({
   );
   const displayRef = useRef(null);
   const { isOSS } = useDeploymentMode();
+  const theme = useTheme();
+  const phone = theme.breakpoints.down("sm");
 
   const effectiveTabs = tabs?.length
     ? tabs
@@ -251,6 +270,9 @@ const DrawerToolbar = ({
         borderColor: "divider",
         flexShrink: 0,
         minHeight: 36,
+        // On a phone the actions drop below the tabs when both do not fit,
+        // instead of covering them.
+        [phone]: { flexWrap: "wrap" },
       }}
     >
       {/* Left: Tabs */}
@@ -261,93 +283,141 @@ const DrawerToolbar = ({
           gap: 0,
           flex: 1,
           minWidth: 0,
+          // Sized to its tabs, so the row can tell they do not fit beside
+          // the actions; on its own line it shrinks and the tabs scroll.
+          [phone]: { flex: "1 1 auto", maxWidth: "100%" },
         }}
       >
-        {/* Default tabs — pinned, not draggable */}
+        {/* The view tabs, pinned and custom, form one tab list */}
         <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            flexShrink: 0,
-          }}
-        >
-          {defaultTabs.map((tab) => (
-            <TabPill
-              key={tab.id}
-              label={tab.label}
-              icon={tab.icon}
-              isActive={(activeTabId || "trace") === tab.id}
-              isDefault={tab.isDefault}
-              onClick={() => onTabChange?.(tab.id)}
-              tooltip={readOnly ? readOnlyTabTooltip : undefined}
-            />
-          ))}
-        </Box>
-
-        {/* Custom tabs — horizontally scrollable, draggable to reorder */}
-        <Box
+          role="tablist"
+          aria-label="Views"
           sx={{
             display: "flex",
             alignItems: "center",
             flex: 1,
             minWidth: 0,
-            overflowX: "auto",
-            overflowY: "hidden",
-            scrollbarWidth: "thin",
-            "&::-webkit-scrollbar": { height: 6 },
-            "&::-webkit-scrollbar-track": { bgcolor: "transparent" },
-            "&::-webkit-scrollbar-thumb": {
-              bgcolor: "divider",
-              borderRadius: 3,
-            },
-            "&::-webkit-scrollbar-thumb:hover": {
-              bgcolor: "text.disabled",
-            },
           }}
         >
-          {onReorderTabs ? (
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              onDragEnd={handleDragEnd}
-            >
-              <SortableContext
-                items={sortableIds}
-                strategy={horizontalListSortingStrategy}
-              >
-                {customTabs.map((tab) => (
-                  <SortableTabPill
-                    key={tab.id}
-                    tab={tab}
-                    label={tab.label}
-                    icon={tab.icon}
-                    isActive={(activeTabId || "trace") === tab.id}
-                    isDefault={false}
-                    onClick={() => onTabChange?.(tab.id)}
-                    onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
-                    tooltip={readOnly ? readOnlyTabTooltip : undefined}
-                  />
-                ))}
-              </SortableContext>
-            </DndContext>
-          ) : (
-            customTabs.map((tab) => (
+          {/* Default tabs — pinned, not draggable */}
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              flexShrink: 0,
+            }}
+          >
+            {defaultTabs.map((tab) => (
               <TabPill
                 key={tab.id}
                 label={tab.label}
                 icon={tab.icon}
                 isActive={(activeTabId || "trace") === tab.id}
-                isDefault={false}
+                isDefault={tab.isDefault}
                 onClick={() => onTabChange?.(tab.id)}
-                onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
                 tooltip={readOnly ? readOnlyTabTooltip : undefined}
               />
-            ))
-          )}
+            ))}
+          </Box>
+
+          {/* Custom tabs — horizontally scrollable, draggable to reorder */}
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              flex: 1,
+              minWidth: 0,
+              overflowX: "auto",
+              overflowY: "hidden",
+              scrollbarWidth: "thin",
+              "&::-webkit-scrollbar": { height: 6 },
+              "&::-webkit-scrollbar-track": { bgcolor: "transparent" },
+              "&::-webkit-scrollbar-thumb": {
+                bgcolor: "divider",
+                borderRadius: 3,
+              },
+              "&::-webkit-scrollbar-thumb:hover": {
+                bgcolor: "text.disabled",
+              },
+            }}
+          >
+            {onReorderTabs ? (
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragEnd={handleDragEnd}
+              >
+                <SortableContext
+                  items={sortableIds}
+                  strategy={horizontalListSortingStrategy}
+                >
+                  {customTabs.map((tab) => (
+                    <SortableTabPill
+                      key={tab.id}
+                      tab={tab}
+                      label={tab.label}
+                      icon={tab.icon}
+                      isActive={(activeTabId || "trace") === tab.id}
+                      isDefault={false}
+                      onClick={() => onTabChange?.(tab.id)}
+                      onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
+                      tooltip={readOnly ? readOnlyTabTooltip : undefined}
+                    />
+                  ))}
+                </SortableContext>
+              </DndContext>
+            ) : (
+              customTabs.map((tab) => (
+                <TabPill
+                  key={tab.id}
+                  label={tab.label}
+                  icon={tab.icon}
+                  isActive={(activeTabId || "trace") === tab.id}
+                  isDefault={false}
+                  onClick={() => onTabChange?.(tab.id)}
+                  onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
+                  tooltip={readOnly ? readOnlyTabTooltip : undefined}
+                />
+              ))
+            )}
+          </Box>
         </Box>
 
-        {/* "+" create view button — hidden in read-only mode */}
-        {!readOnly && (
+        {/* "+" create view button — works only when the drawer can create a
+            view it shows as a tab; otherwise shown disabled with a reason and
+            no click path; hidden in read-only mode */}
+        {!readOnly && !onCreateTab && (
+          <CustomTooltip
+            show
+            describeChild
+            title={NOT_IN_RELEASE}
+            placement="bottom"
+            arrow
+            size="small"
+          >
+            <ButtonBase
+              aria-label="Create new view"
+              aria-disabled
+              disableRipple
+              sx={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                height: 20,
+                width: 20,
+                borderRadius: "4px",
+                ml: 0.5,
+                flexShrink: 0,
+                color: "text.disabled",
+                opacity: 0.5,
+                cursor: "not-allowed",
+              }}
+            >
+              <Iconify icon="solar:add-linear" width={13} />
+            </ButtonBase>
+          </CustomTooltip>
+        )}
+        {!readOnly && onCreateTab && (
           <CustomTooltip
             show
             title="Create new view"
@@ -356,7 +426,11 @@ const DrawerToolbar = ({
             size="small"
           >
             <ButtonBase
-              onClick={(e) => onCreateTab?.(e)}
+              aria-label="Create new view"
+              aria-disabled={createTabPending || undefined}
+              onClick={(e) => {
+                if (!createTabPending) onCreateTab(e);
+              }}
               sx={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -370,7 +444,7 @@ const DrawerToolbar = ({
                 "&:hover": { bgcolor: "action.hover", color: "text.secondary" },
               }}
             >
-              <Iconify icon="solar:add-linear" width={14} />
+              <Iconify icon="solar:add-linear" width={13} />
             </ButtonBase>
           </CustomTooltip>
         )}
@@ -412,8 +486,8 @@ const DrawerToolbar = ({
                     },
               }}
             >
-              <Iconify icon="solar:stars-minimalistic-linear" width={14} />
-              <Typography sx={{ fontSize: 12, fontWeight: 500, lineHeight: 1 }}>
+              <Iconify icon="solar:stars-minimalistic-linear" width={13} />
+              <Typography sx={{ fontSize: 11, fontWeight: 500, lineHeight: 1 }}>
                 Imagine
               </Typography>
             </ButtonBase>
@@ -495,6 +569,7 @@ DrawerToolbar.propTypes = {
   onTabChange: PropTypes.func,
   onCloseTab: PropTypes.func,
   onCreateTab: PropTypes.func,
+  createTabPending: PropTypes.bool,
   onCreateImagineTab: PropTypes.func,
   onReorderTabs: PropTypes.func,
   onFilterOpen: PropTypes.func,

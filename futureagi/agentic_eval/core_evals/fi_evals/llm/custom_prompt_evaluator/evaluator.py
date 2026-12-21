@@ -2,14 +2,25 @@ import hashlib
 import json
 import math
 import time
+from typing import Any
 
 import jinja2
 import structlog
 from django.conf import settings
 from jinja2.sandbox import SandboxedEnvironment
 
-from agentic_eval.core.llm.completion_result import EmptyCompletionError, is_blank
+from agentic_eval.core.llm.completion_result import (
+    EmptyCompletionError,
+    ProviderRequestRefusalError,
+    is_blank,
+)
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.eval_judge import (
+    PASS_FAIL_JUDGE_INSTRUCTIONS,
+    SCORE_JUDGE_INSTRUCTIONS,
+    choices_judge_instructions,
+    response_format_schema,
+)
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
     SpacedPlaceholderPositionError,
@@ -21,15 +32,12 @@ from agentic_eval.core.utils.jinja_utils import (
     replace_placeholders_literally,
 )
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
-from agentic_eval.core.utils.llm_payloads import (
-    choices_judge_instructions,
-    detect_and_build_media_blocks,
-    response_format_schema,
-)
+from agentic_eval.core.utils.llm_payloads import detect_and_build_media_blocks
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.score import clamp_unit_score
+from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
 from agentic_eval.core_evals.fi_evals.eval_type import LlmEvalTypeId
-from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
+from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult, EvalResult
 from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
@@ -86,7 +94,45 @@ def _spaced_field_position_error(
     )
 
 
-class CustomPromptEvaluator(LLM):
+# Judge model generation parameters a binding may set in
+# ``run_config.model_params``. Only keys the judge call actually sends are
+# accepted; keep in sync with frontend/src/sections/evals/utils/judgeModelParams.js.
+JUDGE_MODEL_PARAM_KEYS = ("temperature", "max_tokens")
+_JUDGE_TEMPERATURE_RANGE = (0.0, 2.0)
+_JUDGE_MAX_TOKENS_RANGE = (1, 65536)
+
+
+def judge_model_params(raw) -> dict:
+    """Return the valid judge model params from a stored override.
+
+    Unknown keys, non-numeric values (bools included) and out-of-range values
+    are ignored, so a malformed binding falls back to the judge's defaults
+    instead of failing the run. ``0`` is a real temperature and is kept.
+    """
+    if not isinstance(raw, dict):
+        return {}
+    params: dict = {}
+    temperature = raw.get("temperature")
+    if (
+        isinstance(temperature, (int, float))
+        and not isinstance(temperature, bool)
+        and math.isfinite(temperature)
+        and _JUDGE_TEMPERATURE_RANGE[0] <= temperature <= _JUDGE_TEMPERATURE_RANGE[1]
+    ):
+        params["temperature"] = float(temperature)
+    max_tokens = raw.get("max_tokens")
+    if isinstance(max_tokens, float) and max_tokens.is_integer():
+        max_tokens = int(max_tokens)
+    if (
+        isinstance(max_tokens, int)
+        and not isinstance(max_tokens, bool)
+        and _JUDGE_MAX_TOKENS_RANGE[0] <= max_tokens <= _JUDGE_MAX_TOKENS_RANGE[1]
+    ):
+        params["max_tokens"] = max_tokens
+    return params
+
+
+class CustomPromptEvaluator(BaseEvaluator, LLM):
     """
     This evaluator can be configured with custom examples and instructions.
     """
@@ -115,6 +161,7 @@ class CustomPromptEvaluator(LLM):
         self.system_prompt = system_prompt
         self._output_type = output_type
         self._model = model
+        self._effective_model = model
         self.system_template_value = ""  # Store the template value for use in messages
         if kwargs.get("fractional_score") and output_type in ("score", "numeric"):
             self._fractional_score_threshold = float(kwargs.get("pass_threshold", 0.5))
@@ -138,13 +185,25 @@ class CustomPromptEvaluator(LLM):
         self.knowledge_base_id = kwargs.get("knowledge_base_id", None)
         self.template_format = kwargs.get("template_format", "mustache")
         self._is_turing = ModelConfigs.is_turing(model) if model else False
+        # A binding's judge model params (run_config.model_params). Future
+        # AGI's built-in judges run with their own fixed settings, so the
+        # override applies to provider models only.
+        generation_params = (
+            {} if self._is_turing else judge_model_params(kwargs.get("model_params"))
+        )
 
         super().__init__(
             is_judge=True,
             model_name=model,
             provider=self.provider,
             api_key=api_key,
+            org_id=kwargs.get("organization_id") or kwargs.get("org_id"),
+            workspace_id=kwargs.get("workspace_id"),
+            **generation_params,
         )
+        # The user chose this limit, so it is sent on every route (the
+        # provider-key fallback otherwise leaves max_tokens to the provider).
+        self.max_tokens_explicit = "max_tokens" in generation_params
 
     @property
     def name(self):
@@ -157,6 +216,43 @@ class CustomPromptEvaluator(LLM):
     @property
     def default_model(self):
         return self._model
+
+    @property
+    def metric_ids(self) -> list[str]:
+        return [LlmEvalTypeId.CUSTOM_PROMPT_EVAL.value]
+
+    @property
+    def required_args(self) -> list[str]:
+        # Required keys are template-specific and validated at runtime in _evaluate.
+        return []
+
+    @property
+    def examples(self):
+        return None
+
+    def run(self, **kwargs) -> BatchRunResult:
+        return LLM.run(self, **kwargs)
+
+    def run_batch(
+        self,
+        data: list[Any],
+        max_parallel_evals: int = 5,
+        upload_to_fi: bool = False,
+    ) -> BatchRunResult:
+        return LLM.run_batch(
+            self,
+            data,
+            max_parallel_evals=max_parallel_evals,
+            upload_to_fi=upload_to_fi,
+        )
+
+    def _run_batch_generator_async(
+        self, data: list[Any], max_parallel_evals: int
+    ) -> list[Any | None]:
+        return LLM._run_batch_generator_async(self, data, max_parallel_evals)
+
+    def _run_batch_generator(self, data: list[Any]):
+        return LLM._run_batch_generator(self, data)
 
     def to_config(self) -> dict | None:
         return {
@@ -188,12 +284,7 @@ class CustomPromptEvaluator(LLM):
         )
         if self._output_type == "Pass/Fail":
             self.system_template_value = "Pass/Fail"
-            return (
-                judge_preamble
-                + "You MUST return a JSON object with the following fields:\n"
-                "- result: Result must be either 'Pass' or 'Fail'.\n"
-                "- explanation: An explanation of why the result is Pass or Fail.\n"
-            )
+            return judge_preamble + PASS_FAIL_JUDGE_INSTRUCTIONS
         elif self._output_type in ("score", "numeric"):
             if self._fractional_score_threshold is not None:
                 return (
@@ -204,12 +295,7 @@ class CustomPromptEvaluator(LLM):
             self.system_template_value = (
                 "score in 0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0"
             )
-            return (
-                judge_preamble
-                + "You MUST return a JSON object with the following fields:\n"
-                "- result: A NUMERIC score between 0.0 and 1.0 in increments of 0.1. Do NOT return text labels.\n"
-                "- explanation: An explanation of the score.\n"
-            )
+            return judge_preamble + SCORE_JUDGE_INSTRUCTIONS
         elif self._output_type == "choices":
             self.system_template_value = "choices " + " ".join(self._choices)
             score_hint = ""
@@ -372,6 +458,7 @@ class CustomPromptEvaluator(LLM):
         required_keys = kwargs.get("required_keys", [])
         if not isinstance(required_keys, list):
             raise ValueError("required_keys must be a list")
+        optional_keys = kwargs.get("optional_keys") or []
 
         logger.info(
             "custom_prompt_eval_start",
@@ -386,12 +473,35 @@ class CustomPromptEvaluator(LLM):
         # Create template context from kwargs with context windowing for large values
         from .context_window import fit_to_context_with_metadata
 
+        # A mapping that lacks a template variable is a configuration error a
+        # retry cannot fix. Name every missing key at once, in the shape
+        # failed_evaluation_reason records as the run's reason, so the cell
+        # says what to map. Only the template's variable names are quoted,
+        # never their values. Optional keys may be left unmapped; they
+        # render as an empty string below.
+        missing = [
+            key
+            for key in required_keys
+            if key not in kwargs and key not in optional_keys
+        ]
+        if missing:
+            mapped = [key for key in required_keys if key in kwargs]
+            optional = (
+                [key for key in optional_keys if isinstance(key, str)]
+                if isinstance(optional_keys, list)
+                else []
+            )
+            raise ValueError(
+                f"Missing required input(s) for eval: {', '.join(map(str, missing))}. "
+                f"Required keys: {list(required_keys)}. Optional keys: {optional}. "
+                f"Mapped inputs: {mapped}. Map each missing key to a field "
+                "in this evaluator's variable mapping."
+            )
+
         template_context = {}
         truncated_fields: list[str] = []
         for key in required_keys:
-            if key not in kwargs:
-                raise ValueError(f"Missing required key in kwargs: {key}")
-            value = kwargs[key]
+            value = kwargs.get(key, "")
             # Apply context windowing for large values (traces, spans, JSON blobs)
             original_length = 0
             if isinstance(value, str):
@@ -541,6 +651,17 @@ class CustomPromptEvaluator(LLM):
             input_data_types=input_data_types,
             image_urls=kwargs.get("image_urls"),
         )
+        effective_model = (
+            ModelConfigs.resolve_turing_model_for_modalities(
+                self._model, detected_media_types
+            )
+            if self._is_turing
+            else self._model
+        )
+        self._effective_model = effective_model
+        routed_log_fields: dict[str, str] = {}
+        if effective_model != self._model:
+            routed_log_fields["configured_model"] = self._model
 
         gt_blocks = kwargs.get("ground_truth_blocks") or []
         feedback_blocks = kwargs.get("few_shots") or []
@@ -631,13 +752,14 @@ class CustomPromptEvaluator(LLM):
         )
         logger.info(
             "custom_prompt_eval_llm_call_start",
-            model=self._model,
+            model=effective_model,
             provider=self.provider,
             message_count=len(messages),
             has_media=bool(media_blocks),
             detected_modalities=(
                 list(detected_media_types.values()) if detected_media_types else []
             ),
+            **routed_log_fields,
         )
 
         try:
@@ -655,7 +777,7 @@ class CustomPromptEvaluator(LLM):
                 # TuringClient handles model upgrade (e.g. turing_large → turing_large_xl
                 # for audio/pdf) and modality validation internally.
                 chat_completion_response = turing_client.chat_completion(
-                    model=self._model,
+                    model=effective_model,
                     messages=messages,
                     temperature=self.temperature,
                     max_tokens=self.max_tokens,
@@ -706,7 +828,7 @@ class CustomPromptEvaluator(LLM):
                 "custom_prompt_eval_error",
                 error=error_msg,
                 error_type=type(e).__name__,
-                model=self._model,
+                model=effective_model,
                 provider=self.provider,
                 is_turing=self._is_turing,
                 output_type=self._output_type,
@@ -722,15 +844,51 @@ class CustomPromptEvaluator(LLM):
                 check_internet=self.check_internet,
                 has_few_shot=bool(self._few_shot_examples),
                 rendered_prompt_length=len(rendered_prompt) if rendered_prompt else 0,
-                exc_info=True,
+                exc_info=not isinstance(e, ProviderRequestRefusalError),
+                **routed_log_fields,
             )
             try:
                 from ee.turing.client import ModalityNotSupportedError
             except ImportError:
                 ModalityNotSupportedError = Exception
 
-            if isinstance(e, ModalityNotSupportedError):
+            if isinstance(e, (ModalityNotSupportedError, ProviderRequestRefusalError)):
                 raise
+            managed_error_cls: type[BaseException] | None = None
+            try:
+                from ee.licensing.activation_client import (
+                    ManagedServiceError as _ManagedServiceError,
+                )
+
+                if isinstance(_ManagedServiceError, type) and issubclass(
+                    _ManagedServiceError, BaseException
+                ):
+                    managed_error_cls = _ManagedServiceError
+            except ImportError:
+                managed_error_cls = None
+            if managed_error_cls is not None and isinstance(e, managed_error_cls):
+                code = getattr(e, "code", "") or ""
+                model_label = (
+                    effective_model
+                    or getattr(self, "_model", None)
+                    or getattr(self, "model_name", None)
+                    or "This Turing model"
+                )
+                if code in ("NO_ENTERPRISE_LICENSE", "FEATURE_DENIED"):
+                    raise ValueError(
+                        f"{model_label} is not enabled on this install ({code}); "
+                        "use a decision model or your own provider key."
+                    ) from e
+                if code == "ACTIVATION_FAILED":
+                    raise ValueError(
+                        f"{model_label} could not be activated on this install ({code}); "
+                        "check license activation or use a decision model or your own provider key."
+                    ) from e
+                detail = str(e).strip()
+                raise ValueError(
+                    detail
+                    or f"{model_label} is unavailable on this install ({code or 'managed_service_error'})."
+                ) from e
             if not self._is_turing:
                 # Customer models: surface the actual error so they can debug
                 raise ValueError(error_msg) from e
@@ -772,10 +930,11 @@ class CustomPromptEvaluator(LLM):
                 phase="result_validation",
                 error=str(exc),
                 error_type=type(exc).__name__,
-                model=self._model,
+                model=effective_model,
                 provider=self.provider,
                 output_type=self._output_type,
                 result_type=type(result_value).__name__,
+                **routed_log_fields,
             )
             raise
         if self._output_type in ("score", "numeric"):
@@ -793,7 +952,7 @@ class CustomPromptEvaluator(LLM):
             "metadata": metadata,
             "reason": chat_completion_response_json["explanation"],
             "runtime": eval_runtime_ms,
-            "model": self._model,
+            "model": effective_model,
             "metrics": [
                 {
                     "id": "custom_eval_score",
@@ -808,7 +967,8 @@ class CustomPromptEvaluator(LLM):
             result_type=type(result_value).__name__,
             failure=llm_eval_result["failure"],
             runtime_ms=eval_runtime_ms,
-            model=self._model,
+            model=effective_model,
+            **routed_log_fields,
         )
 
         return llm_eval_result

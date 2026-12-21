@@ -135,7 +135,7 @@ def test_the_same_through_the_edit_and_run_view(
     uem.dataset.save()
 
     payload = {
-        "name": "Updated Eval",
+        "name": "updated-eval",
         "output_column_id": str(output_column.id),
         "config": {
             "config": {"system_prompt": "edited through view"},
@@ -237,8 +237,16 @@ def test_every_caller_states_make_default():
             ):
                 calls.append((relative, node.lineno, node))
 
-    assert len(calls) == 15, (
-        f"expected 15 EvalTemplateVersion.objects.create_version calls, "
+    # 22 includes the external metric versions (model_hub/services/
+    # external_metrics.py), the Insights demo seed's Ask evaluators
+    # (tracer/management/commands/_insights_demo_ask.py), the decision-tree
+    # evaluator create (model_hub/views/dag_eval.py), the remote scorer
+    # create (model_hub/views/remote_eval.py), the onboarding demo
+    # experiment run (accounts/demo_experiment_run.py), the composite jury
+    # config save (model_hub/views/composite_jury.py) and the dataset preview
+    # promotion (model_hub/services/dataset_preview_promote.py).
+    assert len(calls) == 22, (
+        f"expected 22 EvalTemplateVersion.objects.create_version calls, "
         f"found {len(calls)}: {[(str(r), ln) for r, ln, _ in calls]}"
     )
 

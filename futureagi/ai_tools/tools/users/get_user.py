@@ -33,9 +33,29 @@ class GetUserTool(BaseTool):
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
-        from ai_tools.tools.users._membership import org_member_user_ids
+        from ai_tools.tools.users._membership import (
+            has_org_admin_access,
+            has_org_membership,
+            org_member_user_ids,
+            refuse_support_session,
+            roster_access_denied,
+        )
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
+        actor = context.user
+        if actor is None or org is None:
+            return roster_access_denied()
+
+        if params.user_id == actor.id:
+            if not has_org_membership(context):
+                return roster_access_denied()
+        elif not has_org_admin_access(context):
+            return roster_access_denied()
+
         org_member_ids = org_member_user_ids(org)
 
         # Only a current member of the organization, as User.get_membership_level.
@@ -59,7 +79,14 @@ class GetUserTool(BaseTool):
         if (
             inviter is None
             and user.organization_id == org.id
+            and user.invited_by_id is not None
             and org.created_at <= user.created_at
+            and not OrganizationMembership.all_objects.filter(
+                user=user,
+                invited_by_id=user.invited_by_id,
+            )
+            .exclude(organization=org)
+            .exists()
         ):
             inviter = user.invited_by
         if (
@@ -89,31 +116,34 @@ class GetUserTool(BaseTool):
 
         content = section("User Profile", info)
 
-        # Workspace memberships. A workspace row counts only for a member of the
-        # organization, as in User.get_membership_level.
+        # Workspace memberships, read only from the caller's organization. A
+        # workspace row counts only for a member of the organization, as in
+        # User.get_membership_level.
         ws_memberships = WorkspaceMembership.no_workspace_objects.filter(
-            user=user, is_active=True, user_id__in=org_member_ids
+            user=user,
+            is_active=True,
+            workspace__organization=context.organization,
+            user_id__in=org_member_ids,
         ).select_related("workspace")
 
         ws_rows = []
         ws_data = []
         for wm in ws_memberships:
-            if wm.workspace.organization == context.organization:
-                ws_rows.append(
-                    [
-                        f"`{str(wm.workspace.id)}`",
-                        wm.workspace.name,
-                        wm.role or "—",
-                        format_datetime(wm.created_at),
-                    ]
-                )
-                ws_data.append(
-                    {
-                        "workspace_id": str(wm.workspace.id),
-                        "workspace_name": wm.workspace.name,
-                        "role": wm.role,
-                    }
-                )
+            ws_rows.append(
+                [
+                    f"`{str(wm.workspace.id)}`",
+                    wm.workspace.name,
+                    wm.role or "—",
+                    format_datetime(wm.created_at),
+                ]
+            )
+            ws_data.append(
+                {
+                    "workspace_id": str(wm.workspace.id),
+                    "workspace_name": wm.workspace.name,
+                    "role": wm.role,
+                }
+            )
 
         if ws_rows:
             ws_table = markdown_table(["ID", "Workspace", "Role", "Joined"], ws_rows)

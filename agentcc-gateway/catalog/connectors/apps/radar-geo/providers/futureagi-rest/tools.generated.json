@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://radar.com/documentation/api",
+    "sha256": "1caa0d376cf0cac3ef6585dd0db6dd1d685e1ad97b88c4ae294902234ccc7caf"
+  },
+  "tools": [
+    {
+      "name": "list_radar_geofences",
+      "title": "List Radar radar geofences",
+      "description": "Retrieve a paginated list of radar geofences from Radar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/geofences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum radar geofences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_radar_geofence",
+      "title": "Get Radar radar geofence",
+      "description": "Fetch full details for one Radar radar geofence by geofence_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/geofences/{geofence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "geofence_id": {
+            "type": "string",
+            "description": "Radar radar geofence identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "geofence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_radar_geofences",
+      "title": "Search Radar radar geofences",
+      "description": "Search and filter Radar radar geofences by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/geofences/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for radar geofences"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_radar_geofence",
+      "title": "Create Radar radar geofence",
+      "description": "Create a new radar geofence record in Radar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/geofences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Store or venue geofence label"
+          },
+          "tag": {
+            "type": "string",
+            "description": "Category tag e.g. store"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "External store code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "description",
+          "tag",
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_radar_geofence",
+      "title": "Update Radar radar geofence",
+      "description": "Update fields on an existing Radar radar geofence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/geofences/{geofence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "geofence_id": {
+            "type": "string",
+            "description": "Radar radar geofence identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Store or venue geofence label"
+          },
+          "tag": {
+            "type": "string",
+            "description": "Category tag e.g. store"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "External store code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "geofence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_radar_geofence",
+      "title": "Delete Radar radar geofence",
+      "description": "Permanently delete a radar geofence from Radar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/geofences/{geofence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "geofence_id": {
+            "type": "string",
+            "description": "Radar radar geofence identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "geofence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_curbside_trips",
+      "title": "List Radar curbside trips",
+      "description": "Retrieve a paginated list of curbside trips from Radar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/trips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum curbside trips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_curbside_trip",
+      "title": "Get Radar curbside trip",
+      "description": "Fetch full details for one Radar curbside trip by trip_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/trips/{trip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trip_id": {
+            "type": "string",
+            "description": "Radar curbside trip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "trip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_curbside_trip",
+      "title": "Create Radar curbside trip",
+      "description": "Create a new curbside trip record in Radar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/trips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "Pickup order trip ID"
+          },
+          "destination_geofence_tag": {
+            "type": "string",
+            "description": "Store tag"
+          },
+          "destination_geofence_external_id": {
+            "type": "string",
+            "description": "Destination store ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "external_id",
+          "destination_geofence_tag",
+          "destination_geofence_external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_curbside_trip",
+      "title": "Update Radar curbside trip",
+      "description": "Update fields on an existing Radar curbside trip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/trips/{trip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trip_id": {
+            "type": "string",
+            "description": "Radar curbside trip identifier"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Pickup order trip ID"
+          },
+          "destination_geofence_tag": {
+            "type": "string",
+            "description": "Store tag"
+          },
+          "destination_geofence_external_id": {
+            "type": "string",
+            "description": "Destination store ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "trip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_curbside_trip",
+      "title": "Delete Radar curbside trip",
+      "description": "Permanently delete a curbside trip from Radar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/trips/{trip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trip_id": {
+            "type": "string",
+            "description": "Radar curbside trip identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "trip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_geo_events",
+      "title": "List Radar geo events",
+      "description": "Retrieve a paginated list of geo events from Radar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum geo events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_geo_event",
+      "title": "Get Radar geo event",
+      "description": "Fetch full details for one Radar geo event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Radar geo event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_geo_events",
+      "title": "Search Radar geo events",
+      "description": "Search and filter Radar geo events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for geo events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_radar_users",
+      "title": "List Radar radar users",
+      "description": "Retrieve a paginated list of radar users from Radar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum radar users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_radar_user",
+      "title": "Get Radar radar user",
+      "description": "Fetch full details for one Radar radar user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Radar radar user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_radar_user",
+      "title": "Delete Radar radar user",
+      "description": "Permanently delete a radar user from Radar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Radar radar user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "autocomplete_address",
+      "title": "Autocomplete postal address via Radar",
+      "description": "Provide low-latency typeahead street address suggestions with lat/lng.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/search/autocomplete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Partial street address text"
+          },
+          "country": {
+            "type": "string",
+            "description": "Optional 2-letter country filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_geo_jurisdiction",
+      "title": "Verify Radar GeoFraud jurisdiction",
+      "description": "Detect VPN/spoofed GPS and confirm legal state/country geofence compliance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/track"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "App user ID"
+          },
+          "latitude": {
+            "type": "number",
+            "description": "Reported latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "description": "Reported longitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.radar.io",
+        "required": [
+          "user_id",
+          "latitude",
+          "longitude"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

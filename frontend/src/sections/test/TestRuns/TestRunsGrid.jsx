@@ -37,14 +37,14 @@ function DateCell({ getValue }) {
   const value = getValue();
   if (!value) {
     return (
-      <Typography variant="body2" sx={{ fontSize: 12, color: "text.disabled" }}>
+      <Typography variant="body2" sx={{ fontSize: 11, color: "text.disabled" }}>
         —
       </Typography>
     );
   }
   try {
     return (
-      <Typography variant="body2" sx={{ fontSize: 12 }}>
+      <Typography variant="body2" sx={{ fontSize: 11 }}>
         {format(new Date(value), "yyyy-MM-dd HH:mm")}
       </Typography>
     );
@@ -56,7 +56,7 @@ function DateCell({ getValue }) {
 function DurationCell({ getValue }) {
   const v = getValue();
   return (
-    <Typography variant="body2" sx={{ fontSize: 12 }}>
+    <Typography variant="body2" sx={{ fontSize: 11 }}>
       {v ? formatDuration(v) : "—"}
     </Typography>
   );
@@ -65,7 +65,7 @@ function DurationCell({ getValue }) {
 function PercentCell({ getValue }) {
   const v = getValue();
   return (
-    <Typography variant="body2" sx={{ fontSize: 12 }}>
+    <Typography variant="body2" sx={{ fontSize: 11 }}>
       {v == null ? "—" : `${v}%`}
     </Typography>
   );
@@ -74,7 +74,7 @@ function PercentCell({ getValue }) {
 function NumberCell({ getValue }) {
   const v = getValue();
   return (
-    <Typography variant="body2" sx={{ fontSize: 12 }}>
+    <Typography variant="body2" sx={{ fontSize: 11 }}>
       {v ?? 0}
     </Typography>
   );
@@ -83,7 +83,7 @@ function NumberCell({ getValue }) {
 function TextCell({ getValue }) {
   const v = getValue();
   return (
-    <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+    <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
       {v || "—"}
     </Typography>
   );
@@ -93,7 +93,7 @@ function AgentDefinitionCell({ row }) {
   const { agent_definition: name, agent_version: version } = row.original;
   const label = name && version ? `${name} (${version})` : "—";
   return (
-    <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+    <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
       {label}
     </Typography>
   );
@@ -128,7 +128,7 @@ function StatusCell({ getValue, row }) {
           sx={{
             minWidth: 0,
           }}
-          startIcon={<Iconify icon="solar:stop-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:stop-circle-linear" width={13} />}
         >
           Stop
         </Button>
@@ -248,7 +248,7 @@ function buildColumns(agentType, simulationType) {
         cell: ({ getValue }) => {
           const v = getValue();
           return (
-            <Typography variant="body2" sx={{ fontSize: 12 }}>
+            <Typography variant="body2" sx={{ fontSize: 11 }}>
               {v ?? "—"}
             </Typography>
           );
@@ -395,29 +395,17 @@ const TestRunsGrid = ({ agentType, simulationType }) => {
   // `toggledNodes` (array of execution IDs). onChange writes back to the store.
   const toggledNodes = useTestRunsGridStore((s) => s.toggledNodes);
 
-  const rowSelection = useMemo(() => {
-    const map = {};
-    items.forEach((item, idx) => {
-      if (toggledNodes.includes(item.id)) {
-        map[idx] = true;
-      }
-    });
-    return map;
-  }, [items, toggledNodes]);
-
-  const handleRowSelectionChange = useCallback(
-    (newSel) => {
-      const ids = Object.keys(newSel)
-        .filter((k) => newSel[k])
-        .map((k) => items[parseInt(k, 10)]?.id)
-        .filter(Boolean);
-      useTestRunsGridStore.setState({
-        toggledNodes: ids,
-        selectAll: false,
-      });
-    },
-    [items],
+  const rowSelection = useMemo(
+    () => Object.fromEntries(toggledNodes.map((id) => [id, true])),
+    [toggledNodes],
   );
+
+  const handleRowSelectionChange = useCallback((_selection, selected) => {
+    useTestRunsGridStore.setState({
+      toggledNodes: selected.map((row) => row.id),
+      selectAll: false,
+    });
+  }, []);
 
   const columns = useMemo(
     () => buildColumns(agentType ?? AGENT_TYPES.VOICE, simulationType),
@@ -458,6 +446,7 @@ const TestRunsGrid = ({ agentType, simulationType }) => {
         isLoading={isLoading}
         rowCount={total}
         rowSelection={rowSelection}
+        selectionScope={[testId, page, pageSize, search, debouncedSearch]}
         onRowSelectionChange={handleRowSelectionChange}
         onRowClick={handleRowClick}
         getRowId={(row) => row.id}

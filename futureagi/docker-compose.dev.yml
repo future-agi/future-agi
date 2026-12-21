@@ -31,6 +31,7 @@ services:
       - .env
     environment:
       - SERVICE_TYPE=temporal-worker
+      - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_ALL_QUEUES=true

@@ -1,11 +1,6 @@
 import PropTypes from "prop-types";
 import { useCallback, useMemo, useState } from "react";
-import {
-  Box,
-  IconButton,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import {
@@ -26,7 +21,11 @@ import CallWorkersPanel from "./CallWorkersPanel";
 import TrialPicker from "./TrialPicker";
 import CallHeadline from "./CallHeadline";
 import { OutcomeReason } from "./chatDrawerCells";
-import { LIVE_CALL_STATUSES } from "./trace/traceTable.constants";
+import {
+  LIVE_CALL_STATUSES,
+  callRowOutcome,
+  isCallNotStarted,
+} from "./trace/traceTable.constants";
 import {
   CALL_TRACES_COPY,
   CALL_WORKERS_COPY,
@@ -66,7 +65,7 @@ function StatePane({ children, onClose }) {
         onClick={onClose}
         sx={{ position: "absolute", top: 8, right: 8, color: "text.subtitle" }}
       >
-        <Iconify icon="solar:close-linear" width={18} />
+        <Iconify icon="solar:close-linear" width={16} />
       </IconButton>
       {children}
     </Stack>
@@ -96,6 +95,8 @@ export default function VoiceCallDrawer({
   onOpenTrial,
   openingId = null,
   wide = false,
+  runLive = false,
+  runCompletedAt,
 }) {
   const { data, isPending, isError } = useCallExecutionV3Detail(
     task.id,
@@ -104,6 +105,9 @@ export default function VoiceCallDrawer({
   // A trial opened by id shows as loading until it replaces this call.
   const switching = Boolean(openingId) && openingId !== task.id;
 
+  const notStartedLabel = isCallNotStarted(task)
+    ? callRowOutcome(task).label
+    : null;
   const voiceData = useMemo(
     () =>
       data
@@ -116,6 +120,8 @@ export default function VoiceCallDrawer({
               data.evaluations,
             ),
             transcript: callTranscript(data),
+            // The call row says "Not started" for a usage-refused call; the stored status says failed.
+            ...(notStartedLabel && { status: notStartedLabel }),
             ended_reason:
               task.status === "error" && task.outcomeReason
                 ? task.outcomeReason
@@ -124,7 +130,7 @@ export default function VoiceCallDrawer({
             origin: "simulate",
           }
         : null,
-    [data, task.status, task.outcomeReason],
+    [data, notStartedLabel, task.status, task.outcomeReason],
   );
 
   const callTraces = useCallTraces(executionId, task.id);
@@ -206,10 +212,14 @@ export default function VoiceCallDrawer({
             traces={callTraces.traces}
             projectId={callTraces.projectId}
             testExecutionId={executionId}
+            callExecutionId={task.id}
+            isCallLive={!attempt && (isTrialLive || runLive)}
+            runCompletedAt={attempt ? undefined : runCompletedAt}
             isError={callTraces.isError}
             isLoading={callTraces.isLoading}
             isFetching={callTraces.isFetching}
             onRetry={callTraces.refetch}
+            onPoll={callTraces.pollRefetch}
             onMountedChange={onTracePanelMountedChange}
             openTrace={openStep}
           />
@@ -312,8 +322,12 @@ export default function VoiceCallDrawer({
     callTraces.isLoading,
     callTraces.isFetching,
     callTraces.refetch,
+    callTraces.pollRefetch,
     callTraces.traces,
     executionId,
+    isTrialLive,
+    runLive,
+    runCompletedAt,
     onTracePanelMountedChange,
     openStep,
     showLogsTab,
@@ -326,12 +340,24 @@ export default function VoiceCallDrawer({
     trialLogLoadingMore,
   ]);
 
+  const headlineTask = useMemo(
+    () => ({
+      ...task,
+      backgroundNoise: task.backgroundNoise ?? data?.background_noise ?? null,
+      backgroundNoiseLabel:
+        task.backgroundNoiseLabel ?? data?.background_noise_label ?? null,
+      backgroundNoiseOn:
+        task.backgroundNoiseOn ?? data?.background_noise_on ?? null,
+    }),
+    [task, data],
+  );
+
   if (isError) {
     return (
       <StatePane onClose={onClose}>
         <Iconify
           icon="solar:danger-triangle-linear"
-          width={22}
+          width={20}
           sx={{ color: "text.subtitle" }}
         />
         <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
@@ -341,17 +367,20 @@ export default function VoiceCallDrawer({
     );
   }
 
+  const processingSkipReason =
+    data?.processing_skipped &&
+    data.processing_skip_reason &&
+    data.processing_skip_reason !== task.outcomeReason
+      ? data.processing_skip_reason
+      : null;
+
   return (
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
-      {task.outcomeReason || data?.processing_skipped ? (
+      {task.outcomeReason || processingSkipReason ? (
         // The paper sizes to the drawer's own (draggable) width: the banner wraps to it, never sets it.
         <Box sx={{ pt: 1.5, contain: "inline-size" }}>
           <OutcomeReason reason={task.outcomeReason} />
-          <OutcomeReason
-            reason={
-              data?.processing_skipped ? data.processing_skip_reason : null
-            }
-          />
+          <OutcomeReason reason={processingSkipReason} />
         </Box>
       ) : null}
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
@@ -367,7 +396,7 @@ export default function VoiceCallDrawer({
                 currentId={switching ? openingId : task.id}
                 onPick={onPickTrial}
               />
-              <CallHeadline task={task} />
+              <CallHeadline task={headlineTask} />
             </>
           }
           scenarioId={data?.scenario_id}
@@ -414,6 +443,9 @@ VoiceCallDrawer.propTypes = {
     outcomeReason: PropTypes.string,
     persona: PropTypes.string,
     sourceScenarioKey: PropTypes.string,
+    backgroundNoise: PropTypes.string,
+    backgroundNoiseLabel: PropTypes.string,
+    backgroundNoiseOn: PropTypes.bool,
   }).isRequired,
   executionId: PropTypes.string,
   onClose: PropTypes.func,
@@ -423,4 +455,6 @@ VoiceCallDrawer.propTypes = {
   hasNext: PropTypes.bool,
   traceOpen: PropTypes.bool,
   onTracePanelMountedChange: PropTypes.func,
+  runLive: PropTypes.bool,
+  runCompletedAt: PropTypes.string,
 };

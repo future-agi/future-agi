@@ -15,6 +15,7 @@ const DateTimeRangePicker = ({
   dateFilter: initialDateFilter,
   isEdit,
   includeOneHour = false,
+  optionLabel,
 }) => {
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const dateDisplayRef = useRef(null);
@@ -52,7 +53,7 @@ const DateTimeRangePicker = ({
     setDateOption(newOption);
   };
   const getButtonStyles = (selected, isFirst = false, isLast = false) => ({
-    fontSize: "12px",
+    fontSize: "11px",
     fontWeight: selected ? 600 : 400,
     color: selected ? "primary.main" : "text.primary",
     backgroundColor: selected ? "action.hover" : "transparent",
@@ -153,7 +154,7 @@ const DateTimeRangePicker = ({
           disableRipple
         >
           {dateOption === "Custom" && startDate && endDate ? (
-            <Iconify icon="solar:calendar-linear" height={16} width={16} />
+            <Iconify icon="solar:calendar-linear" height={14} width={14} />
           ) : null}
           {startDate && endDate && dateOption === "Custom"
             ? `${startDate} - ${endDate}`
@@ -179,7 +180,7 @@ const DateTimeRangePicker = ({
               sx={getButtonStyles(selected, false, isLast)}
               disableRipple
             >
-              {option.title}
+              {optionLabel ? optionLabel(option.title) : option.title}
             </Button>
           );
         })}
@@ -210,6 +211,8 @@ DateTimeRangePicker.propTypes = {
   dateFilter: PropTypes.array,
   isEdit: PropTypes.bool,
   includeOneHour: PropTypes.bool,
+  // What a preset chip shows; its value stays the preset's title.
+  optionLabel: PropTypes.func,
 };
 
 DateTimeRangePicker.defaultProps = {

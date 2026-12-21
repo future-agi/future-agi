@@ -1,5 +1,6 @@
 eval_id: 171
 name: matthews_correlation
+display_name: "Matthews Correlation"
 description: Computes Matthews Correlation Coefficient (MCC). A balanced metric for binary and multiclass classification that
   produces high scores only when the prediction obtains good results in all four confusion matrix categories. Range -1 to 1,
   normalized to 0-1.

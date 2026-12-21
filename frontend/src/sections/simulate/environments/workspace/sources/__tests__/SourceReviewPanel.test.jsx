@@ -1,10 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import {
-  focusManager,
-  QueryClient,
-  QueryClientProvider,
-} from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SourceReviewPanel from "../SourceReviewPanel";
 import { sourceReviewKey } from "src/api/simulate-environments/sourceImports";
 
@@ -85,6 +81,8 @@ const policyPreview = {
   },
 };
 let serverReview;
+
+afterEach(() => vi.useRealTimers());
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -405,6 +403,7 @@ describe("Prebuild source review", () => {
   });
 
   it("waits on an accept the server finishes in the background, then reports it once", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const onAccepted = vi.fn();
     serverReview = { ...repair, state: "ready", preview: policyPreview };
     api.post.mockImplementation(async () => {
@@ -423,6 +422,9 @@ describe("Prebuild source review", () => {
     expect(onAccepted).not.toHaveBeenCalled();
     // The next poll finds the background apply done.
     serverReview = { ...serverReview, state: "accepted", revision: 3 };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
     expect(
       await screen.findByText("Source review accepted.", {}, { timeout: 3000 }),
     ).toBeInTheDocument();
@@ -458,11 +460,39 @@ describe("Prebuild source review", () => {
     };
     mount();
     expect(
-      await screen.findByText("The sources could not be added. Try again."),
+      await screen.findByText(
+        "The document reader is unavailable right now. Try again in a moment.",
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Approve sources and start build" }),
     ).toBeEnabled();
+  });
+
+  it("shows specific copy for source_processor_unavailable instead of the generic fallback", async () => {
+    serverReview = {
+      ...repair,
+      state: "needs_repair",
+      draft_digest: null,
+      preview: {
+        diagnostics: [
+          {
+            code: "source_processor_unavailable",
+            severity: "blocking",
+            span: {},
+          },
+        ],
+      },
+    };
+    mount();
+    expect(
+      await screen.findByText(
+        "The document reader is unavailable right now. Try again in a moment.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Review the file and prepare it again."),
+    ).toBeNull();
   });
 
   it("an accepted review ticks only accepted_rule_ids", async () => {
@@ -668,15 +698,24 @@ describe("Prebuild source review", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
     await vi.waitFor(() => expect(api.post).toHaveBeenCalled());
+    const visibility = vi.spyOn(document, "visibilityState", "get");
     try {
-      act(() => focusManager.setFocused(false));
-      serverReview = { ...repair, state: "reading", revision: 4 };
+      visibility.mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
+      serverReview = {
+        ...repair,
+        state: "reading",
+        revision: 4,
+        draft_digest: null,
+        preview: {},
+      };
       // Coming back to the tab refetches; the review is now being read for another reason.
-      act(() => focusManager.setFocused(true));
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
       expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Apply/ })).toBeNull();
     } finally {
-      focusManager.setFocused(undefined);
+      visibility.mockRestore();
     }
   });
 
@@ -1131,5 +1170,190 @@ describe("Prebuild source review", () => {
       screen.getByRole("button", { name: "Prepare for this table" }),
     ).toHaveClass("MuiButton-contained");
     expect(approve).toHaveClass("MuiButton-outlined");
+  });
+
+  it("prefers the server diagnostic reason and never falls back to only 'Review the file and prepare it again.'", async () => {
+    serverReview = {
+      ...repair,
+      state: "needs_repair",
+      draft_digest: null,
+      preview: {
+        sources: [],
+        diagnostics: [
+          {
+            code: "source_parse_failed",
+            severity: "blocking",
+            span: {},
+            message: "Password-protected PDFs can't be read.",
+          },
+          {
+            code: "source_processor_unavailable",
+            severity: "blocking",
+            span: {},
+          },
+        ],
+      },
+    };
+    mount();
+    expect(
+      await screen.findByText("Password-protected PDFs can't be read."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/The document reader is unavailable right now/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Review the file and prepare it again."),
+    ).toBeNull();
+  });
+
+  it("reports standalone approve readiness via onApprovalStateChange without hiding its own buttons", async () => {
+    serverReview = { ...repair, state: "ready", preview: policyPreview };
+    const onApprovalStateChange = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve sources and start build"
+          onApprovalStateChange={onApprovalStateChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Approve sources and start build",
+      }),
+    ).toBeEnabled();
+    expect(onApprovalStateChange.mock.calls.at(-1)[0]).toMatchObject({
+      reviewId: "review-1",
+      state: "ready",
+      canAccept: true,
+    });
+  });
+
+  it("suppresses only failure diagnostics already shown on rows and keeps unmatched batch, extra, and KB failures visible", async () => {
+    const shownDiag = {
+      code: "source_parse_failed",
+      severity: "blocking",
+      span: { source_id: "src_doc1" },
+      message: "Password-protected PDFs can't be read.",
+    };
+    const secondSameSourceDiag = {
+      code: "source_size_exceeded",
+      severity: "blocking",
+      span: { source_id: "src_doc1" },
+      message: "This file exceeds the 25 MB upload limit.",
+    };
+    const batchDiag = {
+      code: "source_limit_exceeded",
+      severity: "blocking",
+      span: {},
+      message: "Too many sources were attached to this build.",
+    };
+    const unmatchedKbDiag = {
+      code: "source_no_extractable_text",
+      severity: "blocking",
+      span: { source_id: "src_kb_1" },
+      message: "Knowledge base document has no readable text.",
+    };
+    serverReview = {
+      ...repair,
+      state: "needs_repair",
+      draft_digest: null,
+      preview: {
+        sources: [],
+        diagnostics: [
+          shownDiag,
+          secondSameSourceDiag,
+          batchDiag,
+          unmatchedKbDiag,
+        ],
+      },
+    };
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          inlineActions
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve and build"
+          suppressedFailureDiagnostics={[shownDiag]}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText("Too many sources were attached to this build."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("This file exceeds the 25 MB upload limit."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Knowledge base document has no readable text."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Password-protected PDFs can't be read."),
+    ).toBeNull();
+  });
+
+  it("shows Applying changes… instead of Reading sources… on reload when serverApplying or prior preview/digest is present", async () => {
+    serverReview = { ...repair, state: "reading", revision: 3 };
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve sources and start build"
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Applying changes…")).toBeInTheDocument();
+    expect(screen.queryByText("Reading sources…")).toBeNull();
+  });
+
+  it("reports applying: false when state is ready even if serverApplying is still stale true", async () => {
+    serverReview = { ...repair, state: "ready", preview: policyPreview };
+    const onApprovalStateChange = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          serverApplying
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve sources and start build"
+          onApprovalStateChange={onApprovalStateChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Approve sources and start build",
+      }),
+    ).toBeEnabled();
+    expect(onApprovalStateChange.mock.calls.at(-1)[0]).toMatchObject({
+      reviewId: "review-1",
+      state: "ready",
+      canAccept: true,
+      applying: false,
+    });
   });
 });

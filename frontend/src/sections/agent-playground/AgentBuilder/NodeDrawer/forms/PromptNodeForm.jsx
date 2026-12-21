@@ -1,4 +1,4 @@
-import React, { startTransition } from "react";
+import React, { startTransition, useMemo } from "react";
 import PropTypes from "prop-types";
 import { Alert, Box, Divider } from "@mui/material";
 import LoadingButton from "@mui/lab/LoadingButton";
@@ -11,9 +11,14 @@ import OutputToolsRow from "src/sections/agent-playground/components/OutputTools
 import ModelParametersPopover from "src/sections/agent-playground/components/ModelParametersPopover";
 import PromptMessageRow from "../../../components/PromptMessageRow";
 import VariableAccessInfo from "../../../components/VariableAccessInfo";
+import UnsetVariablesNote from "../../../components/UnsetVariablesNote";
 import { enqueueSnackbar } from "notistack";
 import { usePromptNodeForm } from "./usePromptNodeForm";
-import { mapPatchResponseToStoreData } from "./promptNodeFormUtils";
+import {
+  buildPatchPayload,
+  extractVariablesFromContent,
+  mapPatchResponseToStoreData,
+} from "./promptNodeFormUtils";
 import {
   useAgentPlaygroundStore,
   useAgentPlaygroundStoreShallow,
@@ -21,9 +26,13 @@ import {
 import usePartialNodeUpdate from "../../hooks/usePartialNodeUpdate";
 import { useSaveDraftContext } from "../../saveDraftContext";
 import useConnectedNodeVariables from "../../../hooks/useConnectedNodeVariables";
-import { useGetPromptVersionsInfinite } from "src/api/agent-playground/agent-playground";
+import {
+  useGetPromptVersionsInfinite,
+  useTestNode,
+} from "src/api/agent-playground/agent-playground";
 import NodeDrawerSkeleton from "../NodeDrawerSkeleton";
 import { PORT_DIRECTION } from "../../../utils/constants";
+import TestNodePanel from "./TestNodePanel";
 
 export default function PromptNodeForm({ nodeId }) {
   const queryClient = useQueryClient();
@@ -55,20 +64,40 @@ export default function PromptNodeForm({ nodeId }) {
     isLoadingQueries,
   } = usePromptNodeForm();
 
-  const { updateNodeData, clearSelectedNode, clearValidationErrorNode } =
-    useAgentPlaygroundStoreShallow((state) => ({
-      updateNodeData: state.updateNodeData,
-      clearSelectedNode: state.clearSelectedNode,
-      clearValidationErrorNode: state.clearValidationErrorNode,
-    }));
+  const {
+    updateNodeData,
+    clearSelectedNode,
+    clearValidationErrorNode,
+    currentAgent,
+  } = useAgentPlaygroundStoreShallow((state) => ({
+    updateNodeData: state.updateNodeData,
+    clearSelectedNode: state.clearSelectedNode,
+    clearValidationErrorNode: state.clearValidationErrorNode,
+    currentAgent: state.currentAgent,
+  }));
   const { partialUpdate, isPending } = usePartialNodeUpdate();
   const { ensureDraft } = useSaveDraftContext();
+  const { mutateAsync: testNode } = useTestNode();
 
   const {
     dropdownOptions,
     validateVariable,
     isLoading: isLoadingVariables,
   } = useConnectedNodeVariables(nodeId);
+
+  // Variables with no value source yet (the validator returns null). Names
+  // come from the same extraction the backend uses to create the node's
+  // inputs, over all messages at once.
+  const messages = useWatch({ name: "messages" });
+  const unsetVariables = useMemo(() => {
+    if (typeof validateVariable !== "function") return [];
+    const content = (messages || []).flatMap((message) =>
+      Array.isArray(message?.content) ? message.content : [],
+    );
+    return extractVariablesFromContent(content, templateFormat).filter(
+      (name) => validateVariable(name) === null,
+    );
+  }, [messages, templateFormat, validateVariable]);
 
   // Check if prompt versions are still loading (React Query deduplicates with PromptNameRow)
   const promptTemplateId = useWatch({ name: "prompt_template_id" });
@@ -77,6 +106,66 @@ export default function PromptNodeForm({ nodeId }) {
 
   const isFormLoading =
     isLoadingQueries || isLoadingVariables || isLoadingVersions;
+
+  // Builds the API-shaped prompt_template payload from the current (possibly
+  // unsaved) form values, mirroring what the Save button would PATCH — but
+  // this is only ever sent to the test endpoint, never persisted.
+  const buildTestPromptTemplate = (data) => {
+    const payload = buildPayload(data);
+    const nodeUpdate = {
+      config: {
+        version: data.version,
+        prompt_version_id: data.prompt_version_id,
+        prompt_template_id: data.prompt_template_id,
+        templateFormat: data.templateFormat || "mustache",
+        modelConfig: data.modelConfig,
+        messages: data.messages,
+        payload,
+      },
+    };
+    const existingConfig = useAgentPlaygroundStore
+      .getState()
+      .nodes.find((n) => n.id === nodeId)?.data?.config;
+    return buildPatchPayload(nodeUpdate, existingConfig).prompt_template;
+  };
+
+  // Runs the node with its current form values + sample inputs. Never calls
+  // ensureDraft/partialUpdate, so it can't create a draft or mutate the
+  // saved node — a test run has zero effect on the workflow.
+  const handleRunTest = async (inputs) => {
+    let testResult = null;
+    await handleSubmit(
+      async (data) => {
+        try {
+          const promptTemplate = buildTestPromptTemplate(data);
+          testResult = await testNode({
+            graphId: currentAgent?.id,
+            versionId: currentAgent?.version_id,
+            nodeId,
+            promptTemplate,
+            inputs,
+          });
+        } catch (error) {
+          testResult = {
+            status: "FAILED",
+            outputs: {},
+            error:
+              error?.response?.data?.result ||
+              error?.message ||
+              "Test run failed",
+          };
+        }
+      },
+      () => {
+        testResult = {
+          status: "FAILED",
+          outputs: {},
+          error: "Fix the highlighted fields before testing.",
+        };
+      },
+    )();
+    return testResult;
+  };
 
   if (isFormLoading) return <NodeDrawerSkeleton />;
 
@@ -92,8 +181,8 @@ export default function PromptNodeForm({ nodeId }) {
       {/* Unsupported output format error */}
       {isUnsupportedOutputFormat && (
         <Alert severity="error" sx={{ mb: 1 }}>
-          This prompt uses an unsupported output format. Only text-based prompts
-          are supported in the agent builder.
+          This prompt uses an unsupported output format. Agent Builder supports
+          text prompts; use the response format for JSON output.
         </Alert>
       )}
 
@@ -156,6 +245,16 @@ export default function PromptNodeForm({ nodeId }) {
           jinjaMode={templateFormat === "jinja"}
         />
       </Box>
+
+      <UnsetVariablesNote names={unsetVariables} />
+
+      {/* Test this node - run with current (possibly unsaved) values */}
+      <TestNodePanel
+        messages={messages}
+        templateFormat={templateFormat}
+        onRunTest={handleRunTest}
+        disabled={isUnsupportedOutputFormat}
+      />
 
       {/* Save Button - always at bottom */}
       <Box
@@ -290,6 +389,8 @@ export default function PromptNodeForm({ nodeId }) {
             queryClient.invalidateQueries({
               queryKey: ["agent-playground", "node-detail"],
             });
+            // The drawer closes on save, so say that the prompt was saved.
+            enqueueSnackbar("Prompt saved", { variant: "success" });
             clearSelectedNode();
           })}
         >

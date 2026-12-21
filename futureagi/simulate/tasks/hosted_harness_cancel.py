@@ -8,7 +8,7 @@ from tfc.temporal.drop_in import temporal_activity
 logger = structlog.get_logger(__name__)
 
 
-@temporal_activity(time_limit=60, max_retries=30, retry_delay=15, queue="default")
+@temporal_activity(time_limit=150, max_retries=30, retry_delay=15, queue="default")
 def confirm_hosted_harness_provider_cancel(job_id: str) -> dict:
     from django.utils import timezone
 
@@ -43,7 +43,11 @@ def confirm_hosted_harness_provider_cancel(job_id: str) -> dict:
         return {"job_id": job_id, "confirmed": True}
     if outcome is ProviderCalls.ACTIVE:
         remember_check(job, answered=str(outcome))
-    if outcome in (ProviderCalls.ACTIVE, ProviderCalls.UNREACHABLE):
+    if outcome in (
+        ProviderCalls.ACTIVE,
+        ProviderCalls.UNREACHABLE,
+        ProviderCalls.RATE_LIMITED,
+    ):
         requested = job.cancel_requested_at
         if requested and timezone.now() - requested < PROVIDER_CHECK_WINDOW:
             raise ProviderCallsActive(job_id)
@@ -77,6 +81,48 @@ def schedule_provider_call_check(job_id: str) -> bool:
     except Exception:
         logger.error(
             "hosted_harness_cancel_confirm_not_scheduled", job_id=job_id, exc_info=True
+        )
+        return False
+    return True
+
+
+@temporal_activity(time_limit=60, max_retries=10, retry_delay=15, queue="default")
+def retry_hosted_harness_phone_hangup(job_id: str) -> dict:
+    from simulate.models import HostedHarnessJob
+    from simulate.services.harness_cancel import (
+        Confirmation,
+        confirm_cancel,
+        stop_pending,
+    )
+    from simulate.services.phone_telephony import cleanup_hosted_phone_rooms
+
+    job = HostedHarnessJob.no_workspace_objects.get(id=job_id)
+    if job.cancel_confirmed_by in (
+        Confirmation.SANDBOX_ABSENT,
+        Confirmation.PROVIDER_CALL_ENDED,
+    ):
+        return {"job_id": job_id, "confirmed": True}
+    if not stop_pending(job):
+        logger.info("hosted_harness_phone_hangup_retry_skipped", job_id=job_id)
+        return {"job_id": job_id, "confirmed": False}
+    cleanup_hosted_phone_rooms(job)
+    confirm_cancel(job)
+    return {"job_id": job_id, "confirmed": True}
+
+
+def schedule_phone_hangup_retry(job_id: str) -> bool:
+    try:
+        retry_hosted_harness_phone_hangup.apply_async(
+            args=[job_id],
+            task_id=f"hosted-harness-phone-hangup-{job_id}",
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            dispatch_timeout_seconds=30,
+        )
+    except Exception:
+        logger.error(
+            "hosted_harness_phone_hangup_retry_not_scheduled",
+            job_id=job_id,
+            exc_info=True,
         )
         return False
     return True

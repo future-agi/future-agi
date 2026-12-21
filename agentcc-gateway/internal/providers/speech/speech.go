@@ -3,8 +3,7 @@
 // A client keeps speaking the vendor's own WebSocket protocol and only changes where it connects:
 // the gateway serves each vendor's API under the vendor's name (/deepgram/v1/listen,
 // /cartesia/tts/websocket), so the vendor SDKs need nothing but a base URL and the gateway key.
-// The gateway connects upstream with the org's BYOK vendor credential for customer keys,
-// or the platform's credential for internal and platform-marked keys, and relays frames unchanged.
+// The gateway connects upstream with the platform's credential and relays frames unchanged.
 // Usage is metered from what the client sends, in the unit the vendor bills: seconds of audio
 // for transcription, characters of text for synthesis.
 package speech
@@ -34,8 +33,8 @@ const (
 )
 
 type vendor struct {
-	defaultBaseURL string
 	auth           func(header http.Header, key string)
+	defaultBaseURL string
 	endpoints      map[string]Kind // vendor path -> what it does
 	// Client headers that are part of the vendor's protocol rather than a credential, and so
 	// travel upstream unchanged.
@@ -44,16 +43,16 @@ type vendor struct {
 
 var vendors = map[string]vendor{
 	"deepgram": {
-		defaultBaseURL: "https://api.deepgram.com",
 		auth:           func(h http.Header, key string) { h.Set("Authorization", "Token "+key) },
+		defaultBaseURL: "https://api.deepgram.com",
 		endpoints: map[string]Kind{
 			"/v1/listen": Transcription,
 			"/v1/speak":  Synthesis,
 		},
 	},
 	"cartesia": {
-		defaultBaseURL: "https://api.cartesia.ai",
 		auth:           func(h http.Header, key string) { h.Set("X-API-Key", key) },
+		defaultBaseURL: "https://api.cartesia.ai",
 		forward:        []string{"Cartesia-Version"},
 		endpoints: map[string]Kind{
 			"/tts/websocket":       Synthesis,
@@ -83,7 +82,7 @@ func Endpoints() []Endpoint {
 	return out
 }
 
-// EndpointKind reports what a relayed vendor path does without instantiating a provider.
+// EndpointKind returns what vendorName's endpoint at path does.
 func EndpointKind(vendorName, path string) (Kind, bool) {
 	v, ok := vendors[vendorName]
 	if !ok {
@@ -117,7 +116,7 @@ func parseRequestModel(vendorName string, kind Kind, query url.Values) (string, 
 	}
 }
 
-// Provider is a speech vendor reached over its own streaming API.
+// Provider is a speech vendor reached over its own streaming API with the platform's key.
 type Provider struct {
 	id          string
 	vendor      string
@@ -141,7 +140,8 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 	if rawBaseURL == "" {
 		rawBaseURL = v.defaultBaseURL
 	}
-	normalizedBaseURL, wsBaseURL, err := parseBaseURL(id, rawBaseURL)
+	allowUserinfo := (cfg.Local != nil && *cfg.Local) || !strings.Contains(id, "_org_")
+	normalizedBaseURL, wsBaseURL, err := parseBaseURL(id, rawBaseURL, allowUserinfo)
 	if err != nil {
 		return nil, err
 	}
@@ -156,13 +156,47 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 	}, nil
 }
 
+func parseBaseURL(id, rawBaseURL string, allowUserinfo bool) (string, *url.URL, error) {
+	parsed, err := url.Parse(rawBaseURL)
+	if err != nil {
+		return "", nil, fmt.Errorf("speech provider %q: invalid base_url", id)
+	}
+	if parsed.User != nil && !allowUserinfo {
+		return "", nil, fmt.Errorf("speech provider %q: base_url must not include userinfo", id)
+	}
+	if parsed.Host == "" {
+		return "", nil, fmt.Errorf("speech provider %q: base_url must include a host", id)
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	var wsScheme string
+	switch scheme {
+	case "https", "wss":
+		wsScheme = "wss"
+	case "http", "ws":
+		wsScheme = "ws"
+	default:
+		return "", nil, fmt.Errorf("speech provider %q: unsupported base_url scheme %q", id, parsed.Scheme)
+	}
+	parsed.Scheme = scheme
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	parsed.RawPath = ""
+	parsed.RawQuery = ""
+	parsed.ForceQuery = false
+	parsed.Fragment = ""
+	parsed.RawFragment = ""
+
+	wsURL := *parsed
+	wsURL.Scheme = wsScheme
+	return parsed.String(), &wsURL, nil
+}
+
 func (p *Provider) ID() string { return p.id }
+
+// BaseURL returns the provider's configured base URL with trailing slashes removed.
+func (p *Provider) BaseURL() string { return p.baseURL }
 
 // Vendor is the vendor whose API this provider serves, and the first segment of its routes.
 func (p *Provider) Vendor() string { return p.vendor }
-
-// BaseURL returns the normalized upstream base URL configured for this speech provider.
-func (p *Provider) BaseURL() string { return p.baseURL }
 
 func (p *Provider) notChat() *models.APIError {
 	return &models.APIError{
@@ -205,16 +239,19 @@ type Session struct {
 	Kind        Kind
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
 	// AdmitModel, when set, decides whether the client may use a model it names in a message
-	// (in the gateway's form, cartesia/sonic-3). A model in the URL is known before connecting
-	// and checked there instead.
+	// (in the gateway's form, cartesia/sonic-3), or, with "", a request that names none and so
+	// runs on the vendor's default model; it is asked for every such request with text, also
+	// after an earlier request named a model. A model in the URL is known before connecting and
+	// checked there instead.
 	AdmitModel func(model string) error
 
-	vendor         string
-	model          string
-	voice          string
-	bytesPerSecond int // transcription: raw audio bytes per second
-	audioBytes     int64
-	characters     int
+	vendor          string
+	modelPerMessage bool
+	model           string
+	voice           string
+	bytesPerSecond  int // transcription: raw audio bytes per second
+	audioBytes      int64
+	characters      int
 }
 
 // Open prepares a session for one of the vendor's paths and the client's query and headers.
@@ -223,6 +260,25 @@ func (p *Provider) Open(path string, query url.Values, header http.Header) (*Ses
 	if !ok {
 		return nil, models.ErrNotFound("unknown_endpoint", fmt.Sprintf("%s has no relayed endpoint %s", p.vendor, path))
 	}
+	// The session is checked and metered by one value of each of these, and the query travels
+	// upstream as parsed, so a second value would reach the vendor unchecked. So would a value
+	// under another spelling of the name (Model, MODEL), which a vendor may read as the same
+	// parameter. strings.EqualFold folds by Unicode rules, which refuses more spellings than
+	// ASCII folding does, never fewer.
+	for _, name := range checkedParams {
+		if len(query[name]) > 1 {
+			return nil, models.ErrBadRequest("ambiguous_parameter", fmt.Sprintf(
+				"the query names %s more than once; the gateway checks and meters a session by a single %s, so name it once",
+				name, name))
+		}
+		for key := range query {
+			if key != name && strings.EqualFold(key, name) {
+				return nil, models.ErrBadRequest("ambiguous_parameter", fmt.Sprintf(
+					"the query names %q, another spelling of %s; the gateway checks and meters a session by a single %s spelled exactly so, so name it once, as %s",
+					key, name, name, name))
+			}
+		}
+	}
 	q := url.Values{}
 	for k, v := range query {
 		q[k] = v
@@ -230,19 +286,20 @@ func (p *Provider) Open(path string, query url.Values, header http.Header) (*Ses
 	// A client credential never travels upstream: Cartesia accepts its key as a query parameter.
 	q.Del("api_key")
 
-	s := &Session{
-		Kind:        kind,
-		DialContext: p.dialContext,
-		vendor:      p.vendor,
-	}
-	if kind == Transcription {
+	s := &Session{Kind: kind, vendor: p.vendor, DialContext: p.dialContext}
+	switch {
+	case kind == Transcription:
 		bps, err := audioBytesPerSecond(q)
 		if err != nil {
 			return nil, err
 		}
 		s.bytesPerSecond = bps
+		s.model = q.Get("model")
+	case p.vendor == "deepgram":
+		s.model, s.voice = splitAura(q.Get("model"))
+	default: // cartesia synthesis: each request names its model
+		s.modelPerMessage = true
 	}
-	s.model, s.voice = parseRequestModel(p.vendor, kind, q)
 
 	s.Header = http.Header{}
 	for _, name := range vendors[p.vendor].forward {
@@ -258,8 +315,9 @@ func (p *Provider) Open(path string, query url.Values, header http.Header) (*Ses
 	return s, nil
 }
 
-// ClientMessage meters one message the client sent, or refuses it, unmetered, when it names a
-// model AdmitModel rejects; a refused message must not be relayed.
+// ClientMessage meters one message the client sent, or refuses it, unmetered, when AdmitModel
+// rejects the model it names or, for a request that names none, the vendor's default model; a
+// refused message must not be relayed.
 func (s *Session) ClientMessage(binary bool, data []byte) error {
 	switch {
 	case s.Kind == Transcription:
@@ -288,13 +346,20 @@ func (s *Session) ClientMessage(binary bool, data []byte) error {
 		json.Unmarshal(fields["model_id"], &model)
 		json.Unmarshal(fields["transcript"], &transcript)
 		json.Unmarshal(fields["voice"], &voice)
-		if model != "" && model != s.model {
+		switch {
+		case model != "" && model != s.model:
 			if s.AdmitModel != nil {
 				if err := s.AdmitModel(s.vendor + "/" + model); err != nil {
 					return err
 				}
 			}
 			s.model = model
+		case model == "" && transcript != "" && s.AdmitModel != nil:
+			// A request for speech that names no model leaves the model to the vendor,
+			// whatever an earlier request of the session named, so each one is checked.
+			if err := s.AdmitModel(""); err != nil {
+				return err
+			}
 		}
 		s.characters += utf8.RuneCountInString(transcript)
 		if voice.ID != "" {
@@ -304,8 +369,13 @@ func (s *Session) ClientMessage(binary bool, data []byte) error {
 	return nil
 }
 
+// ModelPerMessage reports whether the session's requests name the model (Cartesia synthesis)
+// rather than its URL, so the model is unknown when the session opens.
+func (s *Session) ModelPerMessage() bool { return s.modelPerMessage }
+
 // Model is the session's model as the gateway names it (deepgram/nova-3, cartesia/sonic-3),
-// or "" while it is not yet known: Cartesia synthesis names it in its first message.
+// or "" while it is not yet known: Cartesia synthesis names it in its first message, and a
+// session that names none runs on the vendor's default model.
 func (s *Session) Model() string {
 	if s.model == "" {
 		return ""
@@ -326,6 +396,11 @@ func (s *Session) AudioSeconds() float64 {
 
 // Characters is how much text the client sent for synthesis.
 func (s *Session) Characters() int { return s.characters }
+
+// checkedParams are the query parameters a session is checked (model) or metered (encoding,
+// sample_rate, channels) by. Each may appear once, spelled exactly so. Other parameters may
+// repeat, as the vendors' own repeated options do, and travel as sent, in any spelling.
+var checkedParams = []string{"model", "encoding", "sample_rate", "channels"}
 
 // sampleWidth is the bytes per sample of the raw encodings a transcription can be metered by.
 var sampleWidth = map[string]int{
@@ -361,36 +436,12 @@ func splitAura(name string) (string, string) {
 	return name, ""
 }
 
-func parseBaseURL(id, rawBaseURL string) (string, *url.URL, error) {
-	parsed, err := url.Parse(rawBaseURL)
-	if err != nil {
-		return "", nil, fmt.Errorf("speech provider %q: invalid base_url", id)
+func websocketURL(base string) string {
+	if rest, ok := strings.CutPrefix(base, "https://"); ok {
+		return "wss://" + rest
 	}
-	if parsed.User != nil {
-		return "", nil, fmt.Errorf("speech provider %q: base_url must not include userinfo", id)
+	if rest, ok := strings.CutPrefix(base, "http://"); ok {
+		return "ws://" + rest
 	}
-	if parsed.Host == "" {
-		return "", nil, fmt.Errorf("speech provider %q: base_url must include a host", id)
-	}
-	scheme := strings.ToLower(parsed.Scheme)
-	var wsScheme string
-	switch scheme {
-	case "https", "wss":
-		wsScheme = "wss"
-	case "http", "ws":
-		wsScheme = "ws"
-	default:
-		return "", nil, fmt.Errorf("speech provider %q: unsupported base_url scheme %q", id, parsed.Scheme)
-	}
-	parsed.Scheme = scheme
-	parsed.Path = strings.TrimRight(parsed.Path, "/")
-	parsed.RawPath = ""
-	parsed.RawQuery = ""
-	parsed.ForceQuery = false
-	parsed.Fragment = ""
-	parsed.RawFragment = ""
-
-	wsURL := *parsed
-	wsURL.Scheme = wsScheme
-	return parsed.String(), &wsURL, nil
+	return base
 }

@@ -35,12 +35,22 @@ func UpstreamRejection(upstreamStatus int) *APIError {
 	}
 	errType, message := upstreamRejectionText(status)
 	return &APIError{
-		Status:            status,
-		Type:              errType,
-		Code:              fmt.Sprintf("provider_%d", status),
-		Message:           message,
-		UpstreamStatus:    upstreamStatus,
-		upstreamRejection: true,
+		Status:                status,
+		Type:                  errType,
+		Code:                  fmt.Sprintf("provider_%d", status),
+		Message:               message,
+		UpstreamStatus:        upstreamStatus,
+		UpstreamStatusVisible: upstreamStatus > 0,
+		upstreamRejection:     true,
+	}
+}
+
+// MarkUpstreamRejection marks an APIError constructed from a real provider
+// HTTP rejection so InspectedUpstreamRejection can reconstruct a sanitized
+// gateway-owned refusal without leaking the provider response body.
+func (e *APIError) MarkUpstreamRejection() {
+	if e != nil {
+		e.upstreamRejection = true
 	}
 }
 
@@ -58,6 +68,7 @@ func (e *APIError) InspectedUpstreamRejection() *APIError {
 	}
 	safe := UpstreamRejection(e.Status)
 	safe.UpstreamStatus = e.UpstreamStatus
+	safe.UpstreamStatusVisible = e.UpstreamStatus > 0
 	return safe
 }
 

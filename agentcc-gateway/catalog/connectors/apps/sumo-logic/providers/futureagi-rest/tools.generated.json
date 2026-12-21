@@ -1,0 +1,740 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.sumologic.com/docs/",
+    "sha256": "d14535f493ae706d990de06cb25a023878d5a1e23e81d961092a2732b7058b33"
+  },
+  "tools": [
+    {
+      "name": "list_sumo_collectors",
+      "title": "List Sumo Logic sumo collectors",
+      "description": "Retrieve a paginated list of sumo collectors from Sumo Logic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/collectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sumo collectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sumo_collector",
+      "title": "Get Sumo Logic sumo collector",
+      "description": "Fetch full details for one Sumo Logic sumo collector by collector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/collectors/{collector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collector_id": {
+            "type": "string",
+            "description": "Sumo Logic sumo collector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "collector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sumo_collector",
+      "title": "Create Sumo Logic sumo collector",
+      "description": "Create a new sumo collector record in Sumo Logic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/collectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Collector name"
+          },
+          "collectorType": {
+            "type": "string",
+            "description": "Hosted or Installable"
+          },
+          "category": {
+            "type": "string",
+            "description": "Default source category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "name",
+          "collectorType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sumo_collector",
+      "title": "Update Sumo Logic sumo collector",
+      "description": "Update fields on an existing Sumo Logic sumo collector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/collectors/{collector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collector_id": {
+            "type": "string",
+            "description": "Sumo Logic sumo collector identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Collector name"
+          },
+          "collectorType": {
+            "type": "string",
+            "description": "Hosted or Installable"
+          },
+          "category": {
+            "type": "string",
+            "description": "Default source category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "collector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sumo_collector",
+      "title": "Delete Sumo Logic sumo collector",
+      "description": "Permanently delete a sumo collector from Sumo Logic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/collectors/{collector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collector_id": {
+            "type": "string",
+            "description": "Sumo Logic sumo collector identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "collector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sumo_partitions",
+      "title": "List Sumo Logic sumo partitions",
+      "description": "Retrieve a paginated list of sumo partitions from Sumo Logic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/partitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sumo partitions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sumo_partition",
+      "title": "Get Sumo Logic sumo partition",
+      "description": "Fetch full details for one Sumo Logic sumo partition by partition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/partitions/{partition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "partition_id": {
+            "type": "string",
+            "description": "Sumo Logic sumo partition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "partition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sumo_partition",
+      "title": "Create Sumo Logic sumo partition",
+      "description": "Create a new sumo partition record in Sumo Logic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/partitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Log index partition name"
+          },
+          "routingExpression": {
+            "type": "string",
+            "description": "Sumo routing filter"
+          },
+          "retentionPeriod": {
+            "type": "integer",
+            "description": "Retention days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "name",
+          "routingExpression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sumo_partition",
+      "title": "Update Sumo Logic sumo partition",
+      "description": "Update fields on an existing Sumo Logic sumo partition.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/partitions/{partition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "partition_id": {
+            "type": "string",
+            "description": "Sumo Logic sumo partition identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Log index partition name"
+          },
+          "routingExpression": {
+            "type": "string",
+            "description": "Sumo routing filter"
+          },
+          "retentionPeriod": {
+            "type": "integer",
+            "description": "Retention days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "partition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sumo_partition",
+      "title": "Delete Sumo Logic sumo partition",
+      "description": "Permanently delete a sumo partition from Sumo Logic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/partitions/{partition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "partition_id": {
+            "type": "string",
+            "description": "Sumo Logic sumo partition identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "partition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sumo_monitors",
+      "title": "List Sumo Logic sumo monitors",
+      "description": "Retrieve a paginated list of sumo monitors from Sumo Logic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sumo monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sumo_monitor",
+      "title": "Get Sumo Logic sumo monitor",
+      "description": "Fetch full details for one Sumo Logic sumo monitor by monitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Sumo Logic sumo monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sumo_monitor",
+      "title": "Create Sumo Logic sumo monitor",
+      "description": "Create a new sumo monitor record in Sumo Logic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Monitor alert name"
+          },
+          "monitorType": {
+            "type": "string",
+            "description": "Logs or Metrics"
+          },
+          "queries": {
+            "type": "array",
+            "description": "Alert query definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "name",
+          "monitorType",
+          "queries"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sumo_monitor",
+      "title": "Delete Sumo Logic sumo monitor",
+      "description": "Permanently delete a sumo monitor from Sumo Logic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Sumo Logic sumo monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sumo_fer_rules",
+      "title": "List Sumo Logic sumo fer rules",
+      "description": "Retrieve a paginated list of sumo fer rules from Sumo Logic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/extractionRules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sumo fer rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sumo_fer_rule",
+      "title": "Get Sumo Logic sumo fer rule",
+      "description": "Fetch full details for one Sumo Logic sumo fer rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/extractionRules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Sumo Logic sumo fer rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sumo_fer_rule",
+      "title": "Create Sumo Logic sumo fer rule",
+      "description": "Create a new sumo fer rule record in Sumo Logic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/extractionRules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Field extraction rule name"
+          },
+          "scope": {
+            "type": "string",
+            "description": "Log scope expression"
+          },
+          "parseExpression": {
+            "type": "string",
+            "description": "Sumo parse expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "name",
+          "scope",
+          "parseExpression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sumo_fer_rule",
+      "title": "Delete Sumo Logic sumo fer rule",
+      "description": "Permanently delete a sumo fer rule from Sumo Logic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/extractionRules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Sumo Logic sumo fer rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_sumo_search_job",
+      "title": "Start Sumo Logic log search job",
+      "description": "Submit an asynchronous log analytics search query over a time window.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/search/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Sumo query language expression"
+          },
+          "from": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          },
+          "to": {
+            "type": "string",
+            "description": "ISO end timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "query",
+          "from",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mute_sumo_monitor",
+      "title": "Mute Sumo Logic monitor",
+      "description": "Temporarily silence alert notifications on a Sumo Logic monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/monitors/{monitor_id}/mute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Monitor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sumologic.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

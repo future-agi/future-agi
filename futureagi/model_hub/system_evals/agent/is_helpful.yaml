@@ -1,5 +1,6 @@
 eval_id: 84
 name: is_helpful
+display_name: "Is Helpful"
 description: Evaluates whether the response answers the user's question effectively.
 criteria: "You are evaluating whether the output effectively addresses the user's question or request.\n\n## Criteria\n\n\
   1. Relevance: The output should directly answer what was asked, not provide tangential information.\n   - Pass: Directly\

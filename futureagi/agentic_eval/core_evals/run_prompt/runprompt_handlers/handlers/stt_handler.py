@@ -7,7 +7,7 @@ Supports:
 """
 
 import time
-from typing import Any, Dict
+from typing import Any
 
 import litellm
 import structlog
@@ -25,6 +25,7 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.audio_processor
     AudioProcessor,
 )
 from model_hub.utils.custom_model_credentials import audio_credential_kwargs
+from model_hub.utils.litellm_client_guard import guarded_litellm_client
 
 logger = structlog.get_logger(__name__)
 
@@ -39,7 +40,7 @@ class StandardSTTHandler(BaseModelHandler):
     - Response formatting with usage metadata
     """
 
-    def _execute_transcription(self, api_key: str) -> tuple[str, Dict[str, Any]]:
+    def _execute_transcription(self, api_key: Any) -> tuple[str, dict[str, Any]]:
         """
         Execute STT transcription via litellm.transcription().
 
@@ -70,21 +71,30 @@ class StandardSTTHandler(BaseModelHandler):
             pass
 
         # Normalize audio input
-        audio_bytes, file_ext = AudioProcessor.normalize_audio_for_stt(audio_input)
+        audio_bytes, file_ext = AudioProcessor.normalize_audio_for_stt(
+            audio_input, organization_id=self.context.organization_id
+        )
 
         # Create audio buffer with proper name attribute
         buf = AudioProcessor.create_audio_buffer(audio_bytes, file_ext)
 
         # Call litellm.transcription with drop_params=True
         # A saved credential goes only to its own provider.
-        response = litellm.transcription(
-            model=self.context.model,
-            file=buf,
-            drop_params=True,
+        transcription_kwargs = {
+            "model": self.context.model,
+            "file": buf,
             **audio_credential_kwargs(
                 api_key, self.context.provider, self.context.model
             ),
-        )
+        }
+        with guarded_litellm_client(
+            transcription_kwargs,
+            provider=self.context.provider,
+            operation="transcription",
+        ) as client_kwargs:
+            response = litellm.transcription(
+                **transcription_kwargs, drop_params=True, **client_kwargs
+            )
 
         # Validate response is not None
         self._validate_response_not_empty(response, response_type="STT")

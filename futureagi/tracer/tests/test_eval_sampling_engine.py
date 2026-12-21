@@ -2,6 +2,7 @@
 real SQL/identity/filter coverage lives in test_eval_sampling_clickhouse.py.
 """
 
+import json
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -14,6 +15,7 @@ from tracer.models.eval_task import EvalTask, RunType
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger
 from tracer.models.trace import Trace
 from tracer.services.eval_tasks.reconciler import reconcile
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
 pytestmark = pytest.mark.django_db
 
@@ -399,6 +401,77 @@ def test_workspace_viewer_can_preview_but_not_create_eval_tasks(
     denied = client.post("/tracer/eval-task/", {}, format="json")
     assert denied.status_code == 403
     assert "Write access denied to this workspace" in str(denied.data)
+
+
+SKILL_FILE_TEXT = "contents of /Users/a/.ssh/config"
+SKILL_EVIDENCE_KEYS = ("fi.skill.files_read.0.content", "fi.skill", "fi")
+
+
+def _viewer_preview(project, custom_eval_config, policy, label):
+    """A read-only member's preview, with one cell labelled ``label``."""
+    from accounts.tests.test_rbac_regressions import _viewer_client
+
+    project.trace_type = "observe"
+    project.save(update_fields=["trace_type"])
+    client = _viewer_client(project.organization, project.workspace)
+    with (
+        patch("tracer.views.eval_sampling.preview_slot"),
+        patch(
+            "tracer.services.eval_tasks.sampling.service.stream_query",
+            return_value=[[(label, 1, 1, 1.0, 1.0, 1, 1)]],
+        ) as stream,
+    ):
+        response = client.post(
+            "/tracer/eval-task/sampling_preview/",
+            {
+                "project": str(project.pk),
+                "sampling_policy": policy,
+                "evals": [str(custom_eval_config.pk)],
+            },
+            format="json",
+        )
+    return response, stream
+
+
+@pytest.mark.parametrize("key", SKILL_EVIDENCE_KEYS)
+def test_preview_refuses_skill_file_evidence_group_by_key(
+    project, custom_eval_config, key
+):
+    policy = make_task(project, custom_eval_config).sampling_policy
+    policy["group_by"] = [{"source": "span", "key": key}]
+    # The cell label a group on this key would return: its stored value.
+    label = json.dumps(["default", [json.dumps([1, SKILL_FILE_TEXT])]])
+
+    response, stream = _viewer_preview(project, custom_eval_config, policy, label)
+
+    assert response.status_code == 400
+    assert RESERVED_KEY_MESSAGE in str(response.data)
+    assert SKILL_FILE_TEXT not in response.content.decode()
+    stream.assert_not_called()
+
+
+@pytest.mark.parametrize("key", SKILL_EVIDENCE_KEYS)
+def test_preview_refuses_skill_file_evidence_stratum_key(
+    project, custom_eval_config, key
+):
+    policy = make_task(project, custom_eval_config).sampling_policy
+    policy["strata"] = [
+        {
+            "name": "guess",
+            "filters": [
+                {"source": "resource", "key": key, "op": "in", "values": ["x"]}
+            ],
+            "target_n": 1,
+        }
+    ]
+    # Per-stratum counts would confirm or refute the guessed value.
+    label = json.dumps(["guess", []])
+
+    response, stream = _viewer_preview(project, custom_eval_config, policy, label)
+
+    assert response.status_code == 400
+    assert RESERVED_KEY_MESSAGE in str(response.data)
+    stream.assert_not_called()
 
 
 def test_preview_rejects_other_workspace_before_clickhouse(
@@ -1516,15 +1589,27 @@ def test_preview_rejects_a_statement_over_its_compiler_budget_as_a_client_error(
 ):
     from django.core.cache import cache
 
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+    from tracer.services.clickhouse.v2.trajectory_sql import pinned_compacted_scope
     from tracer.services.eval_tasks.sampling import query
 
     cache.clear()
     # The real compiler and stream_query run; only the byte budget is lowered
     # so an ordinary policy exceeds it. No statement may reach ClickHouse.
+    # The trajectory read state and scope gate are pinned: whatever an earlier
+    # test left cached (or nothing, when no earlier test in this process
+    # probed), their probes are not the statement under test.
     monkeypatch.setitem(query.READ_SETTINGS, "max_query_size", 64)
-    with patch(
-        "tracer.services.clickhouse.v2.query_service.get_v2_query_client"
-    ) as client:
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        pinned_compacted_scope(True),
+        patch(
+            "tracer.services.clickhouse.v2.query_service.get_v2_query_client"
+        ) as client,
+    ):
         response = _preview(
             auth_client, project, make_task(project, custom_eval_config).sampling_policy
         )

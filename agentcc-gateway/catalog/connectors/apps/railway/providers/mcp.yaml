@@ -1,0 +1,60 @@
+# Railway's hosted MCP server (Streamable HTTP) with OAuth from Railway's
+# authorization server at backboard.railway.com, which supports client ID
+# metadata documents and dynamic registration. The user picks which
+# workspaces and projects the client may reach. Railway publishes no
+# pre-registered app console, so EE and OSS, which need a pre-registered
+# client, get none.
+schema: "connector-manifest/v1#provider"
+app: railway
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.railway.com
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://backboard.railway.com/oauth/auth
+    tokenUrl: https://backboard.railway.com/oauth/token
+    scopes: [workspace:member, offline_access]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [cimd, dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.railway.com/ai/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://mcp.railway.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://docs.railway.com/ai/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.railway.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.railway.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.railway.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://mcp.railway.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://mcp.railway.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

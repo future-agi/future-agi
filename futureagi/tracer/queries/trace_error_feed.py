@@ -203,6 +203,7 @@ def annotate_trace_detail_with_error_feed(
     observation_spans: list[dict[str, Any]],
     cluster_id: str | None = None,
     restrict_to_cluster: bool = False,
+    strict_mode: bool = False,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Attach Error Feed issue metadata and causal step annotations onto spans.
 
@@ -214,6 +215,11 @@ def annotate_trace_detail_with_error_feed(
     When ``restrict_to_cluster`` is True (used on shared issue links), only the
     specified ``cluster_id`` is returned and annotated so unrelated issues on
     the same trace are never leaked.
+
+    When ``strict_mode`` is True (the trace detail serves the trace in strict
+    mode, or without its recordings), each ``error_feed`` dict, its statement,
+    explanation and title text included, is served with no URL at all
+    (``strict_mode_value``), as the trace's own content is.
     """
     issues = list_issues_for_traces(
         project_ids=[project_id],
@@ -339,6 +345,9 @@ def annotate_trace_detail_with_error_feed(
 
     order_index = {sid: idx for idx, sid in enumerate(span_order)}
     ordered_sids = sorted(step_specs, key=lambda sid: order_index.get(sid, 0))
+
+    from tracer.services.simulation_recordings import strict_mode_value
+
     for step_num, sid in enumerate(ordered_sids, start=1):
         obs = span_by_id[sid]
         spec = step_specs[sid]
@@ -352,6 +361,8 @@ def annotate_trace_detail_with_error_feed(
             error_feed["clean_error_title"] = spec["error_title"]
         if spec.get("error_message"):
             error_feed["clean_error_message"] = spec["error_message"]
+        if strict_mode:
+            error_feed = strict_mode_value(error_feed)
         obs["error_feed"] = error_feed
 
     return issues, active_cluster_id

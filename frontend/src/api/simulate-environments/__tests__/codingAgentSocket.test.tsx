@@ -73,6 +73,8 @@ describe("useAttemptVerdict WebSocket integration", () => {
     globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
     FakeSocket.instances = [];
     localStorage.setItem("accessToken", "verdict-ws-token");
+    // The signed-in tab knows its account, so its socket opens at once.
+    sessionStorage.setItem("currentUserId", "u1");
   });
 
   afterEach(async () => {
@@ -82,6 +84,7 @@ describe("useAttemptVerdict WebSocket integration", () => {
     __resetEpochSocketForTests();
     globalThis.WebSocket = originalWebSocket;
     localStorage.clear();
+    sessionStorage.removeItem("currentUserId");
     vi.useRealTimers();
   });
 

@@ -8,13 +8,19 @@ import django
 from django.db import transaction
 
 
-def seed_finished_runs(run, scenario):
+def seed_finished_runs(run, scenario, prefix):
+    from simulate.models import AgentOptimiser, AgentOptimiserRun
     from simulate.models.test_execution import CallExecution, TestExecution
 
     executions = {}
+    analysis = None
     # Voice calls connect when their duration is positive, regardless of completion.
     # Each execution has 14 completed calls and one connected call that failed.
-    for key, last_completed_duration in (("belowMinimum", 0), ("atMinimum", 30)):
+    for key, last_completed_duration in (
+        ("belowMinimum", 0),
+        ("atMinimum", 30),
+        ("analysed", 30),
+    ):
         execution = TestExecution.objects.create(
             run_test=run,
             agent_definition=run.agent_definition,
@@ -44,8 +50,47 @@ def seed_finished_runs(run, scenario):
                 for status, duration in calls
             ]
         )
+        if key == "analysed":
+            summary = f"Run {prefix} failed call needs clearer handoff."
+            heading = f"Clarify handoff for {prefix}"
+            recommendation = (
+                f"Update the greeting prompt in {prefix} to confirm handoff "
+                "before ending the call."
+            )
+            optimiser = AgentOptimiser.objects.create(name=f"{prefix}-optimiser")
+            execution.agent_optimiser = optimiser
+            execution.save(update_fields=["agent_optimiser"])
+            AgentOptimiserRun.objects.create(
+                agent_optimiser=optimiser,
+                status=AgentOptimiserRun.OptimiserStatus.COMPLETED,
+                input_data={"test_execution_id": str(execution.id)},
+                result={
+                    "insights": summary,
+                    "agent_level": {
+                        "actionable_recommendations": [
+                            {
+                                "heading": heading,
+                                "recommendation": recommendation,
+                                "priority": "high",
+                                "breaking_points": [],
+                                "call_execution_ids": [],
+                            }
+                        ]
+                    },
+                    "domain_level": {"actionable_recommendations": []},
+                    "system_level": {
+                        "human_comparison_summary": "",
+                        "actionable_recommendations": [],
+                    },
+                },
+            )
+            analysis = {
+                "summary": summary,
+                "heading": heading,
+                "recommendation": recommendation,
+            }
         executions[key] = str(execution.id)
-    return executions
+    return executions, analysis
 
 
 def seed():
@@ -86,7 +131,9 @@ def seed():
             rows["scenario"][label] = {"id": str(scenario.id), "name": scenario.name}
             rows["run"][label] = {"id": str(run.id), "name": run.name}
             if agent_type == AgentDefinition.AgentTypeChoices.VOICE:
-                rows["executions"] = seed_finished_runs(run, scenario)
+                rows["executions"], rows["analysis"] = seed_finished_runs(
+                    run, scenario, prefix
+                )
     return rows
 
 

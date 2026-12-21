@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/rpm"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -24,9 +23,9 @@ type mockLocalLimiter struct {
 	resetSec    int
 }
 
-func (m *mockLocalLimiter) AllowRequests(budgets ...rpm.Budget) rpm.Decision {
+func (m *mockLocalLimiter) Allow(key string, limit int) (bool, int, int) {
 	m.calls++
-	return rpm.Decision{Allowed: m.allowed, Limit: budgets[0].Limit, Remaining: m.remain, ResetSeconds: m.resetSec}
+	return m.allowed, m.remain, m.resetSec
 }
 
 func (m *mockLocalLimiter) AllowTokens(key string, limit int) (bool, int, int) {
@@ -65,10 +64,7 @@ func TestRateLimiter_NilClient_FallsBackToLocal(t *testing.T) {
 
 func TestRateLimiter_UnavailableClient_FallsBackToLocal(t *testing.T) {
 	// Create a client with a circuit breaker that's already open.
-	client := &Client{
-		breaker: newCircuitBreaker(1, 10*time.Second),
-	}
-	client.breaker.recordFailure() // open the circuit
+	client := openBreakerClient(t)
 
 	local := &mockLocalLimiter{allowed: false, remain: 0, resetSec: 30}
 	rl := NewRateLimiter(client, local, "test:rl:")
@@ -106,10 +102,17 @@ func redisAddr() string {
 	return addr
 }
 
+// skipIfNoRedis connects to the test Redis on DB TEST_REDIS_DB (default 0),
+// so a run on a shared Redis stays on the database it was given.
 func skipIfNoRedis(t *testing.T) *Client {
 	t.Helper()
+	if os.Getenv("TEST_REDIS_ADDR") == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	db, _ := strconv.Atoi(os.Getenv("TEST_REDIS_DB"))
 	client, err := NewClient(Config{
 		Address: redisAddr(),
+		DB:      db,
 		Timeout: 1 * time.Second,
 	})
 	if err != nil {
@@ -216,55 +219,18 @@ func TestRateLimiter_Redis_IndependentKeys(t *testing.T) {
 	}
 }
 
-func TestRateLimiter_Redis_JointAdmission(t *testing.T) {
-	client := skipIfNoRedis(t)
-	defer client.Close()
-	local := &mockLocalLimiter{}
-	prefix := "test:rl:joint:" + strconv.FormatInt(time.Now().UnixNano(), 10) + ":"
-	rl := NewRateLimiter(client, local, prefix)
-	const now int64 = 100 * windowSeconds
-	key := rpm.Budget{Key: "key:a", Limit: 1}
-	org := rpm.Budget{Key: "org:b", Limit: 2}
-
-	// At the minute boundary the key's previous window blocks for one more
-	// second, but the full current org window blocks for an entire minute + 1.
-	if !rl.allowRequestsAt(now-windowSeconds, key).Allowed {
-		t.Fatal("could not fill the previous key window")
-	}
-	for range org.Limit {
-		if !rl.allowRequestsAt(now, org).Allowed {
-			t.Fatal("could not fill the current org window")
-		}
-	}
-	d := rl.allowRequestsAt(now, key, org)
-	if d.Allowed || d.Limit != org.Limit || d.ResetSeconds != windowSeconds+1 {
-		t.Fatalf("both exhausted: got %+v, want rejection until the org reopens", d)
-	}
-
-	fresh := rpm.Budget{Key: "key:fresh", Limit: 1}
-	if rl.allowRequestsAt(now, fresh, org).Allowed || !rl.allowRequestsAt(now, fresh).Allowed {
-		t.Fatal("org refusal must leave the fresh key's request available")
-	}
-	if !rl.allowRequestsAt(now+int64(d.ResetSeconds), key, org).Allowed {
-		t.Fatal("retry at the reported reset was refused")
-	}
-	if local.calls != 0 {
-		t.Fatalf("local fallback handled %d requests", local.calls)
-	}
-}
-
 // scriptAdmitsAt runs the sliding-window script for key as Allow would at unix
 // second now, which may be in the future: the script takes the time as an
 // argument, so this asks what a caller arriving then would be told.
 func scriptAdmitsAt(t *testing.T, client *Client, prefix, key string, limit int, now int64) bool {
 	t.Helper()
 	windowStart := now - (now % windowSeconds)
-	currKey := counterKey(prefix, key) + ":" + strconv.FormatInt(windowStart, 10)
-	prevKey := counterKey(prefix, key) + ":" + strconv.FormatInt(windowStart-windowSeconds, 10)
+	currKey := prefix + key + ":" + strconv.FormatInt(windowStart, 10)
+	prevKey := prefix + key + ":" + strconv.FormatInt(windowStart-windowSeconds, 10)
 	var result []int64
 	err := client.Do(func(rdb redis.UniversalClient) error {
 		res, err := slidingWindowScript.Run(context.Background(), rdb,
-			[]string{currKey, prevKey}, windowSeconds, now, limit,
+			[]string{currKey, prevKey}, limit, windowSeconds, now,
 		).Int64Slice()
 		result = res
 		return err
@@ -272,7 +238,7 @@ func scriptAdmitsAt(t *testing.T, client *Client, prefix, key string, limit int,
 	if err != nil || len(result) < 1 {
 		t.Fatalf("running the script at %d: %v (%v)", now, err, result)
 	}
-	return result[0] > 0
+	return result[0] == 1
 }
 
 // A refusal's reset is sent to the caller as Retry-After. A caller that waits
@@ -319,20 +285,4 @@ func TestRateLimiter_Redis_RefusalResetIsWhenTheWindowReopens(t *testing.T) {
 		return
 	}
 	t.Fatal("every attempt straddled a second boundary")
-}
-
-func TestCounterKeyNeverMatchesALegacyCounter(t *testing.T) {
-	prefix := "agentcc:rl:"
-	// Legacy counters were stored as prefix + raw key id, for any raw key id.
-	for _, raw := range []string{"org:b", "key:a", "v2:key:a", "v2:org:b", "2:key:a"} {
-		legacy := prefix + raw
-		for _, budget := range []string{"key:a", "org:b"} {
-			if got := counterKey(prefix, budget); got == legacy {
-				t.Fatalf("counter %q collides with legacy raw key id %q", got, raw)
-			}
-		}
-	}
-	if counterKey(prefix, "key:a") == counterKey(prefix, "org:a") {
-		t.Fatal("key and organization counters share a name")
-	}
 }

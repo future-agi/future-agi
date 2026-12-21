@@ -255,9 +255,9 @@ class B7InfraNeverEvictsAGreenMember(unittest.TestCase):
                     return 200, {"jobs": [{"id": run * 10 + i, "name": n, "conclusion": "cancelled"}
                                           for i, n in enumerate(names)]}
                 return 200, {"workflow_runs": [
-                    {"id": 1, "conclusion": "failure", "workflow_id": 1, "created_at": "2026-12-08T10:00:00Z"},
-                    {"id": 2, "conclusion": "cancelled", "workflow_id": 2, "created_at": "2026-12-08T10:00:00Z"},
-                    {"id": 3, "conclusion": "cancelled", "workflow_id": 1, "created_at": "2026-12-08T09:00:00Z"},
+                    {"id": 1, "conclusion": "failure", "workflow_id": 1, "created_at": "2026-12-08T10:00:00Z", "head_repository": {"full_name": "o/r"}},
+                    {"id": 2, "conclusion": "cancelled", "workflow_id": 2, "created_at": "2026-12-08T10:00:00Z", "head_repository": {"full_name": "o/r"}},
+                    {"id": 3, "conclusion": "cancelled", "workflow_id": 1, "created_at": "2026-12-08T09:00:00Z", "head_repository": {"full_name": "o/r"}},
                 ]}
 
         reader = Reader("t", "o/r")
@@ -329,9 +329,9 @@ class B2CancelledRunsAreReRun(unittest.TestCase):
         class Reader(train.GitHub):
             def send(self, method, path, body=None, raw=False):
                 return 200, {"workflow_runs": [
-                    {"id": 1, "conclusion": "cancelled", "head_sha": "a", "workflow_id": 1},
-                    {"id": 2, "conclusion": "timed_out", "head_sha": "a", "workflow_id": 2},
-                    {"id": 3, "conclusion": "startup_failure", "head_sha": "a", "workflow_id": 3},
+                    {"id": 1, "conclusion": "cancelled", "head_sha": "a", "workflow_id": 1, "head_repository": {"full_name": "o/r"}},
+                    {"id": 2, "conclusion": "timed_out", "head_sha": "a", "workflow_id": 2, "head_repository": {"full_name": "o/r"}},
+                    {"id": 3, "conclusion": "startup_failure", "head_sha": "a", "workflow_id": 3, "head_repository": {"full_name": "o/r"}},
                 ]}
 
         runs = Reader("t", "o/r").failed_runs({"head_sha": "a", "number": 5}, "checks")
@@ -632,7 +632,7 @@ class B12SoloThatLeftTheQueueIsSentAgain(unittest.TestCase):
     def test_its_queue_runs_are_read_past_the_first_page(self):
         own = {"id": 700, "conclusion": "failure", "created_at": "2026-12-08T10:50:00Z", "head_sha": fx.sha(700),
                "head_branch": f"gh-readonly-queue/dev/pr-21-{fx.sha(9000)}", "workflow_id": 1,
-               "path": ".github/workflows/backend-queue-ci.yml"}
+               "path": ".github/workflows/backend-queue-ci.yml", "head_repository": {"full_name": "o/r"}}
         out, reader = self.solo_tick([self.others(100, 1000), self.others(99, 2000) + [own], self.others(100, 3000)])
         self.assertEqual([e["pr"] for e in out["solo_red"]], [21], "a red of its own: train:red")
         self.assertEqual(out["solo"], [])

@@ -219,6 +219,29 @@ def workspace(db, organization, user):
     )
 
 
+@pytest.fixture
+def home_org_workspace(db, user):
+    """Give the user a different home org (user.organization) than the request's.
+
+    authenticated_client keeps `organization`/`workspace` as the active
+    (request) org, so tests using this prove scoping reads request.organization.
+    Returns the default workspace of the new home org.
+    """
+    home_org = Organization.objects.create(name="Home Organization")
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user, organization=home_org, defaults={"is_active": True}
+    )
+    user.organization = home_org
+    user.save(update_fields=["organization"])
+    return Workspace.objects.create(
+        name="Home Workspace",
+        organization=home_org,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+
+
 # =============================================================================
 # Core fixtures: Graph, GraphVersion
 # =============================================================================
@@ -322,6 +345,124 @@ def active_template_graph_version(db, template_graph):
 
 
 # =============================================================================
+# Graphs outside the test graph's organization or workspace
+# =============================================================================
+
+
+@pytest.fixture
+def other_org_active_graph_version(db):
+    """Create an active GraphVersion owned by a second organization."""
+    other_org = Organization.objects.create(name="Second Organization")
+    other_user = User.objects.create_user(
+        email="second-org-owner@example.com",
+        password="testpassword123",
+        name="Second Org Owner",
+        organization=other_org,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=other_user, organization=other_org, defaults={"is_active": True}
+    )
+    other_workspace = Workspace.objects.create(
+        name="Second Org Workspace",
+        organization=other_org,
+        is_default=True,
+        is_active=True,
+        created_by=other_user,
+    )
+    other_graph = Graph.no_workspace_objects.create(
+        organization=other_org,
+        workspace=other_workspace,
+        name="Second Org Graph",
+        created_by=other_user,
+    )
+    return GraphVersion.no_workspace_objects.create(
+        graph=other_graph,
+        version_number=1,
+        status=GraphVersionStatus.ACTIVE,
+        tags=[],
+    )
+
+
+@pytest.fixture
+def sibling_workspace_active_graph_version(db, organization, user):
+    """Create an active GraphVersion in another workspace of the same org."""
+    sibling_workspace = Workspace.objects.create(
+        name="Sibling Workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    sibling_graph = Graph.no_workspace_objects.create(
+        organization=organization,
+        workspace=sibling_workspace,
+        name="Sibling Workspace Graph",
+        created_by=user,
+    )
+    return GraphVersion.no_workspace_objects.create(
+        graph=sibling_graph,
+        version_number=1,
+        status=GraphVersionStatus.ACTIVE,
+        tags=[],
+    )
+
+
+@pytest.fixture
+def store_reference(db):
+    """Write a reference straight to a node row and return the reloaded node."""
+
+    def _store(node, ref_version):
+        Node.no_workspace_objects.filter(pk=node.pk).update(
+            ref_graph_version_id=ref_version.id
+        )
+        return Node.no_workspace_objects.get(pk=node.pk)
+
+    return _store
+
+
+@pytest.fixture
+def hold_unusable_link(db, other_org_active_graph_version, store_reference):
+    """Give a version a subgraph link that may not be used. By case: straight
+    to another organization's version ("other-org"); to a version of the
+    same workspace that is then deleted ("deleted-version") or whose graph is
+    then deleted ("deleted-graph"); or to a usable version that itself links
+    another organization's version ("nested-other-org"). Each call links a
+    new version, so cases do not share state."""
+
+    def _link(version, ref_version, name):
+        node = Node(graph_version=version, type=NodeType.SUBGRAPH, name=name)
+        node.save(skip_validation=True)
+        return store_reference(node, ref_version)
+
+    def _own_version(owner):
+        graph = Graph.no_workspace_objects.create(
+            organization=owner.organization,
+            workspace=owner.workspace,
+            name="Linked Graph",
+            created_by=owner.created_by,
+        )
+        return GraphVersion.no_workspace_objects.create(
+            graph=graph, version_number=1, status=GraphVersionStatus.ACTIVE
+        )
+
+    def _hold(version, case):
+        other = other_org_active_graph_version
+        if case == "other-org":
+            _link(version, other, "Linked")
+            return
+        own = _own_version(version.graph)
+        if case == "nested-other-org":
+            _link(own, other, "Nested Link")
+        _link(version, own, "Linked")
+        if case == "deleted-version":
+            GraphVersion.no_workspace_objects.filter(pk=own.pk).update(deleted=True)
+        elif case == "deleted-graph":
+            Graph.no_workspace_objects.filter(pk=own.graph_id).update(deleted=True)
+
+    return _hold
+
+
+# =============================================================================
 # NodeTemplate fixtures
 # =============================================================================
 
@@ -385,6 +526,104 @@ def extensible_node_template(db):
         output_mode=PortMode.EXTENSIBLE,
         config_schema={},
     )
+
+
+@pytest.fixture
+def required_config_template(db):
+    """STRICT template whose config_schema has required keys (top level and nested)."""
+    return NodeTemplate.no_workspace_objects.create(
+        name="required_config_template",
+        display_name="Required Config Template",
+        description="Template with required config keys",
+        categories=["testing"],
+        input_definition=[{"key": "input1", "data_schema": {"type": "string"}}],
+        output_definition=[{"key": "output1", "data_schema": {"type": "string"}}],
+        input_mode=PortMode.STRICT,
+        output_mode=PortMode.STRICT,
+        config_schema={
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["fast", "full"]},
+                "limits": {
+                    "type": "object",
+                    "properties": {"max": {"type": "integer"}},
+                    "required": ["max"],
+                },
+                "required": {"type": "boolean"},
+            },
+            "required": ["mode", "limits"],
+            "additionalProperties": False,
+        },
+    )
+
+
+@pytest.fixture
+def foreign_org_port(db, node_template):
+    """Output port on a node in another organisation's graph."""
+    other_org = Organization.objects.create(name="Foreign Org")
+    other_user = User.objects.create_user(
+        email="foreign-port@example.com",
+        password="testpass",
+        name="Foreign User",
+        organization=other_org,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        organization=other_org,
+        defaults={"is_active": True},
+    )
+    other_workspace = Workspace.objects.create(
+        name="Foreign Workspace",
+        organization=other_org,
+        is_active=True,
+        created_by=other_user,
+    )
+    other_graph = Graph.no_workspace_objects.create(
+        organization=other_org,
+        workspace=other_workspace,
+        name="Foreign Graph",
+        created_by=other_user,
+    )
+    other_version = GraphVersion.no_workspace_objects.create(
+        graph=other_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    other_node = Node.no_workspace_objects.create(
+        graph_version=other_version,
+        node_template=node_template,
+        type=NodeType.ATOMIC,
+        name="Foreign Node",
+        config={},
+    )
+    port = Port(
+        node=other_node,
+        key="output1",
+        display_name="output1",
+        direction=PortDirection.OUTPUT,
+        data_schema={"type": "string"},
+    )
+    port.save(skip_validation=True)
+    return port
+
+
+@pytest.fixture
+def other_workspace_port(db, organization, user):
+    """Output port on a node in another workspace of the same organisation."""
+    other_workspace = Workspace.objects.create(
+        name="Other Workspace",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+    other_graph = Graph.no_workspace_objects.create(
+        organization=organization,
+        workspace=other_workspace,
+        name="Other Workspace Graph",
+        created_by=user,
+    )
+    other_version = GraphVersion.no_workspace_objects.create(
+        graph=other_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    return _make_ref_port(other_version, PortDirection.OUTPUT, "output1")
 
 
 # =============================================================================
@@ -848,8 +1087,10 @@ def other_prompt_version(db, other_prompt_template):
 
 
 @pytest.fixture
-def prompt_template_node(db, node, prompt_template, prompt_version):
-    """Create a PromptTemplateNode linking node to prompt template/version."""
+def prompt_template_node(db, node, llm_node_template, prompt_template, prompt_version):
+    """Link `node`, re-pointed to the llm_prompt template, to a prompt version."""
+    node.node_template = llm_node_template
+    node.save(skip_validation=True)
     return PromptTemplateNode.no_workspace_objects.create(
         node=node,
         prompt_template=prompt_template,
@@ -897,6 +1138,25 @@ def llm_node_template(db):
 
 
 @pytest.fixture
+def typed_llm_node_template(db):
+    """llm_prompt template with a typed config_schema (PTN exemption tests)."""
+    return NodeTemplate.no_workspace_objects.create(
+        name="llm_prompt",
+        display_name="LLM",
+        description="d",
+        categories=[],
+        input_definition=[],
+        output_definition=[{"key": "response", "data_schema": {}}],
+        input_mode=PortMode.DYNAMIC,
+        output_mode=PortMode.STRICT,
+        config_schema={
+            "type": "object",
+            "properties": {"model": {"type": "string"}},
+        },
+    )
+
+
+@pytest.fixture
 def draft_prompt_version(db, prompt_template):
     """A draft PromptVersion."""
     from model_hub.models.run_prompt import PromptVersion
@@ -909,3 +1169,24 @@ def draft_prompt_version(db, prompt_template):
         },
         is_draft=True,
     )
+
+
+def _make_ref_port(graph_version, direction, display_name="port"):
+    """Create a real Port in a graph version so ref_port_id FK is satisfied."""
+    ref_node = Node(
+        graph_version=graph_version,
+        type=NodeType.ATOMIC,
+        name=f"ref_{display_name}",
+        config={},
+        position={},
+    )
+    ref_node.save(skip_validation=True)
+    port = Port(
+        node=ref_node,
+        key="custom",
+        display_name=display_name,
+        direction=direction,
+        data_schema={"type": "string"},
+    )
+    port.save(skip_validation=True)
+    return port

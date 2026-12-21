@@ -7,6 +7,7 @@ was never checked, so the handshake is refused before a socket is opened.
 
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import parse_qs, quote
 
 import pytest
 from asgiref.testing import ApplicationCommunicator
@@ -28,13 +29,21 @@ async def _inner(scope, receive, send):
 
 
 def handshake(query_string):
+    token_values = parse_qs(query_string.decode("utf-8", errors="replace")).get("token")
+    subprotocols = (
+        ["fi.auth.v1", f"bearer.{quote(token_values[0], safe='')}"]
+        if token_values and token_values[0]
+        else []
+    )
+
     async def run():
         app = ApplicationCommunicator(
             JWTAuthMiddleware(_inner),
             {
                 "type": "websocket",
                 "path": "/ws/connect/",
-                "query_string": query_string,
+                "query_string": b"",
+                "subprotocols": subprotocols,
             },
         )
         await app.send_input({"type": "websocket.connect"})
@@ -139,7 +148,8 @@ def _guarded_events(inner, *, client_disconnects=False):
             {
                 "type": "websocket",
                 "path": "/ws/connect/",
-                "query_string": b"token=synthetic-token",
+                "query_string": b"",
+                "subprotocols": ["fi.auth.v1", "bearer.synthetic-token"],
             },
         )
         await app.send_input({"type": "websocket.connect"})

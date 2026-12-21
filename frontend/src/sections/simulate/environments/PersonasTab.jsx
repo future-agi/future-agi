@@ -12,11 +12,10 @@ const docsButton = (
     href={PERSONAS_DOCS_URL}
     target="_blank"
     rel="noopener noreferrer"
-    startIcon={<Iconify icon="solar:document-text-linear" width={18} />}
+    startIcon={<Iconify icon="solar:document-text-linear" width={16} />}
     sx={{
       px: 2.5,
       typography: "body2",
-      textTransform: "none",
       borderColor: "divider",
       color: "text.primary",
     }}

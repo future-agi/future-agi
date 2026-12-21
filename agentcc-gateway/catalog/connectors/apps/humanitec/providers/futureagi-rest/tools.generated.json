@@ -1,0 +1,845 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-docs.humanitec.com/",
+    "sha256": "36a7210330145f8a1088f5e99623bc1f669b2417d8e3acfa4b86f588ad8ccbad"
+  },
+  "tools": [
+    {
+      "name": "list_hum_apps",
+      "title": "List Humanitec hum apps",
+      "description": "Retrieve a paginated list of hum apps from Humanitec.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Humanitec org ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hum apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hum_app",
+      "title": "Get Humanitec hum app",
+      "description": "Fetch full details for one Humanitec hum app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Humanitec org ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Humanitec hum app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hum_app",
+      "title": "Create Humanitec hum app",
+      "description": "Create a new hum app record in Humanitec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orgs/{org_id}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Humanitec org ID"
+          },
+          "id": {
+            "type": "string",
+            "description": "Application slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Application display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hum_app",
+      "title": "Delete Humanitec hum app",
+      "description": "Permanently delete a hum app from Humanitec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/orgs/{org_id}/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Humanitec org ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Humanitec hum app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hum_envs",
+      "title": "List Humanitec hum envs",
+      "description": "Retrieve a paginated list of hum envs from Humanitec.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/apps/{app_id}/envs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hum envs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hum_env",
+      "title": "Get Humanitec hum env",
+      "description": "Fetch full details for one Humanitec hum env by env_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/apps/{app_id}/envs/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Humanitec hum env identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "app_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hum_env",
+      "title": "Create Humanitec hum env",
+      "description": "Create a new hum env record in Humanitec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orgs/{org_id}/apps/{app_id}/envs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "type": {
+            "type": "string",
+            "description": "development, staging, or production"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "app_id",
+          "id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hum_env",
+      "title": "Delete Humanitec hum env",
+      "description": "Permanently delete a hum env from Humanitec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/orgs/{org_id}/apps/{app_id}/envs/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Humanitec hum env identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "app_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hum_res_defs",
+      "title": "List Humanitec hum res defs",
+      "description": "Retrieve a paginated list of hum res defs from Humanitec.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/resources/defs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hum res defs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hum_res_def",
+      "title": "Get Humanitec hum res def",
+      "description": "Fetch full details for one Humanitec hum res def by def_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/resources/defs/{def_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "def_id": {
+            "type": "string",
+            "description": "Humanitec hum res def identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "def_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hum_res_def",
+      "title": "Create Humanitec hum res def",
+      "description": "Create a new hum res def record in Humanitec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orgs/{org_id}/resources/defs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "id": {
+            "type": "string",
+            "description": "Resource definition ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Definition name"
+          },
+          "type": {
+            "type": "string",
+            "description": "postgres, s3, or dns"
+          },
+          "driver_type": {
+            "type": "string",
+            "description": "Terraform/driver URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "id",
+          "name",
+          "type",
+          "driver_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hum_res_def",
+      "title": "Update Humanitec hum res def",
+      "description": "Update fields on an existing Humanitec hum res def.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/orgs/{org_id}/resources/defs/{def_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "def_id": {
+            "type": "string",
+            "description": "Humanitec hum res def identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Resource definition ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Definition name"
+          },
+          "type": {
+            "type": "string",
+            "description": "postgres, s3, or dns"
+          },
+          "driver_type": {
+            "type": "string",
+            "description": "Terraform/driver URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "def_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hum_res_def",
+      "title": "Delete Humanitec hum res def",
+      "description": "Permanently delete a hum res def from Humanitec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/orgs/{org_id}/resources/defs/{def_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "def_id": {
+            "type": "string",
+            "description": "Humanitec hum res def identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "def_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hum_deltas",
+      "title": "List Humanitec hum deltas",
+      "description": "Retrieve a paginated list of hum deltas from Humanitec.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/apps/{app_id}/deltas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hum deltas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hum_delta",
+      "title": "Get Humanitec hum delta",
+      "description": "Fetch full details for one Humanitec hum delta by delta_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/apps/{app_id}/deltas/{delta_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "delta_id": {
+            "type": "string",
+            "description": "Humanitec hum delta identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "app_id",
+          "delta_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hum_delta",
+      "title": "Create Humanitec hum delta",
+      "description": "Create a new hum delta record in Humanitec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orgs/{org_id}/apps/{app_id}/deltas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Delta name and env"
+          },
+          "modules": {
+            "type": "object",
+            "description": "Workload container updates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "app_id",
+          "metadata",
+          "modules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hum_delta",
+      "title": "Delete Humanitec hum delta",
+      "description": "Permanently delete a hum delta from Humanitec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/orgs/{org_id}/apps/{app_id}/deltas/{delta_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "delta_id": {
+            "type": "string",
+            "description": "Humanitec hum delta identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "app_id",
+          "delta_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_hum_delta",
+      "title": "Deploy Humanitec workload delta",
+      "description": "Apply a staged Score/workload delta into a Humanitec environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orgs/{org_id}/apps/{app_id}/envs/{env_id}/deploys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "delta_id": {
+            "type": "string",
+            "description": "Delta UUID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Deploy message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "app_id",
+          "env_id",
+          "delta_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_hum_active_res",
+      "title": "List Humanitec provisioned resources",
+      "description": "Inspect live cloud resources provisioned for a workload environment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/apps/{app_id}/envs/{env_id}/resources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanitec.io",
+        "required": [
+          "org_id",
+          "app_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,698 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://techdocs.akamai.com/linode-api/reference/api",
+    "sha256": "4401689e32ef298eca9478ceffaefc833c9d6f663edf0b2969fe69eb09c46497"
+  },
+  "tools": [
+    {
+      "name": "list_linode_instances",
+      "title": "List Akamai Linode linode instances",
+      "description": "Retrieve a paginated list of linode instances from Akamai Linode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/linode/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum linode instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_linode_instance",
+      "title": "Get Akamai Linode linode instance",
+      "description": "Fetch full details for one Akamai Linode linode instance by linode_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/linode/instances/{linode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "linode_id": {
+            "type": "string",
+            "description": "Akamai Linode linode instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "linode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_linode_instance",
+      "title": "Create Akamai Linode linode instance",
+      "description": "Create a new linode instance record in Akamai Linode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/linode/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "type": {
+            "type": "string",
+            "description": "Instance plan type"
+          },
+          "image": {
+            "type": "string",
+            "description": "Image identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Instance label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "region",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_linode_instance",
+      "title": "Update Akamai Linode linode instance",
+      "description": "Update fields on an existing Akamai Linode linode instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/linode/instances/{linode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "linode_id": {
+            "type": "string",
+            "description": "Akamai Linode linode instance identifier"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "type": {
+            "type": "string",
+            "description": "Instance plan type"
+          },
+          "image": {
+            "type": "string",
+            "description": "Image identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Instance label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "linode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_linode_instance",
+      "title": "Delete Akamai Linode linode instance",
+      "description": "Permanently delete a linode instance from Akamai Linode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/linode/instances/{linode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "linode_id": {
+            "type": "string",
+            "description": "Akamai Linode linode instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "linode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lke_clusters",
+      "title": "List Akamai Linode lke clusters",
+      "description": "Retrieve a paginated list of lke clusters from Akamai Linode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/lke/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lke clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lke_cluster",
+      "title": "Get Akamai Linode lke cluster",
+      "description": "Fetch full details for one Akamai Linode lke cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/lke/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Akamai Linode lke cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lke_cluster",
+      "title": "Create Akamai Linode lke cluster",
+      "description": "Create a new lke cluster record in Akamai Linode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/lke/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Cluster label"
+          },
+          "region": {
+            "type": "string",
+            "description": "Deployment region"
+          },
+          "k8s_version": {
+            "type": "string",
+            "description": "Kubernetes version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "label",
+          "region",
+          "k8s_version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lke_cluster",
+      "title": "Delete Akamai Linode lke cluster",
+      "description": "Permanently delete a lke cluster from Akamai Linode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/lke/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Akamai Linode lke cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nodebalancers",
+      "title": "List Akamai Linode nodebalancers",
+      "description": "Retrieve a paginated list of nodebalancers from Akamai Linode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/nodebalancers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nodebalancers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nodebalancer",
+      "title": "Get Akamai Linode nodebalancer",
+      "description": "Fetch full details for one Akamai Linode nodebalancer by nodebalancer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/nodebalancers/{nodebalancer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nodebalancer_id": {
+            "type": "string",
+            "description": "Akamai Linode nodebalancer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "nodebalancer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nodebalancer",
+      "title": "Create Akamai Linode nodebalancer",
+      "description": "Create a new nodebalancer record in Akamai Linode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/nodebalancers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "label": {
+            "type": "string",
+            "description": "NodeBalancer label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nodebalancer",
+      "title": "Delete Akamai Linode nodebalancer",
+      "description": "Permanently delete a nodebalancer from Akamai Linode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/nodebalancers/{nodebalancer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nodebalancer_id": {
+            "type": "string",
+            "description": "Akamai Linode nodebalancer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "nodebalancer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stackscripts",
+      "title": "List Akamai Linode stackscripts",
+      "description": "Retrieve a paginated list of stackscripts from Akamai Linode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/linode/stackscripts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stackscripts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stackscript",
+      "title": "Get Akamai Linode stackscript",
+      "description": "Fetch full details for one Akamai Linode stackscript by stackscript_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/linode/stackscripts/{stackscript_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stackscript_id": {
+            "type": "string",
+            "description": "Akamai Linode stackscript identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "stackscript_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stackscript",
+      "title": "Create Akamai Linode stackscript",
+      "description": "Create a new stackscript record in Akamai Linode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/linode/stackscripts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "StackScript label"
+          },
+          "script": {
+            "type": "string",
+            "description": "Provisioning bash script"
+          },
+          "images": {
+            "type": "array",
+            "description": "Compatible OS images",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "label",
+          "script",
+          "images"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stackscript",
+      "title": "Delete Akamai Linode stackscript",
+      "description": "Permanently delete a stackscript from Akamai Linode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/linode/stackscripts/{stackscript_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stackscript_id": {
+            "type": "string",
+            "description": "Akamai Linode stackscript identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "stackscript_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clone_linode_instance",
+      "title": "Clone Linode instance",
+      "description": "Clone an existing Linode instance to a new compute instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/linode/instances/{linode_id}/clone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "linode_id": {
+            "type": "integer",
+            "description": "Source Linode ID"
+          },
+          "region": {
+            "type": "string",
+            "description": "Target region"
+          },
+          "type": {
+            "type": "string",
+            "description": "Target plan type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "linode_id",
+          "region",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lke_kubeconfig",
+      "title": "Fetch LKE kubeconfig",
+      "description": "Retrieve the base64-encoded kubeconfig for an LKE cluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/lke/clusters/{cluster_id}/kubeconfig"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "integer",
+            "description": "LKE cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linode.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

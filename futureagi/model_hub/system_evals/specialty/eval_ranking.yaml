@@ -1,5 +1,6 @@
 eval_id: 61
 name: eval_ranking
+display_name: "Eval Ranking"
 description: Provides ranking score for each context based on specified criteria
 criteria: "You are evaluating how relevant and useful a set of contexts are for answering\
   \ the given input query. Follow this multi-step evaluation process:\n\n## Step 1:\

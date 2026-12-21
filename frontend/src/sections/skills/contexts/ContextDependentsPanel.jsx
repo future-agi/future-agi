@@ -81,7 +81,7 @@ function ReferenceTable({ query, state, view, selected, onToggle, page, onPage, 
               <Checkbox size="small" checked={selected.some((item) => item.context_id === row.context_id && item.context_version === row.context_version)} disabled={disabled} sx={{ ...(disabled ? { color: 'action.disabled' } : {}), p: { xs: 0.5, sm: 1.125 } }} onChange={() => onToggle(row)} inputProps={{ 'aria-label': `Select ${row.name} v${row.context_version} for update` }} />
             </Stack></Tooltip>;
           })()}</TableCell>}
-          <TableCell sx={at(1, 1)}><Stack component="span" direction="row" alignItems="center" spacing={0.5}><Typography component="span" variant="s1" sx={{ overflowWrap: 'anywhere' }}>{row.name}<Typography component="span" variant="s3" color="text.secondary"> v{row.context_version}</Typography></Typography>{pinned && <Iconify icon="solar:lock-keyhole-linear" width={16} aria-hidden sx={{ color: 'text.disabled', flexShrink: 0 }} />}</Stack></TableCell>
+          <TableCell sx={at(1, 1)}><Stack component="span" direction="row" alignItems="center" spacing={0.5}><Typography component="span" variant="s1" sx={{ overflowWrap: 'anywhere' }}>{row.name}<Typography component="span" variant="s3" color="text.secondary"> v{row.context_version}</Typography></Typography>{pinned && <Iconify icon="solar:lock-keyhole-linear" width={14} aria-hidden sx={{ color: 'text.disabled', flexShrink: 0 }} />}</Stack></TableCell>
           <TableCell data-empty={hasLabels ? undefined : 'true'} sx={{ ...at(2, 2), justifySelf: { xs: 'end' } }}><LabelChips labels={row.labels} /></TableCell>
           <TableCell sx={at(1, 2)}><Typography variant="s3" color="text.secondary">{pinned ? pinnedTo(row.locked_version) : `${followsLabel(row.requested.label)} · v${row.locked_version}`}</Typography></TableCell>
           <TableCell sx={{ ...at(2, 1), justifySelf: { xs: 'end' } }}><StatusBadge status={done.includes(row.context_id) ? 'draft' : states[row.update_state]?.[0] || 'unknown'} label={done.includes(row.context_id) ? 'Draft ready' : states[row.update_state]?.[1] || 'Unknown'} /></TableCell>
@@ -121,7 +121,7 @@ function Dependents({ skillId, state }) {
       <Stack spacing={0.5}><Typography variant="m3" component="h2">Linked contexts</Typography>
         {query.data && !query.isError && contexts.length > 0 && <Typography variant="s1">{`${contexts.map((row) => row.requested.version ? `${row.name} is pinned to v${row.locked_version}` : `${row.name} follows ${row.requested.label}${row.update_state === 'update_available' && skill.data?.labels?.find((label) => label.name === row.requested.label)?.version ? ` and can update to v${skill.data.labels.find((label) => label.name === row.requested.label).version}` : ''}`).join('; ')}.`}</Typography>}
       </Stack>
-      <Tooltip title="Refresh dependents"><IconButton aria-label="Refresh dependents" onClick={() => { query.refetch(); history.refetch(); }}><Iconify icon="solar:refresh-linear" width={16} /></IconButton></Tooltip>
+      <Tooltip title="Refresh dependents"><IconButton aria-label="Refresh dependents" onClick={() => { query.refetch(); history.refetch(); }}><Iconify icon="solar:refresh-linear" width={14} /></IconButton></Tooltip>
     </Stack>
     <Typography variant="s3" color="text.secondary">Open a context to see which apps have received it.</Typography>
     <ReferenceTable selectable={eligible} done={done} query={query} state={state} view="active" selected={selected} onToggle={toggle} page={page} onPage={setPage}

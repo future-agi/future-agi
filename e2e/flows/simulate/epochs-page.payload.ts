@@ -310,7 +310,7 @@ export const agentRow = (env: Env): Json => ({
   id: AGENT_ID,
   agent_name: env.agent,
   agent_type: env.agentType,
-  source: "upload",
+  source: "archive",
   environment_count: 1,
   environments: [{ id: env.id, name: env.name }],
   created_at: "2026-11-01T08:00:00Z",

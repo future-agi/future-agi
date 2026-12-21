@@ -97,7 +97,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:bot-linear" width={24} />
+        <Icon icon="solar:bot-linear" width={22} />
         <Typography variant="h6">A2A (Agent-to-Agent)</Typography>
       </Stack>
 
@@ -126,7 +126,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
               Agent Card
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Customize how Agent Command Center identifies itself as an A2A
+              Customize how AI Gateway identifies itself as an A2A
               agent for this organization.
             </Typography>
             <Stack spacing={2}>
@@ -136,7 +136,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                 value={card.name || ""}
                 onChange={(e) => handleCardChange("name", e.target.value)}
                 fullWidth
-                placeholder="e.g. Agent Command Center Gateway"
+                placeholder="e.g. Future AGI AI Gateway"
               />
               <TextField
                 size="small"
@@ -202,7 +202,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                       size="small"
                       onClick={() => handleRemoveAgent(name)}
                     >
-                      <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                      <Icon icon="solar:trash-bin-trash-linear" width={16} />
                     </IconButton>
                   </Stack>
 
@@ -305,9 +305,9 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                       </Typography>
                       <Button
                         size="small"
-                        variant="text"
+                        variant="outlined"
                         onClick={() => handleAddSkill(name)}
-                        startIcon={<Icon icon="solar:add-linear" width={14} />}
+                        startIcon={<Icon icon="solar:add-linear" width={13} />}
                       >
                         Add Skill
                       </Button>
@@ -366,7 +366,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                           >
                             <Icon
                               icon="solar:trash-bin-trash-linear"
-                              width={16}
+                              width={14}
                             />
                           </IconButton>
                         </Stack>

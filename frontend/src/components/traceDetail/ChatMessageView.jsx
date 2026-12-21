@@ -5,8 +5,10 @@ import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import Markdown from "src/utils/safe-markdown";
 import { ToolCallCard } from "src/components/tool-call/ToolCallCard";
+import { MessageAttachments } from "src/components/attachments/SpanAttachments";
 import { normalizeMessageRole } from "src/utils/message-role";
 import { messageBlockText, serializeMessageValue } from "src/utils/message-text";
+import { nativePartText } from "src/components/traceDetailDrawer/DrawerRightRenderer/nativeGenAIMessages";
 
 // Role badge colors — keyed into palette.accent so each mode gets its own hue;
 // bg/border derive from the resolved accent via alpha for transparency
@@ -90,22 +92,80 @@ function parseMessages(input) {
   return [];
 }
 
+const isRecord = (value) =>
+  value != null && typeof value === "object" && !Array.isArray(value);
+const isString = (value) => typeof value === "string";
+const isOptionalString = (value) => value == null || isString(value);
+
+// MessageCard renders a tool call's id as a key and its name as a label.
+const isToolCall = (call) =>
+  isRecord(call) &&
+  isOptionalString(call.id) &&
+  isOptionalString(call.name) &&
+  (call.function == null ||
+    (isRecord(call.function) && isOptionalString(call.function.name)));
+const isToolCallList = (value) =>
+  Array.isArray(value) && value.every(isToolCall);
+
+// Metadata MessageCard reads, with the type it can render.
+const MESSAGE_METADATA = {
+  tool_calls: isToolCallList,
+  toolCalls: isToolCallList,
+  name: isString,
+  tool_call_id: isString,
+  toolCallId: isString,
+};
+
+/** Absent metadata is valid; present metadata must have a renderable type. */
+function hasValidMessageMetadata(msg) {
+  return Object.entries(MESSAGE_METADATA).every(
+    ([key, isValid]) => msg[key] == null || isValid(msg[key]),
+  );
+}
+
+const isPartList = (value) =>
+  Array.isArray(value) &&
+  value.every((part) => isString(part) || isRecord(part));
+
+/** A record is a message when it has a non-empty string role, content the
+ * renderer understands and well-typed metadata. */
+function isMessageRecord(msg) {
+  if (!isRecord(msg) || !isString(msg.role) || !msg.role) return false;
+  const { content } = msg;
+  const hasBody =
+    isString(content) ||
+    isPartList(content) ||
+    // A reply in another field (refusal, function_call, audio) comes with
+    // content: null; normalizeMessage shows such a message as its JSON.
+    content === null ||
+    (content === undefined &&
+      (isPartList(msg.parts) ||
+        (isToolCallList(msg.tool_calls) && msg.tool_calls.length > 0) ||
+        (isToolCallList(msg.toolCalls) && msg.toolCalls.length > 0)));
+  return hasBody && hasValidMessageMetadata(msg);
+}
+
 /** Normalize a message to {role, content} format (handles Gemini parts) */
 function normalizeMessage(msg) {
   if (!msg || typeof msg !== "object")
     return { role: "unknown", content: [messageBlockText(msg)] };
   const role = normalizeMessageRole(msg.role);
+  // Keep tool calls, name and tool call id only when they are well typed.
+  const message = { ...msg, role };
+  Object.entries(MESSAGE_METADATA).forEach(([key, isValid]) => {
+    if (message[key] != null && !isValid(message[key])) delete message[key];
+  });
   // OpenAI format: {role, content: "text" or [{type, text}]}
   if (msg.content != null) {
     if (typeof msg.content === "string")
-      return { role, content: [msg.content] };
+      return { ...message, content: [msg.content] };
     if (Array.isArray(msg.content)) {
       return {
-        role,
+        ...message,
         content: msg.content.map(messageBlockText),
       };
     }
-    return { role, content: [serializeMessageValue(msg.content)] };
+    return { ...message, content: [serializeMessageValue(msg.content)] };
   }
   // Gemini format: {role, parts: [{text: "..."}]}
   if (msg.parts && Array.isArray(msg.parts)) {
@@ -115,15 +175,41 @@ function normalizeMessage(msg) {
       const call = p?.functionCall || p?.function_call;
       if (call)
         return `**Tool call:** \`${messageBlockText(call.name)}\`\n\`\`\`json\n${serializeMessageValue(call.args, 2)}\n\`\`\``;
-      return messageBlockText(p);
+      // Native OTel GenAI text parts are {type: "text", content}.
+      return nativePartText(p);
     });
-    return { role, content: texts };
+    return { ...message, content: texts };
   }
-  return { role, content: [serializeMessageValue(msg)] };
+  // The JSON body already shows any tool calls; do not render them twice.
+  delete message.tool_calls;
+  delete message.toolCalls;
+  return { ...message, content: [serializeMessageValue(msg)] };
 }
 
+/** Output alone can select the chat view; keep a non-message input visible. */
+function scalarInputMessages(input) {
+  if (input == null || input === "") return [];
+  let data = input;
+  if (typeof input === "string") {
+    try {
+      data = JSON.parse(input);
+    } catch {
+      return [{ role: "user", content: [input] }];
+    }
+  }
+  if (data == null || Array.isArray(data)) return [];
+  const text = typeof input === "string" ? input : serializeMessageValue(input);
+  return [{ role: "user", content: [text] }];
+}
+
+// ToolCallCard uses JSON.stringify, which throws on cycles; serialize first.
+const toolCallArguments = (call) => {
+  const args = call.function?.arguments || call.arguments || "";
+  return isString(args) ? args : serializeMessageValue(args, 2);
+};
+
 // ── Single Message Card ──
-const MessageCard = ({ message }) => {
+const MessageCard = ({ message, position }) => {
   const role = normalizeMessageRole(message.role, "user");
   const style = getRoleStyle(role);
   const content = message.content;
@@ -162,10 +248,10 @@ const MessageCard = ({ message }) => {
           bgcolor: style.bg,
         }}
       >
-        <Iconify icon={style.icon} width={14} sx={{ color: style.color }} />
+        <Iconify icon={style.icon} width={13} sx={{ color: style.color }} />
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: style.color,
             textTransform: "capitalize",
@@ -174,14 +260,14 @@ const MessageCard = ({ message }) => {
           {role}
         </Typography>
         {name && (
-          <Typography sx={{ fontSize: 12, color: style.color, opacity: 0.7 }}>
+          <Typography sx={{ fontSize: 11, color: style.color, opacity: 0.7 }}>
             : {name}
           </Typography>
         )}
         {toolCallId && (
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.disabled",
               ml: "auto",
               fontFamily: "monospace",
@@ -199,27 +285,37 @@ const MessageCard = ({ message }) => {
           py: 1,
           // Message text at the UI default (12/18), like the rest of the
           // drawer; markdown blocks inherit it rather than the 13px body.
-          fontSize: 12,
-          lineHeight: "18px",
+          fontSize: 11,
+          lineHeight: "16px",
           color: "text.primary",
           "& p, & li, & td, & th": {
             fontSize: "inherit",
             lineHeight: "inherit",
           },
           "& p": { m: 0 },
-          "& pre": { whiteSpace: "pre-wrap", fontSize: 12 },
+          "& pre": { whiteSpace: "pre-wrap", fontSize: 11 },
         }}
       >
         {textContent ? (
           <Markdown>{textContent}</Markdown>
         ) : (
           <Typography
-            sx={{ fontSize: 12, color: "text.disabled", fontStyle: "italic" }}
+            sx={{ fontSize: 11, color: "text.disabled", fontStyle: "italic" }}
           >
             (empty)
           </Typography>
         )}
       </Box>
+
+      {/* Images attached to this message. They come from the span view's
+          SpanAttachmentsProvider; without one, nothing renders here. */}
+      {position && (
+        <MessageAttachments
+          direction={position.direction}
+          messageIndex={position.messageIndex}
+          role={role}
+        />
+      )}
 
       {/* Tool calls within this message */}
       {toolCalls?.length > 0 && (
@@ -229,7 +325,7 @@ const MessageCard = ({ message }) => {
               key={tc.id || i}
               toolCall={{
                 name: tc.function?.name || tc.name || "tool",
-                arguments: tc.function?.arguments || tc.arguments || "",
+                arguments: toolCallArguments(tc),
               }}
             />
           ))}
@@ -239,7 +335,14 @@ const MessageCard = ({ message }) => {
   );
 };
 
-MessageCard.propTypes = { message: PropTypes.object.isRequired };
+MessageCard.propTypes = {
+  message: PropTypes.object.isRequired,
+  // Where the message sits in its own list, as attachment references name it.
+  position: PropTypes.shape({
+    direction: PropTypes.oneOf(["input", "output"]).isRequired,
+    messageIndex: PropTypes.number.isRequired,
+  }),
+};
 
 // ── ChatMessageView ──
 const ChatMessageView = ({
@@ -257,8 +360,10 @@ const ChatMessageView = ({
   // Prefer attribute-extracted messages (from span_attributes like llm.inputMessages)
   // Fall back to parsing raw input as OpenAI messages format
   const messages = useMemo(() => {
-    if (attrInputMessages?.length > 0) return attrInputMessages;
-    return parseMessages(input);
+    if (attrInputMessages?.length > 0)
+      return attrInputMessages.map(normalizeMessage);
+    const parsed = parseMessages(input);
+    return parsed.length > 0 ? parsed : scalarInputMessages(input);
   }, [input, attrInputMessages]);
 
   // Parse output — prefer attribute-extracted, fall back to raw output
@@ -276,11 +381,9 @@ const ChatMessageView = ({
       }
     }
     if (data == null || (Array.isArray(data) && data.length === 0)) return [];
-    // Role-bearing arrays are separate messages; other arrays are reply blocks.
-    if (
-      Array.isArray(data) &&
-      data.every((message) => typeof message?.role === "string" && message.role)
-    ) {
+    // Arrays of messages are separate messages. Any other array, such as
+    // structured-output records, stays visible as JSON reply blocks.
+    if (Array.isArray(data) && data.every(isMessageRecord)) {
       return data.map(normalizeMessage);
     }
     // Raw OpenAI completion: {choices: [{message: {role, content}}]}.
@@ -305,10 +408,18 @@ const ChatMessageView = ({
     return [normalizeMessage({ role: "assistant", content: data })];
   }, [output, attrOutputMessages]);
 
-  const allMessages = useMemo(
-    () => [...messages, ...outputMessages],
-    [messages, outputMessages],
-  );
+  // Every message keeps its index within its own list (input or output):
+  // that index is what an attachment reference's message_index points at.
+  const allMessages = useMemo(() => {
+    const placed = (direction) => (message, messageIndex) => ({
+      message,
+      position: { direction, messageIndex },
+    });
+    return [
+      ...messages.map(placed("input")),
+      ...outputMessages.map(placed("output")),
+    ];
+  }, [messages, outputMessages]);
 
   const COLLAPSE_THRESHOLD = 4;
   const shouldCollapse = allMessages.length > COLLAPSE_THRESHOLD && !showAll;
@@ -345,16 +456,16 @@ const ChatMessageView = ({
             >
               <Iconify
                 icon="solar:brain-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary" }}
               />
               <Typography
-                sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
+                sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}
               >
                 {model}
               </Typography>
               {provider && (
-                <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+                <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
                   ({provider})
                 </Typography>
               )}
@@ -366,37 +477,37 @@ const ChatMessageView = ({
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 0.25,
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.secondary",
               }}
             >
               {promptTokens ? (
                 <>
-                  <Typography component="span" sx={{ fontSize: 12 }}>
+                  <Typography component="span" sx={{ fontSize: 11 }}>
                     {promptTokens.toLocaleString()}
                   </Typography>
                   <Iconify
                     icon="solar:arrow-down-linear"
-                    width={12}
+                    width={11}
                     sx={{ color: "text.secondary" }}
                   />
                   <Box component="span" sx={{ mx: 0.25 }}>
                     {" "}
                   </Box>
-                  <Typography component="span" sx={{ fontSize: 12 }}>
+                  <Typography component="span" sx={{ fontSize: 11 }}>
                     {(completionTokens || 0).toLocaleString()}
                   </Typography>
                   <Iconify
                     icon="solar:arrow-up-linear"
-                    width={12}
+                    width={11}
                     sx={{ color: "text.secondary" }}
                   />
-                  <Typography component="span" sx={{ fontSize: 12, ml: 0.5 }}>
+                  <Typography component="span" sx={{ fontSize: 11, ml: 0.5 }}>
                     (Σ {(totalTokens || 0).toLocaleString()})
                   </Typography>
                 </>
               ) : (
-                <Typography component="span" sx={{ fontSize: 12 }}>
+                <Typography component="span" sx={{ fontSize: 11 }}>
                   {(totalTokens || 0).toLocaleString()} tokens
                 </Typography>
               )}
@@ -408,7 +519,10 @@ const ChatMessageView = ({
       {/* Messages */}
       {shouldCollapse && (
         <>
-          <MessageCard message={visibleMessages[0]} />
+          <MessageCard
+            message={visibleMessages[0].message}
+            position={visibleMessages[0].position}
+          />
           <Button
             size="small"
             variant="text"
@@ -417,13 +531,23 @@ const ChatMessageView = ({
           >
             Show {hiddenCount} more message{hiddenCount > 1 ? "s" : ""}...
           </Button>
-          {visibleMessages.slice(1).map((msg, i) => (
-            <MessageCard key={i + 1} message={msg} />
+          {visibleMessages.slice(1).map((entry, i) => (
+            <MessageCard
+              key={i + 1}
+              message={entry.message}
+              position={entry.position}
+            />
           ))}
         </>
       )}
       {!shouldCollapse &&
-        allMessages.map((msg, i) => <MessageCard key={i} message={msg} />)}
+        allMessages.map((entry, i) => (
+          <MessageCard
+            key={i}
+            message={entry.message}
+            position={entry.position}
+          />
+        ))}
 
       {showAll && allMessages.length > COLLAPSE_THRESHOLD && (
         <Button

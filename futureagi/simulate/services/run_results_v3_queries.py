@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -80,7 +81,11 @@ from simulate.services.harness_scenarios import (
     SIMULATED_USER_ONLY,
     level_label,
 )
-from simulate.services.hosted_harness_ingestion import UNVERIFIED_KEY, graded_sub_goals
+from simulate.services.hosted_harness_ingestion import (
+    UNVERIFIED_KEY,
+    graded_sub_goals,
+    withheld_sub_goals,
+)
 from simulate.services.run_call_match import ENUM_FILTERS, TEXT_FILTERS
 from simulate.services.run_reliability_v3 import (
     NOT_COMPARABLE,
@@ -91,6 +96,7 @@ from simulate.services.run_reliability_v3 import (
 )
 from simulate.services.run_results_v3 import OUTCOME_LABELS, build_evaluation_catalog
 from simulate.services.run_results_v3_expressions import (
+    LABEL_SPACE_CLASS,
     NormalizedEvalNumber,
     PercentileCont,
     _json_text,
@@ -128,7 +134,16 @@ from simulate.types import (
     CallActorDelivery,
     CallActorFacetValue,
 )
-from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
+from simulate.utils.processing_outcomes import (
+    CONCURRENCY_LIMIT_REGEX_PATTERN,
+    HARNESS_VERDICT_WITHHELD_KEY,
+    REASON_INPUT_MISSING,
+)
+
+# Positive match only; never negate directly over JSONB without boolean coercion.
+_SILENT_AGENT_SKIP = Q(**{f"call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True})
+
+logger = logging.getLogger(__name__)
 
 OUTCOMES = tuple(OUTCOME_LABELS)
 # Outcomes that judge the agent. Errored and inconclusive calls never ran to a verdict,
@@ -426,7 +441,7 @@ def _choice_array_matches(
     eval_id: str, label: str, *, nested: bool, field: str | Expression = "eval_outputs"
 ) -> Q:
     keys = (eval_id, "output", "choices") if nested else (eval_id, "output")
-    pattern = f"^[[:space:]]*{re.escape(label)}[[:space:]]*$"
+    pattern = f"^{LABEL_SPACE_CLASS}*{re.escape(label)}{LABEL_SPACE_CLASS}*$"
     path = f'$[*] ? (@ like_regex {json.dumps(pattern)} flag "i")'
     return Q(
         Func(
@@ -800,6 +815,7 @@ def _completed_outcome_whens(
     def _by_evals(inconclusive: Q) -> list[When]:
         return [
             When(failed_eval, then=Value("failed")),
+            When(_SILENT_AGENT_SKIP, then=Value("inconclusive")),
             When(
                 Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE))
                 & Q(Exact(eval_passed, Value(False))),
@@ -832,6 +848,18 @@ def _completed_outcome_whens(
             )
             & failed_required_eval,
             then=Value("failed"),
+        ),
+        When(
+            judged
+            & Q(
+                call_metadata__harness_outcome_status__in=[
+                    *HARNESS_NO_SCORE,
+                    *HARNESS_INCONCLUSIVE,
+                    *HARNESS_PASSED,
+                ]
+            )
+            & _SILENT_AGENT_SKIP,
+            then=Value("inconclusive"),
         ),
         When(
             judged
@@ -955,6 +983,14 @@ def _call_outcome(
         When(agent_harness_error, then=Value("failed")),
         When(harness_error, then=Value("error")),
         When(status__in=list(ERRORED_CALL_STATUSES), then=Value("error")),
+        When(
+            (Q(eval_outputs={}) | Q(eval_outputs__isnull=True))
+            & (
+                Q(ended_reason__iregex=CONCURRENCY_LIMIT_REGEX_PATTERN)
+                | Q(error_message__iregex=CONCURRENCY_LIMIT_REGEX_PATTERN)
+            ),
+            then=Value("error"),
+        ),
         When(~Q(status="completed"), then=Value("inconclusive")),
         *_completed_outcome_whens(
             failed_eval,
@@ -1557,6 +1593,36 @@ def _summary_from_values(values: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def run_outcome_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
+    """Batch history outcomes for executions of one run test, using the v3 verdicts."""
+    if not executions:
+        return {}
+    rows = (
+        run_calls_queryset(executions[0], [execution.id for execution in executions])
+        .order_by()
+        .values("test_execution_id")
+        .annotate(
+            total=Count("id"),
+            measured=Count("id", filter=Q(result_outcome__in=EVALUATED_OUTCOMES)),
+            **{
+                f"outcome_{outcome}": Count("id", filter=Q(result_outcome=outcome))
+                for outcome in OUTCOMES
+            },
+        )
+    )
+    values_by_execution = {row["test_execution_id"]: row for row in rows}
+    # Empty runs have no grouped row. Preserve v3's zero measured / null rate,
+    # rather than falling back to receipts or transport completion percentages.
+    summaries = {}
+    for execution in executions:
+        summary = _summary_from_values(values_by_execution.get(execution.id, {}))
+        summaries[execution.id] = {
+            field: summary[field]
+            for field in ("total", "outcomes", "measured", "pass_rate")
+        }
+    return summaries
+
+
 def _result_sub_goals_expression(*, pinned: bool = False) -> Coalesce:
     """A call's own sub-goals, else its authored scenario's, as the rows show."""
     empty = Value([], output_field=JSONField())
@@ -1779,15 +1845,26 @@ def run_call_facets(
     rows: Callable[[], list[dict[str, Any]]],
     calls: Callable[[], QuerySet],
     facets_cache_key: str | None = None,
+    *,
+    timeout: int = 60 * 60,
 ) -> dict[str, list[dict[str, Any]]]:
     """Facets of the call-value rows; ``calls`` are the same calls, unannotated."""
-    if facets_cache_key and (cached := cache.get(facets_cache_key)) is not None:
-        return cached
+    if facets_cache_key:
+        try:
+            cached = cache.get(facets_cache_key)
+        except Exception:  # noqa: BLE001 - cache backend failure fails open to DB query
+            logger.warning("Could not read cached run call facets", exc_info=True)
+            cached = None
+        if cached is not None:
+            return cached
     facets = row_facets(rows())
     facets["sub_goal"] = _sub_goal_facet(calls())
     facets["actor"] = cast(list[dict[str, Any]], _call_actor_facet(calls()))
     if facets_cache_key:
-        cache.set(facets_cache_key, facets, timeout=60 * 60)
+        try:
+            cache.set(facets_cache_key, facets, timeout=timeout)
+        except Exception:  # noqa: BLE001 - cache backend failure fails open after facets built
+            logger.warning("Could not cache run call facets", exc_info=True)
     return facets
 
 
@@ -1870,6 +1947,11 @@ def build_run_comparison(
                 result_failure_domain=_json_text(
                     "call_metadata", "hosted_harness_receipt", "failure", "domain"
                 ),
+                result_verdict_withheld=Case(
+                    When(_SILENT_AGENT_SKIP, then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
             )
             fields += [
                 "result_eval_outcome",
@@ -1878,6 +1960,7 @@ def build_run_comparison(
                 "result_unverified",
                 "result_failure_domain",
                 "result_required_rule",
+                "result_verdict_withheld",
             ]
         for scenario_key, scenario_label, outcome, *trial in calls.values_list(
             *fields
@@ -1896,14 +1979,26 @@ def build_run_comparison(
                     unverified,
                     failure_domain,
                     required_rule,
+                    silent_agent,
                 ) = trial
+                if isinstance(sub_goals, list):
+                    effective_sub_goals = (
+                        withheld_sub_goals(sub_goals) if silent_agent else sub_goals
+                    )
+                    effective_sub_goals = graded_sub_goals(
+                        effective_sub_goals, unverified or []
+                    )
+                else:
+                    effective_sub_goals = None
+                effective_harness_status = (
+                    "inconclusive"
+                    if silent_agent
+                    and str(harness_status or "").lower() in HARNESS_PASSED
+                    else harness_status
+                )
                 trials.setdefault(key, run_compare.ScenarioTrials(labels[key])).add(
-                    (
-                        graded_sub_goals(sub_goals, unverified or [])
-                        if isinstance(sub_goals, list)
-                        else None
-                    ),
-                    harness_status,
+                    effective_sub_goals,
+                    effective_harness_status,
                     outcome,
                     eval_outcome,
                     {"domain": failure_domain} if failure_domain else None,

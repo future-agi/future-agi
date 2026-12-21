@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Chip,
   Collapse,
   Drawer,
   FormControl,
@@ -27,6 +26,7 @@ import {
   useUpdateAnnotationQueue,
   useUpdateAnnotationQueueStatus,
 } from "src/api/annotation-queues/annotation-queues";
+import { useCopyAnnotationQueueItems } from "src/api/annotation-queues/duplicate-queue-items";
 import LabelPicker from "./components/label-picker";
 import AnnotatorPicker from "./components/annotator-picker";
 import {
@@ -52,6 +52,7 @@ const RESERVATION_TIMEOUT_OPTIONS = [
 ];
 
 const DEFAULT_VALUES = {
+  mode: "standard",
   name: "",
   description: "",
   instructions: "",
@@ -124,6 +125,9 @@ export default function CreateQueueDrawer({
   onCreated,
 }) {
   const isEdit = editQueue && editQueue.id && !editQueue._isDuplicate;
+  const isDuplicate = Boolean(
+    editQueue?._isDuplicate && editQueue?._sourceQueueId,
+  );
   const { user } = useAuthContext();
   const { mutate: createQueue, isPending: isCreating } =
     useCreateAnnotationQueue();
@@ -131,8 +135,12 @@ export default function CreateQueueDrawer({
     useUpdateAnnotationQueue();
   const { mutate: updateStatus, isPending: isStatusUpdating } =
     useUpdateAnnotationQueueStatus();
-  const isPending = isCreating || isUpdating || isStatusUpdating;
+  const { mutate: copyQueueItems, isPending: isCopyingItems } =
+    useCopyAnnotationQueueItems();
+  const isPending =
+    isCreating || isUpdating || isStatusUpdating || isCopyingItems;
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [includeItems, setIncludeItems] = useState(true);
 
   // Status lives behind its own state-machine endpoint, so only offer targets
   // the backend will accept from the queue's current status (plus the current
@@ -149,6 +157,7 @@ export default function CreateQueueDrawer({
     defaultValues: DEFAULT_VALUES,
   });
 
+  const mode = watch("mode");
   const annotators = watch("annotators");
   const autoAssign = watch("autoAssign");
   const annotatorCount = annotators.filter(isQueueAnnotatorRole).length;
@@ -172,6 +181,7 @@ export default function CreateQueueDrawer({
           roles: queueRoleList(a),
         })) || [];
       reset({
+        mode: editQueue.mode || "standard",
         name: editQueue.name || "",
         description: editQueue.description || "",
         instructions: editQueue.instructions || "",
@@ -185,6 +195,7 @@ export default function CreateQueueDrawer({
         annotators: qAnnotators,
         status: editQueue.status || "draft",
       });
+      setIncludeItems(Boolean(editQueue._isDuplicate && editQueue._sourceQueueId));
       setAdvancedOpen(false);
     } else if (open) {
       // Pre-select the current user as manager for new queues
@@ -219,7 +230,8 @@ export default function CreateQueueDrawer({
       reservation_timeout_minutes: formData.reservation_timeout_minutes,
       requires_review: formData.requires_review,
       auto_assign: formData.autoAssign,
-      label_ids: formData.label_ids,
+      ...(!isEdit ? { mode: formData.mode } : {}),
+      ...(formData.mode === "pairwise" ? {} : { label_ids: formData.label_ids }),
       annotator_ids: formData.annotators.map((a) => a.userId),
       annotator_roles: Object.fromEntries(
         formData.annotators.map((a) => [a.userId, a.roles || [a.role]]),
@@ -255,6 +267,23 @@ export default function CreateQueueDrawer({
       createQueue(payload, {
         onSuccess: (data) => {
           const created = data?.data?.result || data?.data;
+          const createdId = created?.id;
+          if (isDuplicate && includeItems && createdId) {
+            copyQueueItems(
+              {
+                sourceQueueId: editQueue._sourceQueueId,
+                targetQueueId: createdId,
+                mode: formData.mode,
+              },
+              {
+                onSettled: () => {
+                  onCreated?.(created);
+                  onClose();
+                },
+              },
+            );
+            return;
+          }
           onCreated?.(created);
           onClose();
         },
@@ -337,7 +366,7 @@ export default function CreateQueueDrawer({
                       }
                       inputProps={{ maxLength: 255 }}
                       FormHelperTextProps={{
-                        sx: { ml: 0, color: "text.disabled" },
+                        sx: { ml: 0, color: "text.secondary" },
                       }}
                       sx={{
                         "& .MuiOutlinedInput-root": { borderRadius: "4px" },
@@ -362,6 +391,25 @@ export default function CreateQueueDrawer({
                         "& .MuiOutlinedInput-root": { borderRadius: "4px" },
                       }}
                     />
+                  )}
+                />
+
+                <Controller
+                  name="mode"
+                  control={control}
+                  render={({ field }) => (
+                    <TextField
+                      {...field}
+                      select
+                      label="Queue mode"
+                      size="small"
+                      fullWidth
+                      disabled={!!isEdit}
+                      helperText="Mode cannot be changed after creation. Pairwise compares two sources without labels."
+                    >
+                      <MenuItem value="standard">Standard</MenuItem>
+                      <MenuItem value="pairwise">Pairwise</MenuItem>
+                    </TextField>
                   )}
                 />
 
@@ -393,38 +441,41 @@ export default function CreateQueueDrawer({
             </Section>
 
             {/* ── Section: Annotation Labels ───────────────── */}
-            <Section
-              title="Annotation Labels"
-              subtitle="Choose labels that annotators will assign to items in this queue."
-            >
-              <Controller
-                name="label_ids"
-                control={control}
-                rules={{
-                  validate: (value) =>
-                    (Array.isArray(value) && value.length > 0) ||
-                    "At least one label is required",
-                }}
-                render={({ field, fieldState }) => (
-                  <>
-                    <LabelPicker
-                      selectedIds={field.value}
-                      onChange={(ids) => field.onChange(ids)}
-                      lockLastSelected={isEdit}
-                    />
-                    {fieldState.error && (
-                      <Typography
-                        variant="caption"
-                        color="error.main"
-                        sx={{ mt: 0.75, display: "block" }}
-                      >
-                        {fieldState.error.message}
-                      </Typography>
-                    )}
-                  </>
-                )}
-              />
-            </Section>
+            {mode !== "pairwise" && (
+              <Section
+                title="Annotation Labels"
+                subtitle="Choose labels that annotators will assign to items in this queue."
+              >
+                <Controller
+                  name="label_ids"
+                  control={control}
+                  rules={{
+                    validate: (value) =>
+                      mode === "pairwise" ||
+                      (Array.isArray(value) && value.length > 0) ||
+                      "At least one label is required",
+                  }}
+                  render={({ field, fieldState }) => (
+                    <>
+                      <LabelPicker
+                        selectedIds={field.value}
+                        onChange={(ids) => field.onChange(ids)}
+                        lockLastSelected={isEdit}
+                      />
+                      {fieldState.error && (
+                        <Typography
+                          variant="caption"
+                          color="error.main"
+                          sx={{ mt: 0.75, display: "block" }}
+                        >
+                          {fieldState.error.message}
+                        </Typography>
+                      )}
+                    </>
+                  )}
+                />
+              </Section>
+            )}
 
             {/* ── Section: Annotators ──────────────────────── */}
             <Section
@@ -506,7 +557,7 @@ export default function CreateQueueDrawer({
                         "How many annotators must label each item — at most the number you've added"
                       }
                       FormHelperTextProps={{
-                        sx: { ml: 0, color: "text.disabled" },
+                        sx: { ml: 0, color: "text.secondary" },
                       }}
                       sx={{
                         "& .MuiOutlinedInput-root": { borderRadius: "4px" },
@@ -533,13 +584,52 @@ export default function CreateQueueDrawer({
                     placeholder="If the response is unclear or incomplete, choose the closest matching label"
                     helperText="Supports markdown formatting"
                     FormHelperTextProps={{
-                      sx: { ml: 0, color: "text.disabled" },
+                      sx: { ml: 0, color: "text.secondary" },
                     }}
                     sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
                   />
                 )}
               />
             </Section>
+
+            {/* ── Section: Duplicate options ────────────────── */}
+            {isDuplicate && (
+              <Box
+                sx={{
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: "4px",
+                  px: 1.5,
+                  py: 1,
+                }}
+              >
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={includeItems}
+                      onChange={(e) => setIncludeItems(e.target.checked)}
+                    />
+                  }
+                  label={
+                    <Typography variant="body2">
+                      {typeof editQueue?.total_items === "number" &&
+                      editQueue.total_items > 0
+                        ? `Include items from original queue (${editQueue.total_items})`
+                        : "Include items from original queue"}
+                    </Typography>
+                  }
+                />
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ display: "block", pl: 3.5 }}
+                >
+                  Copies the original queue&apos;s items without existing
+                  annotations or review history.
+                </Typography>
+              </Box>
+            )}
 
             {/* ── Advanced Settings (collapsible) ──────────── */}
             <Box>
@@ -563,13 +653,13 @@ export default function CreateQueueDrawer({
                       ? "solar:alt-arrow-down-linear"
                       : "solar:alt-arrow-right-linear"
                   }
-                  width={20}
+                  width={18}
                   sx={{ color: "text.secondary" }}
                 />
                 <Typography
                   variant="subtitle2"
                   color="text.secondary"
-                  sx={{ fontSize: 12 }}
+                  sx={{ fontSize: 11 }}
                 >
                   Advanced settings
                 </Typography>
@@ -599,7 +689,7 @@ export default function CreateQueueDrawer({
                     <FormControl>
                       <FormLabel
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           mb: 0.5,
                           color: "text.secondary",
                           fontWeight: "fontWeightMedium",
@@ -617,56 +707,6 @@ export default function CreateQueueDrawer({
                               control={<Radio size="small" />}
                               label={
                                 <Typography variant="body2">Manual</Typography>
-                              }
-                            />
-                            <FormControlLabel
-                              value="round_robin"
-                              disabled
-                              control={<Radio size="small" />}
-                              label={
-                                <Stack
-                                  direction="row"
-                                  alignItems="center"
-                                  spacing={1}
-                                >
-                                  <Typography
-                                    variant="body2"
-                                    color="text.disabled"
-                                  >
-                                    Round Robin
-                                  </Typography>
-                                  <Chip
-                                    label="Coming soon"
-                                    size="small"
-                                    variant="outlined"
-                                    color="primary"
-                                  />
-                                </Stack>
-                              }
-                            />
-                            <FormControlLabel
-                              value="load_balanced"
-                              disabled
-                              control={<Radio size="small" />}
-                              label={
-                                <Stack
-                                  direction="row"
-                                  alignItems="center"
-                                  spacing={1}
-                                >
-                                  <Typography
-                                    variant="body2"
-                                    color="text.disabled"
-                                  >
-                                    Load Balanced
-                                  </Typography>
-                                  <Chip
-                                    label="Coming soon"
-                                    size="small"
-                                    variant="outlined"
-                                    color="primary"
-                                  />
-                                </Stack>
                               }
                             />
                           </RadioGroup>
@@ -687,7 +727,7 @@ export default function CreateQueueDrawer({
                           fullWidth
                           helperText="How long an item stays reserved for an annotator"
                           FormHelperTextProps={{
-                            sx: { ml: 0, color: "text.disabled" },
+                            sx: { ml: 0, color: "text.secondary" },
                           }}
                           sx={{
                             "& .MuiOutlinedInput-root": { borderRadius: "4px" },

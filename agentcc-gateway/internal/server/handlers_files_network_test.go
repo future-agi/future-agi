@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
-	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 )
 
 func TestFileRoutesHonourNetworkRules(t *testing.T) {
@@ -48,26 +48,18 @@ func TestFileRoutesHonourNetworkRules(t *testing.T) {
 				meta := h.fileStore.Upload(extractOrgID(newRequest("192.0.2.10:1234", ""), h), "a.txt", "assistants", []byte("stored-bytes"))
 
 				refused := newRequest("192.0.2.11:1234", meta.ID)
-				caller, ok := h.asyncCaller(refused)
-				if !ok {
-					t.Fatal("test key was not recognised")
-				}
-				want := httptest.NewRecorder()
-				models.WriteError(want, h.resultNetworkAdmission(refused, &caller))
-				if want.Code != http.StatusForbidden {
-					t.Fatalf("policy refusal is %d; want 403", want.Code)
-				}
+				gate := middleware.KeyAuth(s.keyStore, true, nil)
 				w := httptest.NewRecorder()
-				route.call(h)(w, refused)
-				if w.Code != want.Code || w.Body.String() != want.Body.String() {
-					t.Errorf("refused caller got %d %s; want %d %s", w.Code, w.Body.String(), want.Code, want.Body.String())
+				gate(http.HandlerFunc(route.call(h))).ServeHTTP(w, refused)
+				if w.Code != http.StatusForbidden {
+					t.Errorf("refused caller got %d %s; want 403", w.Code, w.Body.String())
 				}
 				if h.fileStore.Get(meta.ID, extractOrgID(refused, h)) == nil {
 					t.Error("refused request removed the file")
 				}
 
 				w = httptest.NewRecorder()
-				route.call(h)(w, newRequest("192.0.2.10:1234", meta.ID))
+				gate(http.HandlerFunc(route.call(h))).ServeHTTP(w, newRequest("192.0.2.10:1234", meta.ID))
 				if w.Code != http.StatusOK {
 					t.Fatalf("allowed caller got %d: %s", w.Code, w.Body.String())
 				}
@@ -118,23 +110,14 @@ func TestFileUploadHonoursNetworkRules(t *testing.T) {
 				return r
 			}
 
-			refused := newUpload("192.0.2.11:1234")
-			caller, ok := h.asyncCaller(refused)
-			if !ok {
-				t.Fatal("test key was not recognised")
-			}
-			want := httptest.NewRecorder()
-			models.WriteError(want, h.resultNetworkAdmission(refused, &caller))
-			if want.Code != http.StatusForbidden {
-				t.Fatalf("policy refusal is %d; want 403", want.Code)
-			}
+			gate := middleware.KeyAuth(s.keyStore, true, nil)
 			w := httptest.NewRecorder()
 			refusedUpload := newUpload("192.0.2.11:1234")
 			body := &countedReads{r: refusedUpload.Body}
 			refusedUpload.Body = io.NopCloser(body)
-			h.UploadFile(w, refusedUpload)
-			if w.Code != want.Code || w.Body.String() != want.Body.String() {
-				t.Errorf("refused upload got %d %s; want %d %s", w.Code, w.Body.String(), want.Code, want.Body.String())
+			gate(http.HandlerFunc(h.UploadFile)).ServeHTTP(w, refusedUpload)
+			if w.Code != http.StatusForbidden {
+				t.Errorf("refused upload got %d %s; want 403", w.Code, w.Body.String())
 			}
 			if body.reads != 0 {
 				t.Errorf("refused upload read its body %d times; want 0", body.reads)
@@ -144,7 +127,7 @@ func TestFileUploadHonoursNetworkRules(t *testing.T) {
 			}
 
 			w = httptest.NewRecorder()
-			h.UploadFile(w, newUpload("192.0.2.10:1234"))
+			gate(http.HandlerFunc(h.UploadFile)).ServeHTTP(w, newUpload("192.0.2.10:1234"))
 			if w.Code != http.StatusOK {
 				t.Fatalf("allowed upload got %d: %s", w.Code, w.Body.String())
 			}

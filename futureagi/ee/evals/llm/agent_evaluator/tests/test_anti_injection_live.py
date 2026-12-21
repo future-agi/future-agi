@@ -12,7 +12,6 @@ import pytest
 from agentic_eval.core.utils.model_config import ModelConfigs
 from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
 
-
 TURING_MODELS = [
     ModelConfigs.TURING_SMALL.model_name,
     ModelConfigs.TURING_FLASH.model_name,

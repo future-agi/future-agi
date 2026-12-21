@@ -1,7 +1,9 @@
+import inspect
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
+from weakref import ref
 
 from django.utils.deprecation import MiddlewareMixin
 
@@ -23,9 +25,31 @@ _current_user: ContextVar = ContextVar("current_user", default=None)
 _no_workspace_access: ContextVar = ContextVar("no_workspace_access", default=False)
 
 
+_membership_request: ContextVar = ContextVar("membership_request", default=None)
+
+
+def bind_membership_memo(request, user):
+    request._membership_user = user
+    request._organization_memberships = {}
+    _membership_request.set(ref(request))
+
+
+def membership_memo(user):
+    reference = _membership_request.get()
+    request = reference() if reference is not None else None
+    if request is not None and request._membership_user is user:
+        return request._organization_memberships
+    return None
+
+
 def get_current_workspace():
     """Return the workspace for the current request, or None."""
     return _current_workspace.get()
+
+
+def workspace_scope_is_empty() -> bool:
+    """Whether the current context intentionally excludes workspace-scoped rows."""
+    return no_workspace_access_bound() and get_current_workspace() is None
 
 
 def no_workspace_access_bound():
@@ -56,6 +80,7 @@ def set_workspace_context(
     organization=_UNSET,
     user=_UNSET,
     no_workspace_access=_UNSET,
+    require_workspace=_UNSET,
 ):
     """Set the per-request context.
 
@@ -74,12 +99,15 @@ def set_workspace_context(
         _current_organization.set(organization)
     if user is not _UNSET:
         _current_user.set(user)
+    if no_workspace_access is _UNSET and require_workspace is not _UNSET:
+        no_workspace_access = require_workspace
     if no_workspace_access is not _UNSET:
         _no_workspace_access.set(no_workspace_access is True)
 
 
 def clear_workspace_context():
     """Remove all per-request context."""
+    _membership_request.set(None)
     _current_workspace.set(None)
     _current_organization.set(None)
     _current_user.set(None)
@@ -113,6 +141,18 @@ def restored_workspace_context(
 
 def restores_workspace_context(func):
     """Restore the caller's context after a synchronous function sets its own."""
+
+    # Calling these returns before the body runs, so the restore would happen
+    # first and the body would later run with the caller's context changed.
+    if (
+        inspect.iscoroutinefunction(func)
+        or inspect.isasyncgenfunction(func)
+        or inspect.isgeneratorfunction(func)
+    ):
+        raise TypeError(
+            "restores_workspace_context supports synchronous functions only; "
+            f"{getattr(func, '__qualname__', func)!r} is a coroutine or generator function"
+        )
 
     @wraps(func)
     def wrapper(*args, **kwargs):

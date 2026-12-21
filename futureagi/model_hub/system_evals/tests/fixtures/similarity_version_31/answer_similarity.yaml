@@ -1,5 +1,6 @@
 eval_id: 57
 name: answer_similarity
+display_name: "Answer Similarity"
 description: Evaluates the similarity between the expected and actual responses
 eval_tags:
 - NLP Metrics

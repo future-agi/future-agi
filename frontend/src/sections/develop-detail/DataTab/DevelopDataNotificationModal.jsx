@@ -1,19 +1,12 @@
 import { LoadingButton } from "@mui/lab";
-import {
-  Box,
-  Dialog,
-  DialogActions,
-  DialogTitle,
-  IconButton,
-  Typography,
-} from "@mui/material";
+import { Box, DialogActions, DialogTitle, Typography } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
-import Iconify from "src/components/iconify";
 
 const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -31,15 +24,12 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
             <Typography
               fontWeight={600}
               color="text.primary"
-              fontSize="16px"
-              lineHeight={"24px"}
+              fontSize="14px"
+              lineHeight={"22px"}
               variant="m2"
             >
               Reasons for Unable to Process File
             </Typography>
-            <IconButton onClick={onClose}>
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
           </Box>
 
           <Box
@@ -69,13 +59,13 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
                   key={index}
                   variant="body2"
                   color="text.secondary"
-                  fontSize={"12px"}
+                  fontSize={"11px"}
                   sx={{
                     margin: 0,
                     padding: 0,
                     px: 0.5,
                     fontWeight: 400,
-                    lineHeight: "22px",
+                    lineHeight: "20px",
                   }}
                 >
                   {`${index + 1}. ${reason}`}
@@ -100,9 +90,9 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
             >
               <Typography
                 variant="s2"
-                fontSize="12px"
+                fontSize="11px"
                 fontWeight={600}
-                lineHeight={"18px"}
+                lineHeight={"16px"}
               >
                 Okay, got it
               </Typography>
@@ -110,7 +100,7 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
           </DialogActions>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

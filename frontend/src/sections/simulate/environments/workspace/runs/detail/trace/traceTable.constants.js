@@ -71,6 +71,13 @@ export const TRACE_COLUMNS = [
     group: "Scenario details",
   },
   {
+    key: "backgroundNoise",
+    label: "Background noise",
+    defaultOn: true,
+    width: 170,
+    group: "Scenario details",
+  },
+  {
     key: "csat",
     label: "CSAT",
     defaultOn: true,
@@ -120,8 +127,12 @@ export const TRACE_COLUMNS = [
   },
 ];
 
-// Columns a chat run has no data for: interruptions only happen on a voice call.
-export const VOICE_ONLY_COLUMNS = new Set(["aiInterruptions", "stopLatency"]);
+// Columns a chat run has no data for: interruptions and background noise only happen on a voice call.
+export const VOICE_ONLY_COLUMNS = new Set([
+  "aiInterruptions",
+  "stopLatency",
+  "backgroundNoise",
+]);
 
 // A chat run has no voice metrics. Without the run's agent type, its calls
 // decide.
@@ -169,7 +180,10 @@ export const METRIC_THRESHOLDS = {
   tokens: { direction: "highIsBad", bad: 6000 },
 };
 
-export const isBad = (metric, value) => {
+export const isBad = (metric, value, options = {}) => {
+  if (metric === "latency" && (options?.chatRun || options?.isBenchmark)) {
+    return false;
+  }
   const spec = METRIC_THRESHOLDS[metric];
   if (!spec || value == null || Number.isNaN(value)) return false;
   return spec.direction === "lowIsBad" ? value <= spec.bad : value >= spec.bad;
@@ -369,6 +383,25 @@ export const CHECK_LINE_COPY = {
   heading: { subGoals: "Sub-goals", evals: "Required evals" },
   failedOf: (failed, total, someApply) =>
     `${failed} of ${total}${someApply ? " that apply" : ""} failed`,
+  flakyOf: (failed, flaky, total, someApply) =>
+    `${failed ? `${failed} failed · ` : ""}${flaky} flaky of ${total}${someApply ? " that apply" : ""}`,
+  // The row's trial chips: every trial pooled, or one trial's own sub-goals.
+  allTrials: "All",
+  allTrialsTip: "All trials",
+  trialTip: (n, outcome) => `Trial ${n}, ${outcome}`,
+  trialsLine: ({ met, failed, total, failedIn = [] }) => {
+    const graded = met + failed;
+    const parts = [`Met in ${met} of ${graded} trials`];
+    if (failedIn.length)
+      parts.push(
+        `failed in trial${failedIn.length > 1 ? "s" : ""} ${failedIn.join(", ")}`,
+      );
+    if (total > graded)
+      parts.push(
+        `${total - graded} trial${total - graded > 1 ? "s" : ""} not graded`,
+      );
+    return parts.join(" · ");
+  },
   passedOf: (kind, passed, total, someApply) =>
     `${passed} of ${total}${someApply ? " that apply" : ""} ${kind === "subGoals" ? "met" : "passed"}`,
   allPassed: (kind, total, someApply) =>
@@ -385,6 +418,7 @@ export const CHECK_LINE_COPY = {
   critical: "critical",
   state: {
     failed: "Failed",
+    flaky: "Flaky",
     passed: "Passed",
     inconclusive: "Inconclusive",
     unmeasured: "Unmeasured",
@@ -407,6 +441,7 @@ export const TRACE_HEAD_WIDTH = {
   subGoals: TEXT_COL_WIDTH.long,
   idealOutcome: TEXT_COL_WIDTH.long,
   conversationBranch: TEXT_COL_WIDTH.short,
+  backgroundNoise: 170,
   csat: 84,
   turns: 92,
   latency: 96,
@@ -445,3 +480,45 @@ export const subGoalOutcome = (goal) =>
 
 /** A sub-goal as the server names it, with its worker's name when it is one worker's own check. */
 export const subGoalLabel = (goal) => goal.display_name;
+
+/**
+ * Summarizes a call's background noise setting from the v3 call payload.
+ * Returns null when the call has no background noise metadata (e.g. text calls
+ * or older runs without the field).
+ * @param {?Object} task
+ * @returns {?{ used: boolean, label: string, headline: string }}
+ */
+export const formatBackgroundNoise = (task) => {
+  if (!task) return null;
+  const on = task.backgroundNoiseOn;
+  const label = (
+    task.backgroundNoiseLabel ||
+    task.backgroundNoise ||
+    ""
+  ).trim();
+  if (on === true) {
+    const display = label || "On";
+    return {
+      used: true,
+      label: display,
+      headline: label ? `Background noise: ${label}` : "Background noise: On",
+    };
+  }
+  if (on === false) {
+    const display = label || "Quiet line";
+    return {
+      used: false,
+      label: display,
+      headline: `Background noise: ${display}`,
+    };
+  }
+  if (label) {
+    const isQuiet = label.toLowerCase() === "quiet line";
+    return {
+      used: !isQuiet,
+      label,
+      headline: `Background noise: ${label}`,
+    };
+  }
+  return null;
+};

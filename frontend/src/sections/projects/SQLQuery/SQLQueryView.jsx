@@ -152,7 +152,12 @@ export default function SQLQueryView() {
       current = false;
     };
   }, [observeId, search]);
+  const executionUnavailable = catalog?.query_execution_available === false;
+  const executionUnavailableReason =
+    catalog?.query_unavailable_reason ||
+    "SQL query execution is not configured for this workspace. Configure the dedicated read-only ClickHouse SQL connection first.";
   const execute = (reuse = true) => {
+    if (executionUnavailable) return;
     // run clears the previous job synchronously and ignores superseded replies.
     // Capture the project/window here; the returned job supplies the SQL that ran.
     setSubmitted({ sql, projectId: observeId, hours });
@@ -170,7 +175,7 @@ export default function SQLQueryView() {
     }
   };
   runRef.current = () => {
-    if (!busy && catalog && sql.trim()) execute();
+    if (!busy && catalog && !executionUnavailable && sql.trim()) execute();
   };
   // An example replaces the editor text and starts a new, unsaved query, so
   // saving it never overwrites the saved query that was open. Undo restores.
@@ -355,13 +360,16 @@ export default function SQLQueryView() {
           >
             <Iconify
               icon="solar:info-circle-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", mt: "1px", flexShrink: 0 }}
             />
             <Typography sx={{ typography: "s2", color: "text.secondary" }}>
               {catalog.identity_semantics}
             </Typography>
           </Stack>
+        )}
+        {executionUnavailable && (
+          <Alert severity="warning">{executionUnavailableReason}</Alert>
         )}
         {(error || queryError) && (
           <Alert severity="error" onClose={() => setError("")}>
@@ -715,7 +723,7 @@ export default function SQLQueryView() {
               >
                 <Iconify
                   icon="solar:code-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary", flexShrink: 0 }}
                 />
                 <Typography
@@ -734,7 +742,7 @@ export default function SQLQueryView() {
                     spacing={0.5}
                     sx={{ color: warningText }}
                   >
-                    <Iconify icon="solar:pen-linear" width={12} />
+                    <Iconify icon="solar:pen-linear" width={11} />
                     <Typography
                       component="span"
                       sx={{
@@ -783,7 +791,7 @@ export default function SQLQueryView() {
                   startAdornment: (
                     <Iconify
                       icon="solar:calendar-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.secondary", mr: 1, flexShrink: 0 }}
                     />
                   ),
@@ -804,11 +812,15 @@ export default function SQLQueryView() {
                 startIcon={<Iconify icon="solar:play-bold" />}
                 sx={{ ...PRIMARY_BUTTON_SX, px: 1.75 }}
                 onClick={() => execute()}
-                title={`Run query (${shortcut}+Enter)`}
+                title={
+                  executionUnavailable
+                    ? executionUnavailableReason
+                    : `Run query (${shortcut}+Enter)`
+                }
                 aria-keyshortcuts={
                   shortcut === "⌘" ? "Meta+Enter" : "Control+Enter"
                 }
-                disabled={busy || !catalog || !sql.trim()}
+                disabled={busy || !catalog || executionUnavailable || !sql.trim()}
               >
                 Run query
               </Button>
@@ -846,7 +858,7 @@ export default function SQLQueryView() {
               onMount={mountEditor}
               options={{
                 minimap: { enabled: false },
-                fontSize: 14,
+                fontSize: 13,
                 lineHeight: SQL_EDITOR_LINE_HEIGHT,
                 padding: {
                   top: SQL_EDITOR_PADDING,
@@ -887,7 +899,7 @@ export default function SQLQueryView() {
               >
                 <Iconify
                   icon="solar:keyboard-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.disabled" }}
                 />
                 <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -935,12 +947,16 @@ export default function SQLQueryView() {
                     Results
                   </Typography>
                   <StatePill
-                    state={busy ? job?.state || "submitting" : job?.state}
+                    state={
+                      busy
+                        ? job?.state || "submitting"
+                        : job?.state || (queryError ? "failed" : undefined)
+                    }
                     role="status"
                   >
                     {busy
                       ? `Query ${job?.state || "submitting"}…`
-                      : job?.state || "Ready"}
+                      : job?.state || (queryError ? "failed" : "Ready")}
                   </StatePill>
                 </Stack>
                 {job &&
@@ -1029,7 +1045,7 @@ export default function SQLQueryView() {
                     >
                       <Iconify
                         icon={icon}
-                        width={16}
+                        width={14}
                         sx={{ color: "text.secondary", flexShrink: 0 }}
                       />
                       <Box>
@@ -1084,15 +1100,15 @@ export default function SQLQueryView() {
               finishedAt={job?.finished_at}
               reused={job?.reused}
               onRefresh={() => execute(false)}
-              disabled={busy || !catalog || !sql.trim()}
+              disabled={busy || !catalog || executionUnavailable || !sql.trim()}
             />
             {busy && <LinearProgress aria-label="Query in progress" />}
             <Box
               sx={{ p: { xs: 1.5, md: 2 }, minHeight: 180, minWidth: 0 }}
               aria-busy={busy}
             >
-              {job?.error ? (
-                <Alert severity="error">{job.error}</Alert>
+              {job?.error || queryError ? (
+                <Alert severity="error">{job?.error || queryError}</Alert>
               ) : job?.expired ? (
                 <Alert severity="info">
                   These results expired. Run the query again.

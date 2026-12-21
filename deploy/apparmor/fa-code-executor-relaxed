@@ -1,0 +1,25 @@
+# Relaxed AppArmor opt-out for the Future AGI code-executor container.
+#
+# The default is the enforcing fa-code-executor profile
+# (deploy/apparmor/fa-code-executor). This one is for hosts where that profile
+# is not yet qualified: it leaves the executor unconfined, as
+# CODE_EXECUTOR_APPARMOR_PROFILE=unconfined does, except that it adds the
+# userns rule. The code executor isolates each code evaluation with nsjail,
+# which creates a Linux user namespace inside the container, and a host that
+# restricts unprivileged user namespaces
+# (kernel.apparmor_restrict_unprivileged_userns=1, the default on Ubuntu 23.10
+# and later) allows that only to a program whose AppArmor profile has the
+# userns rule.
+#
+# Use it as INSTALLATION.md, "Code evals and the sandbox", describes: load it
+# on the Docker host, then set
+# CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed. It does not help
+# when Docker runs with userns-remap.
+
+abi <abi/4.0>,
+
+include <tunables/global>
+
+profile fa-code-executor-relaxed flags=(unconfined) {
+  userns,
+}

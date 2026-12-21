@@ -73,7 +73,7 @@ const failureEvents = () =>
 const fillAndSubmit = async (user, email) => {
   render(<JwtRegisterView />);
   await user.type(screen.getByLabelText("Full name"), NAME);
-  await user.type(screen.getByLabelText("Work email"), email);
+  await user.type(screen.getByLabelText("Email address"), email);
   const continueButton = screen.getByRole("button", { name: "Create account" });
   await user.click(continueButton);
   return continueButton;
@@ -155,27 +155,24 @@ describe("email sign-up feedback", () => {
     expectNoPersonalData();
   });
 
-  it("explains a personal address next to the field without calling the server", async () => {
+  it("sends a personal address to the server instead of blocking it in the browser", async () => {
     const user = userEvent.setup();
+    mocks.register.mockRejectedValueOnce({
+      statusCode: 500,
+      error: "Synthetic server failure",
+    });
 
     await fillAndSubmit(user, PERSONAL_EMAIL);
 
+    await waitFor(() => expect(mocks.register).toHaveBeenCalledTimes(1));
+    expect(mocks.getRecaptchaToken).toHaveBeenCalled();
     expect(
-      await screen.findByText("Please sign up with your work email address"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Personal addresses such as Gmail or Outlook/),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Contact us" })).toHaveAttribute(
-      "href",
-      "https://futureagi.com/contact-us",
-    );
-    expect(mocks.getRecaptchaToken).not.toHaveBeenCalled();
-    expect(mocks.register).not.toHaveBeenCalled();
-    expect(failureEvents()).toEqual([
-      [Events.signupSubmitFailed, { reason: "work_email_required" }],
+      screen.queryByText(/Personal addresses such as Gmail or Outlook/),
+    ).not.toBeInTheDocument();
+    expect(failureEvents()).not.toContainEqual([
+      Events.signupSubmitFailed,
+      { reason: "work_email_required" },
     ]);
-    expectNoPersonalData();
   });
 
   it("treats the server's work-email refusal the same way", async () => {
@@ -200,6 +197,101 @@ describe("email sign-up feedback", () => {
     expect(failureEvents()).toEqual([
       [Events.signupSubmitFailed, { reason: "work_email_required" }],
     ]);
+    expectNoPersonalData();
+  });
+
+  it("shows a network error banner and records network_error on transport failures", async () => {
+    const user = userEvent.setup();
+    // Exact shape rejected by axiosInstance response interceptor on network errors.
+    mocks.register.mockRejectedValueOnce({
+      message: "Network Error",
+      statusCode: undefined,
+      transportCode: "ERR_NETWORK",
+    });
+
+    await fillAndSubmit(user, WORK_EMAIL);
+
+    expect(
+      await screen.findByText(/Unable to reach the server/i),
+    ).toBeInTheDocument();
+    expect(failureEvents()).toEqual([
+      [Events.signupSubmitFailed, { reason: "network_error" }],
+    ]);
+    expectNoPersonalData();
+  });
+
+  it("maps standard 400 serializer details onto the matching form field", async () => {
+    const user = userEvent.setup();
+    // Exact shape produced by build_error_envelope for @validated_api_request 400s.
+    mocks.register.mockRejectedValueOnce({
+      statusCode: 400,
+      code: "invalid",
+      details: { email: ["Enter a valid email address."] },
+    });
+
+    await fillAndSubmit(user, WORK_EMAIL);
+
+    expect(
+      await screen.findByText("Enter a valid email address."),
+    ).toBeInTheDocument();
+    expect(failureEvents()).toEqual([
+      [
+        Events.signupSubmitFailed,
+        { reason: "validation_error", field: "email" },
+      ],
+    ]);
+    expectNoPersonalData();
+  });
+
+  it("rejects whitespace-only full names in the browser and tracks validation_error", async () => {
+    const user = userEvent.setup();
+    render(<JwtRegisterView />);
+    await user.type(screen.getByLabelText("Full name"), "   ");
+    await user.type(screen.getByLabelText("Email address"), WORK_EMAIL);
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(await screen.findByText("Full name required")).toBeInTheDocument();
+    expect(mocks.getRecaptchaToken).not.toHaveBeenCalled();
+    expect(mocks.register).not.toHaveBeenCalled();
+    expect(failureEvents()).toEqual([
+      [
+        Events.signupSubmitFailed,
+        { reason: "validation_error", field: "fullName" },
+      ],
+    ]);
+    expectNoPersonalData();
+  });
+
+  it("classifies rate-limited refusals and never displays raw HTML gateway bodies", async () => {
+    const user = userEvent.setup();
+    mocks.register.mockRejectedValueOnce({
+      statusCode: 403,
+      code: "SIGNUP_IP_RATE_LIMITED",
+      result: {
+        error: "Too many accounts have been created from your network recently.",
+        error_code: "SIGNUP_IP_RATE_LIMITED",
+      },
+    });
+
+    await fillAndSubmit(user, WORK_EMAIL);
+
+    expect(
+      await screen.findByText(/Too many accounts have been created/i),
+    ).toBeInTheDocument();
+    expect(failureEvents()).toEqual([
+      [Events.signupSubmitFailed, { reason: "rate_limited", status: 403 }],
+    ]);
+
+    mocks.register.mockRejectedValueOnce({
+      statusCode: 502,
+      result: "<html><body>502 Bad Gateway</body></html>",
+    });
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(
+      await screen.findByText(/Unable to create your account right now/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/<html>/i)).not.toBeInTheDocument();
     expectNoPersonalData();
   });
 });

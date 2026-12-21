@@ -79,7 +79,7 @@ export default function BulkActionConfirmDialog({
               </Typography>
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 color="inherit"
                 aria-label="Copy as command"
                 startIcon={
@@ -89,7 +89,7 @@ export default function BulkActionConfirmDialog({
                         ? "solar:check-circle-linear"
                         : "solar:copy-linear"
                     }
-                    width={14}
+                    width={13}
                   />
                 }
                 onClick={handleCopyCommand}

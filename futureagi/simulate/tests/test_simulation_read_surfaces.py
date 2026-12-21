@@ -1335,17 +1335,10 @@ def test_late_added_eval_column_appears_only_after_it_has_been_evaluated(
         str(late_add.id),
     ]
 
+    # The detail GET derives the column in memory and never writes the run.
+    metadata_before_gets = copy.deepcopy(test_execution.execution_metadata)
     test_execution.refresh_from_db()
-    persisted = [
-        c
-        for c in test_execution.execution_metadata["column_order"]
-        if c.get("type") == "evaluation"
-    ]
-    assert [str(c["id"]) for c in persisted] == [
-        str(orig_a.id),
-        str(orig_b.id),
-        str(late_add.id),
-    ]
+    assert test_execution.execution_metadata == metadata_before_gets
 
 
 @pytest.mark.django_db

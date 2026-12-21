@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import {
@@ -27,13 +27,10 @@ import {
   isDesignClosed,
   useAddDesignEdit,
   useApproveDesign,
-  useDesignReview,
   useDiscardDesign,
   useUndoDesignEdit,
 } from "src/api/simulate-environments/designReview";
-import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import ViewerLock from "../../components/ViewerLock";
-import useSimulationAccess from "../../hooks/useSimulationAccess";
 import ReviewSection from "./ReviewSection";
 import ReviewLine, { SwapFade } from "./ReviewLine";
 import ReviewBrief, { ReviewBanner } from "./ReviewBrief";
@@ -43,18 +40,16 @@ import ToolChip from "./ToolChip";
 import RuleEditor from "./RuleEditor";
 import UndoButton from "./UndoButton";
 import RemoveImpactDialog from "./RemoveImpactDialog";
+import useDesignReviewController from "./useDesignReviewController";
 import {
   AGENT_TOOL_SOURCES,
-  PARK_AFTER_MS,
   REVIEW_COPY,
   REVIEW_STATUS,
   sourceWords,
   undoActionSx as actionSx,
 } from "./designReview.constants";
 import {
-  approveBlockedBy,
   commonSource,
-  isParked,
   kept,
   tableUsage,
   plannedScenarios,
@@ -64,15 +59,6 @@ import {
 
 const showError = (error) =>
   enqueueSnackbar(errorMessage(error), { variant: "error" });
-
-function useMinuteClock() {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30 * 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
 
 function ApproveButton({ disabled, tip, onClick }) {
   return (
@@ -84,7 +70,7 @@ function ApproveButton({ disabled, tip, onClick }) {
           color="primary"
           disabled={disabled}
           onClick={onClick}
-          startIcon={<Iconify icon="solar:check-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:check-circle-linear" width={13} />}
         >
           {REVIEW_COPY.approve}
         </Button>
@@ -99,25 +85,43 @@ ApproveButton.propTypes = {
   onClick: PropTypes.func,
 };
 
-export default function DesignReviewStage({ envId, sources = null }) {
-  const { canEdit } = useSimulationAccess();
-  const { data: review, isLoading, isError, refetch } = useDesignReview(envId);
-  const { data: sourceReview, isError: sourceLoadFailed } =
-    useEnvironmentSourceReview(sources?.reviewId);
-  const [reported, setAcceptable] = useState(null);
-  const onAcceptable = useCallback((next) => setAcceptable(next), []);
-  const acceptable =
-    reported?.body && reported.body.review_id !== sources?.reviewId
-      ? null
-      : reported;
+export default function DesignReviewStage({
+  envId,
+  sources = null,
+  controller = null,
+}) {
+  const localController = useDesignReviewController({
+    envId,
+    sources,
+    enabled: !controller,
+  });
+  const {
+    canEdit,
+    review,
+    isLoading,
+    isError,
+    refetch,
+    sourceReview,
+    acceptable,
+    onAcceptable,
+    applying,
+    onApplying,
+    onSourcesBusy,
+    editingRule,
+    setEditingRule,
+    addingRule,
+    setAddingRule,
+    editingOpen,
+    continuedAt,
+    onContinue,
+    parked,
+    state,
+  } = controller || localController;
   const addEdit = useAddDesignEdit(envId);
   const undoEdit = useUndoDesignEdit(envId);
   const approve = useApproveDesign(envId);
   const discard = useDiscardDesign(envId);
   const navigate = useNavigate();
-  const now = useMinuteClock();
-  const [editingRule, setEditingRule] = useState(null);
-  const [continuedAt, setContinuedAt] = useState(null);
   const [checking, setChecking] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -132,6 +136,9 @@ export default function DesignReviewStage({ envId, sources = null }) {
         canEdit={canEdit}
         waiting={open}
         choosable={choosable}
+        applying={applying}
+        onApplying={onApplying}
+        onBusyChange={onSourcesBusy}
         onAcceptable={onAcceptable}
       />
     );
@@ -148,23 +155,8 @@ export default function DesignReviewStage({ envId, sources = null }) {
     );
   }
 
-  const waiting = review.status === REVIEW_STATUS.AWAITING;
-  const retryAccept =
-    Boolean(sources) &&
-    review.status === REVIEW_STATUS.APPROVED &&
-    sourceReview?.state === "ready" &&
-    Boolean(sourceReview?.acceptance_error);
-  const addingSources =
-    Boolean(sources) &&
-    review.status === REVIEW_STATUS.APPROVED &&
-    sourceReview?.state !== "accepted";
-  const sourcesBlock = sources
-    ? approveBlockedBy({
-        sourceReview,
-        acceptable,
-        loadFailed: sourceLoadFailed,
-      })
-    : null;
+  const { waiting, retryAccept, addingSources, emptyWorld, sourceSummary } =
+    state;
   const busy =
     addEdit.isPending ||
     undoEdit.isPending ||
@@ -193,10 +185,6 @@ export default function DesignReviewStage({ envId, sources = null }) {
   const allUseCases = review.use_cases || [];
   const mapTools = kept(allMapTools);
   const scenarioTotal = plannedScenarios(useCases);
-  const emptyWorld =
-    !tables.length && !tools.length && !rules.length && !useCases.length;
-  const parked =
-    waiting && isParked(review.created_at, now, continuedAt, PARK_AFTER_MS);
 
   const toolSource = (tool) => sourceLabel(tool.source);
   const tableSource = (table) => sourceLabel(table.source);
@@ -214,7 +202,18 @@ export default function DesignReviewStage({ envId, sources = null }) {
   const commitRemove = ({ kind, item }) =>
     addEdit.mutate({ op: "remove", kind, id: item.id }, { onError: showError });
 
-  const remove = async (kind, item) => {
+  const mentionsAny = (text, names) => {
+    const haystack = String(text || "");
+    return names.some((name) => {
+      const aliases = [name, name.replace(/_/g, " ")].filter(Boolean);
+      return aliases.some((alias) => {
+        const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return new RegExp(`\\b${escaped}\\b`, "i").test(haystack);
+      });
+    });
+  };
+
+  const remove = async (kind, item, { skipAgentWarning = false } = {}) => {
     if (kind !== "tool") {
       commitRemove({ kind, item });
       return;
@@ -222,9 +221,32 @@ export default function DesignReviewStage({ envId, sources = null }) {
     setChecking(true);
     try {
       const impact = await getDesignImpact(envId, kind, item.id);
-      if (impact.tools.length || impact.rules.length)
-        setConfirmRemove({ kind, item, impact });
-      else commitRemove({ kind, item });
+      const affectedNames = [
+        item.name || item.id,
+        ...(impact.tools || []).map((tool) => tool.name),
+      ].filter(Boolean);
+      const matchedUseCases = Array.isArray(impact.use_cases)
+        ? impact.use_cases
+        : useCases
+            .filter((useCase) => mentionsAny(useCase.text, affectedNames))
+            .map((useCase) => ({ id: useCase.id, text: useCase.text }));
+      const agentCalled =
+        !skipAgentWarning && AGENT_TOOL_SOURCES.has(item.source);
+      const fullImpact = {
+        ...impact,
+        use_cases: matchedUseCases,
+        agentCalled,
+      };
+      if (
+        fullImpact.tools.length ||
+        fullImpact.rules.length ||
+        fullImpact.use_cases.length ||
+        fullImpact.agentCalled
+      ) {
+        setConfirmRemove({ kind, item, impact: fullImpact });
+      } else {
+        commitRemove({ kind, item });
+      }
     } catch (error) {
       showError(error);
     } finally {
@@ -288,7 +310,14 @@ export default function DesignReviewStage({ envId, sources = null }) {
     );
   };
 
-  const removeTool = (tool) => remove("tool", tool);
+  const addNewRule = (text) => {
+    addEdit.mutate(
+      { op: "add", kind: "rule", text },
+      { onSuccess: () => setAddingRule(false), onError: showError },
+    );
+  };
+
+  const removeTool = (tool, options) => remove("tool", tool, options);
   const onApprove = () => {
     if (approving.current) return;
     approving.current = true;
@@ -308,7 +337,6 @@ export default function DesignReviewStage({ envId, sources = null }) {
       },
     });
   };
-  const onContinue = () => setContinuedAt(Date.now());
   const onDiscard = () =>
     discard.mutate(undefined, {
       onSuccess: () => navigate(paths.dashboard.simulate.environments.root),
@@ -337,17 +365,6 @@ export default function DesignReviewStage({ envId, sources = null }) {
           ? { text: REVIEW_COPY.emptyWorld, ...discardCta }
           : null;
 
-  const editingOpen = editable && rules.some((rule) => rule.id === editingRule);
-  const approveTip = review.agent_changed
-    ? REVIEW_COPY.agentChanged
-    : emptyWorld
-      ? REVIEW_COPY.emptyWorldTip
-      : editingOpen
-        ? REVIEW_COPY.finishEditing
-        : sourcesBlock
-          ? REVIEW_COPY.approveBlocked[sourcesBlock]
-          : "";
-
   const approveControl = parked ? (
     <Button
       size="small"
@@ -361,15 +378,8 @@ export default function DesignReviewStage({ envId, sources = null }) {
     (waiting || retryAccept) && (
       <ViewerLock locked={!canEdit} title={REVIEW_COPY.viewerLocked}>
         <ApproveButton
-          tip={approveTip}
-          disabled={
-            !canEdit ||
-            busy ||
-            editingOpen ||
-            emptyWorld ||
-            Boolean(review.agent_changed) ||
-            Boolean(sourcesBlock)
-          }
+          tip={state.approveTip}
+          disabled={state.approveDisabled || busy}
           onClick={onApprove}
         />
       </ViewerLock>
@@ -634,12 +644,13 @@ export default function DesignReviewStage({ envId, sources = null }) {
           <Typography
             sx={{ typography: "s1", color: "text.tertiary", mt: 0.25 }}
           >
-            {waiting
+            {waiting || retryAccept
               ? REVIEW_COPY.summary({
                   tables: tables.length,
                   tools: tools.length,
                   rules: rules.length,
                   useCases: useCases.length,
+                  sourceSummary,
                 })
               : review.status === REVIEW_STATUS.DISCARDED
                 ? REVIEW_COPY.discarded
@@ -707,7 +718,9 @@ export default function DesignReviewStage({ envId, sources = null }) {
                       size="small"
                       variant="outlined"
                       disabled={busy}
-                      onClick={() => removeTool(tool)}
+                      onClick={() =>
+                        removeTool(tool, { skipAgentWarning: true })
+                      }
                       sx={actionSx}
                     >
                       {REVIEW_COPY.leaveOut}
@@ -741,7 +754,7 @@ export default function DesignReviewStage({ envId, sources = null }) {
           >
             <Iconify
               icon="solar:danger-triangle-linear"
-              width={16}
+              width={14}
               sx={{ color: "status.warning.fg", flexShrink: 0 }}
             />
             <Typography sx={{ typography: "m3", fontWeight: 500 }}>
@@ -774,12 +787,36 @@ export default function DesignReviewStage({ envId, sources = null }) {
           ? recordsAndTools()
           : separateRecordsAndTools}
 
-        {allRules.length > 0 && (
+        {(allRules.length > 0 || editable) && (
           <ReviewSection
             label={REVIEW_COPY.rules}
             count={rules.length}
-            source={ruleCommon ? sourceWords(ruleCommon) : null}
-            onCollapse={() => setEditingRule(null)}
+            source={
+              [
+                ruleCommon ? sourceWords(ruleCommon) : null,
+                sourceSummary?.hasPolicy && sourceSummary.state === "applying"
+                  ? REVIEW_COPY.rulesApplyingNote
+                  : sourceSummary?.hasPolicy &&
+                      sourceSummary.state === "reading"
+                    ? REVIEW_COPY.rulesPendingNote
+                    : sourceSummary?.hasPolicy &&
+                        sourceSummary.state === "choices"
+                      ? REVIEW_COPY.rulesChoicesNote
+                      : sourceSummary?.hasPolicy &&
+                          sourceSummary.state === "failed"
+                        ? REVIEW_COPY.rulesFailedNote
+                        : sourceSummary?.hasPolicy &&
+                            sourceSummary.state === "unavailable"
+                          ? REVIEW_COPY.rulesUnavailableNote
+                          : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || null
+            }
+            onCollapse={() => {
+              setEditingRule(null);
+              setAddingRule(false);
+            }}
           >
             {allRules.map((rule, at) =>
               rule.removed ? (
@@ -800,7 +837,14 @@ export default function DesignReviewStage({ envId, sources = null }) {
                   key={rule.id}
                   wrap
                   source={rule.edited ? sourceLabel("your_change") : null}
-                  onEdit={editable ? () => setEditingRule(rule.id) : undefined}
+                  onEdit={
+                    editable
+                      ? () => {
+                          setAddingRule(false);
+                          setEditingRule(rule.id);
+                        }
+                      : undefined
+                  }
                   editLabel={REVIEW_COPY.editNamed(REVIEW_COPY.ruleN(at + 1))}
                   onRemove={editable ? () => remove("rule", rule) : undefined}
                   removeLabel={REVIEW_COPY.removeNamed(
@@ -811,6 +855,36 @@ export default function DesignReviewStage({ envId, sources = null }) {
                   {rule.text}
                 </ReviewLine>
               ),
+            )}
+            {editable && addingRule && (
+              <RuleEditor
+                key="rule-add"
+                rule={{ text: "" }}
+                isNew
+                busy={busy}
+                saveLabel={REVIEW_COPY.addRuleSave}
+                ariaLabel={REVIEW_COPY.addRuleLabel}
+                placeholder={REVIEW_COPY.addRulePlaceholder}
+                onCancel={() => setAddingRule(false)}
+                onSave={addNewRule}
+              />
+            )}
+            {editable && !addingRule && (
+              <Box sx={{ px: 1.5, pt: 0.75 }}>
+                <Button
+                  size="small"
+                  variant="text"
+                  disabled={busy}
+                  startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+                  onClick={() => {
+                    setEditingRule(null);
+                    setAddingRule(true);
+                  }}
+                  sx={{ color: "text.secondary" }}
+                >
+                  {REVIEW_COPY.addRule}
+                </Button>
+              </Box>
             )}
           </ReviewSection>
         )}
@@ -913,8 +987,10 @@ DesignReviewStage.propTypes = {
       PropTypes.shape({
         key: PropTypes.string.isRequired,
         kind: PropTypes.string,
+        purpose: PropTypes.string,
         name: PropTypes.string.isRequired,
       }),
     ).isRequired,
   }),
+  controller: PropTypes.object,
 };

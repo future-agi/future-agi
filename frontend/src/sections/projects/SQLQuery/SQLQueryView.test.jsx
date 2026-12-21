@@ -857,7 +857,7 @@ describe("SQL review regressions", () => {
     expect(editorState.actionDispose).not.toHaveBeenCalled();
     expect(editorState.options.automaticLayout).toBe(true);
     expect(editorState.options.scrollBeyondLastLine).toBe(false);
-    expect(editorState.options.fontSize).toBe(14);
+    expect(editorState.options.fontSize).toBe(13);
     expect(editorState.action.keybindings).toEqual([2051]);
     expect(screen.getByText("Ctrl+Space for suggestions")).toBeVisible();
   });
@@ -1339,5 +1339,46 @@ describe("SQL workbench page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(editor.value).toBe(typed);
     expect(closeSnackbar).toHaveBeenCalledWith("snack-1");
+  });
+
+  it("shows setup warning and disables Run when catalog reports query_execution_available false", async () => {
+    sqlApi.catalog.mockResolvedValue({
+      ...schema,
+      query_execution_available: false,
+      query_unavailable_reason:
+        "Configure the dedicated read-only ClickHouse SQL user before running queries.",
+    });
+    renderPage();
+    expect(
+      await screen.findByText(
+        "Configure the dedicated read-only ClickHouse SQL user before running queries.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Run query", exact: true }),
+    ).toBeDisabled();
+  });
+
+  it("renders the error alert in Results instead of Waiting for query results on 503", async () => {
+    sqlApi.run.mockRejectedValue(
+      new Error(
+        "SQL workbench read-only ClickHouse connection is not configured.",
+      ),
+    );
+    renderPage();
+    await screen.findByText(schema.identity_semantics);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Run query", exact: true }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(
+          "SQL workbench read-only ClickHouse connection is not configured.",
+        ).length,
+      ).toBeGreaterThanOrEqual(2),
+    );
+    expect(
+      screen.queryByText(/Waiting for query results/i),
+    ).not.toBeInTheDocument();
   });
 });

@@ -179,7 +179,12 @@ async def test_transport_allows_only_configured_public_host_and_origin(
     monkeypatch.setattr(mcp_app, "_streamable_app", None)
     monkeypatch.setattr(mcp_app, "_session_manager", None)
     token, _ = generate_oauth_token(
-        user.pk, workspace.organization_id, workspace.pk, "transport-test", "context"
+        user.pk,
+        workspace.organization_id,
+        workspace.pk,
+        "transport-test",
+        "context",
+        session_hash=user.get_session_auth_hash(),
     )
     public = settings.FI_API_PUBLIC_URL
     headers = {"Host": urlsplit(public).netloc, "Origin": public}
@@ -253,7 +258,12 @@ async def test_settings_discovery_and_transport_share_one_public_url(
     sources = (MCP_ENV_URL, MCP_HOST_URL, API_PUBLIC_URL, API_BASE_URL)
     refused_hosts = {urlsplit(url).netloc for url in sources if url != expected}
     token, _ = generate_oauth_token(
-        user.pk, workspace.organization_id, workspace.pk, "precedence-test", "context"
+        user.pk,
+        workspace.organization_id,
+        workspace.pk,
+        "precedence-test",
+        "context",
+        session_hash=user.get_session_auth_hash(),
     )
     bearer = f"Bearer {token}"
     mcp_app.get_mcp_streamable_app()

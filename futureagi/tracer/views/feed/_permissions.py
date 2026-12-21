@@ -5,6 +5,9 @@ the Enterprise license gate.
 
 from collections.abc import Sequence
 
+from django.db.models import Q
+
+from tfc.utils.base_viewset import workspace_read_allowed
 from tracer.models.project import Project
 
 
@@ -28,19 +31,20 @@ def get_accessible_project_ids(request) -> list[str]:
     """
     Return list of project IDs the request's user has access to.
 
-    Scoped by organization (+ workspace if present on the request).
-    Returns empty list if the user has no organization.
+    Scoped by explicit request organization (+ workspace if present on the request).
+    Returns empty list if the request cannot read projects in that organization.
     """
-    org = getattr(request, "organization", None) or getattr(
-        request.user, "organization", None
-    )
-    if not org:
+    org = getattr(request, "organization", None)
+    if org is None or not workspace_read_allowed(request, org):
         return []
 
     qs = Project.objects.filter(organization_id=org.id)
     workspace = getattr(request, "workspace", None)
     if workspace is not None:
-        qs = qs.filter(workspace_id=workspace.id)
+        if getattr(workspace, "is_default", False):
+            qs = qs.filter(Q(workspace_id=workspace.id) | Q(workspace__isnull=True))
+        else:
+            qs = qs.filter(workspace_id=workspace.id)
     return [str(pid) for pid in qs.values_list("id", flat=True)]
 
 

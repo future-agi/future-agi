@@ -1,0 +1,604 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.belvo.com/reference/getting-started",
+    "sha256": "b3f46e6516e0dc136a0f4536ea11800ce7890c4066964d0d22ae01dba554b3b7"
+  },
+  "tools": [
+    {
+      "name": "list_belvo_links",
+      "title": "List Belvo belvo links",
+      "description": "Retrieve a paginated list of belvo links from Belvo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "valid/invalid/token_required"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum belvo links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_belvo_link",
+      "title": "Get Belvo belvo link",
+      "description": "Fetch full details for one Belvo belvo link by belvo_link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/links/{belvo_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "valid/invalid/token_required"
+          },
+          "belvo_link_id": {
+            "type": "string",
+            "description": "Belvo belvo link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com",
+        "required": [
+          "belvo_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_belvo_link",
+      "title": "Create Belvo belvo link",
+      "description": "Create a new belvo link record in Belvo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "valid/invalid/token_required"
+          },
+          "institution": {
+            "type": "string",
+            "description": "LatAm bank institution slug"
+          },
+          "access_mode": {
+            "type": "string",
+            "description": "single or recurrent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com",
+        "required": [
+          "institution",
+          "access_mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_belvo_link",
+      "title": "Delete Belvo belvo link",
+      "description": "Permanently delete a belvo link from Belvo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/links/{belvo_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "valid/invalid/token_required"
+          },
+          "belvo_link_id": {
+            "type": "string",
+            "description": "Belvo belvo link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com",
+        "required": [
+          "belvo_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_belvo_accounts",
+      "title": "List Belvo belvo accounts",
+      "description": "Retrieve a paginated list of belvo accounts from Belvo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "CHECKING_ACCOUNT/CREDIT_CARD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum belvo accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_belvo_account",
+      "title": "Get Belvo belvo account",
+      "description": "Fetch full details for one Belvo belvo account by belvo_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{belvo_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "CHECKING_ACCOUNT/CREDIT_CARD"
+          },
+          "belvo_account_id": {
+            "type": "string",
+            "description": "Belvo belvo account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com",
+        "required": [
+          "belvo_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_belvo_accounts",
+      "title": "Search Belvo belvo accounts",
+      "description": "Search and filter Belvo belvo accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "CHECKING_ACCOUNT/CREDIT_CARD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for belvo accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_belvo_txns",
+      "title": "List Belvo belvo txns",
+      "description": "Retrieve a paginated list of belvo txns from Belvo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "INFLOW or OUTFLOW"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum belvo txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_belvo_txn",
+      "title": "Get Belvo belvo txn",
+      "description": "Fetch full details for one Belvo belvo txn by belvo_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/transactions/{belvo_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "INFLOW or OUTFLOW"
+          },
+          "belvo_txn_id": {
+            "type": "string",
+            "description": "Belvo belvo txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com",
+        "required": [
+          "belvo_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_belvo_txns",
+      "title": "Search Belvo belvo txns",
+      "description": "Search and filter Belvo belvo txns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "INFLOW or OUTFLOW"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for belvo txns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_belvo_tax_returns",
+      "title": "List Belvo belvo tax returns",
+      "description": "Retrieve a paginated list of belvo tax returns from Belvo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tax-returns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "description": "Fiscal tax year"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum belvo tax returns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_belvo_tax_return",
+      "title": "Get Belvo belvo tax return",
+      "description": "Fetch full details for one Belvo belvo tax return by belvo_tax_return_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tax-returns/{belvo_tax_return_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "description": "Fiscal tax year"
+          },
+          "belvo_tax_return_id": {
+            "type": "string",
+            "description": "Belvo belvo tax return identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com",
+        "required": [
+          "belvo_tax_return_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_belvo_tax_returns",
+      "title": "Search Belvo belvo tax returns",
+      "description": "Search and filter Belvo belvo tax returns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tax-returns/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "description": "Fiscal tax year"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for belvo tax returns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_belvo_incomes",
+      "title": "Extract Belvo Income Insights",
+      "description": "Analyze verified salary and recurring income streams from a Belvo link.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/incomes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link": {
+            "type": "string",
+            "description": "Belvo link UUID"
+          },
+          "date_from": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com",
+        "required": [
+          "link"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_belvo_risk_insights",
+      "title": "Compute Belvo Credit Risk Insights",
+      "description": "Generate cashflow, overdraft, and loan ratio risk metrics for underwriting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/risk-insights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link": {
+            "type": "string",
+            "description": "Belvo link UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com",
+        "required": [
+          "link"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_belvo_balances",
+      "title": "Retrieve Belvo Historical Balances",
+      "description": "Pull daily balance history for a linked Latin American bank account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/balances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link": {
+            "type": "string",
+            "description": "Belvo link UUID"
+          },
+          "date_from": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "date_to": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.belvo.com",
+        "required": [
+          "link",
+          "date_from",
+          "date_to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

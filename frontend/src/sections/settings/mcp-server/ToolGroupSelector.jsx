@@ -221,13 +221,13 @@ export default function ToolGroupSelector({ config }) {
       }}
     >
       <AccordionSummary
-        expandIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        expandIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         sx={{ px: 3, py: 0.5 }}
       >
         <Box display="flex" alignItems="center" gap={1.5} flex={1} mr={2}>
           <Iconify
             icon="solar:toolbox-linear"
-            width={20}
+            width={18}
             sx={{ color: "text.secondary" }}
           />
           <Typography
@@ -286,7 +286,7 @@ export default function ToolGroupSelector({ config }) {
               >
                 <Iconify
                   icon={TOOL_GROUP_ICONS[group.id] || "solar:toolbox-linear"}
-                  width={16}
+                  width={14}
                   sx={{
                     color: isEnabled ? "primary.main" : "text.disabled",
                     flexShrink: 0,
