@@ -201,15 +201,17 @@ class TestPagedDiscoveryBounds:
         assert result["success"] is False
         assert saved == []
 
-    def test_paged_discovery_enforces_overall_deadline(
-        self, paged_server, monkeypatch
-    ):
+    def test_paged_discovery_enforces_overall_deadline(self, paged_server, monkeypatch):
         import ee.falcon_ai.mcp_proxy as mcp_proxy_mod
 
         proxy, saved = _recording_proxy(monkeypatch)
         monkeypatch.setattr(proxy, "PAGED_DISCOVERY_DEADLINE", 5.0)
         ticks = iter([100.0, 100.5, 106.0])
-        monkeypatch.setattr(mcp_proxy_mod.time, "monotonic", lambda: next(ticks))
+        monkeypatch.setattr(
+            mcp_proxy_mod,
+            "time",
+            SimpleNamespace(monotonic=lambda: next(ticks, 106.0)),
+        )
 
         result = async_to_sync(proxy.discover_tools)(_unsaved_connector())
 
