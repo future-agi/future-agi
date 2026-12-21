@@ -127,6 +127,47 @@ function PendingText({ width }) {
 }
 PendingText.propTypes = { width: PropTypes.number.isRequired };
 
+// At most this many shared topics and movers come with the full read.
+const SHARED_GROUPS = 6;
+const MOVERS = 5;
+
+// A section the full read fills in (Shared across agents, Biggest movers),
+// held in place while only the counts are in: its heading and as many rows
+// as the last read showed, so the page below the table does not jump.
+function HeldSection({ id, label, rows, rowHeight }) {
+  return (
+    <Box component="section" aria-labelledby={id} aria-busy="true">
+      <Typography id={id} component="h2" sx={{ ...title, mb: 1.5 }}>
+        {label}
+      </Typography>
+      <Stack
+        sx={{ border: 1, borderColor: "divider", borderRadius: "8px" }}
+        data-testid="org-section-held"
+      >
+        {Array.from({ length: rows }, (_, i) => (
+          <Box
+            key={i}
+            sx={{
+              px: 2,
+              py: 1.25,
+              borderTop: i ? 1 : 0,
+              borderColor: "divider",
+            }}
+          >
+            <Skeleton variant="rounded" height={rowHeight} />
+          </Box>
+        ))}
+      </Stack>
+    </Box>
+  );
+}
+HeldSection.propTypes = {
+  id: PropTypes.string.isRequired,
+  label: PropTypes.string.isRequired,
+  rows: PropTypes.number.isRequired,
+  rowHeight: PropTypes.number.isRequired,
+};
+
 // The one thing worth a look in a project, "No match" when the filters
 // match nothing in it, else "Nothing new".
 function WorthALook({ row, pending }) {
@@ -184,6 +225,7 @@ export default function OrgOverview({
   filtered = false,
   counting = false,
   partial = false,
+  held = null,
   filters = null,
   chips = null,
 }) {
@@ -404,6 +446,14 @@ export default function OrgOverview({
         </Box>
       </Box>
 
+      {partial && held?.shared > 0 && !data?.shared_topics?.length && (
+        <HeldSection
+          id="org-shared"
+          label="Shared across agents"
+          rows={Math.min(held.shared, SHARED_GROUPS)}
+          rowHeight={88}
+        />
+      )}
       {(data?.shared_topics ?? []).length > 0 && (
         <Box component="section" aria-labelledby="org-shared">
           <Stack direction="row" alignItems="center" sx={{ mb: 1.5 }}>
@@ -498,6 +548,14 @@ export default function OrgOverview({
         </Box>
       )}
 
+      {partial && held?.movers > 0 && !data?.movers?.length && (
+        <HeldSection
+          id="org-movers"
+          label="Biggest movers"
+          rows={Math.min(held.movers, MOVERS)}
+          rowHeight={30}
+        />
+      )}
       {(data?.movers ?? []).length > 0 && (
         <Box component="section" aria-labelledby="org-movers">
           {/* describeChild: the heading keeps its own name, Biggest
@@ -612,6 +670,12 @@ OrgOverview.propTypes = {
   // Whether `data` is the counts read: every row's numbers, its topics
   // (Worth a look, New topics) still on their way.
   partial: PropTypes.bool,
+  // While partial, how many shared topics and movers the last read showed:
+  // their places are held until the full read lands.
+  held: PropTypes.shape({
+    shared: PropTypes.number,
+    movers: PropTypes.number,
+  }),
   // Those filters as the read sends them; a dashboard widget keeps them.
   filters: PropTypes.array,
   // The applied filters' chips, shown above the projects.

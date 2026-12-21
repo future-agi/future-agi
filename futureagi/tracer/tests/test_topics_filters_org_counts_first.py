@@ -165,6 +165,13 @@ def test_an_unknown_part_is_refused(auth_client, observe_project, fake):
 
 
 # ─── One read of a filter's units at a time ──────────────────────────────────
+def _key() -> str:
+    """The cache key of the question the threads below ask."""
+    start = scope._floor_minute(WINDOW[0])
+    end = scope._ceil_minute(WINDOW[1])
+    return scope._cache_key("p1", "traces", [MODEL], start, end, None)
+
+
 def _in_thread(answers: dict, name: str) -> threading.Thread:
     def run() -> None:
         try:
@@ -256,6 +263,8 @@ def test_a_read_that_keeps_nothing_is_read_again_by_the_one_waiting(
     # Too many to keep: the second request can only read them itself.
     monkeypatch.setattr(scope, "CACHE_MAX_BYTES", 16)
     reads["ids"] = [f"t-{i}" for i in range(scope.CACHE_MAX_IDS + 1)]
+    # An earlier read's refusal, still kept: not this read's.
+    cache.set(f"{_key()}:refused", scope.TOO_SLOW, 60)
     answers: dict = {}
     first = _in_thread(answers, "first")
     assert held["started"].wait(5)
@@ -273,11 +282,7 @@ def test_a_wait_that_runs_out_reads_for_itself(reads, monkeypatch):
     # Marked as under way by a request that never answers.
     monkeypatch.setattr(scope, "READ_WAIT_S", 0.05)
     monkeypatch.setattr(scope, "READ_POLL_S", 0.01)
-    narrowing = [MODEL]
-    start = scope._floor_minute(WINDOW[0])
-    end = scope._ceil_minute(WINDOW[1])
-    key = scope._cache_key("p1", "traces", narrowing, start, end, None)
-    cache.set(f"{key}:running", 1, 60)
+    cache.set(f"{_key()}:running", 1, 60)
 
     found = scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
 

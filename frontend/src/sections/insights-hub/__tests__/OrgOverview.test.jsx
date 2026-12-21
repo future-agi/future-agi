@@ -318,16 +318,33 @@ describe("All projects", () => {
     };
     const full = {
       ...counts,
+      movers: DATA.movers,
       projects: [DATA.projects[0], { ...counts.projects[1], new_topics: 0 }],
     };
+    // The last read showed two movers: their places are held.
+    const held = { shared: 0, movers: 2 };
     const page = (data, partial) => (
       <MemoryRouter>
         <ThemeProvider theme={theme}>
-          <OrgOverview data={data} range={RANGE} filtered partial={partial} />
+          <OrgOverview
+            data={data}
+            range={RANGE}
+            filtered
+            partial={partial}
+            held={partial ? held : null}
+          />
         </ThemeProvider>
       </MemoryRouter>
     );
     const { rerender } = render(page(counts, true));
+    const outline = screen.getByTestId("org-section-held");
+    expect(
+      screen.getByRole("heading", { name: "Biggest movers" }),
+    ).toBeVisible();
+    expect(outline.children).toHaveLength(2);
+    expect(
+      screen.queryByRole("heading", { name: "Shared across agents" }),
+    ).toBeNull();
     expect(screen.getByTestId("org-total")).toHaveTextContent(
       "1.2k of 1.5k this week",
     );
@@ -358,6 +375,11 @@ describe("All projects", () => {
     expect(screen.getByTestId("org-total")).toHaveTextContent(
       "1.2k of 1.5k this week",
     );
+    // The movers fill the places held for them.
+    expect(screen.queryByTestId("org-section-held")).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "Biggest movers" }),
+    ).toBeVisible();
   });
 
   it("holds a row's topics only while they are on their way", () => {

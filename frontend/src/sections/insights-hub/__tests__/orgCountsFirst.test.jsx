@@ -6,8 +6,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
 
 import axios from "src/utils/axios";
-import { useOrgOverview } from "src/sections/topics/explore/live/customize/customizeApi";
+import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
 import { orgPage } from "../orgOverviewModel";
+import { useOrgPage } from "../useOrgPage";
 
 // All projects under a filter: the counts read is sent beside the full
 // read, paints first, and gives way to the full read when it lands.
@@ -39,7 +40,7 @@ const UNFILTERED = {
   projects: [row({ sessions: 159920, new_topics: 2 })],
   total: { sessions: 159920, matched_sessions: 159920 },
   shared_topics: [],
-  movers: [],
+  movers: [{ topic_id: "t1" }, { topic_id: "t2" }],
 };
 const COUNTS = {
   projects: [row({ new_topics: null, worth_a_look: null })],
@@ -65,17 +66,10 @@ function deferred() {
   return out;
 }
 
-function usePage(filters) {
-  const filtered = filters.length > 0;
-  const full = useOrgOverview(RANGE, true, undefined, filters);
-  const counts = useOrgOverview(RANGE, filtered, undefined, filters, "counts");
-  return orgPage(filtered, full, counts);
-}
+// The page's read as All projects makes it: what it shows.
+const usePage = (filters) => useOrgPage(RANGE, true, filters).page;
 
-function renderPage(initial) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+function renderPage(initial, client = new QueryClient()) {
   const wrapper = ({ children }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -126,10 +120,13 @@ describe("All projects' counts first", () => {
     await waitFor(() => expect(result.current.partial).toBe(true));
     expect(result.current.data).toEqual(COUNTS);
     expect(result.current.counting).toBe(false);
+    // The last read's two movers keep their places.
+    expect(result.current.held).toEqual({ shared: 0, movers: 2 });
 
     await act(async () => reads.all.resolve({ data: { result: FULL } }));
     await waitFor(() => expect(result.current.partial).toBe(false));
     expect(result.current.data).toEqual(FULL);
+    expect(result.current.held).toBeNull();
     // The numbers painted first are the full read's: nothing jumps.
     const [counted] = COUNTS.projects;
     const [shown] = result.current.data.projects;
@@ -144,6 +141,20 @@ describe("All projects' counts first", () => {
     await act(async () => reads.counts.resolve({ data: { result: COUNTS } }));
     expect(result.current.data).toEqual(FULL);
     expect(result.current.partial).toBe(false);
+  });
+
+  it("asks for no counts when the full read for those filters is in", async () => {
+    const client = new QueryClient();
+    const key = topicsKeys.org({
+      view: "overview",
+      ...RANGE,
+      filters: JSON.stringify(MODEL),
+    });
+    client.setQueryData(key, FULL);
+    const { result } = renderPage(MODEL, client);
+    expect(result.current.data).toEqual(FULL);
+    expect(result.current.partial).toBe(false);
+    expect(axios.get).not.toHaveBeenCalled();
   });
 
   it("keeps counting when the counts read fails, until the full read lands", async () => {
@@ -162,18 +173,27 @@ describe("orgPage", () => {
 
   it("shows the full read without filters, with no partial state", () => {
     const page = orgPage(false, { data: FULL }, { data: COUNTS });
-    expect(page).toEqual({ data: FULL, counting: false, partial: false });
+    expect(page).toMatchObject({ data: FULL, partial: false });
+    expect(page.counting).toBe(false);
+    expect(page.held).toBeNull();
   });
 
   it("counts on the last read's rows until either read is in", () => {
     const page = orgPage(true, before, none);
-    expect(page).toEqual({ data: UNFILTERED, counting: true, partial: false });
+    expect(page).toMatchObject({ data: UNFILTERED, counting: true });
+    expect(page.partial).toBe(false);
   });
 
   it("shows the counts while the full read is out, the full read after", () => {
     const partial = orgPage(true, before, { data: COUNTS });
-    expect(partial).toEqual({ data: COUNTS, counting: false, partial: true });
+    expect(partial).toMatchObject({ data: COUNTS, partial: true });
+    expect(partial.held).toEqual({ shared: 0, movers: 2 });
     const full = orgPage(true, { data: FULL }, { data: COUNTS });
-    expect(full).toEqual({ data: FULL, counting: false, partial: false });
+    expect(full).toMatchObject({ data: FULL, partial: false });
+    // Without a last read, no place is held.
+    expect(orgPage(true, none, { data: COUNTS }).held).toEqual({
+      shared: 0,
+      movers: 0,
+    });
   });
 });

@@ -27,19 +27,25 @@ export function changeText(now, before, { filtered = false } = {}) {
  * and the counts read sent beside it (`counts`), each a query's state:
  * - the full read, once it is in (it always wins);
  * - else the counts, once they are in: every row's numbers, its topics
- *   still out (`partial`);
+ *   still out (`partial`), and how many shared topics and movers the last
+ *   read showed (`held`), whose places are kept until the full read lands;
  * - else the last read's rows, while counting (`counting`).
  * Without filters there is no counts read: the full read alone.
  */
 export function orgPage(filtered, full, counts) {
   const fullIn = Boolean(full?.data) && !full.isPlaceholderData;
   if (!filtered || fullIn) {
-    return { data: full?.data, counting: false, partial: false };
+    return { data: full?.data, counting: false, partial: false, held: null };
   }
   if (counts?.data && !counts.isPlaceholderData) {
-    return { data: counts.data, counting: false, partial: true };
+    const last = full?.data;
+    const held = {
+      shared: last?.shared_topics?.length ?? 0,
+      movers: last?.movers?.length ?? 0,
+    };
+    return { data: counts.data, counting: false, partial: true, held };
   }
-  return { data: full?.data, counting: true, partial: false };
+  return { data: full?.data, counting: true, partial: false, held: null };
 }
 
 /**

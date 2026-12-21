@@ -30,9 +30,8 @@ import {
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { headlineWindow, useOrgHeadlines } from "./orgHeadlines";
 import OrgOverview from "./OrgOverview";
-import { orgPage } from "./orgOverviewModel";
 import OrgScope from "./OrgScope";
-import { useOrgOverview } from "src/sections/topics/explore/live/customize/customizeApi";
+import { useOrgPage } from "./useOrgPage";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 import { ScopeChips } from "src/sections/topics/explore/TopicsScope";
 import RecentQuestions from "./RecentQuestions.jsx";
@@ -455,19 +454,9 @@ function PickFrame({ tab, topics }) {
   // ?state= preview shows that state on Topics too, in place of the
   // overview.
   const onTopics = topics && tab === HUB_TABS.TOPICS && !preview;
-  const org = useOrgOverview(range, onTopics && insightsOn, undefined, filters);
-  // Under filters the counts are asked for beside the full read: each
-  // project's numbers paint as soon as they are in, its topics after. A
-  // full read already in (filters applied again) needs no counts.
-  const fullIn = Boolean(org.data) && !org.isPlaceholderData;
-  const counts = useOrgOverview(
-    range,
-    onTopics && insightsOn && filters.length > 0 && !fullIn,
-    undefined,
-    filters,
-    "counts",
-  );
-  const page = orgPage(filters.length > 0, org, counts);
+  // Under filters the counts are read beside the full read: each project's
+  // numbers paint as soon as they are in, its topics after.
+  const { org, page } = useOrgPage(range, onTopics && insightsOn, filters);
   const overview = onTopics && page.data?.projects?.some((p) => p.topics_live);
   // While the overview loads the page shows its outline, not the pick cards
   // it would then swap out.
@@ -514,6 +503,7 @@ function PickFrame({ tab, topics }) {
             filtered={filters.length > 0}
             counting={page.counting}
             partial={page.partial}
+            held={page.held}
             filters={filters}
             chips={chips}
           />

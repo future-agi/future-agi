@@ -469,7 +469,10 @@ def matching_unit_ids(
     # False: another request reads it now. None (the cache is down): nobody
     # can be waited for, so read at once.
     owner = _cache_call("add", f"{key}:running", 1, READ_LOCK_S) is not False
-    if not owner:
+    if owner:
+        # An earlier read's refusal is not this read's.
+        _cache_call("delete", f"{key}:refused")
+    else:
         waited = _wait_for(key)
         if waited is not None:
             return waited
