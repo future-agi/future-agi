@@ -1,3 +1,4 @@
+/* eslint-disable react/prop-types */
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -223,5 +224,52 @@ describe("invite modal existing org member UX and already_members toasts", () =>
       screen.queryByTestId("existing-org-members-hints"),
     ).not.toBeInTheDocument();
     expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it("allows deactivated members to be submitted so the backend can handle them", async () => {
+    const user = userEvent.setup();
+    useUserManagementStore.setState({
+      usersList: [
+        {
+          id: "u-deact",
+          email: "deactivated@example.test",
+          org_level: 3,
+          org_role: "Member",
+          status: "Deactivated",
+          type: "member",
+        },
+      ],
+    });
+    mocks.post.mockResolvedValueOnce({
+      data: {
+        result: {
+          invited: [],
+          already_members: [],
+          errors: ["deactivated@example.test is deactivated; reactivate them instead."],
+        },
+      },
+    });
+
+    renderInviteModal();
+
+    await user.selectOptions(screen.getByLabelText("Organization role"), "3");
+    const emailInput = await screen.findByPlaceholderText(
+      "Emails, comma separated",
+    );
+    await user.type(emailInput, "deactivated@example.test,");
+
+    expect(
+      screen.queryByTestId("existing-org-members-hints"),
+    ).not.toBeInTheDocument();
+
+    const sendButton = screen.getByRole("button", { name: "Send Invite" });
+    await waitFor(() => expect(sendButton).toBeEnabled());
+    await user.click(sendButton);
+
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+    expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(
+      "deactivated@example.test is deactivated; reactivate them instead.",
+      { variant: "error" },
+    );
   });
 });

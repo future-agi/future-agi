@@ -64,6 +64,13 @@ const isExistingOrgMember = (member) => {
 const getExistingMemberRoleLabel = (member) =>
   member?.org_role || orgLevelToString[member?.org_level] || "Member";
 
+const areAllExistingOrgMembers = (emails, existingOrgMemberEmails) =>
+  Array.isArray(emails) &&
+  emails.length > 0 &&
+  emails.every((email) =>
+    existingOrgMemberEmails.has(email.trim().toLowerCase()),
+  );
+
 /**
  * Build Zod schema for invite form.
  */
@@ -99,12 +106,9 @@ const inviteFormSchema = (pendingInviteEmails, existingOrgMemberEmails) =>
       })
       .refine(
         (data) => {
-          const allExisting =
-            data.emails.length > 0 &&
-            data.emails.every((email) =>
-              existingOrgMemberEmails.has(email.trim().toLowerCase()),
-            );
-          if (allExisting) return true;
+          if (areAllExistingOrgMembers(data.emails, existingOrgMemberEmails)) {
+            return true;
+          }
           return typeof data.orgLevel === "number";
         },
         {
@@ -114,12 +118,7 @@ const inviteFormSchema = (pendingInviteEmails, existingOrgMemberEmails) =>
       )
       .refine(
         (data) => {
-          const allExisting =
-            data.emails.length > 0 &&
-            data.emails.every((email) =>
-              existingOrgMemberEmails.has(email.trim().toLowerCase()),
-            );
-          if (allExisting) {
+          if (areAllExistingOrgMembers(data.emails, existingOrgMemberEmails)) {
             return Boolean(data.workspaceIds && data.workspaceIds.length > 0);
           }
           // Admin/Owner auto-access all workspaces, no selection needed
@@ -180,6 +179,9 @@ const AllActionForm = ({
   const awaitingInviteRef = useRef(false);
   const { user, orgLevel: actorOrgLevel } = useAuthContext();
   const { usersList } = useUserManagementStore();
+  // Note: usersList holds only the currently loaded grid page (after search/filters),
+  // so hints are best-effort for loaded members; members on other pages are still
+  // handled cleanly by the backend's already_members response.
   const existingOrgMembersByEmail = useMemo(() => {
     const map = new Map();
     (usersList || []).forEach((member) => {
@@ -658,12 +660,10 @@ const AllActionForm = ({
   // ---------------------------------------------------------------
 
   const handleInvite = (formData) => {
-    const allExisting =
-      Array.isArray(formData.emails) &&
-      formData.emails.length > 0 &&
-      formData.emails.every((email) =>
-        existingOrgMemberEmails.has(email.trim().toLowerCase()),
-      );
+    const allExisting = areAllExistingOrgMembers(
+      formData.emails,
+      existingOrgMemberEmails,
+    );
     const orgLevel = allExisting
       ? LEVELS.VIEWER
       : typeof formData.orgLevel === "number"
@@ -814,7 +814,11 @@ const AllActionForm = ({
 
   // Watch org level to auto-disable ws fields and keep default workspace role
   // aligned (selecting Org Viewer defaults workspace role to Workspace Viewer).
-  const watchedInviteEmails = inviteForm.watch("emails") || [];
+  const rawWatchedInviteEmails = inviteForm.watch("emails");
+  const watchedInviteEmails = useMemo(
+    () => rawWatchedInviteEmails || [],
+    [rawWatchedInviteEmails],
+  );
   const watchedOrgLevel = inviteForm.watch("orgLevel");
   const watchedWsLevel = inviteForm.watch("wsLevel");
   const matchedExistingMembers = useMemo(
