@@ -2,13 +2,15 @@
 test split on a locked default pair, and verify an agent version on them in a run the
 user's reads never show."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from hashlib import sha256
+import time
+from typing import TypeVar
 from uuid import UUID, uuid4
 
 import structlog
-from django.db import transaction
+from django.db import OperationalError, transaction
 
 from simulate.authentication import CodingAgentNeedsSuiteVersion
 from simulate.models import HarnessSuiteMember, HostedHarnessJob
@@ -42,6 +44,47 @@ from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
 logger = structlog.get_logger(__name__)
+
+_DEADLOCK_SQLSTATE = "40P01"
+_DEADLOCK_MAX_ATTEMPTS = 3
+_DEADLOCK_BACKOFF_SECONDS = 0.02
+_T = TypeVar("_T")
+
+
+def is_deadlock_error(error: BaseException) -> bool:
+    """Return True when ``error`` (or its driver cause) is a Postgres 40P01 deadlock."""
+    for source in (getattr(error, "__cause__", None), error):
+        code = getattr(source, "sqlstate", None) or getattr(source, "pgcode", None)
+        if code == _DEADLOCK_SQLSTATE:
+            return True
+    return False
+
+
+def retry_on_deadlock(
+    fn: Callable[[], _T], *, max_attempts: int = _DEADLOCK_MAX_ATTEMPTS
+) -> _T:
+    """Retry a top-level atomic write on Postgres 40P01 deadlock, failing closed on
+    exhaustion or non-deadlock errors.
+
+    When already inside an outer ``transaction.atomic()`` block, Postgres aborts the
+    whole outer transaction on 40P01, so do not swallow or retry here — let the
+    outermost transaction boundary retry or fail closed.
+    """
+    if transaction.get_connection().in_atomic_block:
+        return fn()
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return fn()
+        except OperationalError as exc:
+            if not is_deadlock_error(exc) or attempt >= max_attempts:
+                raise
+            logger.warning(
+                "held_back_deadlock_retry",
+                attempt=attempt,
+                max_attempts=max_attempts,
+            )
+            time.sleep(_DEADLOCK_BACKOFF_SECONDS * attempt)
+    raise AssertionError("unreachable")
 
 
 def pick_held_back(seed: str, keys: Sequence[str]) -> list[str]:
@@ -79,28 +122,39 @@ def _stored(
     or its pair's lock when behind, with ``shown`` among its seen cases; on a coding
     agent's call (``read``) every seen case is marked read. Stored when that changes
     it."""
-    with transaction.atomic():
-        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=environment.id
-        )
-        before = held_back(locked)
-        chosen = _next(locked, before, _pair_lock(locked), shown, read=read)
-        if chosen is not None and chosen != before:
-            raw_payload = locked.payload
-            base_payload = dict(raw_payload) if isinstance(raw_payload, Mapping) else {}
-            raw_metadata = base_payload.get("metadata")
-            metadata = dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {}
-            metadata[HELD_BACK_METADATA_KEY] = {
-                "suite_version_id": str(chosen.suite_version_id),
-                "scenario_keys": list(chosen.scenario_keys),
-                "seen_keys": list(chosen.seen_keys),
-                "read_keys": list(chosen.read_keys),
-                "locked_version_id": (
-                    str(chosen.locked_version_id) if chosen.locked_version_id else None
-                ),
-            }
-            locked.payload = {**base_payload, "metadata": metadata}
-            locked.save(update_fields=["payload", "updated_at"])
+
+    def _attempt() -> tuple[HostedHarnessJob, HeldBack | None]:
+        with transaction.atomic():
+            locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=environment.id
+            )
+            before = held_back(locked)
+            chosen = _next(locked, before, _pair_lock(locked), shown, read=read)
+            if chosen is not None and chosen != before:
+                raw_payload = locked.payload
+                base_payload = (
+                    dict(raw_payload) if isinstance(raw_payload, Mapping) else {}
+                )
+                raw_metadata = base_payload.get("metadata")
+                metadata = (
+                    dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {}
+                )
+                metadata[HELD_BACK_METADATA_KEY] = {
+                    "suite_version_id": str(chosen.suite_version_id),
+                    "scenario_keys": list(chosen.scenario_keys),
+                    "seen_keys": list(chosen.seen_keys),
+                    "read_keys": list(chosen.read_keys),
+                    "locked_version_id": (
+                        str(chosen.locked_version_id)
+                        if chosen.locked_version_id
+                        else None
+                    ),
+                }
+                locked.payload = {**base_payload, "metadata": metadata}
+                locked.save(update_fields=["payload", "updated_at"])
+        return locked, chosen
+
+    locked, chosen = retry_on_deadlock(_attempt)
     environment.payload = locked.payload
     return chosen
 
