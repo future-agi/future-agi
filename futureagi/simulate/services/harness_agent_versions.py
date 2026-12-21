@@ -1857,9 +1857,9 @@ def create_agent_version(
             else _prompt_hash(description)
         )
         names = secret_set.names()
-        if (
-            parent_runtime is not None
-            and getattr(parent_runtime, "required_variable_names", None) is not None
+        if parent_runtime is not None and (
+            getattr(parent_runtime, "required_variable_names", None) is not None
+            or getattr(parent_runtime, "required_variable_choices", None)
         ):
             payload[REQUIRED_NAMES_FROM_PARENT] = True
         seeded = (
@@ -1867,7 +1867,12 @@ def create_agent_version(
             if parent_runtime is None and required_names
             else None
         )
-        if seeded:
+        seeded_choices = (
+            user_env_choices(required_choices or (), seeded or ()) or None
+            if parent_runtime is None
+            else None
+        )
+        if seeded or seeded_choices:
             payload[REQUIRED_NAMES_FROM_PARENT] = False
         resolved_skills = (
             {k: dict(v) for k, v in library_skills.items()}
@@ -1915,7 +1920,7 @@ def create_agent_version(
             required_variable_choices=(
                 copy.deepcopy(parent_runtime.required_variable_choices)
                 if parent_runtime is not None
-                else user_env_choices(required_choices or (), seeded or ()) or None
+                else seeded_choices
             ),
             preflight_status=(
                 parent_runtime.preflight_status
@@ -6269,6 +6274,21 @@ def _production_version(definition_id: Any) -> AgentVersion | None:
     )
 
 
+def replacing_parent_choices(
+    runtime: Any,
+    payload: dict[str, Any] | None,
+    *,
+    pending: bool,
+) -> bool:
+    """Return True only when runtime.required_variable_choices holds an inherited parent copy."""
+    mark = (payload or {}).get(REQUIRED_NAMES_FROM_PARENT)
+    if mark is True:
+        return True
+    if mark is False:
+        return False
+    return pending and getattr(runtime, "parent_id", None) is not None
+
+
 def _write_preflight_pass(
     runtime: HarnessAgentVersionRuntime,
     *,
@@ -6300,11 +6320,10 @@ def _write_preflight_pass(
         "preflight_report": merged_report,
         "updated_at": now,
     }
-    mark = (runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT)
-    replacing_parent = (
-        getattr(runtime, "required_variable_names", None) is None
-        or mark is True
-        or mark is None
+    replacing_parent = replacing_parent_choices(
+        runtime,
+        runtime.agent_payload,
+        pending=True,
     )
     if required_variable_names is not None:
         required, own_payload = merge_required_names(
@@ -6316,12 +6335,12 @@ def _write_preflight_pass(
         finished["required_variable_names"] = required
         if own_payload is not None:
             finished["agent_payload"] = own_payload
-    if required_variable_choices is not None and (
-        required_variable_choices or replacing_parent
+    if required_variable_choices or (
+        replacing_parent and required_variable_names is not None
     ):
         finished["required_variable_choices"] = merged_choices(
             runtime,
-            required_variable_choices,
+            required_variable_choices or (),
             finished.get(
                 "required_variable_names",
                 getattr(runtime, "required_variable_names", None),
@@ -6941,6 +6960,11 @@ def ensure_environment_agent(
         )
     checked_required = getattr(check, "required_variable_names", None)
     if runtime.preflight_status == Status.PENDING and checked_required is not None:
+        replacing_parent = replacing_parent_choices(
+            runtime,
+            stored,
+            pending=True,
+        )
         # A reading may have listed names already: the check adds its own, never erases.
         required, own_payload = merge_required_names(
             getattr(runtime, "required_variable_names", None),
@@ -6952,9 +6976,12 @@ def ensure_environment_agent(
         if own_payload is not None:
             stored = own_payload
             finished["agent_payload"] = stored
-        if check.required_variable_choices:
+        if check.required_variable_choices or replacing_parent:
             finished["required_variable_choices"] = merged_choices(
-                runtime, check.required_variable_choices, required
+                runtime,
+                check.required_variable_choices or (),
+                required,
+                replace=replacing_parent,
             )
     updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         id=runtime.id
