@@ -410,7 +410,7 @@ const JsonCellEditor = forwardRef((props, ref) => {
             color="primary"
             startIcon={
               <Icon
-                icon={rawMode ? "mdi:file-tree" : "mdi:code-json"}
+                icon={rawMode ? "solar:checklist-linear" : "solar:code-linear"}
                 style={{
                   width: 16,
                   height: 16,
