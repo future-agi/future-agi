@@ -183,7 +183,8 @@ def _rollup_excluded_session_ids(project_id: str) -> list[str]:
     )
 
     try:
-        return recent_deleted_overlay_session_ids(project_id)
+        excluded: list[str] = recent_deleted_overlay_session_ids(project_id)
+        return excluded
     except Exception as exc:  # noqa: BLE001 - optional exclusion; fail open
         logger.warning(
             "session_rollup_deleted_sessions_unavailable",

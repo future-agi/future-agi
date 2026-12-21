@@ -1426,9 +1426,7 @@ def test_the_session_tombstone_task_is_registered_with_the_worker():
     from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
     from tracer.tasks.span_tombstones import tombstone_session_spans_task
 
-    assert (
-        _ACTIVITY_REGISTRY[tombstone_session_spans_task.name]["queue"] == "tasks_s"
-    )
+    assert _ACTIVITY_REGISTRY[tombstone_session_spans_task.name]["queue"] == "tasks_s"
 
 
 @pytest.mark.django_db
