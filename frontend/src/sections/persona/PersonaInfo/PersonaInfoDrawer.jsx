@@ -1,24 +1,10 @@
-import { Box, Drawer, IconButton } from "@mui/material";
+import { Box, Drawer } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
 import PersonaInfo from "./PersonaInfo";
-import Iconify from "src/components/iconify";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
-const PersonaInfoDrawer = ({
-  open,
-  onClose,
-  editPersona,
-  setSelectedTab,
-  persona,
-  onUseInEnvironment,
-}) => {
-  const handleOnSuccess = () => {
-    if (!editPersona) {
-      setSelectedTab("custom");
-    }
-    onClose();
-  };
+const PersonaInfoDrawer = ({ open, onClose, persona, onUseInEnvironment }) => {
   const covered = useDrawerCovered(open);
   return (
     <Drawer
@@ -27,23 +13,10 @@ const PersonaInfoDrawer = ({
       onClose={onClose}
       sx={coveredDrawerSx(covered)}
     >
-      <Box sx={{ width: 640, height: "100vh", position: "relative" }}>
-        <IconButton
-          onClick={onClose}
-          sx={{
-            position: "absolute",
-            top: "12px",
-            right: "12px",
-            color: "text.primary",
-          }}
-        >
-          <Iconify icon="solar:close-linear" width={14} />
-        </IconButton>
+      <Box sx={{ width: 640, height: "100vh" }}>
         <PersonaInfo
-          editPersona={editPersona}
-          onSuccess={handleOnSuccess}
-          onCancel={onClose}
           persona={persona}
+          onClose={onClose}
           onUseInEnvironment={onUseInEnvironment}
         />
       </Box>
@@ -54,6 +27,7 @@ const PersonaInfoDrawer = ({
 PersonaInfoDrawer.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
+  // Still passed by PersonaView / PersonaListView; the drawer is read-only.
   editPersona: PropTypes.object,
   setSelectedTab: PropTypes.func,
   persona: PropTypes.object,
