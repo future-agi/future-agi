@@ -1356,7 +1356,9 @@ class _FakeWorkflowRuntime:
         async def wait_condition(fn, **kwargs):
             return None
 
-        class _ContinueAsNew(wf.ContinueAsNewError):
+        from temporalio.workflow import ContinueAsNewError
+
+        class _ContinueAsNew(ContinueAsNewError):
             # The SDK refuses to build its own class outside a workflow.
             pass
 
