@@ -912,9 +912,7 @@ def test_issue_update_is_answered_with_no_url_when_the_gate_reaches_no_verdict(
     assert detail["representative_trace"]["trace_id"] == CALL_TRACE
     assert detail["success_trace"]["input"].startswith("working input")
     assert "trace" not in detail["rca"]
-    trace_resp = auth_client.get(
-        f"/tracer/feed/issues/{cluster.cluster_id}/rca-trace/"
-    )
+    trace_resp = auth_client.get(f"/tracer/feed/issues/{cluster.cluster_id}/rca-trace/")
     assert trace_resp.status_code == status.HTTP_200_OK, trace_resp.json()
     _assert_rca_strict(detail["rca"], trace_resp.json()["result"]["trace"])
     cluster.refresh_from_db()
