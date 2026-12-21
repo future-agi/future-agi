@@ -514,3 +514,71 @@ def test_alk_ingestion_dispatch_evaluations_once_enforces_per_org_fairness_cap(
             "expected_reset": "reset-1",
         },
     )
+
+
+def test_deferred_dispatch_failure_rolls_back_slot_and_requeues(monkeypatch):
+    class _BrokerError(Exception):
+        pass
+
+    monkeypatch.setenv("SIMULATE_EVAL_GRADING_MAX_IN_FLIGHT_PER_ORG", "1")
+    fake_redis = _FakeFairnessRedis()
+    dispatched: list[str] = []
+    admitted_events: list[tuple[str, list[str] | None]] = []
+
+    def ok_dispatch(
+        call_id, eval_config_ids=None, skip_existing=False, expected_reset=None
+    ):
+        dispatched.append(str(call_id))
+        return SimpleNamespace(id=f"task-{call_id}")
+
+    def failing_broker_dispatch(*args, **kwargs):
+        raise _BrokerError("amqp broker unreachable")
+
+    first = dispatch_eval_grading_with_fairness(
+        "call-1",
+        org_id="org-a",
+        eval_config_ids=["cfg-1"],
+        dispatch_fn=ok_dispatch,
+        redis_client=fake_redis,
+    )
+    second = dispatch_eval_grading_with_fairness(
+        "call-2",
+        org_id="org-a",
+        eval_config_ids=["cfg-1"],
+        dispatch_fn=ok_dispatch,
+        mark_deferred_fn=lambda *a, **kw: None,
+        redis_client=fake_redis,
+    )
+    assert first["admitted"] is True
+    assert second["deferred"] is True
+    assert in_flight_grading_count("org-a", redis_client=fake_redis) == 1
+
+    # Broker failure during deferred drain must release the slot, skip the
+    # admitted hook (keeping waiting state intact), and re-enqueue the call.
+    admitted_on_err = on_grading_job_finished(
+        "org-a",
+        "call-1",
+        dispatch_fn=failing_broker_dispatch,
+        on_admitted_fn=lambda call_id, cfg_ids=None: admitted_events.append(
+            (str(call_id), cfg_ids)
+        ),
+        redis_client=fake_redis,
+    )
+    assert admitted_on_err == 0
+    assert in_flight_grading_count("org-a", redis_client=fake_redis) == 0
+    assert admitted_events == []
+
+    # Once the broker recovers, the re-enqueued deferred call is admitted cleanly.
+    admitted_on_retry = on_grading_job_finished(
+        "org-a",
+        "call-1",
+        dispatch_fn=ok_dispatch,
+        on_admitted_fn=lambda call_id, cfg_ids=None: admitted_events.append(
+            (str(call_id), cfg_ids)
+        ),
+        redis_client=fake_redis,
+    )
+    assert admitted_on_retry == 1
+    assert dispatched == ["call-1", "call-2"]
+    assert admitted_events == [("call-2", ["cfg-1"])]
+    assert in_flight_grading_count("org-a", redis_client=fake_redis) == 1
