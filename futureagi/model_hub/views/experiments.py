@@ -4910,6 +4910,11 @@ class DownloadExperimentsView(APIView):
                 key = (str(cell.row_id), str(cell.column_id))
                 cell_value_map[key] = cell.value
                 raw_infos = cell.value_infos
+                if isinstance(raw_infos, str):
+                    try:
+                        raw_infos = json.loads(raw_infos)
+                    except (TypeError, ValueError):
+                        raw_infos = None
                 if isinstance(raw_infos, dict):
                     raw_meta = raw_infos.get("metadata")
                     if isinstance(raw_meta, str):
