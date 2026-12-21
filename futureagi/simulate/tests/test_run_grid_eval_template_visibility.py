@@ -699,7 +699,7 @@ def test_run_grid_redacts_other_workspace_template_config_and_keeps_results(
     row = next(
         r for r in response.data["results"] if str(r["id"]) == str(call_execution.id)
     )
-    assert row["eval_outputs"][str(sibling_eval.id)]["output"] == "Passed"
+    assert row["eval_outputs"][str(sibling_eval.id)]["value"] == "Passed"
     assert row["eval_metrics"][str(own_eval.id)]["template_type"] == "single"
     assert row["eval_metrics"][str(system_eval.id)]["template_type"] == "single"
     assert row["eval_metrics"][str(sibling_eval.id)]["name"] == "Sibling Workspace Eval"
