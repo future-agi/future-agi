@@ -617,9 +617,9 @@ def forget_ended_policy_keys() -> int:
         return 0
     deleted, _ = stored.filter(name__in=to_delete).delete()
     if ended_evals:
-        RlEvaluation.no_workspace_objects.filter(
-            policy_secret__in=ended_evals
-        ).update(policy_secret="")
+        RlEvaluation.no_workspace_objects.filter(policy_secret__in=ended_evals).update(
+            policy_secret=""
+        )
     return deleted
 
 
@@ -1349,9 +1349,7 @@ def stop_runs() -> dict[str, int]:
     revoked = [
         run
         for run in remaining_runs
-        if str(
-            ((run.payload or {}).get("metadata") or {}).get("rl_api_key_id") or ""
-        )
+        if str(((run.payload or {}).get("metadata") or {}).get("rl_api_key_id") or "")
         in revoked_keys
     ]
     stopped = {"rl_unlocked": 0, "rl_key_revoked": 0}
