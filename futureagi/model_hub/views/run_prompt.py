@@ -2763,6 +2763,7 @@ class AddRunPromptColumnView(APIView):
 
 PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS = 50.0
 PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS = 25.0
+PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS = 1.0
 PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE = (
     "Error: Preview timed out before this row could complete. "
     "Try testing fewer rows or a faster model."
@@ -2868,7 +2869,7 @@ class PreviewRunPromptColumnView(APIView):
             )
             for row in rows:
                 remaining_seconds = preview_deadline - _preview_monotonic()
-                if remaining_seconds <= 0:
+                if remaining_seconds < PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS:
                     remaining_rows = len(rows) - len(responses)
                     logger.warning(
                         "prompt_preview_timeout_budget_exhausted",
@@ -2913,6 +2914,7 @@ class PreviewRunPromptColumnView(APIView):
                         run_prompt_config=config.get("run_prompt_config"),
                         workspace_id=workspace_id,
                         timeout=row_timeout,
+                        num_retries=0,
                     )
                     response, value_infos = run_prompt.litellm_response()
 

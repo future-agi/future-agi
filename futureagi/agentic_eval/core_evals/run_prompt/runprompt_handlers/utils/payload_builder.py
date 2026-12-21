@@ -152,6 +152,10 @@ class PayloadBuilder:
 
         if context.timeout is not None:
             payload["timeout"] = context.timeout
+        if context.num_retries is not None:
+            payload["num_retries"] = context.num_retries
+        elif context.timeout is not None:
+            payload["num_retries"] = 0
 
         return payload
 

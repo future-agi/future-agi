@@ -132,10 +132,12 @@ class CustomModelHandler(BaseModelHandler):
             custom_goes_to_http=True,
         )
 
-        # Remove provider-specific fields that build_llm_payload might have added
+        # Remove provider-specific and client-control fields that build_llm_payload might have added
         payload.pop("custom_llm_provider", None)
         payload.pop("api_key", None)
         payload.pop("vertex_credentials", None)
+        payload.pop("timeout", None)
+        payload.pop("num_retries", None)
 
         # Custom models don't support streaming
         payload["stream"] = False
@@ -260,6 +262,7 @@ class CustomModelHandler(BaseModelHandler):
                 url=endpoint_url,
                 headers=headers,
                 payload=payload,
+                timeout=self.context.timeout,
             )
 
             if response.status_code >= 400:

@@ -95,6 +95,7 @@ class ModelHandlerContext:
     run_id: str | None = None
     source: str | None = None
     timeout: float | None = None
+    num_retries: int | None = None
 
     @classmethod
     def from_run_prompt(
@@ -178,6 +179,7 @@ class ModelHandlerContext:
                 else None
             ),
             timeout=getattr(run_prompt_instance, "timeout", None),
+            num_retries=getattr(run_prompt_instance, "num_retries", None),
         )
 
     # Convenience properties for TTS-specific configuration
