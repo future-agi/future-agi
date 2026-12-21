@@ -10299,20 +10299,31 @@ class HostedHarnessGateway:
         chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
         if overlay is not None:
             chat_exports["PYTHONPATH"] = "/work/alk-chat-src"
+        chat_steps: list[SandboxCommandStep] = [SandboxCommandStep("umask 077")]
+        preflight_cmd = authoring_preflight(simulator_env).removesuffix(" && ")
+        if preflight_cmd:
+            chat_steps.append(SandboxCommandStep(preflight_cmd))
+        chat_steps.append(
+            SandboxCommandStep(
+                "python -m fi.alk.harness.hosted_chat_entrypoint "
+                f"--job {reviewed_builds.controller_args(job)} --source /work/source "
+                "--workspace /work/authoring "
+                f"--capabilities {_CHAT_CAPABILITIES_PATH} "
+                f"--policy {_CHAT_POLICY_PATH}",
+                harness=True,
+            )
+        )
+        require_isolation = bool(
+            getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
+        )
         command = sandbox.process.execute_session_command(
             _CHAT_SESSION,
             SandboxCommandRequest(
                 # Settings go in the environment, never on the command line a process listing shows.
                 env=chat_exports,
-                command=(
-                    "umask 077 && "
-                    + authoring_preflight(simulator_env)
-                    + "python -m fi.alk.harness.hosted_chat_entrypoint "
-                    f"--job {reviewed_builds.controller_args(job)} --source /work/source "
-                    "--workspace /work/authoring "
-                    f"--capabilities {_CHAT_CAPABILITIES_PATH} "
-                    f"--policy {_CHAT_POLICY_PATH}"
-                ),
+                command=" && ".join(step.command for step in chat_steps),
+                steps=tuple(chat_steps),
+                require_isolation=require_isolation,
                 run_async=True,
                 suppress_input_echo=True,
             ),
@@ -11325,19 +11336,31 @@ class HostedHarnessGateway:
             chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
             if overlay is not None:
                 chat_exports["PYTHONPATH"] = "/work/alk-src"
+            chat_steps: list[SandboxCommandStep] = []
+            preflight_cmd = authoring_preflight(simulator_env).removesuffix(" && ")
+            if preflight_cmd:
+                chat_steps.append(SandboxCommandStep(preflight_cmd))
+            chat_steps.append(
+                SandboxCommandStep(
+                    "python -m fi.alk.harness.hosted_chat_entrypoint "
+                    f"--job {reviewed_builds.PRIVATE_CONTROLLER_JOB if reviewed else '/work/job.json'} --source /work/source "
+                    "--workspace /work/authoring "
+                    f"--capabilities {_CHAT_CAPABILITIES_PATH} "
+                    f"--policy {_CHAT_POLICY_PATH}",
+                    harness=True,
+                )
+            )
+            require_isolation = bool(
+                getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
+            )
             command = sandbox.process.execute_session_command(
                 _CHAT_SESSION,
                 SandboxCommandRequest(
                     # Settings go in the environment, never on the command line a process listing shows.
                     env=chat_exports,
-                    command=(
-                        authoring_preflight(simulator_env)
-                        + "python -m fi.alk.harness.hosted_chat_entrypoint "
-                        f"--job {reviewed_builds.PRIVATE_CONTROLLER_JOB if reviewed else '/work/job.json'} --source /work/source "
-                        "--workspace /work/authoring "
-                        f"--capabilities {_CHAT_CAPABILITIES_PATH} "
-                        f"--policy {_CHAT_POLICY_PATH}"
-                    ),
+                    command=" && ".join(step.command for step in chat_steps),
+                    steps=tuple(chat_steps),
+                    require_isolation=require_isolation,
                     run_async=True,
                     suppress_input_echo=True,
                 ),

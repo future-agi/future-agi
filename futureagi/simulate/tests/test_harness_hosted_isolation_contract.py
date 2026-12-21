@@ -48,22 +48,6 @@ _EXPLICIT_NON_STEP_ENTRYPOINT_REFERENCES: dict[
         "fi.alk.harness.authoring_entrypoint",
     ): (1, "Legacy authoring() helper marked TODO-delete with no callers."),
     (
-        "hosted_harness_gateway.py",
-        "_start_chat_in_sandbox",
-        "fi.alk.harness.hosted_chat_entrypoint",
-    ): (
-        1,
-        "Builder conversation control process; intentionally unprivileged and coordinates with isolated hosted_authoring_entrypoint.",
-    ),
-    (
-        "hosted_harness_gateway.py",
-        "_start_chat_sandbox",
-        "fi.alk.harness.hosted_chat_entrypoint",
-    ): (
-        1,
-        "Standalone conversation control process; intentionally unprivileged without CAP_SETUID and never receives alk_features.",
-    ),
-    (
         "harness_versioning/assembly.py",
         "prove_suite_command",
         "fi.alk.harness.hosted_authoring_entrypoint",
@@ -431,6 +415,7 @@ def test_every_hosted_entrypoint_launch_honors_isolation_contract():
     }
     assert "fi.alk.harness.hosted_entrypoint" in gateway_labels
     assert "fi.alk.harness.hosted_authoring_entrypoint" in gateway_labels
+    assert "fi.alk.harness.hosted_chat_entrypoint" in gateway_labels
     assert "prove_suite_command" in gateway_labels
 
     assembly_labels = {
@@ -442,7 +427,7 @@ def test_every_hosted_entrypoint_launch_honors_isolation_contract():
 
     # Pin the exact set and count of isolated harness=True steps in hosted_harness_gateway.py
     # (prove_suite_command, hosted_entrypoint, design.command, 4 hosted_authoring_entrypoint
-    # launch/resume branches, and cli solvability).
+    # launch/resume branches, cli solvability, and 2 hosted_chat_entrypoint launches).
     gateway_source = (_SERVICES_DIR / "hosted_harness_gateway.py").read_text(
         encoding="utf-8"
     )
@@ -450,12 +435,13 @@ def test_every_hosted_entrypoint_launch_honors_isolation_contract():
         gateway_source, "hosted_harness_gateway.py"
     )
     summaries = "\n".join(summary for _line, summary in harness_steps)
-    assert len(harness_steps) == 8
+    assert len(harness_steps) == 10
     for expected in (
         "prove_suite_command",
         "fi.alk.harness.hosted_entrypoint",
         "design.command",
         "fi.alk.harness.hosted_authoring_entrypoint",
+        "fi.alk.harness.hosted_chat_entrypoint",
         "fi.alk.harness.cli solvability",
     ):
         assert expected in summaries
