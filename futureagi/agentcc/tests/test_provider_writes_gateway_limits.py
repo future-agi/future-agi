@@ -39,6 +39,7 @@ from agentcc.services.config_push import (
     rendered_org_payload,
     validate_org_config,
 )
+from agentcc.services.provider_key_hint import strip_key_hint
 from agentcc.views.gateway import SAVED_CREDENTIALS_UNREADABLE
 from integrations.services.credentials import CredentialManager
 
@@ -566,7 +567,7 @@ class TestTextThatIsNotValidUtf8:
         )
         push.assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
 
     @pytest.mark.parametrize(
         "serializer_class",
@@ -1250,7 +1251,7 @@ class TestMoveCheckFollowsTheGatewayUrl:
         assert "Re-enter the API key" in response.json()["message"]
         push.assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
 
     def test_patch_asks_for_the_key_to_change_a_blank_format_prefix(
         self, auth_client, organization
@@ -1273,7 +1274,7 @@ class TestMoveCheckFollowsTheGatewayUrl:
         assert "Re-enter the API key" in response.json()["message"]
         push.assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
 
     def test_update_provider_asks_for_the_key_to_change_a_blank_format_prefix(
         self, auth_client, organization
@@ -1294,7 +1295,7 @@ class TestMoveCheckFollowsTheGatewayUrl:
         assert same_prefix.status_code == 200, same_prefix.json()
         push.assert_called_once()
         cred.refresh_from_db()
-        assert cred.extra_config == {"api_path_prefix": "/v1"}
+        assert strip_key_hint(cred.extra_config) == {"api_path_prefix": "/v1"}
         assert cred.models_list == ["model-b"]
 
     @pytest.mark.parametrize("provider_name", ["custom", "deepgram"])
