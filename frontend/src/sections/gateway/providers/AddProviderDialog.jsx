@@ -1730,7 +1730,6 @@ const AddProviderDialog = ({
                       onCut: (e) => e.preventDefault(),
                       style: {
                         userSelect: "none",
-                        fontFamily: "monospace",
                       },
                     }}
                     error={!!keyFetchError}

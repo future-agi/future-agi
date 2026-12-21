@@ -269,6 +269,7 @@ describe("launch discovery OFF", () => {
     show({ name: "openai", config: { models: ["untrusted-legacy-id"], default_timeout: 30 } });
     await screen.findByText("gpt-4o");
     expect(screen.queryByText("untrusted-legacy-id")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     await userEvent.type(screen.getByLabelText(/API Key/i), "test-dummy-key-value");
     await pastDebounce();
     expect(discover).not.toHaveBeenCalled();
