@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from temporalio.testing import ActivityEnvironment
 
 from ee.voice.services.vapi_service import VapiService
 from ee.voice.temporal.activities import voice_xl
@@ -238,7 +239,6 @@ async def test_fetch_verified_client_call_data_applies_ended_reason_precedence(
 
     with (
         patch.object(voice_xl.activity, "logger", MagicMock()),
-        patch.object(voice_xl.activity, "heartbeat", MagicMock()),
         patch.object(voice_xl, "CallExecution") as mock_call_model,
         patch.object(voice_xl, "is_customer_call_id_claimed", return_value=False),
         patch.object(
@@ -253,8 +253,9 @@ async def test_fetch_verified_client_call_data_applies_ended_reason_precedence(
             new=AsyncMock(),
         ),
     ):
+        mock_call_model.DoesNotExist = type("DoesNotExist", (Exception,), {})
         mock_call_model.objects.aget = AsyncMock(return_value=locked_call)
-        result = await fetch_verified_client_call_data(inp)
+        result = await ActivityEnvironment().run(fetch_verified_client_call_data, inp)
 
     assert result.success is True
     assert locked_call.ended_reason == expected_reason
