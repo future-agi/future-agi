@@ -1,6 +1,9 @@
 import { diffLines } from "diff";
 import { jsonDiff } from "src/sections/common/Values/jsonDiff";
-import { buildVersionPayload } from "./versionPayloadUtils";
+import {
+  buildVersionPayload,
+  mapApiTypeToNodeType,
+} from "./versionPayloadUtils";
 
 export const CHANGE_STATUS = {
   CREATED: "created",
@@ -162,9 +165,6 @@ export function canonicalNodeBody(
   }
   return body;
 }
-
-const templateNameOf = (node) =>
-  node.node_template_name ?? node.nodeTemplateName ?? null;
 
 export function toGraphSnapshot(source = {}) {
   return {
@@ -328,6 +328,8 @@ function listUpdatedChanges(previousBody, currentBody) {
   return changes;
 }
 
+const CONNECTIONS_CHANGED = "Connections changed";
+
 /** The per-change list a changelog row expands to. */
 export function listChanges(
   status,
@@ -335,12 +337,12 @@ export function listChanges(
   currentBody,
   routesChanged = false,
 ) {
-  const connections = routesChanged ? ["Connections changed"] : [];
+  const connections = routesChanged ? [CONNECTIONS_CHANGED] : [];
   switch (status) {
     case CHANGE_STATUS.UPDATED:
       return [...listUpdatedChanges(previousBody, currentBody), ...connections];
     case CHANGE_STATUS.REROUTED:
-      return ["Connections changed"];
+      return [CONNECTIONS_CHANGED];
     default:
       return [];
   }
@@ -353,7 +355,7 @@ export function describeChange(status, previousBody, currentBody) {
     case CHANGE_STATUS.DELETED:
       return "Node removed";
     case CHANGE_STATUS.REROUTED:
-      return "Connections changed";
+      return CONNECTIONS_CHANGED;
     case CHANGE_STATUS.UNCHANGED:
       return "No changes";
     case CHANGE_STATUS.UPDATED:
@@ -565,7 +567,7 @@ export function classifySaveChanges({
         id: node.id,
         name: nodeName(node),
         type: node.type || null,
-        nodeTemplateName: templateNameOf(node),
+        nodeType: mapApiTypeToNodeType(node),
         status: CHANGE_STATUS.CREATED,
         description: describeChange(CHANGE_STATUS.CREATED),
         changes: [],
@@ -598,7 +600,7 @@ export function classifySaveChanges({
         id: nextNode.id,
         name: nodeName(nextNode),
         type: nextNode.type || currentBody.type,
-        nodeTemplateName: templateNameOf(nextNode),
+        nodeType: mapApiTypeToNodeType(nextNode),
         status,
         description: describeChange(status, previousBody, currentBody),
         changes: listChanges(status, previousBody, currentBody, routesChanged),
@@ -621,7 +623,7 @@ export function classifySaveChanges({
         id: node.id,
         name: nodeName(node),
         type: node.type || null,
-        nodeTemplateName: templateNameOf(node),
+        nodeType: mapApiTypeToNodeType(node),
         status: CHANGE_STATUS.DELETED,
         description: describeChange(CHANGE_STATUS.DELETED),
         changes: [],

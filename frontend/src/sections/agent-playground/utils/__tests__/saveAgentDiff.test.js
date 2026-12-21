@@ -497,7 +497,7 @@ describe("per-change list", () => {
     result.entries.forEach((entry) => expect(entry.changes).toEqual([]));
   });
 
-  it("carries the node template name for the row icon", () => {
+  it("carries each node's editor type for the row icon", () => {
     const http = {
       ...node("h", "Fetch"),
       prompt_template: undefined,
@@ -506,9 +506,17 @@ describe("per-change list", () => {
     };
     const result = classifySaveChanges({
       previousSnapshot: snapshot([]),
-      currentSnapshot: snapshot([http]),
+      currentSnapshot: snapshot([
+        http,
+        node("p", "Prompt"),
+        { ...node("s", "Sub"), type: "subgraph", prompt_template: undefined },
+      ]),
     });
-    expect(result.entries[0].nodeTemplateName).toBe("http_request");
+    const typeOf = (name) =>
+      result.entries.find((entry) => entry.name === name).nodeType;
+    expect(typeOf("Fetch")).toBe("http_request");
+    expect(typeOf("Prompt")).toBe("llm_prompt");
+    expect(typeOf("Sub")).toBe("agent");
   });
 });
 

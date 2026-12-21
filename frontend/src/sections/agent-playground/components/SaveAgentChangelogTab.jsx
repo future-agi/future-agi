@@ -7,7 +7,6 @@ import StatusBadge from "src/components/status-badge";
 import { fToNow } from "src/utils/format-time";
 import { NODE_TYPE_CONFIG, NODE_TYPES } from "../utils/constants";
 import { CHANGE_STATUS, CHANGE_STATUS_LABEL } from "../utils/saveAgentDiff";
-import { mapApiTypeToNodeType } from "../utils/versionPayloadUtils";
 
 const STATUS_ROLE = {
   [CHANGE_STATUS.CREATED]: "success",
@@ -18,11 +17,9 @@ const STATUS_ROLE = {
 };
 
 function nodeTypeConfig(entry) {
-  const nodeType = mapApiTypeToNodeType({
-    type: entry.type,
-    node_template_name: entry.nodeTemplateName,
-  });
-  return NODE_TYPE_CONFIG[nodeType] || NODE_TYPE_CONFIG[NODE_TYPES.LLM_PROMPT];
+  return (
+    NODE_TYPE_CONFIG[entry.nodeType] || NODE_TYPE_CONFIG[NODE_TYPES.LLM_PROMPT]
+  );
 }
 
 function ChangelogRow({ entry }) {
@@ -137,7 +134,7 @@ ChangelogRow.propTypes = {
   entry: PropTypes.shape({
     name: PropTypes.string.isRequired,
     type: PropTypes.string,
-    nodeTemplateName: PropTypes.string,
+    nodeType: PropTypes.string,
     status: PropTypes.string.isRequired,
     description: PropTypes.string,
     changes: PropTypes.arrayOf(PropTypes.string),
