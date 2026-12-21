@@ -21,7 +21,12 @@ from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
-from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
+from model_hub.models.choices import (
+    CellStatus,
+    DatasetSourceChoices,
+    SourceChoices,
+    StatusType,
+)
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from simulate.models import AgentDefinition, Scenarios
@@ -1607,6 +1612,90 @@ class TestAddScenarioRowsView:
         mock_workflow.assert_not_called()
 
 
+@pytest.mark.integration
+@pytest.mark.api
+class TestAddScenarioRowsDispatchFailure:
+    """The view creates the new rows' cells as running before it starts the workflow.
+    If the start fails, nothing else would ever end them."""
+
+    @patch(
+        "simulate.views.scenarios.start_add_scenario_rows_workflow_sync",
+        side_effect=RuntimeError("temporal down"),
+    )
+    def test_a_failed_start_ends_the_new_cells_and_restores_the_columns(
+        self, mock_workflow, auth_client, scenario, dataset_with_rows
+    ):
+        scenario.dataset = dataset_with_rows
+        scenario.save()
+        columns_before = dict(
+            Column.objects.filter(dataset=dataset_with_rows).values_list("id", "status")
+        )
+        old_cells = dict(
+            Cell.objects.filter(dataset=dataset_with_rows).values_list("id", "status")
+        )
+
+        response = auth_client.post(
+            f"/simulate/scenarios/{scenario.id}/add-rows/",
+            {"num_rows": 10, "description": "more"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        mock_workflow.assert_called_once()
+        new_cells = Cell.objects.filter(dataset=dataset_with_rows).exclude(
+            id__in=old_cells
+        )
+        assert new_cells.count() == 10 * 2
+        assert set(new_cells.values_list("status", flat=True)) == {
+            CellStatus.ERROR.value
+        }
+        # The rows that were already there are untouched
+        assert (
+            dict(Cell.objects.filter(id__in=old_cells).values_list("id", "status"))
+            == old_cells
+        )
+        # The existing columns are not left running for a workflow that never started
+        assert (
+            dict(
+                Column.objects.filter(dataset=dataset_with_rows).values_list(
+                    "id", "status"
+                )
+            )
+            == columns_before
+        )
+        assert StatusType.RUNNING.value not in set(columns_before.values())
+
+    def test_a_cell_the_workflow_already_filled_keeps_its_value(
+        self, auth_client, scenario, dataset_with_rows
+    ):
+        """If the start call fails after the workflow began, a cell it filled stays filled."""
+        scenario.dataset = dataset_with_rows
+        scenario.save()
+
+        def start_then_fail(**kwargs):
+            filled = Cell.objects.filter(row_id__in=kwargs["row_ids"]).first()
+            filled.value = "generated"
+            filled.status = CellStatus.PASS.value
+            filled.save()
+            raise RuntimeError("lost the reply")
+
+        with patch(
+            "simulate.views.scenarios.start_add_scenario_rows_workflow_sync",
+            side_effect=start_then_fail,
+        ):
+            response = auth_client.post(
+                f"/simulate/scenarios/{scenario.id}/add-rows/",
+                {"num_rows": 10, "description": "more"},
+                format="json",
+            )
+
+        assert response.status_code != status.HTTP_202_ACCEPTED
+        assert (
+            Cell.objects.filter(value="generated", status=CellStatus.PASS.value).count()
+            == 1
+        )
+
+
 # ============================================================================
 # AddScenarioColumnsView Tests
 # ============================================================================
@@ -1903,6 +1992,60 @@ class TestAddScenarioColumnsView:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestAddScenarioColumnsDispatchFailure:
+    """Same as above for new columns: their cells are created as running first."""
+
+    @patch(
+        "simulate.views.scenarios.start_add_columns_workflow_sync",
+        side_effect=RuntimeError("temporal down"),
+    )
+    def test_a_failed_start_ends_the_new_cells_and_fails_the_new_columns(
+        self, mock_workflow, auth_client, scenario, dataset_with_rows
+    ):
+        scenario.dataset = dataset_with_rows
+        scenario.save()
+        old_cells = dict(
+            Cell.objects.filter(dataset=dataset_with_rows).values_list("id", "status")
+        )
+        old_columns = set(
+            Column.objects.filter(dataset=dataset_with_rows).values_list(
+                "id", flat=True
+            )
+        )
+
+        response = auth_client.post(
+            f"/simulate/scenarios/{scenario.id}/add-columns/",
+            {
+                "columns": [
+                    {"name": "tone", "data_type": "text", "description": "t"},
+                    {"name": "locale", "data_type": "text", "description": "l"},
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        mock_workflow.assert_called_once()
+        new_columns = Column.objects.filter(dataset=dataset_with_rows).exclude(
+            id__in=old_columns
+        )
+        assert new_columns.count() == 2
+        assert set(new_columns.values_list("status", flat=True)) == {
+            StatusType.FAILED.value
+        }
+        new_cells = Cell.objects.filter(column__in=new_columns)
+        assert new_cells.count() == 2 * 2
+        assert set(new_cells.values_list("status", flat=True)) == {
+            CellStatus.ERROR.value
+        }
+        assert (
+            dict(Cell.objects.filter(id__in=old_cells).values_list("id", "status"))
+            == old_cells
+        )
 
 
 # ============================================================================

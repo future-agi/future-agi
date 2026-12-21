@@ -1018,6 +1018,22 @@ class EditScenarioPromptsView(APIView):
             )
 
 
+def _end_cells_after_failed_start(dataset, column_ids, row_ids=None):
+    """End the cells a view created as running when starting the workflow failed.
+
+    The workflow is what ends them (the task marks them pass or error); if it never
+    started, nothing else will. Only cells still running are touched.
+    """
+    cells = Cell.objects.filter(
+        dataset=dataset,
+        column_id__in=column_ids,
+        status=CellStatus.RUNNING.value,
+    )
+    if row_ids is not None:
+        cells = cells.filter(row_id__in=row_ids)
+    cells.update(status=CellStatus.ERROR.value)
+
+
 class AddScenarioRowsView(APIView):
     """
     API View to add rows to a scenario dataset
@@ -1128,17 +1144,30 @@ class AddScenarioRowsView(APIView):
             # Bulk create cells in a single query
             Cell.objects.bulk_create(new_cells)
 
-            # Update columns status to running in a single query
+            # Remember each column's status, then update them to running in one query
+            previous_column_statuses = list(total_columns.values_list("id", "status"))
             total_columns.update(status=StatusType.RUNNING.value)
 
             # Trigger the Temporal workflow to generate the data
-            start_add_scenario_rows_workflow_sync(
-                dataset_id=str(dataset.id),
-                scenario_id=str(scenario.id),
-                num_rows=num_rows,
-                row_ids=new_rows_id,
-                description=description,
-            )
+            try:
+                start_add_scenario_rows_workflow_sync(
+                    dataset_id=str(dataset.id),
+                    scenario_id=str(scenario.id),
+                    num_rows=num_rows,
+                    row_ids=new_rows_id,
+                    description=description,
+                )
+            except Exception:
+                # Nothing will fill the new cells: end them, and give the columns
+                # (whose data is untouched) the status they had
+                _end_cells_after_failed_start(
+                    dataset,
+                    [column_id for column_id, _ in previous_column_statuses],
+                    new_rows_id,
+                )
+                for column_id, column_status in previous_column_statuses:
+                    Column.objects.filter(id=column_id).update(status=column_status)
+                raise
 
             return Response(
                 ScenarioAddRowsResponseSerializer(
@@ -1306,12 +1335,20 @@ class AddScenarioColumnsView(APIView):
             Cell.objects.bulk_create(new_cells)
 
             # Trigger the Temporal workflow to generate the column data
-            start_add_columns_workflow_sync(
-                dataset_id=str(dataset.id),
-                scenario_id=str(scenario.id),
-                columns_info=columns_info,
-                column_ids=new_column_ids,
-            )
+            try:
+                start_add_columns_workflow_sync(
+                    dataset_id=str(dataset.id),
+                    scenario_id=str(scenario.id),
+                    columns_info=columns_info,
+                    column_ids=new_column_ids,
+                )
+            except Exception:
+                # Nothing will fill the new columns: they fail, and so do their cells
+                _end_cells_after_failed_start(dataset, new_column_ids)
+                Column.objects.filter(id__in=new_column_ids).update(
+                    status=StatusType.FAILED.value
+                )
+                raise
 
             return Response(
                 ScenarioAddColumnsResponseSerializer(
