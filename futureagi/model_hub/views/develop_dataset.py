@@ -17261,14 +17261,18 @@ class GetCompareEvalsListView(APIView):
 
             user_evals = user_evals.filter(normalize_search_for_name(search_text))
 
-        # Count occurrences of eval names across datasets
-        eval_name_count = defaultdict(int)
+        # Track distinct datasets per eval name so duplicate metric rows or
+        # repeated dataset_ids do not drop shared evaluations from the list.
+        unique_dataset_ids = set(dataset_ids)
+        eval_datasets_by_name = defaultdict(set)
         for eval in user_evals:
-            eval_name_count[eval.name] += 1
+            eval_datasets_by_name[eval.name].add(str(eval.dataset_id))
 
-        # Identify eval names present in all datasets
+        # Identify eval names present in all requested datasets
         common_eval_names = {
-            name for name, count in eval_name_count.items() if count == len(dataset_ids)
+            name
+            for name, ds_ids in eval_datasets_by_name.items()
+            if unique_dataset_ids.issubset(ds_ids)
         }
 
         # Filter evaluations to only those with common names (in memory)
