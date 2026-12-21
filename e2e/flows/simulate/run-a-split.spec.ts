@@ -31,6 +31,9 @@ const ENVIRONMENTS = '/simulate/api/harness-environments';
 const versions = (env: string) => `${ENVIRONMENTS}/${env}/versions/`;
 const LOCK = (env: string) => `${ENVIRONMENTS}/${env}/versions/lock/`;
 const RUN = (env: string) => `${ENVIRONMENTS}/${env}/run/`;
+// The run plan's readiness read, pinned from frontend/src/api/simulate-environments/readiness.js (capabilitiesPath).
+// A named selection reads it with a POST body; the plan reads it again when a job update is pushed.
+const READINESS = (env: string) => `${ENVIRONMENTS}/${env}/capabilities/`;
 // Copy, pinned from frontend/src/sections/simulate/environments/workspace/workspace.constants.js
 // (WORKSPACE_COPY.run, RUN_DIALOG_COPY.title, RUN_DIALOG_COPY.split, lockedVersionSplitLabel,
 // lockedVersionSplitInline). The run button reads Run, Run anyway or "Run <n> scenarios"
@@ -134,10 +137,12 @@ test(
         .toBeVisible({ timeout: UI_READY });
     });
 
-    // Check 2 records from the Run click to its answer: every mutating request the run start makes.
+    // Check 2 records from the Run click to its answer: every mutating request the run start makes. The
+    // readiness POST is a read.
     const sent: { method: string; path: string; body: unknown }[] = [];
     const record = (request: Request) => {
-      if (request.method() !== 'GET' && request.url().includes('/simulate/')) {
+      if (request.method() !== 'GET' && request.url().includes('/simulate/')
+        && new URL(request.url()).pathname !== READINESS(env)) {
         sent.push({ method: request.method(), path: new URL(request.url()).pathname, body: request.postDataJSON() });
       }
     };
