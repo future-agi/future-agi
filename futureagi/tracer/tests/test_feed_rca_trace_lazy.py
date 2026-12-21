@@ -8,10 +8,9 @@ from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.models.trace_grouping import TraceGroupingIssueState
 from tracer.queries.feed import get_cluster_detail, get_cluster_rca_trace
 from tracer.tests.test_feed_recording_gate import (  # noqa: F401
-    api_client,
-    auth_client,
     error_feed_licensed,
     make_issue,
+    trace_store,
 )
 
 
@@ -57,7 +56,7 @@ def _seed_trail(cluster: TraceErrorGroup) -> list[dict]:
 
 
 def test_core_detail_defers_rca_trace_and_omits_it_from_payload(
-    auth_client,  # noqa: F811
+    auth_client,
     make_issue,  # noqa: F811
     error_feed_licensed,  # noqa: F811
 ):
@@ -88,7 +87,7 @@ def test_core_detail_defers_rca_trace_and_omits_it_from_payload(
 
 
 def test_lazy_rca_trace_endpoint_returns_strict_trail_and_enforces_scope(
-    auth_client,  # noqa: F811
+    auth_client,
     make_issue,  # noqa: F811
     error_feed_licensed,  # noqa: F811
 ):
