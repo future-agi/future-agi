@@ -705,24 +705,7 @@ func spanToRow(
 	// legacy producers keep their existing compatibility path.
 	unknownDetailedCost := false
 	if qualifiedProfile && !nonAdditive && !hot.CostUserSet {
-		// Keep in sync with _DETAILED_USAGE_LOOKUP_KEYS in
-		// futureagi/tracer/utils/otel.py.
-		for _, key := range []string{
-			"gen_ai.usage.cache_read_tokens", "gen_ai.usage.cache_write_tokens",
-			"gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_write.input_tokens",
-			"gen_ai.usage.output_tokens.reasoning", "gen_ai.usage.reasoning.output_tokens",
-			"llm.token_count.prompt_tokens_details.cached", "llm.token_count.prompt_tokens_details.cache_write",
-			"llm.token_count.prompt_details.cache_read", "llm.token_count.prompt_details.cache_write",
-			"llm.token_count.completion_details.reasoning",
-		} {
-			// A sender may report the count as a string; Split keeps it in
-			// attrsStr, so check both maps or it would be priced as uncached.
-			_, inNum := attrsNum[key]
-			if inNum || strings.TrimSpace(attrsStr[key]) != "" {
-				unknownDetailedCost = true
-				break
-			}
-		}
+		unknownDetailedCost = hasDetailedUsageAttr(span.Attributes(), attrsStr, attrsNum)
 	}
 	// estimated is earned by this conversion's own pricer result, never taken
 	// from an incoming fi.cost.kind: a span the pricer skipped (detailed usage)
@@ -1819,4 +1802,59 @@ func detectForwardedSimulationHeader(
 		return false, "", ""
 	}
 	return false, "", "invalid_value"
+}
+// detailedUsageKeys lists cache and reasoning token keys that prevent two-count
+// estimation on qualified spans. Keep in sync with _DETAILED_USAGE_LOOKUP_KEYS
+// in futureagi/tracer/utils/otel.py.
+var detailedUsageKeys = []string{
+	"gen_ai.usage.cache_read_tokens",
+	"gen_ai.usage.cache_write_tokens",
+	"gen_ai.usage.cache_read.input_tokens",
+	"gen_ai.usage.cache_write.input_tokens",
+	"gen_ai.usage.output_tokens.reasoning",
+	"gen_ai.usage.reasoning.output_tokens",
+	"llm.token_count.prompt_tokens_details.cached",
+	"llm.token_count.prompt_tokens_details.cache_write",
+	"llm.token_count.prompt_details.cache_read",
+	"llm.token_count.prompt_details.cache_write",
+	"llm.token_count.completion_details.reasoning",
+}
+
+func hasNestedDetailedUsageKey(attrs pcommon.Map, dottedKey string) bool {
+	parts := strings.Split(dottedKey, ".")
+	cur := attrs
+	for i, part := range parts {
+		v, ok := cur.Get(part)
+		if !ok {
+			return false
+		}
+		if i == len(parts)-1 {
+			switch v.Type() {
+			case pcommon.ValueTypeEmpty:
+				return false
+			case pcommon.ValueTypeStr:
+				return strings.TrimSpace(v.Str()) != ""
+			default:
+				return true
+			}
+		}
+		if v.Type() != pcommon.ValueTypeMap {
+			return false
+		}
+		cur = v.Map()
+	}
+	return false
+}
+
+func hasDetailedUsageAttr(attrs pcommon.Map, attrsStr map[string]string, attrsNum map[string]float64) bool {
+	for _, key := range detailedUsageKeys {
+		// A sender may report the count as a string or nested OTLP map;
+		// check flat split maps and nested map attributes so it is never
+		// priced as uncached.
+		_, inNum := attrsNum[key]
+		if inNum || strings.TrimSpace(attrsStr[key]) != "" || hasNestedDetailedUsageKey(attrs, key) {
+			return true
+		}
+	}
+	return false
 }

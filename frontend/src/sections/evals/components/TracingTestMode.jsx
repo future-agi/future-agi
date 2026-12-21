@@ -541,6 +541,14 @@ const TracingTestMode = React.forwardRef(
       // Optional: seed the variable→field mapping (used when editing an
       // already-configured eval so the user's previous mapping is preserved).
       initialMapping = null,
+      // Optional: preselect a project and row type that the user can still
+      // change (unlike initialProjectId / initialRowType, which lock them).
+      // Eval Detail seeds these from the viewed version's saved test inputs.
+      seedProjectId = null,
+      seedRowType = null,
+      // Called with { mapping, projectId, rowType } whenever they change, so
+      // Save Version can keep them with the version.
+      onTestMappingChange,
       errorLocalizerEnabled = false,
       isComposite = false,
       compositeAdhocConfig = null,
@@ -576,13 +584,14 @@ const TracingTestMode = React.forwardRef(
     const [projects, setProjects] = useState([]);
     const [loadingProjects, setLoadingProjects] = useState(false);
     const [selectedProjectId, setSelectedProjectId] = useState(
-      initialProjectId || "",
+      initialProjectId || seedProjectId || "",
     );
 
     // Row type
-    const [rowType, setRowType] = useState(
-      initialRowType ? normalizeRowType(initialRowType) : "Span",
-    );
+    const [rowType, setRowType] = useState(() => {
+      if (initialRowType) return normalizeRowType(initialRowType);
+      return seedRowType ? normalizeRowType(seedRowType) : "Span";
+    });
 
     const internalFilterForm = useForm({ defaultValues: { filters: [] } });
     const internalFormFilters = useWatch({
@@ -751,6 +760,16 @@ const TracingTestMode = React.forwardRef(
       // grammar (including indexed trace/session prefixes).
       enabled: allowCustomFieldPath,
     });
+
+    const onTestMappingChangeRef = useRef(onTestMappingChange);
+    onTestMappingChangeRef.current = onTestMappingChange;
+    useEffect(() => {
+      onTestMappingChangeRef.current?.({
+        mapping,
+        projectId: selectedProjectId || null,
+        rowType,
+      });
+    }, [mapping, selectedProjectId, rowType]);
 
     const handleMappingSelect = useCallback((variable, path) => {
       setMapping((prev) => ({ ...prev, [variable]: path }));
@@ -2773,6 +2792,9 @@ TracingTestMode.propTypes = {
   initialProjectId: PropTypes.string,
   initialRowType: PropTypes.string,
   initialMapping: PropTypes.object,
+  seedProjectId: PropTypes.string,
+  seedRowType: PropTypes.string,
+  onTestMappingChange: PropTypes.func,
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
   localFilters: PropTypes.array,

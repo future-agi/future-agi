@@ -8,6 +8,7 @@ code under test runs for real against the database and nothing leaves it.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -882,6 +883,9 @@ def test_native_settle_arms_and_hooks(
         organization_id=run_test.organization_id,
         run_test_id=str(run_test.id),
         test_execution_id=str(done.id),
+        workspace_id=run_test.workspace_id,
+        status=str(Status.COMPLETED),
+        publish_environment=True,
     )
 
 
@@ -1076,7 +1080,7 @@ def _run_settle_hook(callbacks):
     hooks = [
         callback
         for callback in callbacks
-        if callback.__qualname__.startswith("settle_run_after_commit")
+        if getattr(callback, "__qualname__", "").startswith("settle_run_after_commit")
     ]
     assert len(hooks) == 1, "the writer hands the run to the settle once"
     hooks[0]()
@@ -4137,6 +4141,7 @@ def test_late_verdict_on_a_completed_run_marks_the_summary_out_of_date(
     says so until a person presses Refresh."""
     from simulate.models.test_execution import EvalExplanationSummaryStatus
     from simulate.services.test_executor import TestExecutor
+    from simulate.utils.websocket_notifications import notify_environment_update
 
     Status = TestExecution.ExecutionStatus
     Summary = EvalExplanationSummaryStatus
@@ -4167,12 +4172,70 @@ def test_late_verdict_on_a_completed_run_marks_the_summary_out_of_date(
                     check(call, eval_config_ids=[config_id])
             else:
                 check(call, eval_config_ids=[config_id])
-        assert len(callbacks) == 1, "the mark waits for the verdict's commit"
+        mark_callbacks = [
+            callback
+            for callback in callbacks
+            if getattr(callback, "__qualname__", "").endswith(
+                "_mark_summary_out_of_date.<locals>._mark"
+            )
+        ]
+        ws_callbacks = [
+            callback
+            for callback in callbacks
+            if isinstance(callback, partial)
+            and callback.func is notify_environment_update
+        ]
+        assert len(mark_callbacks) == 1, "the mark waits for the verdict's commit"
+        assert len(ws_callbacks) == 1, "one live update waits for the verdict's commit"
+        assert len(callbacks) == 2
     dispatch.summary.assert_not_called()
     done.refresh_from_db()
     assert (done.status, done.completed_at) == (Status.COMPLETED, earlier)
     assert done.eval_explanation_summary == {"build": 0}
     assert done.eval_explanation_summary_status == Summary.PENDING
+
+
+@pytest.mark.django_db
+def test_final_verdict_settling_run_publishes_single_live_update(
+    run_test, eval_template, django_capture_on_commit_callbacks, dispatch
+):
+    """When a verdict finishes the last call and settles the run, only the
+    run-completion publish fires — not a duplicate call-level environment_update."""
+    from simulate.services.test_executor import TestExecutor
+    from simulate.utils.websocket_notifications import notify_environment_update
+
+    Status = TestExecution.ExecutionStatus
+    config_id = str(_config(run_test, eval_template).id)
+    verdict = {config_id: {"status": "Completed", "output": "Passed"}}
+    run = _run(run_test, Status.EVALUATING)
+    call = _call(
+        run,
+        status=CallExecution.CallStatus.ANALYZING,
+        metadata={"eval_started": True},
+        eval_outputs=verdict,
+    )
+
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        TestExecutor(initialize_voice_service=False)._check_and_update_eval_completion(
+            call, eval_config_ids=[config_id]
+        )
+
+    run.refresh_from_db()
+    assert run.status == Status.COMPLETED
+    extra_env_callbacks = [
+        callback
+        for callback in callbacks
+        if isinstance(callback, partial) and callback.func is notify_environment_update
+    ]
+    assert extra_env_callbacks == []
+    dispatch.notify.assert_called_once_with(
+        organization_id=run_test.organization_id,
+        run_test_id=str(run_test.id),
+        test_execution_id=str(run.id),
+        workspace_id=run_test.workspace_id,
+        status=str(Status.COMPLETED),
+        publish_environment=True,
+    )
 
 
 @pytest.mark.django_db

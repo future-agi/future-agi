@@ -52,10 +52,20 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
 
 ## Quick start
 
+macOS / Linux / WSL:
+
 ```bash
 git clone https://github.com/future-agi/future-agi.git
 cd future-agi
-./bin/install          # Windows (PowerShell): .\bin\install.ps1
+./bin/install
+```
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/future-agi/future-agi.git
+cd future-agi
+.\bin\install.ps1
 ```
 
 This installs the **Standalone** setup: three containers (the app, Postgres
@@ -441,6 +451,16 @@ Code evaluation never falls back inside the API or worker processes
 `code-executor` cannot be reached or is unhealthy, evals fail closed with
 `Code executor unavailable`.
 
+Eval code can import any module installed in the `code-executor` image; there is
+no separate import allowlist, and the jail described below is the boundary. To
+make sure the modules your evals depend on are present, set
+`CODE_EVAL_EXTRA_MODULES` (comma-separated module names, for example
+`yaml,bs4`) in the `code-executor` service's environment. It does not add or
+allow anything: at start the server checks each listed module, logs any that are
+missing, and `/health` returns `503` until they are installed in the image, which
+also marks the container unhealthy (and fails the Helm readiness and liveness
+probes).
+
 `code-executor` runs **without** `privileged: true`: it starts as UID/GID
 `65534` with a read-only root filesystem, `cap_drop: [ALL]`, only init-time
 `CAP_NET_ADMIN` (dropped with `no_new_privs` before gunicorn starts), a
@@ -753,7 +773,7 @@ the image:
 | Prompt optimization (Optuna, GEPA)                                                                                                                                                                                                | `prompt-opt`                  |
 | Vector-DB dataset columns (Pinecone, Qdrant, Weaviate)                                                                                                                                                                            | `vectordb`                    |
 | Vertex AI partner models (Claude, Llama, Mistral, Jamba and Codestral on Vertex), Model Garden, Gemma and PaLM, and Vertex tracing. Gemini, Imagen and embeddings on Vertex work without it                                       | `gcp`                         |
-| Hosted agent runs on Daytona or E2B sandboxes                                                                                                                                                                                     | `sandbox`                     |
+| Hosted agent runs on Daytona, E2B or boxd sandboxes                                                                                                                                                                               | `sandbox`                     |
 | RabbitMQ channel layer (`CHANNEL_LAYER_BACKEND=rabbitmq`)                                                                                                                                                                         | `rabbitmq`                    |
 | Error localization with the Claude Agent SDK (`ERROR_LOCALIZER_BACKEND=claude_agent_sdk`, the default outside Standalone; needed to localize simulation call audio). Standalone runs the `legacy` localizer, which needs no extra | `localizer`                   |
 | Stripe billing tooling, Celery Flower, LangChain (none are used by the open-source app)                                                                                                                                           | `billing`, `ops`, `langchain` |
@@ -763,8 +783,8 @@ the image:
 and clustering paths degrade gracefully and log that the capability is
 unavailable. Voice simulation is gated up front and returns a clear "not
 available in this build" API error. Without `gcp` the model picker does not
-offer the Vertex partner models. Without `sandbox`, hosted runs on Daytona or
-E2B answer `501 sandbox_sdk_missing`. Standalone's slim backend has neither
+offer the Vertex partner models. Without `sandbox`, hosted runs on Daytona,
+E2B or boxd answer `501 sandbox_sdk_missing`. Standalone's slim backend has neither
 `gcp` nor `sandbox`. Standalone's slim backend has no `pii` either.
 
 **PII redaction and where it applies:** a project's PII redaction runs on the
@@ -836,6 +856,56 @@ is published by Omega EE's `publish-ee-registry` workflow to
 `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>`
 and pinned by `@sha256:...` digest, and the check that `/omega/console/?embed=1`
 answers 200).
+
+### Hosted agent runs on boxd
+
+With `HOSTED_SANDBOX_PROVIDER=boxd`, each hosted run gets its own
+[boxd](https://boxd.sh/?ref=future-agi) machine, restored from a snapshot you
+make once. The machine is created isolated: it is not on your boxd org's
+private network and holds no boxd credentials. The run's allowed domains and
+CIDRs become the machine's egress allowlist in the same call that creates it,
+and nothing else on the internet is reachable from it. The machine runs the
+hosted ALK image as the `futureagi-alk` container, and every command and file
+of the run goes through that container. A command's environment reaches it on
+stdin, never in a command line or a file. The run deletes its machine when it
+ends; a delete-after timer, renewed with the run's lease, deletes it if the
+platform loses track of it. Before a sandbox is used, the platform checks that
+its machine is isolated, has SSH off, has exactly the run's egress allowlist,
+has every HTTPS route behind a boxd sign-in and exposes no raw port.
+
+boxd sandboxes take no public callbacks. Each machine's HTTPS address
+requires a boxd sign-in and its SSH is off, and the harness health check
+reports `public_ingress: false`. A job whose voice agent takes provider
+callbacks (agent mode `environment_backed` or `provider_import`) is refused
+when it is submitted or preflighted, with `422 ingress_unsupported`, before
+any sandbox starts. The hosted callback endpoint answers
+`501 ingress_unsupported`, and RL sessions answer `501 rl_ingress_unsupported`.
+
+To make the snapshot, create a new isolated machine (`--isolated`, or
+`isolated=True` in the SDK) of the size every sandbox should have. An isolated
+machine holds no logins or tokens of yours, so the snapshot carries none into
+the sandboxes. 4 vCPU and 16 GiB match the default `ALK_BOXD_SNAPSHOT_*`
+sizes. Run in it:
+
+```bash
+git clone https://github.com/future-agi/agent-learning-kit && cd agent-learning-kit
+git checkout <the ALK revision you run>
+docker build -f Dockerfile.hosted -t alk-hosted .
+docker run -d --name futureagi-alk --init --privileged --network host \
+  --restart unless-stopped alk-hosted
+docker inspect --format '{{.Image}}' futureagi-alk   # ALK_BOXD_SNAPSHOT_DIGEST
+```
+
+The container is privileged so the harness can give each customer process its
+own user and namespaces, as it does in an E2B sandbox; the machine is the
+boundary. Then save the snapshot from your computer
+(`boxd snapshots save <machine> alk-hosted`) and set `BOXD_API_KEY`,
+`ALK_BOXD_SNAPSHOT`, `ALK_BOXD_SNAPSHOT_DIGEST` and, for another size,
+`ALK_BOXD_SNAPSHOT_CPU_UNITS` and `ALK_BOXD_SNAPSHOT_MEMORY_MB`. Name the
+version you saved (`alk-hosted@1`, from `boxd snapshots versions alk-hosted`),
+so saving the snapshot again does not change running installs. Every key is
+in the
+[Configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference).
 
 ---
 
@@ -1098,17 +1168,22 @@ violations show in the browser console.
 
 ## Telemetry and outbound connections
 
-A self-hosted install sends **deployment telemetry** to Future AGI, on by
-default: it registers once, with the email addresses of its owner and
-administrator accounts, and then sends usage counts on a schedule and
-content-free journey events, such as sign-ins, API key creation and one per
-request made with a sign-in, an API key, or an agent or MCP client header
+A self-hosted install can send **deployment telemetry** to Future AGI. It is
+off by default: an install sends nothing, not even a registration, until you
+opt in with `FUTURE_AGI_ANALYTICS=true` and `FUTURE_AGI_TELEMETRY_DISABLED=false`
+in `.env` (Helm: `config.telemetry=true`). Once on, it registers once with the
+instance id, version and deployment type, and then sends usage counts on a
+schedule and content-free journey events, such as sign-ins, API key creation
+and one per request made with a sign-in, an API key, or an agent or MCP client header
 (including the route template, method, status, duration, auth method, a
 pseudonymous actor id, and organization and workspace ids). Recording an
 event starts a best-effort send; events not yet sent are retried every 60
-seconds by default. It never sends traces, prompts, completions, datasets or
-any other content. To opt out, install with `./bin/install --no-telemetry`
-(Windows: `-NoTelemetry`), or set `FUTURE_AGI_TELEMETRY_DISABLED=true` in
+seconds by default. The registration carries the email addresses and email
+domains of the install's owner, admin and staff accounts only with a separate
+opt-in, `FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true` (Helm:
+`config.telemetryShareAdminEmails=true`). It never sends traces, prompts,
+completions, datasets or any other content. To opt out, install with
+`./bin/install --no-telemetry` (Windows: `-NoTelemetry`), or set `FUTURE_AGI_TELEMETRY_DISABLED=true` in
 `.env` and run `docker compose up -d` (Helm: `config.telemetry=false`).
 Containers that read the setting send nothing, no registration included;
 running containers keep their settings until they are recreated with the same
