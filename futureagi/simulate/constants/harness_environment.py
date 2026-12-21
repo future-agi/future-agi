@@ -104,3 +104,7 @@ NON_BEHAVIOURAL_SCENARIO_FIELDS: frozenset[str] = frozenset(
 # where the browser can make one, else another short random key.
 FIT_PROGRESS_ID_CHARS = r"[A-Za-z0-9_-]{1,64}"
 FIT_PROGRESS_ID_PATTERN = rf"^{FIT_PROGRESS_ID_CHARS}$"
+
+# What a hand edit of an environment's contract changes, and how.
+HAND_EDIT_KINDS = ("rule", "use_case", "objective", "tool")
+HAND_EDIT_OPS = ("add", "edit", "remove")

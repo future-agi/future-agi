@@ -1138,6 +1138,9 @@ import type {
   HarnessEnvironmentToolCallEvaluationApi,
   HarnessEventBatchApi,
   HarnessEventBatchResponseApi,
+  HarnessHandEditRefusalApi,
+  HarnessHandEditRequestApi,
+  HarnessHandEditUndoApi,
   HarnessHistoryResponseApi,
   HarnessHostedAgentRequestApi,
   HarnessHostedAgentResponseApi,
@@ -2222,6 +2225,7 @@ import type {
   ScenarioEditResponseApi,
   ScenarioErrorResponseApi,
   ScenarioListResponseApi,
+  ScenarioMultiDatasetResponseApi,
   ScenarioPromptsUpdateResponseApi,
   ScoreAnalyticsResponseApi,
   ScoreAnalyticsRetrieveParams,
@@ -122180,6 +122184,165 @@ export const simulateApiHarnessEnvironmentsDrafts = async (
   );
 };
 
+export type simulateApiHarnessEnvironmentsHandEditResponse200 = {
+  data: HarnessDraftsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse422 = {
+  data: HarnessHandEditRefusalApi;
+  status: 422;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 422>;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponseSuccess =
+  simulateApiHarnessEnvironmentsHandEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsHandEditResponseError = (
+  | simulateApiHarnessEnvironmentsHandEditResponse400
+  | simulateApiHarnessEnvironmentsHandEditResponse403
+  | simulateApiHarnessEnvironmentsHandEditResponse404
+  | simulateApiHarnessEnvironmentsHandEditResponse409
+  | simulateApiHarnessEnvironmentsHandEditResponse422
+  | simulateApiHarnessEnvironmentsHandEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse =
+  | simulateApiHarnessEnvironmentsHandEditResponseSuccess
+  | simulateApiHarnessEnvironmentsHandEditResponseError;
+
+export const getSimulateApiHarnessEnvironmentsHandEditUrl = (id: string) => {
+  return `/simulate/api/harness-environments/${id}/drafts/hand-edits/`;
+};
+
+/**
+ * Change a rule, a use case, the objective or a tool's text by hand, in the environment's draft; returns the
+drafts. Makes no model call and no usage.
+ */
+export const simulateApiHarnessEnvironmentsHandEdit = async (
+  id: string,
+  harnessHandEditRequestApi: HarnessHandEditRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsHandEditResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsHandEditResponse>(
+    getSimulateApiHarnessEnvironmentsHandEditUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessHandEditRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse200 = {
+  data: HarnessDraftsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse422 = {
+  data: HarnessHandEditRefusalApi;
+  status: 422;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 422>;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponseSuccess =
+  simulateApiHarnessEnvironmentsUndoHandEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsUndoHandEditResponseError = (
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse400
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse403
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse404
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse409
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse422
+  | simulateApiHarnessEnvironmentsUndoHandEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse =
+  | simulateApiHarnessEnvironmentsUndoHandEditResponseSuccess
+  | simulateApiHarnessEnvironmentsUndoHandEditResponseError;
+
+export const getSimulateApiHarnessEnvironmentsUndoHandEditUrl = (
+  id: string,
+  editId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/drafts/hand-edits/${editId}/undo/`;
+};
+
+/**
+ * Undo one hand edit: what it replaced comes back where it was; returns the drafts.
+ */
+export const simulateApiHarnessEnvironmentsUndoHandEdit = async (
+  id: string,
+  editId: string,
+  harnessHandEditUndoApi: HarnessHandEditUndoApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsUndoHandEditResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsUndoHandEditResponse>(
+    getSimulateApiHarnessEnvironmentsUndoHandEditUrl(id, editId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessHandEditUndoApi),
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentsDraftsDraftsReviewResponse200 = {
   data: HarnessDraftReviewApi;
   status: 200;
@@ -137277,23 +137440,18 @@ export const simulateScenariosCreateCreate = async (
 };
 
 export type simulateScenariosGetColumnsListResponse200 = {
-  data: ScenarioListResponseApi;
+  data: ScenarioMultiDatasetResponseApi;
   status: 200;
 };
 
-export type simulateScenariosGetColumnsListResponse404 = {
+export type simulateScenariosGetColumnsListResponse400 = {
   data: ScenarioErrorResponseApi;
-  status: 404;
-};
-
-export type simulateScenariosGetColumnsListResponse500 = {
-  data: ScenarioErrorResponseApi;
-  status: 500;
+  status: 400;
 };
 
 export type simulateScenariosGetColumnsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
 };
 
 export type simulateScenariosGetColumnsListResponseSuccess =
@@ -137301,8 +137459,7 @@ export type simulateScenariosGetColumnsListResponseSuccess =
     headers: ApiResponseHeaders;
   };
 export type simulateScenariosGetColumnsListResponseError = (
-  | simulateScenariosGetColumnsListResponse404
-  | simulateScenariosGetColumnsListResponse500
+  | simulateScenariosGetColumnsListResponse400
   | simulateScenariosGetColumnsListResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -137313,7 +137470,7 @@ export type simulateScenariosGetColumnsListResponse =
   | simulateScenariosGetColumnsListResponseError;
 
 export const getSimulateScenariosGetColumnsListUrl = (
-  params?: SimulateScenariosGetColumnsListParams,
+  params: SimulateScenariosGetColumnsListParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -137335,11 +137492,11 @@ export const getSimulateScenariosGetColumnsListUrl = (
 };
 
 /**
- * Returns a paginated list of scenarios for the user's organization.
- * @summary List scenarios
+ * Returns column configurations for multiple scenarios.
+ * @summary Get multi-dataset column configs
  */
 export const simulateScenariosGetColumnsList = async (
-  params?: SimulateScenariosGetColumnsListParams,
+  params: SimulateScenariosGetColumnsListParams,
   options?: RequestInit,
 ): Promise<simulateScenariosGetColumnsListResponse> => {
   return apiMutator<simulateScenariosGetColumnsListResponse>(

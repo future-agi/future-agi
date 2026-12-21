@@ -14,6 +14,10 @@ from simulate.models import (
     HostedHarnessConversationMessage,
     HostedHarnessJob,
 )
+from simulate.services.harness_design_contract import (
+    MAX_RULE_CHARS,
+    require_use_case_kept,
+)
 from simulate.services.harness_design_review import _mentions
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -30,7 +34,6 @@ STATUSES = (AWAITING_APPROVAL, APPROVED, CLOSED)
 OPS = ("remove", "edit")
 SECTIONS = ("records", "tools", "rules", "people", "use_cases")
 NAMED_SECTIONS = ("records", "tools")
-MAX_RULE_CHARS = 2000
 APPROVE_ANSWER = "Build this"
 APPROVALS = frozenset(
     {"approve", "Build this", "Build this: Approve the design and start building"}
@@ -284,12 +287,7 @@ def _validate(
             for at in range(len(items))
             if ("use_cases", at) not in removed and at != index
         ]
-        if not kept:
-            raise HostedHarnessError(
-                "design_keep_one_use_case",
-                "Keep at least one use case, or there is nothing to test",
-                status_code=422,
-            )
+        require_use_case_kept(len(kept))
 
 
 def add_edit(

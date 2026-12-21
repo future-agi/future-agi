@@ -8,6 +8,8 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 KINDS = ("table", "tool", "rule", "use_case")
+# The longest rule, use case or tool text a person may write.
+MAX_RULE_CHARS = 2000
 
 SETTINGS_SOURCE_KINDS = frozenset({"provider", "phone", "livekit"})
 
@@ -95,6 +97,18 @@ def unsupported_tools(contract: Mapping[str, Any]) -> list[dict[str, Any]]:
         for row in tool_status(dict(contract))
         if row["status"] == "unsupported"
     ]
+
+
+def require_use_case_kept(remaining: int) -> None:
+    """Refuse `design_keep_one_use_case` (422) when an edit would leave no use case to test."""
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    if remaining < 1:
+        raise HostedHarnessError(
+            "design_keep_one_use_case",
+            "Keep at least one use case, or there is nothing to test",
+            status_code=422,
+        )
 
 
 def _mentions(text: str, name: str) -> bool:
@@ -326,6 +340,31 @@ def _without_origins(inputs_from: Any, removed: set[str]) -> Any:
     }
 
 
+def drop_tool_links(edited: dict[str, Any], tools: set[str]) -> None:
+    """Drop the removed tools' entrypoints and their names from the dependencies that list them."""
+    for field in ("tool_entrypoints", "tool_entrypoint_details"):
+        if isinstance(edited.get(field), list):
+            edited[field] = [
+                entry
+                for entry in edited[field]
+                if not (isinstance(entry, dict) and entry.get("tool") in tools)
+            ]
+    if isinstance(edited.get("dependencies"), list):
+        edited["dependencies"] = [
+            (
+                {**dependency, "used_by": _without(dependency["used_by"], tools)}
+                if isinstance(dependency, dict)
+                and isinstance(dependency.get("used_by"), list)
+                and any(
+                    isinstance(one, str) and one in tools
+                    for one in dependency["used_by"]
+                )
+                else dependency
+            )
+            for dependency in edited["dependencies"]
+        ]
+
+
 def _drop_tools_and_tables(
     edited: dict[str, Any], tools: set[str], tables: set[str]
 ) -> None:
@@ -344,22 +383,7 @@ def _drop_tools_and_tables(
         for tool in edited.get("tools") or []
         if not (isinstance(tool, dict) and tool.get("name") in tools)
     ]
-    for field in ("tool_entrypoints", "tool_entrypoint_details"):
-        if isinstance(edited.get(field), list):
-            edited[field] = [
-                entry
-                for entry in edited[field]
-                if not (isinstance(entry, dict) and entry.get("tool") in tools)
-            ]
-    if isinstance(edited.get("dependencies"), list):
-        edited["dependencies"] = [
-            (
-                {**dependency, "used_by": _without(dependency.get("used_by"), tools)}
-                if isinstance(dependency, dict)
-                else dependency
-            )
-            for dependency in edited["dependencies"]
-        ]
+    drop_tool_links(edited, tools)
     for field in ("data_schema", "data_schema_columns"):
         if isinstance(edited.get(field), dict):
             edited[field] = {
