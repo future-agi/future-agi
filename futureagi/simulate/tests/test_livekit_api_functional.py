@@ -866,7 +866,9 @@ class TestValidateCredentials:
                 self.URL, self._payload(agent_name="support-agent"), format="json"
             )
 
-        assert self._result(response) == {"valid": True}
+        result = self._result(response)
+        assert result["valid"] is False
+        assert result["error"].startswith("dispatch_timeout:")
         methods = ["CreateRoom", "CreateDispatch"]
         deadlines = [work_end, work_end]
         if not past_deadline:
