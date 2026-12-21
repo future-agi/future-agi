@@ -8,7 +8,7 @@ from rest_framework.test import APIRequestFactory
 
 from ee.falcon_ai.serializers_contracts import SkillUpdateRequestSerializer
 from ee.falcon_ai.serializers_skills import MAX_SKILL_TOOL_NAMES, SkillCreateSerializer
-from ee.falcon_ai.views_skills import SkillDetailView, SkillListCreateView
+from ee.falcon_ai.views_skills import SkillDetailView, SkillListView
 
 
 def _tool_names(count: int) -> list[str]:
@@ -62,6 +62,7 @@ def test_skill_create_and_patch_views_return_400_above_limit():
     factory = APIRequestFactory()
     user = SimpleNamespace(is_authenticated=True, id="user-1")
     org = SimpleNamespace(id="org-1")
+    workspace = SimpleNamespace(id="ws-1")
 
     create_request = factory.post(
         "/falcon-ai/skills/",
@@ -70,11 +71,13 @@ def test_skill_create_and_patch_views_return_400_above_limit():
     )
     create_request.user = user
     create_request.organization = org
-    create_request.workspace = None
-    with patch.object(SkillListCreateView, "permission_classes", []):
-        create_view = SkillListCreateView.as_view()
-        with patch("ee.falcon_ai.views_skills._can_create_skill", return_value=True):
-            create_resp = create_view(create_request)
+    create_request.workspace = workspace
+    with (
+        patch.object(SkillListView, "authentication_classes", []),
+        patch.object(SkillListView, "permission_classes", []),
+        patch("ee.falcon_ai.views_skills.scoped_workspace", return_value=workspace),
+    ):
+        create_resp = SkillListView.as_view()(create_request)
     assert create_resp.status_code == 400
 
     patch_request = factory.patch(
@@ -84,10 +87,12 @@ def test_skill_create_and_patch_views_return_400_above_limit():
     )
     patch_request.user = user
     patch_request.organization = org
-    patch_request.workspace = None
-    with patch.object(SkillDetailView, "permission_classes", []):
-        patch_view = SkillDetailView.as_view()
-        patch_resp = patch_view(
+    patch_request.workspace = workspace
+    with (
+        patch.object(SkillDetailView, "authentication_classes", []),
+        patch.object(SkillDetailView, "permission_classes", []),
+    ):
+        patch_resp = SkillDetailView.as_view()(
             patch_request, skill_id="00000000-0000-0000-0000-000000000001"
         )
     assert patch_resp.status_code == 400
