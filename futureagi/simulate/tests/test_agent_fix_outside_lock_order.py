@@ -63,6 +63,7 @@ def test_submit_outside_attempt_computes_patch_and_checks_prior_archives_before_
 
     with (
         patch.object(agent_fix_outside, "launch_blocker", return_value=None),
+        patch.object(agent_fix_outside, "used_attempts_count", return_value=1),
         patch.object(agent_fix_outside, "used_attempts", return_value=[prior]),
         patch.object(agent_fix_outside, "attempts_used", return_value=None),
         patch.object(agent_fix_outside, "base_commit", return_value=""),
@@ -137,6 +138,7 @@ def test_submit_outside_attempt_still_refuses_inherited_locked_paths_under_lock(
     cleanup = MagicMock()
     with (
         patch.object(agent_fix_outside, "launch_blocker", return_value=None),
+        patch.object(agent_fix_outside, "used_attempts_count", return_value=0),
         patch.object(agent_fix_outside, "used_attempts", return_value=[]),
         patch.object(agent_fix_outside, "attempts_used", return_value=None),
         patch.object(agent_fix_outside, "base_commit", return_value=""),
