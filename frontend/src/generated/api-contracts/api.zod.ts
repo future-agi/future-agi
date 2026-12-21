@@ -133958,6 +133958,8 @@ export const simulateApiHarnessAttemptsResultsBodyFailureCodeMax = 128;
 
 export const simulateApiHarnessAttemptsResultsBodyFailureMessageMax = 2000;
 
+export const simulateApiHarnessAttemptsResultsBodyFailureCauseMax = 128;
+
 export const simulateApiHarnessAttemptsResultsBodyReasonMax = 500;
 
 export const simulateApiHarnessAttemptsResultsBodyDigestRegExp = new RegExp(
@@ -134191,6 +134193,11 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
       .string()
       .min(1)
       .max(simulateApiHarnessAttemptsResultsBodyFailureMessageMax),
+    cause: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessAttemptsResultsBodyFailureCauseMax)
+      .optional(),
   }),
   reason: zod
     .string()
