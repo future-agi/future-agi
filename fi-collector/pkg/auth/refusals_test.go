@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -307,4 +308,142 @@ func TestMissingGRPCCredentialsHintOmitsUserAgent(t *testing.T) {
 	log.Warn("refused", MissingGRPCCredentialsHint(md)...)
 	assertLogHas(t, logs.String(), "has_project_header=false")
 	assertNoSecrets(t, logs.String())
+}
+
+// One API key yields the same fingerprint regardless of header slot ordering
+// (empty leading slots in X-Api-Key, Authorization, or gRPC metadata).
+func TestKeyFingerprintConsistentAcrossHeaderSlots(t *testing.T) {
+	wantFP := "key_fp=" + KeyFingerprint(refusalAPIKey)
+
+	t.Run("http x-api-key after empty slot", func(t *testing.T) {
+		var logs bytes.Buffer
+		a := newRefusalTestAuthenticator(&fakeKeyValidator{}, &logs)
+		req := httptest.NewRequest(http.MethodPost, "/v1/traces", nil)
+		req.Header["X-Api-Key"] = []string{"", refusalAPIKey}
+		req.Header["X-Secret-Key"] = []string{"", refusalSecretKey}
+		if code := serveRefusal(t, a, req); code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", code)
+		}
+		assertLogHas(t, logs.String(), "reason=invalid_key", wantFP)
+		assertNoSecrets(t, logs.String())
+	})
+
+	t.Run("http basic auth after empty authorization slot", func(t *testing.T) {
+		var logs bytes.Buffer
+		a := newRefusalTestAuthenticator(&fakeKeyValidator{}, &logs)
+		req := httptest.NewRequest(http.MethodPost, "/v1/traces", nil)
+		encoded := base64.StdEncoding.EncodeToString([]byte(refusalAPIKey + ":" + refusalSecretKey))
+		req.Header["Authorization"] = []string{"", "Basic " + encoded}
+		if code := serveRefusal(t, a, req); code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", code)
+		}
+		assertLogHas(t, logs.String(), "reason=invalid_key", wantFP)
+		assertNoSecrets(t, logs.String())
+	})
+
+	t.Run("http missing secret with x-api-key after empty slot", func(t *testing.T) {
+		var logs bytes.Buffer
+		a := newRefusalTestAuthenticator(&fakeKeyValidator{}, &logs)
+		req := httptest.NewRequest(http.MethodPost, "/v1/traces", nil)
+		req.Header["X-Api-Key"] = []string{"", refusalAPIKey}
+		if code := serveRefusal(t, a, req); code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", code)
+		}
+		assertLogHas(t, logs.String(), "reason=missing_credentials", wantFP)
+		assertNoSecrets(t, logs.String())
+	})
+
+	t.Run("grpc metadata after empty slot", func(t *testing.T) {
+		var logs bytes.Buffer
+		a := newRefusalTestAuthenticator(&fakeKeyValidator{}, &logs)
+		md := metadata.Pairs(
+			"x-api-key", "",
+			"x-api-key", refusalAPIKey,
+			"x-secret-key", "",
+			"x-secret-key", refusalSecretKey,
+		)
+		ctx := metadata.NewIncomingContext(context.Background(), md)
+		if _, err := a.AuthenticateGRPC(ctx); status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("err = %v, want UNAUTHENTICATED", err)
+		}
+		assertLogHas(t, logs.String(), "reason=invalid_key", wantFP)
+		assertNoSecrets(t, logs.String())
+
+		var hintLogs bytes.Buffer
+		slog.New(slog.NewTextHandler(&hintLogs, nil)).Warn("refused", MissingGRPCCredentialsHint(md)...)
+		assertLogHas(t, hintLogs.String(), wantFP)
+		assertNoSecrets(t, hintLogs.String())
+	})
+}
+
+// Invalid-key and expired-key refusals are counted on every request but logged
+// at most once per second per transport and reason, with the suppressed count.
+func TestInvalidAndExpiredKeyRefusalsAreCountedAndSampled(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		reasonStr string
+		wantHTTP  RefusalCounts
+		wantGRPC  RefusalCounts
+	}{
+		{
+			name:      "invalid_key",
+			err:       ErrUnauthenticated,
+			reasonStr: "reason=invalid_key",
+			wantHTTP:  RefusalCounts{InvalidKey: 4},
+			wantGRPC:  RefusalCounts{InvalidKey: 4},
+		},
+		{
+			name:      "expired_key",
+			err:       ErrKeyExpired,
+			reasonStr: "reason=expired_key",
+			wantHTTP:  RefusalCounts{ExpiredKey: 4},
+			wantGRPC:  RefusalCounts{ExpiredKey: 4},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			a := newRefusalTestAuthenticator(&fakeKeyValidator{err: tc.err}, &logs)
+			now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+			a.clock = func() time.Time { return now }
+
+			md := metadata.New(map[string]string{
+				"x-api-key": refusalAPIKey, "x-secret-key": refusalSecretKey,
+			})
+			grpcCtx := metadata.NewIncomingContext(context.Background(), md)
+
+			for i := 0; i < 3; i++ {
+				if code := serveRefusal(t, a, refusalRequest(refusalAPIKey, refusalSecretKey)); code != http.StatusUnauthorized {
+					t.Fatalf("http status = %d, want 401", code)
+				}
+				if _, err := a.AuthenticateGRPC(grpcCtx); status.Code(err) != codes.Unauthenticated {
+					t.Fatalf("grpc err = %v, want UNAUTHENTICATED", err)
+				}
+			}
+			if n := strings.Count(logs.String(), tc.reasonStr); n != 2 {
+				t.Fatalf("logged %d lines for 6 refusals (3 http + 3 grpc) within a second, want 2", n)
+			}
+			assertLogHas(t, logs.String(), "suppressed=0")
+
+			now = now.Add(2 * time.Second)
+			if code := serveRefusal(t, a, refusalRequest(refusalAPIKey, refusalSecretKey)); code != http.StatusUnauthorized {
+				t.Fatalf("http status = %d, want 401", code)
+			}
+			if _, err := a.AuthenticateGRPC(grpcCtx); status.Code(err) != codes.Unauthenticated {
+				t.Fatalf("grpc err = %v, want UNAUTHENTICATED", err)
+			}
+			if n := strings.Count(logs.String(), tc.reasonStr); n != 4 {
+				t.Fatalf("logged %d lines after advancing clock, want 4", n)
+			}
+			assertLogHas(t, logs.String(), "suppressed=2")
+			assertNoSecrets(t, logs.String())
+
+			snap := a.AuthSnapshot()
+			if snap.HTTP != tc.wantHTTP || snap.GRPC != tc.wantGRPC {
+				t.Errorf("snapshot = %+v, want HTTP=%+v GRPC=%+v", snap, tc.wantHTTP, tc.wantGRPC)
+			}
+		})
+	}
 }
