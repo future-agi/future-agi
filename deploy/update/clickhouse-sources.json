@@ -540,7 +540,7 @@
     {
       "pattern": "futureagi/tracer/services/export_destination.py",
       "reason": "Inspected Snowflake warehouse export destination: DROP TABLE, CREATE TABLE, ALTER TABLE and DELETE FROM statements run only against customer-configured Snowflake staging/target tables via the Snowflake SQL API, never against platform ClickHouse or PostgreSQL.",
-      "sha256": "6bdb718ff334d039115ae4b3996c2c43ad3872add8d0dce0aae544a398411b48"
+      "sha256": "d851d565769c53918785b7ef409611b2a7acc66bec3f60be5eb5e1c1d44d29a3"
     },
     {
       "pattern": "futureagi/accounts/host_events/capture_sql.py",

@@ -4115,7 +4115,12 @@ class HarnessVerifyResultSerializer(serializers.Serializer):
         min_length=2,
         max_length=2,
         allow_null=True,
-        help_text="95% range of the trial pass rate, [low, high]; null until it ends.",
+        help_text=(
+            "95% range of the mean per-case pass rate (each case is one sampling"
+            " unit), [low, high]; null until the run ends or while fewer than 10"
+            " cases have a decided trial. May differ from pooled"
+            " passed/(passed+failed)."
+        ),
     )
     limited_validation = serializers.BooleanField(
         help_text="Too few cases were held back to call a version verified."

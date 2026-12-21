@@ -15,7 +15,7 @@ from pathlib import Path
 # By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
 # with runpy from futureagi/, where `scripts` is futureagi/scripts.
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
-SHAPE_CHECK, check_shapes = _INVENTORY['SHAPE_CHECK'], _INVENTORY['check_shapes']
+shape_check, check_shapes = _INVENTORY['shape_check'], _INVENTORY['check_shapes']
 
 
 CALL_SNAPSHOT_REFERENCE_MODELS = {('simulate', 'CallExecutionSnapshot'): 'simulate_call_execution_snapshot'}
@@ -188,7 +188,7 @@ def bounds():
     return start,stop
 '''
 
-PREPARE = COMMON + SHAPE_CHECK + '\nINVENTORY = ' + repr(SNAPSHOT_INVENTORY) + '''
+PREPARE = COMMON + shape_check('call_snapshot') + '\nINVENTORY = ' + repr(SNAPSHOT_INVENTORY) + '''
 # Refuse a mismatched model or physical schema before creating any row.
 assert connection.vendor=='postgresql', 'call_snapshot_reference: PostgreSQL required'
 tables=dict(Run='simulate_run_test',Scenario='simulate_scenarios',Test='simulate_test_execution',
@@ -204,7 +204,7 @@ with connection.cursor() as cursor:
         mapped={f.column for f in fields}
         assert mapped<=columns, 'call_snapshot_reference: missing physical column '+kind
         if kind=='Snapshot':
-            inventory_shape(model,INVENTORY['CallExecutionSnapshot'],'call_snapshot')
+            inventory_shape(model,INVENTORY['CallExecutionSnapshot'])
             assert mapped==columns, 'call_snapshot_reference: snapshot source inventory drift'
         constraints[kind]=connection.introspection.get_constraints(cursor,table)
         assert model._meta.pk.column in {c for key in constraints[kind].values() if key['primary_key'] for c in key['columns']}, 'call_snapshot_reference: physical pk drift '+kind

@@ -773,6 +773,30 @@ def test_usage_names_a_trace_s_call_by_its_spans_and_the_list_by_its_rows(
 
 
 @pytest.mark.integration
+def test_empty_call_mark_on_earliest_span_does_not_claim_trace(spans, monkeypatch):
+    _traced(monkeypatch)
+    owner = str(uuid.uuid4())
+    trace = str(uuid.uuid4())
+    spans(
+        trace,
+        extra={run_traces_v3.CALL_MARK_KEY: ""},
+        at=START + timedelta(minutes=1),
+    )
+    spans(trace, call=owner, at=START + timedelta(minutes=2))
+    spans(
+        trace, kind="llm", model="m-empty", cost=0.03, at=START + timedelta(minutes=3)
+    )
+    source = run_traces_v3.run_traces_source(None)
+
+    usage = run_traces_v3.run_usage(SimpleNamespace())
+    listed = run_traces_v3.read_run_traces(source, call_execution_id=owner)
+
+    assert owner in usage
+    assert "m-empty" in usage[owner].models
+    assert [one.trace_id for one in listed] == [trace]
+
+
+@pytest.mark.integration
 def test_a_listed_trace_s_root_is_its_earliest_span_with_no_parent(spans, monkeypatch):
     _traced(monkeypatch)
     call = str(uuid.uuid4())

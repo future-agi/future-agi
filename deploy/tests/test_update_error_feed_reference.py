@@ -346,7 +346,7 @@ class ErrorFeedReferenceTests(unittest.TestCase):
     def test_prepare_allows_only_reviewed_post_0117_optional_fields(self):
         # The post-0117 fields are part of the reviewed shapes, and PREPARE
         # accepts only an exact reviewed shape.
-        self.assertIn("inventory_shape(model,INVENTORY[model.__name__],'error_feed')", s.ERROR_FEED_REFERENCE_PREPARE)
+        self.assertIn("inventory_shape(model,INVENTORY[model.__name__])", s.ERROR_FEED_REFERENCE_PREPARE)
         reviewed = {name for shapes in s.ERROR_FEED_REFERENCE_INVENTORY.values()
                     for names in shapes.values() for name in names}
         for field in ('status_origin', 'status_changed_at', 'status_changed_by',
