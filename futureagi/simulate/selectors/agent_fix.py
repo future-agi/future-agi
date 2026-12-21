@@ -3481,23 +3481,42 @@ def _arms_match_revisions(
     final_calls: Iterable[tuple[Any, dict[str, Any]]],
     config_ids: Collection[str],
 ) -> bool:
-    """True when every billed eval has a single matching revision across both arms."""
+    """True when every billed eval has a single matching revision across both arms.
+    Legacy rows without a recorded ``eval_revision`` (``None``) are treated as
+    unknown and compatible, matching ``is_current_verdict``."""
     for config_id in config_ids:
         base_revs = {
-            stored_eval_revision(outputs.get(config_id))
+            rev
             for _, outputs in base_calls
             if is_sealed_verdict(outputs.get(config_id))
+            and (rev := stored_eval_revision(outputs.get(config_id))) is not None
         }
         final_revs = {
-            stored_eval_revision(outputs.get(config_id))
+            rev
             for _, outputs in final_calls
             if is_sealed_verdict(outputs.get(config_id))
+            and (rev := stored_eval_revision(outputs.get(config_id))) is not None
         }
         if not base_revs or not final_revs:
             continue
         if len(base_revs) != 1 or base_revs != final_revs:
             return False
     return True
+
+
+def _pool_revision_trials(
+    by_rev: Mapping[str | None, Mapping[str, list[int]]],
+    chosen_rev: str | None,
+) -> dict[str, list[int]]:
+    """Combine trials recorded under ``chosen_rev`` with legacy unversioned (``None``) rows."""
+    combined: dict[str, list[int]] = {}
+    revs: tuple[str | None, ...] = (None,) if chosen_rev is None else (chosen_rev, None)
+    for rev in revs:
+        for scenario_key, (passed, judged) in by_rev.get(rev, {}).items():
+            bucket = combined.setdefault(scenario_key, [0, 0])
+            bucket[0] += passed
+            bucket[1] += judged
+    return combined
 
 
 def eval_review(fix_run: AgentFixRun) -> EvalReview:
@@ -3529,18 +3548,35 @@ def eval_review(fix_run: AgentFixRun) -> EvalReview:
     theirs = _eval_trials([run.id for run in base], evals)
     warnings = []
     for config_id, live in evals.items():
-        matching_revs = mine[config_id].keys() & theirs[config_id].keys()
-        if not matching_revs:
+        mine_by_rev = mine[config_id]
+        theirs_by_rev = theirs[config_id]
+        if not mine_by_rev or not theirs_by_rev:
             continue
         current_rev = revisions[config_id]
-        chosen_rev = (
-            current_rev if current_rev in matching_revs else next(iter(matching_revs))
-        )
-        shared = (
-            mine[config_id][chosen_rev].keys() & theirs[config_id][chosen_rev].keys()
-        )
-        passed, trials = _pooled(mine[config_id][chosen_rev], shared)
-        base_passed, base_trials = _pooled(theirs[config_id][chosen_rev], shared)
+        mine_real = {rev for rev in mine_by_rev if rev is not None}
+        theirs_real = {rev for rev in theirs_by_rev if rev is not None}
+        if mine_real and theirs_real:
+            matching_revs = mine_real & theirs_real
+            if not matching_revs:
+                continue
+            chosen_rev: str | None = (
+                current_rev
+                if current_rev in matching_revs
+                else sorted(matching_revs)[0]
+            )
+        else:
+            known_revs = mine_real | theirs_real
+            if not known_revs:
+                chosen_rev = None
+            else:
+                chosen_rev = (
+                    current_rev if current_rev in known_revs else sorted(known_revs)[0]
+                )
+        mine_trials = _pool_revision_trials(mine_by_rev, chosen_rev)
+        theirs_trials = _pool_revision_trials(theirs_by_rev, chosen_rev)
+        shared = mine_trials.keys() & theirs_trials.keys()
+        passed, trials = _pooled(mine_trials, shared)
+        base_passed, base_trials = _pooled(theirs_trials, shared)
         if verdict(passed, trials, base_passed, base_trials)[0] == REGRESSED:
             warnings.append(
                 EvalWarning(

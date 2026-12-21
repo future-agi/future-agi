@@ -185,3 +185,95 @@ def test_eval_review_compares_arms_and_completes_when_revisions_match():
     assert len(review.warnings) == 1
     assert review.warnings[0].name == cfg.name
     assert review.grading == EvalGrading.DONE
+
+
+def test_eval_review_accepts_legacy_unversioned_baseline_against_versioned_final():
+    cfg = _make_config(criteria="Strict v2")
+    cfg_id = str(cfg.id)
+    rev_v2 = eval_config_revision(cfg)
+
+    base_run = SimpleNamespace(id=uuid4(), test_execution_id=uuid4())
+    final_run = SimpleNamespace(id=uuid4(), test_execution_id=uuid4())
+    fix_run = SimpleNamespace(environment=SimpleNamespace(run_test_id=uuid4()))
+    winner = SimpleNamespace(id=uuid4())
+    live = SimpleNamespace(config=cfg, spec=SimpleNamespace())
+
+    base_row = {"output": True, "status": "Completed"}  # legacy: no eval_revision
+    final_row = {"output": False, "status": "Completed", "eval_revision": rev_v2}
+    base_calls = [(base_run.id, {cfg_id: base_row})]
+    final_calls = [(final_run.id, {cfg_id: final_row})]
+
+    def fake_trials(run_ids, _evals):
+        if list(run_ids) == [final_run.id]:
+            return {cfg_id: {rev_v2: {"s1": [0, 10]}}}
+        return {cfg_id: {None: {"s1": [10, 10]}}}
+
+    with (
+        patch.object(selectors, "fix_winner", return_value=winner),
+        patch.object(
+            selectors, "graded_check_runs", return_value=([base_run], [final_run])
+        ),
+        patch.object(selectors, "runnable_eval_config_ids", return_value=[cfg_id]),
+        patch.object(selectors, "_graded_calls", side_effect=[base_calls, final_calls]),
+        patch.object(selectors.TestExecution.objects, "filter") as mock_te_filter,
+        patch.object(selectors, "live_eval_specs", return_value={cfg_id: live}),
+        patch.object(selectors, "_eval_trials", side_effect=fake_trials),
+    ):
+        mock_te_filter.return_value.exists.return_value = False
+        review = selectors.eval_review(fix_run)
+
+    assert len(review.warnings) == 1
+    assert review.warnings[0].name == cfg.name
+    assert review.grading == EvalGrading.DONE
+
+
+def test_eval_review_accepts_mixed_legacy_and_current_baseline_against_versioned_final():
+    cfg = _make_config(criteria="Strict v2")
+    cfg_id = str(cfg.id)
+    rev_v2 = eval_config_revision(cfg)
+
+    base_legacy_run = SimpleNamespace(id=uuid4(), test_execution_id=uuid4())
+    base_current_run = SimpleNamespace(id=uuid4(), test_execution_id=uuid4())
+    final_run = SimpleNamespace(id=uuid4(), test_execution_id=uuid4())
+    fix_run = SimpleNamespace(environment=SimpleNamespace(run_test_id=uuid4()))
+    winner = SimpleNamespace(id=uuid4())
+    live = SimpleNamespace(config=cfg, spec=SimpleNamespace())
+
+    base_calls = [
+        (base_legacy_run.id, {cfg_id: {"output": True, "status": "Completed"}}),
+        (
+            base_current_run.id,
+            {cfg_id: {"output": True, "status": "Completed", "eval_revision": rev_v2}},
+        ),
+    ]
+    final_calls = [
+        (
+            final_run.id,
+            {cfg_id: {"output": False, "status": "Completed", "eval_revision": rev_v2}},
+        )
+    ]
+
+    def fake_trials(run_ids, _evals):
+        if list(run_ids) == [final_run.id]:
+            return {cfg_id: {rev_v2: {"s1": [0, 10]}}}
+        return {cfg_id: {None: {"s1": [5, 5]}, rev_v2: {"s1": [5, 5]}}}
+
+    with (
+        patch.object(selectors, "fix_winner", return_value=winner),
+        patch.object(
+            selectors,
+            "graded_check_runs",
+            return_value=([base_legacy_run, base_current_run], [final_run]),
+        ),
+        patch.object(selectors, "runnable_eval_config_ids", return_value=[cfg_id]),
+        patch.object(selectors, "_graded_calls", side_effect=[base_calls, final_calls]),
+        patch.object(selectors.TestExecution.objects, "filter") as mock_te_filter,
+        patch.object(selectors, "live_eval_specs", return_value={cfg_id: live}),
+        patch.object(selectors, "_eval_trials", side_effect=fake_trials),
+    ):
+        mock_te_filter.return_value.exists.return_value = False
+        review = selectors.eval_review(fix_run)
+
+    assert len(review.warnings) == 1
+    assert review.warnings[0].base_trials == 10
+    assert review.grading == EvalGrading.DONE
