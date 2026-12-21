@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dynatrace"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dynatrace"
 description: "Query Dynatrace Davis AI problems, monitored entities, SLOs, synthetic monitors, and ActiveGates."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.dynatrace.com/docs/dynatrace-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.dynatrace.com/docs/dynatrace-api"

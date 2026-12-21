@@ -195,7 +195,11 @@ const ClampBox = ({ lines, fieldKey, children }) => {
           aria-expanded={open}
           endIcon={
             <Iconify
-              icon={open ? "eva:chevron-up-fill" : "eva:chevron-down-fill"}
+              icon={
+                open
+                  ? "solar:alt-arrow-up-linear"
+                  : "solar:alt-arrow-down-linear"
+              }
               width={16}
             />
           }
@@ -469,7 +473,7 @@ const FieldCard = ({
               aria-label="Locked"
               sx={{ display: "inline-flex", p: 0.5, color: "text.disabled" }}
             >
-              <Iconify icon="mdi:lock-outline" width={16} />
+              <Iconify icon="solar:lock-linear" width={16} />
             </Box>
           </CustomTooltip>
         )}
@@ -477,14 +481,18 @@ const FieldCard = ({
           <IconAction
             title={withKeyHint("Edit", "edit")}
             label={`Edit ${name}`}
-            icon="mdi:pencil-outline"
+            icon="solar:pen-linear"
             onClick={onEdit}
           />
         )}
         {onToggleExpanded && (
           <IconAction
             title={expanded ? "Collapse" : "Expand"}
-            icon={expanded ? "eva:chevron-up-fill" : "eva:chevron-down-fill"}
+            icon={
+              expanded
+                ? "solar:alt-arrow-up-linear"
+                : "solar:alt-arrow-down-linear"
+            }
             onClick={onToggleExpanded}
           />
         )}
@@ -535,7 +543,8 @@ const FieldCard = ({
             alignItems="center"
             gap={1}
             sx={{
-              px: 2,
+              pl: 2,
+              pr: 7,
               py: 1.25,
               borderBottom: "1px solid",
               borderColor: "divider",
@@ -554,13 +563,6 @@ const FieldCard = ({
               {name}
             </Typography>
             {toolbar()}
-            <IconButton
-              size="small"
-              aria-label="Close"
-              onClick={() => setFull(false)}
-            >
-              <Iconify icon="mdi:close" width={18} />
-            </IconButton>
           </Stack>
           <Box sx={{ p: 2, maxHeight: "80vh", overflow: "auto" }}>
             <ValueViewer

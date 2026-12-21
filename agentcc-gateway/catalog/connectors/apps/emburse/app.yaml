@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "emburse"
-version: "1.0.0"
+version: "1.0.1"
 name: "Emburse"
 description: "Enterprise travel, expense, and AP suite powering Chrome River, Certify, and Abacus workflows."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.emburse.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.emburse.com/"

@@ -41,7 +41,7 @@ const ChangePane = ({ dock }) => {
           })}
         >
           <Iconify
-            icon="mdi:target"
+            icon="solar:target-linear"
             width={16}
             sx={{ mt: "2px", flexShrink: 0, color: "error.main" }}
           />

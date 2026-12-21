@@ -39,14 +39,17 @@ from simulate.services.harness_scenarios import (
 from simulate.services.run_reliability_v3 import (
     ScenarioCounts,
     TrialPass,
+    rollup_trial_outcome,
     run_ended,
     scenario_counts,
     scenario_result,
+    stopped_skip,
     trial_number,
     trial_pass_from,
 )
 from simulate.services.run_results_v3 import _row_dimensions
 from simulate.services.run_results_v3_expressions import (
+    LABEL_SPACE_CLASS,
     NUMERIC_JSON_PATTERN,
     NUMERIC_TEXT_PATTERN,
     score_text_in_range,
@@ -68,6 +71,7 @@ from simulate.services.run_results_v3_scoring import (
     SKIPPED_EVAL_STATUSES,
     SKIPPED_HARNESS_STATUSES,
     UNMEASURED_EVAL_STATUSES,
+    WITHHELD_UNMEASURED_HARNESS_STATUSES,
     EvalScoringSpec,
     LiveEvals,
     judged_by_required_evals,
@@ -248,8 +252,7 @@ def _not_scored(evals: Any, eval_id: str) -> Truth:
 
 _NUMERIC_TEXT = re.compile(NUMERIC_TEXT_PATTERN)
 _JSON_NUMBER_TEXT = re.compile(NUMERIC_JSON_PATTERN)
-# ``[[:space:]]`` under prod's en_US.UTF8 (PG 16); U+180E varies by glibc version.
-_SPACE = "[ \t\n\r\f\v\u1680\u180e\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]*"
+_SPACE = LABEL_SPACE_CLASS + "*"
 
 
 def _numeric_score(normalized: str | None, pass_fail: bool) -> float | None:
@@ -501,6 +504,7 @@ _HARNESS_FAILED = frozenset(HARNESS_FAILED)
 _HARNESS_INCONCLUSIVE = frozenset(HARNESS_INCONCLUSIVE)
 _HARNESS_PASSED = frozenset(HARNESS_PASSED)
 _HARNESS_NO_SCORE = frozenset(HARNESS_NO_SCORE)
+_WITHHELD_UNMEASURED_HARNESS_STATUSES = frozenset(WITHHELD_UNMEASURED_HARNESS_STATUSES)
 
 
 def _outcome(
@@ -515,6 +519,7 @@ def _outcome(
     *,
     agent_failed: bool = False,
     by_required: bool = False,
+    withheld: bool = False,
 ) -> str:
     """The ``result_outcome`` CASE, in its order."""
     if status in QUEUED_CALL_STATUSES:
@@ -539,9 +544,12 @@ def _outcome(
             failed_required,
             errored_required,
             skipped_required,
+            withheld=withheld,
         )
     if harness_status in _HARNESS_FAILED or failed is True:
         return "failed"
+    if withheld:
+        return "inconclusive"
     if harness_status in _HARNESS_NO_SCORE and passed is not True:
         return "no_score"
     if errored is True or harness_status in _HARNESS_INCONCLUSIVE:
@@ -559,6 +567,8 @@ def _outcome_by_required(
     failed_required: Truth,
     errored_required: Truth,
     skipped_required: Truth,
+    *,
+    withheld: bool = False,
 ) -> str:
     if harness_status in _HARNESS_FAILED:
         return "failed"
@@ -568,6 +578,12 @@ def _outcome_by_required(
         or harness_status in _HARNESS_PASSED
     ):
         return "failed"
+    if withheld and (
+        harness_status in _HARNESS_NO_SCORE
+        or harness_status in _HARNESS_INCONCLUSIVE
+        or harness_status in _HARNESS_PASSED
+    ):
+        return "inconclusive"
     if harness_status in _HARNESS_NO_SCORE:
         return "no_score"
     if harness_status in _HARNESS_INCONCLUSIVE:
@@ -580,6 +596,8 @@ def _outcome_by_required(
         )
     if failed is True:
         return "failed"
+    if withheld:
+        return "inconclusive"
     if errored is True or skipped_required is True:
         return "inconclusive"
     if passed is True:
@@ -799,6 +817,7 @@ SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
   (ce.call_metadata #> '{{harness_call_actors,summary}}')::text,
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
     THEN ce.call_metadata ->> 'harness_outcome_status' END,
+  COALESCE(ce.call_metadata -> 'harness_verdict_withheld' = 'true'::jsonb, false),
   COALESCE(
     (ce.call_metadata -> 'alk_visual_artifacts') ?| ARRAY['rlds_trajectory', 'timeline'],
     false
@@ -1018,6 +1037,7 @@ def scan_call_values(
                     trial_index,
                     actors_text,
                     harness_status,
+                    withheld,
                     has_step_trajectory,
                     failure_domain,
                     hosted,
@@ -1063,6 +1083,7 @@ def scan_call_values(
                     skipped_required,
                     agent_failed=failure_domain == "agent",
                     by_required=by_required,
+                    withheld=bool(withheld),
                 )
                 row = {
                     "id": str(call_id),
@@ -1088,11 +1109,16 @@ def scan_call_values(
                     "result_attack": UNGROUPED,
                     "result_task": UNGROUPED,
                     "result_outcome": outcome,
+                    "result_failure_domain": failure_domain or None,
                     "result_environment_error": bool(
                         hosted
                         and outcome == "error"
                         and harness_status in _HARNESS_ERROR
                         and failure_domain != "agent"
+                    ),
+                    # Twin: run_reliability_v3.stopped_skip_expression.
+                    "result_stopped_skip": stopped_skip(
+                        outcome, harness_status, execution.status
                     ),
                     "result_persona_name": UNGROUPED,
                     "result_scenario_name": "",
@@ -1106,7 +1132,15 @@ def scan_call_values(
                         None if actors_text is None else json.loads(actors_text)
                     ),
                     "surface_measurement_status": surface_measurement_status,
-                    "result_harness_passed": harness_status in _HARNESS_PASSED,
+                    "result_harness_passed": (
+                        not bool(withheld) and harness_status in _HARNESS_PASSED
+                    ),
+                    "result_harness_failed": harness_status in _HARNESS_FAILED,
+                    "result_verdict_withheld": bool(withheld),
+                    "result_withheld_unmeasured": (
+                        bool(withheld)
+                        and harness_status in _WITHHELD_UNMEASURED_HARNESS_STATUSES
+                    ),
                     "result_has_step_trajectory": bool(has_step_trajectory),
                     "scores": scores,
                 }
@@ -1249,6 +1283,7 @@ def scan_call_values(
         [],
         {str(row_id) for _, row_id, _ in pending_goals if row_id},
         names=("use_case", "goal"),
+        execution=execution,
     )
     for row, row_id, fallbacks in pending_goals:
         cells = dimensions.get(str(row_id), {})
@@ -1269,6 +1304,7 @@ SELECT ce.test_execution_id, ce.id, ce.status, ce.row_id, ce.scenario_id,
   NULLIF(ce.call_metadata #>> '{{hosted_harness_receipt,scenario_key}}', ''),
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
     THEN ce.call_metadata ->> 'harness_outcome_status' END,
+  COALESCE(ce.call_metadata -> 'harness_verdict_withheld' = 'true'::jsonb, false),
   ce.call_metadata #>> '{{hosted_harness_receipt,failure,domain}}',
   ce.call_metadata #>> '{{{trial_state_key},start,state}}',
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
@@ -1322,6 +1358,7 @@ class RunVerdictRollup(TypedDict):
 
     trial_pass: TrialPass
     scenario_outcomes: dict[str, list[str]]
+    scenario_rollup_outcomes: dict[str, list[str]]
     scenario_counts: ScenarioCounts
     graded_passed: int
     graded_measured: int
@@ -1373,6 +1410,9 @@ def scan_run_verdicts(
     by_scenario: dict[uuid.UUID, dict[str, list[str]]] = defaultdict(
         lambda: defaultdict(list)
     )
+    by_scenario_rollup: dict[uuid.UUID, dict[str, list[str]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     all_outcomes: dict[uuid.UUID, Counter[str]] = defaultdict(Counter)
     env_errors: dict[uuid.UUID, int] = defaultdict(int)
 
@@ -1409,6 +1449,7 @@ def scan_run_verdicts(
                 scenario_key,
                 receipt_key,
                 harness_status,
+                withheld,
                 failure_domain,
                 start_state,
                 hosted,
@@ -1452,14 +1493,16 @@ def scan_run_verdicts(
                     skipped_required,
                     agent_failed=failure_domain == "agent",
                     by_required=by_required,
+                    withheld=bool(withheld),
                 )
                 all_outcomes[exec_uuid][outcome] += 1
-                if (
+                is_env_error = (
                     hosted
                     and outcome == "error"
                     and harness_status in _HARNESS_ERROR
                     and failure_domain != "agent"
-                ):
+                )
+                if is_env_error:
                     env_errors[exec_uuid] += 1
                 if start_state in _NOT_COMPARABLE_STATES:
                     excluded_not_comparable[exec_uuid] += 1
@@ -1477,11 +1520,21 @@ def scan_run_verdicts(
                 else:
                     ref = str(call_id)
                 by_scenario[exec_uuid][ref].append(outcome)
+                by_scenario_rollup[exec_uuid][ref].append(
+                    rollup_trial_outcome(
+                        outcome,
+                        environment_error=is_env_error,
+                        stopped_skip=stopped_skip(
+                            outcome, harness_status, execution.status
+                        ),
+                    )
+                )
 
     rollups: dict[Any, RunVerdictRollup] = {}
     for exec_uuid, execution in exec_by_uuid.items():
         ended = run_ended(execution)
         scenarios_map = dict(by_scenario.get(exec_uuid) or {})
+        rollup_map = dict(by_scenario_rollup.get(exec_uuid) or {})
         outcomes_counter = all_outcomes.get(exec_uuid) or Counter()
         passed_count = outcomes_counter["passed"]
         graded_failed = outcomes_counter["failed"] + max(
@@ -1494,8 +1547,9 @@ def scan_run_verdicts(
                 excluded_not_comparable.get(exec_uuid, 0),
             ),
             "scenario_outcomes": scenarios_map,
+            "scenario_rollup_outcomes": rollup_map,
             "scenario_counts": scenario_counts(
-                scenario_result(one, ended=ended) for one in scenarios_map.values()
+                scenario_result(one, ended=ended) for one in rollup_map.values()
             ),
             "graded_passed": passed_count,
             "graded_measured": measured,

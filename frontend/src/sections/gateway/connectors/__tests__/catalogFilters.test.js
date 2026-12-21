@@ -1,7 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
   ENDPOINT_UNREACHABLE_REASON,
+  UNREACHABLE_CONNECTOR_HOSTS,
   classifyProviderAuth,
   extractProviderHost,
   filterAppProviders,
@@ -12,6 +16,7 @@ import {
   searchAndPaginateCatalog,
   summarizeCatalogCounts,
 } from "../catalogFilters";
+import { UNREACHABLE_CONNECTOR_HOSTS as GENERATED_DEAD_HOSTS } from "../unreachable-hosts";
 import { fetchCatalogPages } from "../useConnectorCatalogSearch";
 
 describe("catalogFilters", () => {
@@ -158,5 +163,49 @@ describe("catalogFilters", () => {
     expect(partials[0].apps).toHaveLength(1);
     expect(finalResult.isPartial).toBe(false);
     expect(finalResult.apps).toHaveLength(2);
+  });
+
+  it("keeps UNREACHABLE_CONNECTOR_HOSTS in parity with dead-hosts.json and re-elects defaultProvider", () => {
+    expect(UNREACHABLE_CONNECTOR_HOSTS).toBe(GENERATED_DEAD_HOSTS);
+    for (const deadHost of [
+      "mcp.yokoy.io",
+      "mcp.wolframalpha.com",
+      "mcp.dashlane.com",
+      "mcp.bugcrowd.com",
+      "api.alation.com",
+    ]) {
+      expect(UNREACHABLE_CONNECTOR_HOSTS.has(deadHost)).toBe(true);
+    }
+    for (const liveHost of ["admin.googleapis.com", "api.github.com"]) {
+      expect(UNREACHABLE_CONNECTOR_HOSTS.has(liveHost)).toBe(false);
+    }
+
+    const deadHostsFile = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../../../../agentcc-gateway/catalog/connectors/dead-hosts.json",
+    );
+    if (fs.existsSync(deadHostsFile)) {
+      const recorded = JSON.parse(fs.readFileSync(deadHostsFile, "utf8"));
+      for (const host of recorded.hosts || []) {
+        expect(UNREACHABLE_CONNECTOR_HOSTS.has(host)).toBe(true);
+      }
+    }
+
+    const filtered = filterAppProviders({
+      id: "multi",
+      name: "Multi",
+      default_provider: "dead-mcp",
+      providers: [
+        { id: "dead-mcp", url_template: "https://mcp.yokoy.io/mcp" },
+        {
+          id: "live-oauth",
+          url_template: "https://api.github.com/v1",
+          credential: { kind: "oauth2" },
+        },
+      ],
+    });
+    expect(filtered.status).not.toBe("coming_soon");
+    expect(filtered.default_provider).toBe("live-oauth");
+    expect(filtered.providers.map((p) => p.id)).toEqual(["live-oauth"]);
   });
 });

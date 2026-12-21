@@ -1749,16 +1749,18 @@ describe("WorldActorsPanel", () => {
     },
   );
 
-  it("will not remove an actor the cast says cannot go, says why in its words, and offers no delete", () => {
+  it("will not remove an actor the cast says cannot go, names its scenarios on hover, and offers no delete", async () => {
     actorsData = cast([
       {
         ...MANAGER,
         id: "temp",
         name: "Temp Tina",
+        scenarios: 2,
+        scenario_names: ["book-ride", "cancel-ride"],
         removable: false,
         removal_blocked_by: [
-          "Temp Tina is in 2 scenarios.",
-          "Fallback Fred has Temp Tina answer instead when Fallback Fred does not; change that on Fallback Fred before removing Temp Tina.",
+          "The backend's own in-use sentence.",
+          "Fallback Fred has Temp Tina answer instead.",
         ],
       },
     ]);
@@ -1766,11 +1768,13 @@ describe("WorldActorsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove Temp Tina" }));
     expect(mutate).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(
-      screen.getByText(
-        "Temp Tina is in 2 scenarios. Fallback Fred has Temp Tina answer instead when Fallback Fred does not; change that on Fallback Fred before removing Temp Tina.",
-      ),
-    ).toBeInTheDocument();
+    const alert = screen.getByText("2 scenarios").closest("[role=alert]");
+    expect(alert).toHaveTextContent(
+      "Temp Tina is in 2 scenarios. Take Temp Tina out of those scenarios first. Fallback Fred has Temp Tina answer instead.",
+    );
+    expect(alert).not.toHaveTextContent("in-use sentence");
+    fireEvent.mouseOver(within(alert).getByText("2 scenarios"));
+    expect(await screen.findByText("cancel-ride")).toBeInTheDocument();
   });
 
   it("keeps how an actor joins fixed when the cast locks it, and says why in its words", () => {
@@ -1779,19 +1783,17 @@ describe("WorldActorsPanel", () => {
         ...MANAGER,
         channel: "audio_mix",
         scenarios: 2,
-        locked_fields: [
-          {
-            field: "channel",
-            reason: "In 2 scenarios, so how they join stays as it is.",
-          },
-        ],
+        scenario_names: ["book-ride", "cancel-ride"],
+        locked_fields: [{ field: "channel", reason: "In 2 scenarios." }],
       },
     ]);
     render(<WorldActorsPanel envId="env-1" />);
     fireEvent.click(screen.getByRole("button", { name: /^Edit / }));
     expect(
-      screen.getByText("In 2 scenarios, so how they join stays as it is."),
-    ).toBeInTheDocument();
+      screen.getByText(/before changing how they join\.$/),
+    ).toHaveTextContent(
+      "Priya Raman is in 2 scenarios. Take Priya Raman out of those scenarios before changing how they join.",
+    );
     for (const way of screen.getAllByRole("radio")) expect(way).toBeDisabled();
     expect(screen.getByRole("radio", { name: "Heard nearby" })).toHaveAttribute(
       "aria-checked",

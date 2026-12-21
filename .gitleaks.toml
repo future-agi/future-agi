@@ -4,21 +4,9 @@
 [extend]
 useDefault = true
 
-[allowlist]
-description = "Test fixtures and documented placeholders"
-
-# Paths that contain only test fixtures / example values.
-paths = [
-    '''(?i)/tests?/.*\.(py|go)$''',
-    '''_test\.go$''',
-    '''/test_[^/]+\.py$''',               # test_foo.py at any depth
-    '''/test_mcp_server/''',              # MCP server test scaffolding directory
-    '''(?i)/templates/.*\.html$''',       # email templates (figmeta + Mailgun placeholders)
-    '''docs/.*\.md$''',                   # documentation examples
-    '''\.env\.example$''',
-]
-
-# Specific stopwords that are clearly placeholder values anywhere they appear.
+# Placeholder values and known false positives, for every rule.
+[[allowlists]]
+description = "Documented placeholders and known non-secret test fixtures"
 stopwords = [
     "YOUR_API_KEY",
     "YOUR-API-KEY",
@@ -40,6 +28,86 @@ regexes = [
     '''glpat-ABCDEFGHIJKLMNOPQRST''',     # literal test input for secret-detection guardrail
     '''sk_live_ABCDEFGHIJKLMNOPQRSTuvwx''',
     '''FwoGZXIvYXdzEBYaDHqa0AP''',        # AWS session token format test fixture
+    # SHA-256 pins of the public all-MiniLM-L6-v2 ONNX model and tokenizer files,
+    # checked on load (futureagi/ee/agenthub/topics/embed.py LOCAL_FILES).
+    '''6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452''',
+    '''be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037''',
+    '''^__encrypted__[0-9a-z]{8}$''',     # masked saved-secret sentinel in gateway settings test fixtures
+    '''^3fa85f64-5717-4562-b3fc-2c963f66afa6$''',  # fixed example challenge UUID in 2FA frontend test fixtures
+]
+
+# Path allowlists. Each one switches off a single default rule, never the whole
+# ruleset, so a real provider key pasted into a test, template or doc is still
+# reported. Example env files are not allowlisted, and the docs entry covers
+# only the top-level docs/ tree. Redefining a default rule by id keeps its
+# regex and its own allowlists and adds these paths. They are set per rule,
+# not with [[allowlists]] targetRules, because the gitleaks pinned in
+# .github/workflows/secret-scan.yml (8.28.0) does not apply targetRules to
+# rules inherited through [extend].
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+description = "Test fixtures, email templates and top-level docs"
+paths = [
+    '''(?i)/tests?/.*\.(py|go)$''',
+    '''_test\.go$''',
+    '''/test_[^/]+\.py$''',               # test_foo.py at any depth
+    '''/test_mcp_server/''',              # MCP server test scaffolding directory
+    '''(?i)/templates/.*\.html$''',       # email templates (figmeta + Mailgun placeholders)
+    '''^docs/.*\.md$''',                  # top-level documentation examples
+    # Golden usage events: synthetic org ids and hex dedup keys, no credentials.
+    '''futureagi/ee/usage/tests/fixtures/collector_observe_add\.json$''',
+]
+
+[[rules.allowlists]]
+description = "Fixed test credentials for the fake S3 storage in the e2e stack"
+paths = [
+    '''^e2e/stack/docker-compose\.e2e\.yml$''',
+]
+
+# Secret-detection and redaction tests whose fixtures are key-shaped on purpose.
+[[rules]]
+id = "private-key"
+[[rules.allowlists]]
+description = "Synthetic PEM fixtures in secret-redaction tests"
+paths = [
+    '''^agentcc-gateway/internal/guardrails/secrets/secrets_test\.go$''',
+    '''^agentcc-gateway/internal/models/redact_ambiguous_userinfo_test\.go$''',
+    '''^frontend/src/sections/projects/LLMTracing/__tests__/BulkExportWarehouse\.test\.jsx$''',
+    '''^frontend/src/sections/projects/LLMTracing/__tests__/BulkExportWarehouseEdit\.test\.jsx$''',
+    '''^futureagi/model_hub/tests/skills_hub/test_checks\.py$''',
+    '''^futureagi/simulate/tests/test_diagnostics_private_key_redaction\.py$''',
+    '''^futureagi/simulate/tests/test_harness_source_inspection\.py$''',
+    '''^futureagi/simulate/tests/test_hosted_harness_diagnostics_private_key_redaction\.py$''',
+]
+
+[[rules]]
+id = "aws-access-token"
+[[rules.allowlists]]
+description = "Synthetic AWS key fixtures in secret-redaction tests"
+paths = [
+    '''^agentcc-gateway/internal/guardrails/request_tool_calls_test\.go$''',
+    '''^agentcc-gateway/internal/privacy/credentials_test\.go$''',
+]
+
+[[rules]]
+id = "stripe-access-token"
+[[rules.allowlists]]
+description = "Synthetic Stripe key fixtures in secret-redaction tests"
+paths = [
+    '''^agentcc-gateway/internal/providers/openai/base_url_origin_test\.go$''',
+    '''^futureagi/ee/falcon_ai/tests/test_connector_server_url_masking\.py$''',
+    '''^futureagi/simulate/tests/test_harness_build_checkpoint_lifecycle\.py$''',
+]
+
+[[rules]]
+id = "jwt"
+[[rules.allowlists]]
+description = "Synthetic JWT fixtures in secret-redaction tests"
+paths = [
+    '''^agentcc-gateway/internal/providers/openai/base_url_origin_test\.go$''',
+    '''^futureagi/ee/falcon_ai/tests/test_unknown_slash_command_logging\.py$''',
+    '''^futureagi/simulate/tests/test_rl_ui_call_log_redaction\.py$''',
 ]
 
 [[rules]]
@@ -51,5 +119,5 @@ tags = ["pii", "financial", "bank-wire"]
 [[rules.allowlists]]
 description = "Synthetic ABA-invalid test wire fixture (000000001 / 000000000001)"
 regexes = [
-    '''(?i)Routing:\s*000000001[\s\S]{0,80}Account:\s*000000000001''',
+    '''(?i)Routing:\s*000000001[\s\S]{0,80}Account:\s*000000000001\b''',
 ]

@@ -129,6 +129,7 @@ async def test_exchange_authorization_code_omits_refresh_token_when_not_requeste
         ),
         patch("mcp_server.oauth_provider.close_old_connections", return_value=None),
         patch("mcp_server.oauth_provider._record_client_owner", return_value=None),
+        patch("mcp_server.oauth_provider._resolve_locmem_backend", return_value=None),
         patch.object(cache, "get", return_value={"code": "code-123"}),
         patch.object(cache, "delete", return_value=True),
         patch.object(cache, "touch", return_value=True),

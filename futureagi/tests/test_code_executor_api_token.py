@@ -34,10 +34,17 @@ def load_executor(monkeypatch, *, token=None, token_file=None):
         monkeypatch.setenv("CODE_EXECUTOR_API_TOKEN_FILE", str(token_file))
     falcon = types.ModuleType("falcon")
     falcon.App = lambda: mock.Mock()
-    with mock.patch.dict(sys.modules, {"falcon": falcon}):
+    falcon.HTTP_503 = "503 Service Unavailable"
+    guard_spec = importlib.util.spec_from_file_location(
+        "egress_guard", SERVER.parent / "egress_guard.py"
+    )
+    guard = importlib.util.module_from_spec(guard_spec)
+    guard_spec.loader.exec_module(guard)
+    with mock.patch.dict(sys.modules, {"falcon": falcon, "egress_guard": guard}):
         spec = importlib.util.spec_from_file_location("api_token_executor", SERVER)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+    module._prepare_network = lambda: None
     return module
 
 

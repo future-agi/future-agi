@@ -373,7 +373,7 @@ def grant(
         )
         if reason:
             raise ManagedCreditError(f"no new grant while the org is frozen ({reason})")
-        return _write(
+        entry, created = _write(
             org,
             Kind.GRANT,
             amount,
@@ -384,6 +384,12 @@ def grant(
             expires_at=expires_at,
             category=str(category or "")[:32],
         )
+        from ee.usage.services.usage_ingest import (
+            bind_organization_to_auto_bind_credentials,
+        )
+
+        bind_organization_to_auto_bind_credentials(org)
+        return entry, created
 
 
 def apply_topup(
@@ -535,6 +541,11 @@ def fulfil_topup(
             _link_event(event_row, entry, org)
         if purpose == TopupPurpose.AUTO_TOPUP:
             clear_claim_on_fulfil(org, payment.auto_topup_seq)
+        from ee.usage.services.usage_ingest import (
+            bind_organization_to_auto_bind_credentials,
+        )
+
+        bind_organization_to_auto_bind_credentials(org)
     return FulfilResult(entry, created)
 
 
@@ -2119,12 +2130,15 @@ def _spend_fields(record: dict[str, Any]) -> tuple[str, int, dict[str, Any]]:
         # occurred_at is the settle time: never replaced by the time of a late
         # retry, which could land the spend in another period.
         raise InvalidSettlementRecord("ts_ms is required")
-    fields["occurred_at"] = (
-        datetime.fromtimestamp(ts_ms // 1000, tz=UTC)
-        + timedelta(milliseconds=ts_ms % 1000)
-        if ts_ms is not None
-        else timezone.now()
-    )
+    if ts_ms is not None:
+        try:
+            fields["occurred_at"] = datetime.fromtimestamp(
+                ts_ms // 1000, tz=UTC
+            ) + timedelta(milliseconds=ts_ms % 1000)
+        except (OverflowError, OSError, ValueError) as exc:
+            raise InvalidSettlementRecord(f"ts_ms out of range: {ts_ms}") from exc
+    else:
+        fields["occurred_at"] = timezone.now()
     if shape == SHAPE_TOOL:
         _tool_fields(record, fields)
     return str(org_id), billed, fields

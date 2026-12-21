@@ -412,6 +412,7 @@ def terminate_eval_only_rerun_workflow(
     *,
     call_execution_ids: Sequence[str] = (),
     rerun_id: str | None = None,
+    child_workflow_ids: Sequence[str] = (),
     reason: str = "eval-only rerun aborted before dispatch was recorded",
 ) -> bool:
     """Terminate an unrecorded eval-only coordinator and any children it already launched.
@@ -425,6 +426,7 @@ def terminate_eval_only_rerun_workflow(
         workflow_id,
         call_execution_ids=call_execution_ids,
         rerun_id=rerun_id,
+        child_workflow_ids=child_workflow_ids,
         reason=reason,
     )
 
@@ -434,6 +436,7 @@ async def _terminate_eval_only_rerun_workflow_async(
     *,
     call_execution_ids: Sequence[str] = (),
     rerun_id: str | None = None,
+    child_workflow_ids: Sequence[str] = (),
     reason: str = "eval-only rerun aborted before dispatch was recorded",
 ) -> bool:
     from temporalio.exceptions import TemporalError
@@ -448,7 +451,7 @@ async def _terminate_eval_only_rerun_workflow_async(
     if not parent_stopped:
         return False
 
-    child_workflow_ids: list[str] = []
+    resolved_child_workflow_ids: list[str] = []
     history_fetched = False
     try:
         history = await client.get_workflow_handle(workflow_id).fetch_history()
@@ -461,7 +464,7 @@ async def _terminate_eval_only_rerun_workflow_async(
                 child_wf_id = event.start_child_workflow_execution_initiated_event_attributes.workflow_id
                 if child_wf_id and child_wf_id not in seen:
                     seen.add(child_wf_id)
-                    child_workflow_ids.append(child_wf_id)
+                    resolved_child_workflow_ids.append(child_wf_id)
     except RPCError as exc:
         if exc.status == RPCStatusCode.NOT_FOUND and not parent_existed:
             return True
@@ -477,15 +480,25 @@ async def _terminate_eval_only_rerun_workflow_async(
             error=str(exc),
         )
 
-    if not history_fetched and call_execution_ids:
-        resolved_rerun_id = rerun_id or workflow_id.rsplit("-", 1)[-1]
-        if resolved_rerun_id:
-            child_workflow_ids = [
-                f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-{call_id}-{resolved_rerun_id}"
-                for call_id in call_execution_ids
-            ]
+    if not history_fetched:
+        fallback_seen: set[str] = set()
+        for child_wf_id in child_workflow_ids:
+            if child_wf_id and child_wf_id not in fallback_seen:
+                fallback_seen.add(child_wf_id)
+                resolved_child_workflow_ids.append(child_wf_id)
+        if call_execution_ids:
+            resolved_rerun_id = rerun_id or workflow_id.rsplit("-", 1)[-1]
+            if resolved_rerun_id:
+                for call_id in call_execution_ids:
+                    base_wf_id = (
+                        f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-"
+                        f"{call_id}-{resolved_rerun_id}"
+                    )
+                    if base_wf_id not in fallback_seen:
+                        fallback_seen.add(base_wf_id)
+                        resolved_child_workflow_ids.append(base_wf_id)
 
-    if not child_workflow_ids:
+    if not resolved_child_workflow_ids:
         return True
 
     sem = asyncio.Semaphore(20)
@@ -498,9 +511,20 @@ async def _terminate_eval_only_rerun_workflow_async(
             return stopped
 
     results = await asyncio.gather(
-        *(_terminate_child(child_wf_id) for child_wf_id in child_workflow_ids)
+        *(_terminate_child(child_wf_id) for child_wf_id in resolved_child_workflow_ids)
     )
     return all(results)
+
+
+def _validate_rerun_id_args(
+    rerun_id: str | None, active_workflow_id: str | None
+) -> None:
+    if rerun_id is None:
+        return
+    if not isinstance(rerun_id, str) or not rerun_id or "-" in rerun_id:
+        raise ValueError("rerun_id must be a non-empty hyphen-free string")
+    if active_workflow_id:
+        raise ValueError("rerun_id cannot be combined with active_workflow_id")
 
 
 def rerun_call_executions(
@@ -510,6 +534,7 @@ def rerun_call_executions(
     workspace_id: str,
     eval_only: bool = False,
     active_workflow_id: str | None = None,
+    rerun_id: str | None = None,
 ) -> dict:
     """
     Rerun specific call executions via RerunCoordinatorWorkflow.
@@ -529,11 +554,13 @@ def rerun_call_executions(
         workspace_id: Workspace ID
         eval_only: If True, only rerun evaluations (no call execution)
         active_workflow_id: Optional workflow ID of active rerun to merge into
+        rerun_id: Optional caller-generated hyphen-free rerun identifier
 
     Returns:
         Dict with workflow_id, rerun_id, and rerun details.
         Includes 'merged': True if calls were merged into existing workflow.
     """
+    _validate_rerun_id_args(rerun_id, active_workflow_id)
     return async_to_sync(_rerun_call_executions_async)(
         test_execution_id=test_execution_id,
         call_execution_ids=call_execution_ids,
@@ -541,6 +568,7 @@ def rerun_call_executions(
         workspace_id=workspace_id,
         eval_only=eval_only,
         active_workflow_id=active_workflow_id,
+        rerun_id=rerun_id,
     )
 
 
@@ -551,6 +579,7 @@ async def _rerun_call_executions_async(
     workspace_id: str,
     eval_only: bool = False,
     active_workflow_id: str | None = None,
+    rerun_id: str | None = None,
 ) -> dict:
     """
     Async implementation for rerunning call executions.
@@ -564,16 +593,20 @@ async def _rerun_call_executions_async(
     from temporalio.common import WorkflowIDReusePolicy
     from temporalio.service import RPCError
 
+    from simulate.services.call_rerun import is_eval_only_coordinator_workflow_id
     from simulate.temporal.workflows.rerun_coordinator_workflow import (
         RerunCoordinatorWorkflow,
     )
     from tfc.temporal.common.client import get_client
 
+    _validate_rerun_id_args(rerun_id, active_workflow_id)
     client = await get_client()
 
-    eval_prefix = f"{RERUN_COORDINATOR_WORKFLOW_ID_PREFIX}-eval-"
     # Check if there's an active rerun workflow we can merge into (same mode only)
-    if active_workflow_id and (active_workflow_id.startswith(eval_prefix) == eval_only):
+    if (
+        active_workflow_id
+        and is_eval_only_coordinator_workflow_id(active_workflow_id) == eval_only
+    ):
         try:
             handle = client.get_workflow_handle(active_workflow_id)
             # Check if workflow is still running by querying its status
@@ -644,8 +677,7 @@ async def _rerun_call_executions_async(
             )
 
     # Start new rerun workflow
-    # Generate unique rerun_id using timestamp (milliseconds)
-    rerun_id = str(int(time.time() * 1000))
+    rerun_id = rerun_id or str(int(time.time() * 1000))
 
     # Use different prefix for eval-only reruns for clarity
     prefix = (
@@ -775,6 +807,10 @@ def start_hosted_harness_gateway_workflow(
     max_backoff_seconds: float,
     allow_completed_replay: bool = True,
 ) -> str:
+    from simulate.models import HostedHarnessJob
+    from simulate.services.hosted_harness import launch_cycle
+
+    job = HostedHarnessJob.no_workspace_objects.only("payload").get(pk=job_id)
     return async_to_sync(_start_hosted_harness_gateway_workflow_async)(
         job_id,
         endpoint_base_url,
@@ -782,6 +818,7 @@ def start_hosted_harness_gateway_workflow(
         initial_backoff_seconds,
         max_backoff_seconds,
         allow_completed_replay,
+        launch_cycle(job),
     )
 
 
@@ -792,6 +829,7 @@ async def _start_hosted_harness_gateway_workflow_async(
     initial_backoff_seconds: float,
     max_backoff_seconds: float,
     allow_completed_replay: bool = True,
+    cycle_start: int | None = None,
 ) -> str:
     from django.conf import settings
     from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
@@ -824,6 +862,7 @@ async def _start_hosted_harness_gateway_workflow_async(
             max_backoff_seconds=max_backoff_seconds,
             launch_task_queue=launch_queue,
             poll_task_queue=poll_queue,
+            cycle_start=cycle_start,
         ),
         id=workflow_id,
         task_queue=poll_queue,
@@ -956,17 +995,26 @@ def start_agent_fix_workflow(fix_run_id: str, *, segment: int = 0) -> str:
 
 
 async def _start_agent_fix_workflow_async(fix_run_id: str, *, segment: int = 0) -> str:
+    from django.conf import settings
     from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
     from simulate.temporal.types.agent_fix import AgentFixInput
     from simulate.temporal.workflows.agent_fix_workflow import AgentFixWorkflow
     from tfc.temporal.common.client import get_client
 
+    launch_queue = (
+        getattr(settings, "SIMULATION_RUNNER_LAUNCH_TASK_QUEUE", QUEUE_RUNNER)
+        or QUEUE_RUNNER
+    )
     client = await get_client()
     workflow_id = agent_fix_workflow_id(fix_run_id, segment)
     await client.start_workflow(
         AgentFixWorkflow.run,
-        AgentFixInput(fix_run_id=fix_run_id, segment=segment),
+        AgentFixInput(
+            fix_run_id=fix_run_id,
+            segment=segment,
+            launch_task_queue=launch_queue,
+        ),
         id=workflow_id,
         task_queue=QUEUE_RUNNER,
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
@@ -1226,4 +1274,29 @@ async def _workflow_running_by_id_async(workflow_id: str) -> bool:
 
 
 def test_execution_workflow_running(test_execution_id: str) -> bool:
-    return workflow_running_by_id(f"test-execution-{test_execution_id}")
+    """Return True if either the native or hosted-runner workflow is RUNNING."""
+    return async_to_sync(_test_execution_workflow_running_async)(test_execution_id)
+
+
+async def _test_execution_workflow_running_async(test_execution_id: str) -> bool:
+    from temporalio.client import WorkflowExecutionStatus
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    workflow_ids = (
+        f"{TEST_EXECUTION_WORKFLOW_ID_PREFIX}-{test_execution_id}",
+        f"{SIMULATION_RUNNER_WORKFLOW_ID_PREFIX}-{test_execution_id}",
+    )
+    for workflow_id in workflow_ids:
+        handle = client.get_workflow_handle(workflow_id)
+        try:
+            description = await handle.describe()
+        except RPCError as exc:
+            if exc.status == RPCStatusCode.NOT_FOUND:
+                continue
+            raise
+        if description.status == WorkflowExecutionStatus.RUNNING:
+            return True
+    return False

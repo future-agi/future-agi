@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "goto-connect"
-version: "1.0.0"
+version: "1.0.1"
 name: "GoTo Connect"
 description: "Cloud business phone, dial plans, messaging, and video meetings API by GoTo."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.goto.com/GoToConnect/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.goto.com/GoToConnect/"

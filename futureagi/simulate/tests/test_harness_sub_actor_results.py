@@ -525,6 +525,231 @@ def test_a_calls_only_check_stays_unverified_when_the_run_cannot_see_the_calls(
     assert unverified_checks(job, key) == _RUN4_PROOF["excused"]
 
 
+_CALLS_KEY = "refund_for_a_delivered_order"
+# `order_lookup` reads the agent's calls alone; `refund_recorded` reads the world, so no run's calls verify it.
+_CALLS_PROOF = {
+    "format": 2,
+    "proved": False,
+    "excused": ["order_lookup", "refund_recorded"],
+    "evidence": {"order_lookup": ["tool_calls"], "refund_recorded": ["world_state"]},
+}
+
+
+def _a_run_whose_readiness_does_not_see_tool_calls(monkeypatch):
+    """A run's job on a pair whose `tool_routing` readiness reads Blocked or Unavailable, with `_CALLS_PROOF`."""
+    from types import SimpleNamespace
+
+    from simulate.models import HarnessEnvironmentVersion, HarnessSuiteVersion
+    from simulate.services import harness_scenario_lifecycle
+    from simulate.services import hosted_harness_ingestion as ingestion
+
+    monkeypatch.setattr(
+        ingestion,
+        "case_proofs_for_versions",
+        lambda *a, **k: {_CALLS_KEY: _CALLS_PROOF},
+    )
+    version = SimpleNamespace(id="v", job=None)
+    monkeypatch.setattr(
+        HarnessEnvironmentVersion.no_workspace_objects,
+        "select_related",
+        lambda *a: SimpleNamespace(
+            filter=lambda **k: SimpleNamespace(first=lambda: version)
+        ),
+    )
+    monkeypatch.setattr(
+        HarnessSuiteVersion.no_workspace_objects,
+        "filter",
+        lambda **k: SimpleNamespace(first=lambda: version),
+    )
+    monkeypatch.setattr(
+        harness_scenario_lifecycle, "uncaptured", lambda *a, **k: {"tool_calls"}
+    )
+    return SimpleNamespace(
+        id="job-1",
+        suite_version_id="s",
+        environment_version_id="e",
+        agent_version_id="a",
+        run_test_id=None,
+    )
+
+
+def _ingested_trial(monkeypatch, job, *, tool_calls, looked_up, trial_index=0):
+    """One trial of `_CALLS_KEY` as the run's ingestion stores it from its receipt and the tool calls it captured."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from simulate.services import alk_simulate_ingestion
+    from simulate.services import hosted_harness_ingestion as ingestion
+
+    monkeypatch.setattr(
+        ingestion,
+        "_resolve_scenario_modality",
+        lambda *_: CallExecution.SimulationCallType.TEXT,
+    )
+    artifacts = MagicMock()
+    artifacts.order_by.return_value.last.return_value = None
+    monkeypatch.setattr(
+        ingestion.HostedHarnessArtifact.no_workspace_objects,
+        "filter",
+        lambda **_: artifacts,
+    )
+    monkeypatch.setattr(
+        alk_simulate_ingestion, "_apply_harness_evaluation_outputs", lambda _: None
+    )
+    # The stand-in call has no transcript tables to count agent messages in.
+    monkeypatch.setattr(
+        alk_simulate_ingestion, "_skip_harness_evals_without_agent", lambda _: False
+    )
+    monkeypatch.setattr(ingestion.transaction, "on_commit", lambda *_, **__: None)
+    monkeypatch.setattr(
+        ingestion,
+        "_select_and_read_hosted_tool_trace",
+        lambda *a, **k: (None, tool_calls),
+    )
+    call = SimpleNamespace(
+        call_metadata={},
+        conversation_metrics_data={},
+        provider_call_data={},
+        eval_outputs=None,
+        ended_reason=None,
+        completed_at=None,
+        agent_version=None,
+        test_execution=SimpleNamespace(
+            run_test_id=None, agent_version=None, agent_definition=None
+        ),
+        id=f"call-{trial_index}",
+        save=MagicMock(),
+    )
+    trial = SimpleNamespace(
+        call_execution=call,
+        job=job,
+        execution_key=f"trial-{trial_index}",
+        trial_index=trial_index,
+        source_scenario=SimpleNamespace(
+            scenario_key=_CALLS_KEY, name="Refund", number=1
+        ),
+    )
+    verdict = "pass" if looked_up else "fail"
+    ingestion._apply_receipt_to_call(
+        trial,
+        {
+            "digest": f"digest-{trial_index}",
+            "scenario_key": trial.execution_key,
+            "status": "passed" if looked_up else "failed",
+            "call": {
+                "started_at": "2026-09-30T10:00:00Z",
+                "ended_at": "2026-09-30T10:01:00Z",
+                "duration_ms": 60000,
+            },
+            "sub_goals": [
+                {"name": "order_lookup", "held": looked_up, "verdict": verdict},
+                {"name": "refund_recorded", "held": True, "verdict": "pass"},
+            ],
+            "failure": None,
+        },
+    )
+    return trial
+
+
+@pytest.mark.parametrize(
+    "tool_calls, looked_up, unverified, outcome",
+    [
+        # The run captured the agent's calls: the check that reads only them is the agent's, pass or fail.
+        ([{"name": "get_order"}], False, ["refund_recorded"], "failed"),
+        ([{"name": "get_order"}], True, ["refund_recorded"], "no_score"),
+        # It captured none, and readiness says it sees none: the check stays unverified.
+        ([], False, ["order_lookup", "refund_recorded"], "no_score"),
+    ],
+)
+def test_a_call_that_captured_tool_calls_grades_its_calls_only_checks_whatever_readiness_reads(
+    monkeypatch, tool_calls, looked_up, unverified, outcome
+):
+    from simulate.services.hosted_harness_ingestion import UNVERIFIED_KEY
+
+    job = _a_run_whose_readiness_does_not_see_tool_calls(monkeypatch)
+    call = _ingested_trial(
+        monkeypatch, job, tool_calls=tool_calls, looked_up=looked_up
+    ).call_execution
+
+    assert call.call_metadata[UNVERIFIED_KEY] == unverified
+    assert call.call_metadata["harness_outcome_status"] == outcome
+
+
+def test_the_run_page_and_epoch_agree_on_trials_that_did_and_did_not_capture_tool_calls(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from simulate.selectors import agent_fix
+    from simulate.services.hosted_harness_ingestion import UNVERIFIED_KEY
+
+    job = _a_run_whose_readiness_does_not_see_tool_calls(monkeypatch)
+    trials = [
+        _ingested_trial(
+            monkeypatch, job, tool_calls=[{"name": "get_refund"}], looked_up=False
+        ),
+        _ingested_trial(monkeypatch, job, tool_calls=[], looked_up=True, trial_index=1),
+    ]
+    calls = [trial.call_execution for trial in trials]
+    stored = [
+        (
+            _CALLS_KEY,
+            call.call_metadata.get(UNVERIFIED_KEY),
+            call.provider_call_data["livekit"]["tool_calls"],
+        )
+        for call in calls
+    ]
+    monkeypatch.setattr(
+        agent_fix.HostedHarnessExecution.no_workspace_objects,
+        "filter",
+        lambda *q, **k: SimpleNamespace(
+            select_related=lambda *a: SimpleNamespace(order_by=lambda *b: trials),
+            annotate=lambda **a: SimpleNamespace(values_list=lambda *b: stored),
+        ),
+    )
+    monkeypatch.setattr(
+        agent_fix.HarnessSuiteMember.no_workspace_objects,
+        "filter",
+        lambda **k: SimpleNamespace(values_list=lambda *a, **b: [_CALLS_KEY]),
+    )
+
+    scan = agent_fix.source_run_scan(job)
+    (scenario,) = scan.scenarios
+
+    # The run page: the first trial failed on the agent's own call, the second has no score.
+    assert [call.call_metadata["harness_outcome_status"] for call in calls] == [
+        "failed",
+        "no_score",
+    ]
+    # Epoch reads each trial the same way, so it can target the check the run page shows failed.
+    assert scenario.trial_outcomes == ["failed", None]
+    assert scenario.failing_sub_goals == ["order_lookup"]
+    # Its check runs stay excused only from the check no run's calls verify.
+    assert scan.excused_by_key == {_CALLS_KEY: ("refund_recorded",)}
+    assert agent_fix.suite_excused_sub_goals(job) == {_CALLS_KEY: ["refund_recorded"]}
+    assert agent_fix.suite_excused_sub_goals(job, scan=scan) == {
+        _CALLS_KEY: ["refund_recorded"]
+    }
+
+    # An Epoch started before excused checks were frozen on its request reads the run the same way.
+    monkeypatch.setattr(agent_fix, "_transcripts", lambda ids: {})
+    for trial in trials:
+        trial.call_execution_id = trial.call_execution.id
+    request = SimpleNamespace(
+        target_scenario_keys=[_CALLS_KEY],
+        held_back_scenario_keys=[],
+        variation_parents={},
+        excused_sub_goals=None,
+        failing_sub_goals=None,
+    )
+    (failure,) = agent_fix.source_failures(job, request)
+    assert failure.sub_goals["order_lookup"] is False
+    fix_run = SimpleNamespace(source_run=job, base_agent_version_id="a")
+    assert agent_fix._fix_run_excused_sub_goals(
+        fix_run, [_CALLS_KEY], request=request
+    ) == {_CALLS_KEY: frozenset({"refund_recorded"})}
+
+
 def test_an_unverified_check_that_held_never_passes_the_trial(monkeypatch):
     from simulate.services.hosted_harness_ingestion import graded_receipt
 
@@ -687,9 +912,10 @@ def test_a_verified_failure_fails_the_trial_beside_an_unverified_check():
 def test_a_passed_receipt_with_no_score_is_never_counted_passed_in_a_run_s_totals():
     from simulate.services.run_outcome import outcome_fields
 
+    # As the receipt query tallies them: a passed receipt whose call has no score is already under no_score.
     receipts = {
-        "by_status": {"passed": 3, "failed": 1},
-        "no_score_by_status": {"passed": 2},
+        "by_status": {"passed": 1, "failed": 1, "no_score": 2},
+        "no_score_by_status": {"no_score": 2},
     }
 
     fields = outcome_fields(status="completed", receipts=receipts, calls=None)

@@ -1,106 +1,171 @@
+/* eslint-disable react/prop-types */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import BaseNode from "../BaseNode";
+import { NODE_TYPES, PORT_DIRECTION } from "../../../utils/constants";
+import useBaseNodeState from "../hooks/useBaseNodeState";
+import useBaseNodeActions from "../hooks/useBaseNodeActions";
 
 // ---- Mocks ----
-// The real CustomTooltip stays: the test hovers the delete button and reads
-// the tooltip it opens.
-const { mockActions } = vi.hoisted(() => ({
-  mockActions: {
-    handleNodeClick: vi.fn(),
-    handleAddClick: vi.fn(),
-    handlePopperClose: vi.fn(),
-    handleNodeSelect: vi.fn(),
-    handleDeleteClick: vi.fn(),
-    popperOpen: false,
-    addButtonRef: { current: null },
-  },
-}));
-
-// Handle needs a React Flow provider; the canvas wiring is not under test.
 vi.mock("@xyflow/react", () => ({
-  Handle: () => null,
+  Handle: ({ id, type }) => <div data-testid={`handle-${type}-${id}`} />,
   Position: { Left: "left", Right: "right" },
 }));
 
-vi.mock("src/components/svg-color", () => ({
-  default: () => <span data-testid="svg-icon" />,
+vi.mock("../hooks/useBaseNodeState", () => ({
+  default: vi.fn(),
+}));
+
+vi.mock("../hooks/useBaseNodeActions", () => ({
+  default: vi.fn(),
 }));
 
 vi.mock("../../../components/NodeSelectionPopper", () => ({
   default: () => null,
 }));
 
-vi.mock("../EditableLabel", () => ({
-  default: () => null,
-}));
-
 vi.mock("../StartIndicator", () => ({
-  default: () => null,
+  default: () => <div data-testid="start-indicator" />,
 }));
 
-// An editable node, idle, with an outgoing edge (so no add button).
-vi.mock("../hooks/useBaseNodeState", () => ({
-  default: () => ({
-    hasIncomingEdge: true,
-    hasOutgoingEdge: true,
-    isRunning: false,
-    isCompleted: false,
-    isError: false,
-    isWorkflowRunning: false,
-    isReadOnly: false,
-  }),
-}));
+const theme = createTheme({
+  palette: {
+    red: { 50: "#fff1f1", 500: "#ef4444", 700: "#dc2626", 800: "#991b1b" },
+    green: { 50: "#ecfdf5", 500: "#22c55e" },
+    blue: { 100: "#dbeafe", 500: "#3b82f6", 600: "#2563eb" },
+    black: { 200: "#e5e7eb", 400: "#9ca3af", 800: "#1f2937" },
+  },
+});
 
-// The real styles show the delete button only while the node is hovered;
-// that hover CSS is covered by hooks/__tests__/useBaseNodeStyles.test.jsx.
-vi.mock("../hooks/useBaseNodeStyles", () => ({
-  default: () => ({ boxSx: {}, borderColor: "grey", theme: {} }),
-}));
+const mockHandleDeleteClick = vi.fn();
+const mockHandleNodeClick = vi.fn();
 
-vi.mock("../hooks/useBaseNodeActions", () => ({
-  default: () => mockActions,
-}));
+const defaultState = {
+  nodeHeight: 40,
+  selected: false,
+  hasValidationError: false,
+  hasIncomingEdge: true,
+  hasOutgoingEdge: true,
+  isRunning: false,
+  isCompleted: false,
+  isError: false,
+  isWorkflowRunning: false,
+  isReadOnly: false,
+  preview: false,
+};
 
-// ---- Helpers ----
-const theme = createTheme();
-
-function renderNode() {
+function renderBaseNode(props = {}) {
   return render(
     <ThemeProvider theme={theme}>
       <BaseNode
         id="node-1"
-        type="llm_prompt"
-        data={{ label: "Summarize", preview: false, ports: [] }}
+        type={NODE_TYPES.AGENT}
         isConnectable
+        selected={false}
+        data={{
+          label: "Agent node",
+          preview: false,
+          ports: [{ id: "input", direction: PORT_DIRECTION.INPUT }],
+        }}
+        {...props}
       />
     </ThemeProvider>,
   );
 }
 
-// ---- Tests ----
-// Hover with fireEvent only: a user-event press makes CustomTooltip wait for
-// pointer movement jsdom never sends.
-describe("BaseNode canvas delete button", () => {
+describe("Unit: BaseNode", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockHandleDeleteClick.mockImplementation((event) =>
+      event.stopPropagation(),
+    );
+    useBaseNodeState.mockReturnValue(defaultState);
+    useBaseNodeActions.mockReturnValue({
+      handleNodeClick: mockHandleNodeClick,
+      handleAddClick: vi.fn(),
+      handlePopperClose: vi.fn(),
+      handleNodeSelect: vi.fn(),
+      handleDeleteClick: mockHandleDeleteClick,
+      popperOpen: false,
+      addButtonRef: { current: null },
+    });
   });
 
-  it('is named "Delete node" and shows that tooltip on hover', async () => {
-    renderNode();
+  it("shows the real delete tooltip on hover and preserves delete clicks", async () => {
+    renderBaseNode();
 
-    const deleteButton = screen.getByRole("button", { name: "Delete node" });
-    fireEvent.mouseOver(deleteButton);
+    const deleteButton = screen.getByRole("button", {
+      name: "Delete canvas node: Agent node",
+    });
+    expect(deleteButton).toHaveClass("node-delete-btn");
 
+    // The button starts with pointer-events disabled until the node hover/focus
+    // selector reveals it. Hover the tooltip wrapper so the test exercises the
+    // same always-hit-testable target used by the browser.
+    fireEvent.mouseOver(deleteButton.parentElement);
+
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("Delete node");
+
+    fireEvent.click(deleteButton);
+    expect(mockHandleDeleteClick).toHaveBeenCalledTimes(1);
+    expect(mockHandleNodeClick).not.toHaveBeenCalled();
+  });
+
+  it("names the delete button and shows its tooltip on keyboard focus", async () => {
+    const user = userEvent.setup();
+    renderBaseNode();
+
+    await user.tab();
+
+    expect(
+      screen.getByRole("button", {
+        name: "Delete canvas node: Agent node",
+      }),
+    ).toHaveFocus();
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Delete node");
+    expect(mockHandleDeleteClick).not.toHaveBeenCalled();
   });
 
-  it("still deletes the node when clicked", () => {
-    renderNode();
+  it("does not expose deletion to a read-only user", async () => {
+    useBaseNodeState.mockReturnValue({ ...defaultState, isReadOnly: true });
+    renderBaseNode();
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete node" }));
+    expect(
+      screen.queryByRole("button", {
+        name: /delete canvas node/i,
+      }),
+    ).not.toBeInTheDocument();
+    await userEvent.setup().tab();
+    expect(mockHandleDeleteClick).not.toHaveBeenCalled();
+  });
 
-    expect(mockActions.handleDeleteClick).toHaveBeenCalledTimes(1);
+  it("does not render the delete tooltip control in preview mode", () => {
+    renderBaseNode({
+      data: {
+        label: "Agent node",
+        preview: true,
+        ports: [{ id: "input", direction: PORT_DIRECTION.INPUT }],
+      },
+    });
+
+    expect(
+      screen.queryByRole("button", { name: /delete canvas node/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not render the delete tooltip control while the workflow is running", () => {
+    useBaseNodeState.mockReturnValue({
+      ...defaultState,
+      isWorkflowRunning: true,
+    });
+
+    renderBaseNode();
+
+    expect(
+      screen.queryByRole("button", { name: /delete canvas node/i }),
+    ).not.toBeInTheDocument();
   });
 });

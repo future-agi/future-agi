@@ -72,7 +72,7 @@ export default function DagEvalEditor({ name, onSave, saving = false }) {
             size="small"
             disabled={saving || reasons.length > 0}
             onClick={save}
-            startIcon={<Iconify icon="mdi:content-save-outline" width={16} />}
+            startIcon={<Iconify icon="solar:diskette-linear" width={16} />}
             data-testid="dag-save"
           >
             {saving ? "Saving..." : "Save decision tree"}

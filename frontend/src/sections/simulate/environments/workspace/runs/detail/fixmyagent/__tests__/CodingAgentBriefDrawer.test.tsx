@@ -485,4 +485,48 @@ describe("Fix with your coding agent: the brief drawer", () => {
     epochSocket.onEvent?.({ type: "reconnected" });
     await waitFor(() => expect(briefCalls()).toHaveLength(5));
   });
+
+  it("keeps the brief mounted while the drawer is closing instead of going blank immediately", async () => {
+    const { setOpen } = renderDrawer(true);
+    await screen.findByTestId("coding-agent-brief");
+
+    setOpen(false);
+    // Content must remain mounted while the drawer slides out (until onExited).
+    expect(screen.getByTestId("coding-agent-brief")).toBeInTheDocument();
+  });
+
+  it("shows a loading state while Retry is reading the brief after a failed refresh", async () => {
+    const user = userEvent.setup();
+    const { setOpen } = renderDrawer(true);
+    await screen.findByTestId("coding-agent-brief");
+
+    // Reopen into a failed refresh so cached data remains while error is active
+    // (react-query v5 keeps isPending/isLoading false during Retry refetch).
+    setOpen(false);
+    api.briefStatus = 404;
+    setOpen(true);
+
+    expect(
+      await screen.findByText("Couldn't read the brief"),
+    ).toBeInTheDocument();
+
+    let resolveRetry!: (val: { data: unknown }) => void;
+    api.get.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveRetry = resolve; }),
+    );
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(
+      await screen.findByTestId("coding-agent-brief-loading"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't read the brief")).toBeNull();
+
+    resolveRetry({ data: fixtureBrief() });
+    expect(
+      await screen.findByTestId("coding-agent-brief"),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Copy brief" })).toBeEnabled(),
+    );
+  });
 });

@@ -1,8 +1,9 @@
 schema: "connector-manifest/v1#provider"
 app: "elasticsearch"
 id: "futureagi-rest"
-version: "2.0.0"
+version: "2.0.3"
 kind: "rest"
+hostKind: "self_hosted"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -23,7 +24,7 @@ auth:
       prefix: "ApiKey "
       label: "Elasticsearch API credential"
       help: "Credential from your Elasticsearch developer dashboard."
-      helpUrl: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
+      helpUrl: "https://raw.githubusercontent.com/elastic/elasticsearch-specification/main/output/openapi/elasticsearch-openapi.json"
     - in: "header"
       name: "X-Elasticsearch-URL"
       secret: false
@@ -32,11 +33,11 @@ auth:
       hosts:
         - "es.io"
         - "elastic.co"
-      hostMatch: "subdomain"
+      hostMatch: "self_hosted"
       placeholder: "https://your-cluster.es.io"
       label: "Elasticsearch cluster URL"
-      help: "Your Elastic Cloud cluster URL under es.io or elastic.co, e.g. https://your-cluster.es.io."
-      helpUrl: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
+      help: "Your Elastic Cloud or self-hosted Elasticsearch cluster URL, e.g. https://your-cluster.es.io or https://es.your-company.com."
+      helpUrl: "https://raw.githubusercontent.com/elastic/elasticsearch-specification/main/output/openapi/elasticsearch-openapi.json"
   verify:
     tool: "get_cluster_health"
 tools:
@@ -47,7 +48,7 @@ pricing:
   model: "vendor_plan"
 upstream:
   spec:
-    url: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
+    url: "https://raw.githubusercontent.com/elastic/elasticsearch-specification/main/output/openapi/elasticsearch-openapi.json"
     format: "openapi-3"
     sha256: "dfe095b813d9c16da9c56f27808cdd9c01993f4b335f29b6b411e68d05ab3d31"
     licence: "Vendor API specification at elastic.co"
@@ -58,7 +59,7 @@ lifecycle:
   status: "active"
 sources:
   - fact: "upstream.spec"
-    url: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
+    url: "https://raw.githubusercontent.com/elastic/elasticsearch-specification/main/output/openapi/elasticsearch-openapi.json"
     fetchedAt: "2026-12-03"
 x-omega:
   ee: "exclude"

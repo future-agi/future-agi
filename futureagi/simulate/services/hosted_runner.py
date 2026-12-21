@@ -42,6 +42,7 @@ from simulate.temporal.constants import (
     HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS,
     HOSTED_RUNNER_PARENT_SLACK_SECONDS,
 )
+from tfc.ee_loader import is_cloud_env
 
 logger = structlog.get_logger(__name__)
 
@@ -346,11 +347,13 @@ def build_start_runner_job(
 
     # An SDK-started grouped run allocates its calls in the runner's order, as
     # its manifest lists them, so its cases follow that order, not row order.
+    # An empty manifest yields zero cases rather than falling back to the full suite.
     execution_metadata = test_execution.execution_metadata or {}
     row_order = (
         [
             str(entry["dataset_row_id"])
             for entry in execution_metadata.get("harness_executions") or []
+            if entry.get("dataset_row_id") is not None
         ]
         if execution_metadata.get("alk_grouped_manifest")
         else None
@@ -402,7 +405,9 @@ def build_start_runner_job(
             "config": {"max_turns": 6, "min_turns": 2, "modality": "text"},
             "secret_refs": {},
         },
-        "target": _build_target(agent_definition, run_id=run_id),
+        "target": _build_target(
+            agent_definition, run_id=run_id, agent_version=agent_version
+        ),
         "simulator": {
             "adapter": "synthetic_user",
             "adapter_version": "1",
@@ -493,7 +498,16 @@ def _personas_for_scenarios(
 
     ``row_order`` lists row ids in the order ALK ``/batch`` hands back an
     execution's calls when that is not row order; those rows come first, in it.
+    An empty list (``[]``) means a grouped manifest yielded no calls and builds
+    zero cases, distinct from ``None`` (a normal full run).
     """
+    if row_order is not None and not row_order:
+        if selected_keys:
+            raise HostedRunnerBuildError(
+                "selected call executions could not be mapped one-to-one to runner "
+                f"cases (matched 0 of {len(selected_keys)})"
+            )
+        return []
     rank = {row_id: index for index, row_id in enumerate(row_order or [])}
     dataset_ids = [scenario.dataset_id for scenario in scenarios if scenario.dataset_id]
     rows_by_dataset: dict[Any, list[Row]] = defaultdict(list)
@@ -584,11 +598,15 @@ def _parse_persona(value: str | None) -> dict[str, Any]:
     return {"description": value}
 
 
-_TARGET_API_KEY_ENV = "ALK_RUNNER_TARGET_API_KEY"
+TARGET_API_KEY_ENV = "ALK_RUNNER_TARGET_API_KEY"
 
 
-def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, Any]:
-    credentials = _chat_target_credentials(agent_definition)
+def _build_target(
+    agent_definition, *, run_id: str | None = None, agent_version=None
+) -> dict[str, Any]:
+    credentials = _chat_target_credentials(
+        agent_definition, agent_version=agent_version
+    )
     server_url = getattr(credentials, "server_url", None) if credentials else None
     if server_url:
         from tracer.services.simulation_mark import simulation_request_headers
@@ -601,7 +619,7 @@ def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, A
         secret_refs: dict[str, dict[str, Any]] = {}
         if getattr(credentials, "api_key", ""):
             secret_refs["api_key"] = {
-                **_provider_credential_ref(_TARGET_API_KEY_ENV, credentials, "api_key"),
+                **_provider_credential_ref(TARGET_API_KEY_ENV, credentials, "api_key"),
                 "purpose": "api_key",
             }
         return {
@@ -632,7 +650,7 @@ def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, A
     }
 
 
-def _chat_target_credentials(agent_definition):
+def _chat_target_credentials(agent_definition, agent_version=None):
     """The stored row naming the http chat endpoint and its key, if any.
 
     Voice provider rows (Vapi, Retell, LiveKit) are NEVER read here so a text
@@ -643,33 +661,80 @@ def _chat_target_credentials(agent_definition):
     """
     from types import SimpleNamespace
 
-    provider = str(getattr(agent_definition, "provider", "") or "").strip().lower()
-    agent_type = str(getattr(agent_definition, "agent_type", "") or "").strip().lower()
+    resolved_version = _resolve_agent_version(agent_definition, agent_version)
+    snapshot = getattr(resolved_version, "configuration_snapshot", None)
+    snap_dict = snapshot if isinstance(snapshot, dict) else {}
+    latest_version = getattr(agent_definition, "latest_version", None)
+    is_latest_version = (
+        resolved_version is None
+        or latest_version is None
+        or getattr(resolved_version, "id", None) == getattr(latest_version, "id", None)
+    )
+    # Pre-PR snapshots have no ``websocket_url`` key at all. For an older
+    # version with a legacy snapshot, keep the consistent definition-URL +
+    # latest-version credential pair rather than dropping the endpoint or
+    # pairing an older credential with a newer endpoint URL.
+    legacy = not is_latest_version and "websocket_url" not in snap_dict
+    cred_version = latest_version if legacy else resolved_version
+    cred_snapshot = getattr(cred_version, "configuration_snapshot", None)
+    cred_snap_dict = cred_snapshot if isinstance(cred_snapshot, dict) else {}
+
+    def _chat_field(name: str, *, allow_definition_fallback: bool = True) -> str:
+        val = snap_dict.get(name)
+        if allow_definition_fallback and (val is None or str(val).strip() == ""):
+            val = getattr(agent_definition, name, "")
+        return str(val or "").strip()
+
+    provider = _chat_field("provider").lower()
+    agent_type = _chat_field("agent_type").lower()
     if provider != "others" or agent_type != "text":
         return None
-    endpoint_url = str(getattr(agent_definition, "websocket_url", "") or "").strip()
+    endpoint_url = _chat_field(
+        "websocket_url", allow_definition_fallback=is_latest_version or legacy
+    )
     if not endpoint_url.startswith(("http://", "https://")):
         return None
 
+    from simulate.services.voice_binding import MARKER
+
     cred_row = None
-    latest_version = getattr(agent_definition, "latest_version", None)
+    has_voice_stamp = bool(cred_snap_dict.get(MARKER))
     for candidate in (
-        getattr(latest_version, "credentials", None),
+        getattr(cred_version, "credentials", None),
         getattr(agent_definition, "credentials_legacy", None),
     ):
         if candidate is None:
             continue
-        cand_provider = str(getattr(candidate, "provider", "") or "").strip().lower()
+        explicit_provider = getattr(candidate, "provider", None)
+        provider_type = getattr(candidate, "provider_type", None)
+        cand_provider = str(explicit_provider or provider_type or "").strip().lower()
         if cand_provider in ("others", ""):
             cred_row = candidate
             break
+        # `_unbound_plan` stores non-voice keys in `ProviderCredentials` with `provider_type="vapi"`
+        # without a voice-binding stamp or voice target fields.
+        if (
+            cand_provider == "vapi"
+            and explicit_provider is None
+            and not has_voice_stamp
+            and not str(getattr(candidate, "assistant_id", "") or "").strip()
+            and not str(getattr(candidate, "agent_name", "") or "").strip()
+            and not str(getattr(candidate, "server_url", "") or "").strip()
+        ):
+            cred_row = candidate
+            break
 
-    api_key = str(getattr(cred_row, "api_key", "") or "").strip() if cred_row else ""
+    raw_key = ""
+    if cred_row is not None:
+        decrypt = getattr(cred_row, "get_api_key", None)
+        raw_key = str(
+            decrypt() if callable(decrypt) else (getattr(cred_row, "api_key", "") or "")
+        ).strip()
     cred_id = getattr(cred_row, "id", None) if cred_row else None
     return SimpleNamespace(
         id=cred_id,
         server_url=endpoint_url,
-        api_key=api_key if cred_id is not None else "",
+        api_key=raw_key if cred_id is not None else "",
     )
 
 
@@ -808,6 +873,11 @@ def _build_voice_job(
         raise HostedRunnerBuildError(
             f"mode {mode} does not match transport {transport_kind}"
         )
+    # Only phone runs pick a carrier, so a bad TELEPHONY_PROVIDER cannot fail
+    # a web or chat voice build.
+    telephony_provider = (
+        _telephony_provider() if transport_kind in _SIP_TRANSPORTS else None
+    )
 
     # A run whose target DIALS our leased number (sip_inbound with an
     # originator) serves one scenario per leased room; a multi-scenario run
@@ -891,6 +961,12 @@ def _build_voice_job(
             "provider": provider,
             "transport": transport_kind,
             "secret_env": secret_env,
+            # Phone jobs only: the runner picks the lease pool from it.
+            **(
+                {"telephony_provider": telephony_provider}
+                if telephony_provider is not None
+                else {}
+            ),
         },
     }
     return job
@@ -1083,6 +1159,47 @@ def _env_passthrough_ref(env_var: str) -> dict[str, Any]:
     return {"key": env_var, "manager": "env", "source": env_var}
 
 
+def _vapi_control_secret_ref(credentials) -> dict[str, Any] | None:
+    """Use the authorized target credential row's saved Vapi control config.
+
+    ``config_json.monitorPlan.controlAuthenticationEnabled`` declares the
+    target's control policy. Its customer-owned public control key is the row's
+    encrypted ``api_secret`` (saved on the agent's Vapi connection); a plaintext
+    ``config_json.public_api_key`` is read only for rows that already hold one.
+    Only the credential reference enters the job payload. This does not fetch
+    provider configuration or use worker-env credentials.
+    """
+    config = getattr(credentials, "config_json", None) or {}
+    plan = config.get("monitorPlan", {}) if isinstance(config, dict) else None
+    authenticated = (
+        plan.get("controlAuthenticationEnabled", False)
+        if isinstance(plan, dict)
+        else None
+    )
+    if type(authenticated) is not bool:
+        raise HostedRunnerBuildError(
+            "invalid Vapi control authentication configuration"
+        )
+    if not authenticated:
+        return None
+    _require(getattr(credentials, "id", None), "Vapi customer credential")
+    saved_key = getattr(credentials, "api_secret", None)
+    public_key = saved_key if isinstance(saved_key, str) and saved_key else None
+    if public_key is None:
+        public_key = config.get("public_api_key")
+    if not isinstance(public_key, str) or not public_key.strip():
+        if not is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+            # v1.56.1 self-host parity: the operator is the customer. The
+            # activity may use their worker public key, never on Cloud.
+            return None
+        # On Cloud retain the reference even when its value is absent. The
+        # activity refuses before spawn and returns a user-facing failure detail
+        # (a build-activity exception would become a generic ActivityError).
+    return _provider_credential_ref(
+        "VAPI_PUBLIC_API_KEY", credentials, "public_api_key"
+    )
+
+
 def _voice_agent_definition(
     agent_definition,
     provider: str,
@@ -1125,6 +1242,10 @@ def _voice_agent_definition(
                     "call_id_source": "originator_response",
                 }
             secret_env.append(_credential_or_env(env_var, credentials, "api_key"))
+            if provider == "vapi":
+                control_ref = _vapi_control_secret_ref(credentials)
+                if control_ref is not None:
+                    secret_env.append(control_ref)
     elif transport_kind == "sip_outbound":
         sip_call_to = _require_e164(field("contact_number"), "agent contact_number")
         from simulate.services.phone_telephony import dial_destination_error
@@ -1133,13 +1254,16 @@ def _voice_agent_definition(
             raise HostedRunnerBuildError(
                 f"voice runner job disallowed agent contact_number: {destination_error}"
             )
+        carrier = _telephony_provider()
         agent_def["transport"] = {
             "kind": "sip_outbound",
             "sip_trunk_id": _require(
-                _voice_setting("LIVEKIT_OUTBOUND_TRUNK_ID"), "LIVEKIT_OUTBOUND_TRUNK_ID"
+                _carrier_setting("LIVEKIT_OUTBOUND_TRUNK_ID", carrier),
+                _carrier_setting_name("LIVEKIT_OUTBOUND_TRUNK_ID", carrier),
             ),
             "sip_number": _require(
-                _voice_setting("PSTN_CALLER_NUMBER"), "PSTN_CALLER_NUMBER"
+                _carrier_setting("PSTN_CALLER_NUMBER", carrier),
+                _carrier_setting_name("PSTN_CALLER_NUMBER", carrier),
             ),
             "sip_call_to": sip_call_to,
             "participant_identity": "sip-caller-{invocation_id}-{test_case_id}",
@@ -1157,6 +1281,10 @@ def _voice_agent_definition(
             transport["inbound_call_originator"] = originator
             env_var = _PROVIDER_ENV[originator]["api_key"]
             secret_env.append(_credential_or_env(env_var, credentials, "api_key"))
+            if originator == "vapi":
+                control_ref = _vapi_control_secret_ref(credentials)
+                if control_ref is not None:
+                    secret_env.append(control_ref)
             for job_field_name, source_attribute, validator in profile[
                 "sip_inbound_originator_fields"
             ]:
@@ -1444,3 +1572,40 @@ def _credential_or_env(env_var: str, credentials, field: str) -> dict[str, Any]:
 
 def _voice_setting(name: str) -> str | None:
     return getattr(settings, name, None) or os.getenv(name)
+
+
+_SIP_TRANSPORTS = frozenset({"sip_inbound", "sip_outbound"})
+_DEFAULT_TELEPHONY_PROVIDER = "twilio"
+_TELEPHONY_PROVIDERS = frozenset({_DEFAULT_TELEPHONY_PROVIDER, "telnyx"})
+
+
+def _telephony_provider() -> str:
+    """PSTN carrier for hosted phone runs (``TELEPHONY_PROVIDER``).
+
+    Unset or blank keeps ``twilio``, so existing runs are unchanged. Any value
+    outside the supported set fails the build rather than guessing a carrier.
+    """
+    configured = _voice_setting("TELEPHONY_PROVIDER")
+    value = (
+        configured.strip().lower()
+        if isinstance(configured, str) and configured.strip()
+        else _DEFAULT_TELEPHONY_PROVIDER
+    )
+    if value not in _TELEPHONY_PROVIDERS:
+        raise HostedRunnerBuildError(f"unsupported telephony provider: {value}")
+    return value
+
+
+def _carrier_setting_name(name: str, carrier: str) -> str:
+    """Setting name for ``carrier``: Twilio keeps the shared ``<NAME>``, any
+    other carrier uses ``<NAME>_<CARRIER>``."""
+    if carrier == _DEFAULT_TELEPHONY_PROVIDER:
+        return name
+    return f"{name}_{carrier.upper()}"
+
+
+def _carrier_setting(name: str, carrier: str) -> str | None:
+    """Carrier-scoped voice setting with no fallback to the shared Twilio value,
+    so a half-configured Telnyx run fails the build instead of dialing out over
+    the Twilio trunk or caller id."""
+    return _voice_setting(_carrier_setting_name(name, carrier))

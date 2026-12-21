@@ -211,8 +211,8 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 		return nil, RouteResult{}, apiErr
 	}
 
-	// Internal service keys: skip org provider override and ACL enforcement.
-	// They resolve from global config.yaml providers only.
+	// Internal service keys skip org provider overrides and resolve from global
+	// config.yaml providers only.
 	if shouldApplyOrgProviderOverride(rc) && !route.KeyBound {
 		resolved := provider
 		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider, rc.Flags.AdmissionDryRun != nil)
@@ -220,19 +220,17 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 			rc.Metadata["billing_mode"] = billingBYOK
 		}
 	}
-	if rc.Metadata["key_type"] != "internal" {
-		// Enforce provider ACL after routing (auth plugin stores allowed providers).
-		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-			allowed := false
-			for _, p := range splitCSV(allowedCSV) {
-				if p == rc.Provider {
-					allowed = true
-					break
-				}
+	// Enforce provider ACL after routing (auth plugin stores allowed providers).
+	if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
+		allowed := false
+		for _, p := range splitCSV(allowedCSV) {
+			if p == rc.Provider {
+				allowed = true
+				break
 			}
-			if !allowed {
-				return nil, RouteResult{}, models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
-			}
+		}
+		if !allowed {
+			return nil, RouteResult{}, models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
 		}
 	}
 	// The route is chosen: fix the identity the request's fallback plan is

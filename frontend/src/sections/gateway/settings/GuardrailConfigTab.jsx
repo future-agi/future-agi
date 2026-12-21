@@ -40,6 +40,7 @@ import {
   NEVER_TRIGGERS_WARNING,
 } from "./storedCheckSummary";
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
+import { PII_REMEDIATION_FIELD } from "./guardrailChecks";
 import { isStoredChecksMap } from "../hooks/useConfigPatch";
 import {
   NOT_OFFERED_CHECKS,
@@ -80,6 +81,10 @@ export const GUARDRAIL_CHECKS = [
     label: "PII detection",
     icon: "solar:shield-user-linear",
     ...builtInSettings("pii-detection"),
+    fields: [
+      ...(builtInSettings("pii-detection").fields || []),
+      PII_REMEDIATION_FIELD,
+    ],
   },
   {
     name: "content-moderation",
@@ -266,7 +271,7 @@ export const MODEL_GUARDRAIL_CHECKS = [
         key: "base_url",
         label: "Base URL",
         type: "text",
-        placeholder: "https://api.futureagi.com",
+        placeholder: "Leave empty to use this platform",
         helperText:
           "Leave empty to use this platform. Otherwise only this platform's own API URL or https://api.futureagi.com is accepted.",
       },
@@ -298,7 +303,7 @@ export const MODEL_GUARDRAIL_CHECKS = [
   {
     name: "azure-content-safety",
     label: "Azure Content Safety",
-    icon: "mdi:microsoft-azure",
+    icon: "solar:cloud-check-linear",
     provider: "azure_content_safety",
     description: "Hate, violence, sexual, self-harm severity scoring",
     fields: [
@@ -377,23 +382,35 @@ export const MODEL_GUARDRAIL_CHECKS = [
         defaultValue: "https://api.lakera.ai/v2/guard",
       },
       {
+        key: "project_id",
+        label: "Project ID",
+        type: "text",
+        placeholder: "Optional Lakera project ID",
+        helperText:
+          "Screens with this project's policy. Empty uses Lakera's default policy.",
+      },
+      {
         key: "categories",
         label: "Categories",
         type: "multiselect",
-        options: [
-          "prompt_injection",
-          "jailbreak",
-          "harmful_content",
-          "unknown_links",
-        ],
-        defaultValue: ["prompt_injection", "jailbreak", "harmful_content"],
+        options: ["prompt_attack", "moderated_content", "pii", "unknown_links"],
+        defaultValue: ["prompt_attack", "moderated_content"],
+        // v1 names in checks saved before these options; the gateway maps them
+        // the same way (lakeraLegacyCategories).
+        aliases: {
+          prompt_injection: "prompt_attack",
+          jailbreak: "prompt_attack",
+          harmful_content: "moderated_content",
+        },
+        helperText:
+          "Only these Lakera detector groups can block. Clear all to enforce every detector in the project's policy.",
       },
     ],
   },
   {
     name: "bedrock-guardrails",
     label: "AWS Bedrock Guardrails",
-    icon: "mdi:aws",
+    icon: "solar:cloud-linear",
     provider: "bedrock_guardrails",
     description: "AWS-managed guardrail policies",
     fields: [
@@ -998,6 +1015,17 @@ const GuardrailConfigTab = ({
   };
 
   const handleToggleCheck = (checkName, enabled, meta) => {
+    // A built-in check that cannot run without its settings (no topics, no
+    // scripts, no keywords) opens them instead of being turned on as it is.
+    if (
+      enabled &&
+      !meta?.provider &&
+      meta?.fields &&
+      needsSetup(meta, checks[checkName] || {})
+    ) {
+      handleEdit(checkName, meta);
+      return;
+    }
     const existing = checks[checkName] || {
       action: "block",
       confidence_threshold: 0.8,
@@ -1259,7 +1287,7 @@ const GuardrailConfigTab = ({
               <Iconify icon="solar:pen-linear" width={20} />
             </IconButton>
             {isCustom && (
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() =>

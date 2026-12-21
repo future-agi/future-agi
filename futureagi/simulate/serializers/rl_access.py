@@ -5,10 +5,23 @@ from __future__ import annotations
 from rest_framework import serializers
 
 
+class RlAccessTrainerKeySerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    api_key = serializers.CharField()
+    scope = serializers.ChoiceField(choices=("environment", "workspace"))
+    created_at = serializers.DateTimeField()
+    expires_at = serializers.DateTimeField(allow_null=True)
+
+
 class RlAccessLockSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
     label = serializers.CharField(  # type: ignore[assignment]
         required=False, allow_blank=True, allow_null=True
     )
+    locked_at = serializers.DateTimeField()
+    stale = serializers.BooleanField()
+    changed_at = serializers.DateTimeField(allow_null=True)
     train_tasks = serializers.IntegerField()
     test_tasks = serializers.IntegerField()
     servable_train_tasks = serializers.IntegerField()
@@ -30,12 +43,16 @@ class RlAccessSessionSerializer(serializers.Serializer):
     split = serializers.CharField(required=False)
     release = serializers.JSONField(required=False, allow_null=True)
     reward_version = serializers.CharField(required=False, allow_null=True)
+    weighted_reward_definition = serializers.CharField(required=False, allow_null=True)
     grading = serializers.JSONField(required=False, allow_null=True)
     status = serializers.CharField(required=False, allow_null=True)
     ended = serializers.CharField(required=False, allow_null=True)
     reward = serializers.FloatField(required=False, allow_null=True)
     scored = serializers.BooleanField(required=False)
     cancel_reason = serializers.CharField(required=False, allow_null=True)
+    training_run = serializers.CharField(required=False, allow_null=True)
+    round = serializers.IntegerField(required=False, allow_null=True)
+    checkpoint = serializers.CharField(required=False, allow_null=True)
     opened_at = serializers.CharField(required=False, allow_null=True)
     finished_at = serializers.CharField(required=False, allow_null=True)
     ended_at = serializers.CharField(required=False, allow_null=True)
@@ -46,6 +63,11 @@ class RlAccessResponseSerializer(serializers.Serializer):
     locked = serializers.BooleanField()
     lock = RlAccessLockSerializer(allow_null=True)
     surface = serializers.DictField(required=False, allow_null=True)
+    trainer_key = RlAccessTrainerKeySerializer(allow_null=True)
+    rl_available = serializers.BooleanField(
+        help_text="Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this."
+    )
+    reason = serializers.CharField(allow_null=True)
     sessions = RlAccessSessionSerializer(many=True)
 
 

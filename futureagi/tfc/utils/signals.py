@@ -10,6 +10,19 @@ from tfc.middleware.workspace_context import (
 logger = structlog.get_logger(__name__)
 
 
+def _can_assign_organization(instance, organization):
+    if not organization:
+        return False
+    if getattr(instance, "disable_auto_organization_assignment", False):
+        return False
+    # User.organization is nullable (e.g. awaiting activation or after an
+    # organization row is deleted via SET_NULL); never silently attach a user
+    # to whatever organization happens to be in thread-local context.
+    if getattr(instance._meta, "label_lower", "") == "accounts.user":
+        return False
+    return True
+
+
 def _can_assign_workspace(instance, workspace):
     if getattr(instance, "disable_auto_workspace_assignment", False):
         return False
@@ -51,7 +64,7 @@ def auto_assign_workspace(sender, instance, **kwargs):
         hasattr(instance, "organization_id")
         and not instance.pk
         and not instance.organization_id
-        and current_organization
+        and _can_assign_organization(instance, current_organization)
         and hasattr(instance, "organization")
     ):
         instance.organization = current_organization
@@ -96,7 +109,7 @@ def ensure_workspace_after_save(sender, instance, created, **kwargs):
             f"Assigned workspace {getattr(current_workspace, 'id', None)} to {instance.__class__.__name__} {instance.pk}"
         )
 
-    if needs_organization and current_organization:
+    if needs_organization and _can_assign_organization(instance, current_organization):
         instance.organization = current_organization
         update_fields.append("organization")
         logger.info(

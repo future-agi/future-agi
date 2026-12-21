@@ -1,3 +1,6 @@
+import { isSandboxRouteEnabled } from "../lib/routeCapabilities";
+import { pollIntervalUnlessGatewayRefused } from "../api/queries";
+import { sandboxRoutes } from "../api/sandboxesApi";
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -150,7 +153,10 @@ describe("Sandbox panels respect embedded gateway route refusals and capabilitie
       channelToken: vi.fn().mockRejectedValue(refusal),
       exec: vi.fn(),
     };
-    wrap(<InteractiveTerminal sandbox={SAMPLE_SANDBOX} />, apiRefused);
+    wrap(
+      <InteractiveTerminal sandbox={SAMPLE_SANDBOX} caps={{ pty: true }} />,
+      apiRefused,
+    );
     fireEvent.click(screen.getByTestId("terminal-pty-connect"));
     await waitFor(() =>
       expect(screen.queryByTestId("terminal-pty-connect")).toBeNull(),
@@ -221,5 +227,42 @@ describe("Sandbox panels respect embedded gateway route refusals and capabilitie
     expect(res.caps.templates).toBeUndefined();
     expect(res.caps.sizes).toBeUndefined();
     expect(res.caps.settings).toBeUndefined();
+  });
+
+
+  it("stops polling immediately once a route answers 403 route_not_in_manifest", () => {
+    const interval = pollIntervalUnlessGatewayRefused(5_000, true);
+    expect(interval({ state: { error: null } })).toBe(5_000);
+    expect(
+      interval({
+        state: { error: { status: 403, code: "route_not_in_manifest" } },
+      }),
+    ).toBe(false);
+    expect(
+      interval({
+        state: {
+          error: {
+            status: 403,
+            code: "host_delegation_scope_denied",
+            reason: "route_not_in_manifest",
+          },
+        },
+      }),
+    ).toBe(false);
+    expect(
+      pollIntervalUnlessGatewayRefused(5_000, false)({ state: { error: null } }),
+    ).toBe(false);
+  });
+
+  it("accounts for every sandboxesApi route as either embedded-admitted or capability-gated", () => {
+    const capabilityGatedOnly = new Set(["volumes"]);
+    const routeKeys = Object.keys(sandboxRoutes);
+    expect(routeKeys.length).toBeGreaterThan(10);
+    for (const key of routeKeys) {
+      expect(typeof sandboxRoutes[key]).toBe("function");
+      if (capabilityGatedOnly.has(key)) {
+        expect(isSandboxRouteEnabled({ features: { [key]: false } }, key)).toBe(false);
+      }
+    }
   });
 });

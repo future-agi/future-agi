@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "docebo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Docebo"
 description: "Enterprise AI learning management system for courses, enrollments, and certs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.docebo.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.docebo.com"

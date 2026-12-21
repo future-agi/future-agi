@@ -15,12 +15,19 @@ import time
 from contextlib import ExitStack
 
 import pytest
+from django.test import override_settings
 from structlog.testing import capture_logs
 
 from tracer.tests import test_clickhouse_consistency as health_tests
 
 configure = health_tests.configure
 real_clients = health_tests.real_clients
+
+
+def _diagnostic_response():
+    with override_settings(INTERNAL_API_SECRET=health_tests._TEST_INTERNAL_SECRET):
+        return health_tests.response(bearer=health_tests._TEST_INTERNAL_SECRET)
+
 
 CDC_TABLES = ("tracer_trace", "trace_session", "tracer_eval_logger")
 _DDL = {
@@ -350,7 +357,7 @@ def _assert_large_unverified_and_healthy(checker, recorded, events):
     }, detail
     assert not _trace_lag_reads(recorded), detail
     assert not [e for e in events if e["event"] == "ClickHouse read query failed"]
-    result = health_tests.response()
+    result = _diagnostic_response()
     assert result.status_code == 200
     assert result.data["status"] == "healthy", result.data
     assert result.data["cdc_lag"]["tracer_trace"] == -1, result.data
@@ -430,7 +437,7 @@ def test_role_without_part_metadata_never_scans_a_large_mirror(
     )
     with capture_logs() as events:
         health = checker.get_health_status()
-        result = health_tests.response()
+        result = _diagnostic_response()
     # A connect or handshake failure happens before any recorded statement.
     failures = [e for e in events if e["event"] == "ClickHouse schema check failed"]
     detail = {"health": health, "statements": statements, "failures": failures}
@@ -652,7 +659,9 @@ def trace_mirror_only(monkeypatch):
     statements after tracer_trace is marked unverified are their sample read
     and its coverage re-inventory. On a loaded runner those ran out of the
     shared wall and read ``timeout``. They say nothing about this plan, so
-    they are not issued. The production budgets and clock are unchanged.
+    they are not issued. This fixture only narrows ``MONITORED_TABLES``; row
+    budgets and timeouts come from the test's own fixtures (such as
+    ``small_budget`` and the module's autouse ``login_tolerant_timeouts``).
     """
     from tracer.services.clickhouse import consistency
 
@@ -679,8 +688,8 @@ def test_current_mirror_whose_newest_part_exceeds_the_budget_is_healthy(
     fresh prefix would not establish the exact maximum. Skip the data read and
     explicitly report unverified without degrading health. Only tracer_trace
     is checked (``trace_mirror_only``): the plan ends after one schema read
-    and one part inventory, both still under the production wall, with no
-    sample read or coverage re-inventory left for that wall to cut short.
+    and one part inventory, with no sample read or coverage re-inventory left
+    for the check timeout to cut short.
     """
     layout, admin, database, users = oversized_batch
     parts = _active_parts(admin)
@@ -707,7 +716,7 @@ def test_current_mirror_whose_newest_part_exceeds_the_budget_is_healthy(
     with capture_logs() as events:
         health = checker.get_health_status()
         plan = list(statements)
-        result = health_tests.response()
+        result = _diagnostic_response()
     detail = {"health": health, "statements": plan}
     assert health.clickhouse_connected is True, detail
     assert health.details["checks"] == {"legacy.tracer_trace": "unverified"}, detail

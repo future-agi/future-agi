@@ -105,3 +105,63 @@ func TestMirror_FailureRecordsNoProviderCredential(t *testing.T) {
 		t.Error("no mirror failure log line")
 	}
 }
+
+func TestHealthMonitor_RecordErrorWithSecretsOmitsRequestOrgSecret(t *testing.T) {
+	orgKey := "health-org-unshaped-secret-" + strings.Repeat("3", 16)
+	hm := NewHealthMonitor(nil, nil)
+	hm.RecordErrorWithSecrets("openai", errors.New("upstream rejected org key "+orgKey), orgKey)
+
+	got := hm.GetHealth("openai").LastError
+	if strings.Contains(got, orgKey) {
+		t.Error("request org secret reached health monitor last_error")
+	}
+	if !strings.Contains(got, "upstream rejected org key") {
+		t.Errorf("health monitor last_error lost diagnosis: %q", got)
+	}
+}
+
+func TestMirror_ExecuteAsyncCheckedWithSecretsOmitsRequestOrgSecret(t *testing.T) {
+	orgKey := "mirror-org-unshaped-secret-" + strings.Repeat("4", 16)
+
+	logs := &routingLogBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(prev)
+
+	target := &mockMirrorProvider{
+		fn: func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+			return nil, errors.New("upstream rejected org key " + orgKey)
+		},
+	}
+	m := NewMirror(config.MirrorConfig{
+		Enabled: true,
+		Rules:   []config.MirrorRule{{SourceModel: "gpt-4o", TargetProvider: "target", TargetModel: "target-model", SampleRate: 1.0}},
+	}, func(id string) (MirrorProvider, bool) { return target, id == "target" })
+	m.Store = NewShadowStore(10)
+
+	m.ExecuteAsyncCheckedWithSecrets(
+		&models.ChatCompletionRequest{Model: "gpt-4o"},
+		"openai",
+		"gpt-4o",
+		&ProductionInfo{RequestID: "req-mirror-org-secret"},
+		nil,
+		orgKey,
+	)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for m.Store.Len() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("failed mirror result was never stored")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stored := m.Store.DrainAll()[0].ShadowError
+	for sink, text := range map[string]string{"shadow_error": stored, "log": logs.String()} {
+		if strings.Contains(text, orgKey) {
+			t.Errorf("request org secret reached mirror %s", sink)
+		}
+	}
+	if !strings.Contains(stored, "upstream rejected org key") {
+		t.Errorf("mirror shadow_error lost diagnosis: %q", stored)
+	}
+}

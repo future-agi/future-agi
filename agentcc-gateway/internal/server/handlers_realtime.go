@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -123,7 +124,12 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 			models.WriteError(w, middleware.ErrGatewayStarting())
 			return
 		}
-		apiKey = rh.keyStore.Snapshot(rh.keyStore.Authenticate(rawKey))
+		authed, authErr := rh.keyStore.AuthenticateContext(r.Context(), rawKey)
+		if errors.Is(authErr, auth.ErrAuthStoreUnavailable) {
+			models.WriteError(w, middleware.ErrAuthStoreUnavailable())
+			return
+		}
+		apiKey = rh.keyStore.Snapshot(authed)
 		if apiKey == nil {
 			http.Error(w, `{"error":{"message":"Invalid API key","type":"authentication_error"}}`, http.StatusUnauthorized)
 			return
@@ -166,7 +172,7 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		http.Error(w, fmt.Sprintf(`{"error":{"message":"No provider for model %q","type":"not_found_error"}}`, model), http.StatusNotFound)
 		return
 	}
-	if apiKey != nil && apiKey.KeyType != "internal" && !apiKey.CanAccessProvider(provider.ID()) {
+	if apiKey != nil && !apiKey.CanAccessProvider(provider.ID()) {
 		rh.tracker.Release(orgID)
 		models.WriteError(w, errKeyProviderDenied(provider.ID()))
 		return

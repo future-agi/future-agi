@@ -1,0 +1,48 @@
+# Hand-curated REST tool overlay for metabase/futureagi-rest (connector-gen/rest-overlay/v1).
+# Mirrors the reviewed endpoints in tools.generated.json against https://www.metabase.com/docs/latest/api-documentation.
+schema: connector-gen/rest-overlay/v1
+server: https://your-workspace.metabaseapp.com
+serverSource: https://www.metabase.com/docs/latest/api-documentation
+tools:
+  - name: list_databases
+    title: "List Metabase databases"
+    description: "List connected SQL databases and warehouses configured in Metabase."
+    operation: { method: GET, path: "/api/database" }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: list_cards
+    title: "List Metabase saved questions"
+    description: "List saved BI questions (cards) in Metabase."
+    operation: { method: GET, path: "/api/card" }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: execute_card_query
+    title: "Run Metabase saved question"
+    description: "Execute a saved Metabase question (card) and return its result table."
+    operation: { method: POST, path: "/api/card/{card_id}/query" }
+    params:
+      describe:
+        card_id: "Card ID"
+    body:
+      fields: ["parameters"]
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: list_dashboards
+    title: "List Metabase dashboards"
+    description: "List BI dashboards in Metabase."
+    operation: { method: GET, path: "/api/dashboard" }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: run_dataset_query
+    title: "Run ad-hoc Metabase dataset query"
+    description: "Run an MBQL or native SQL query through Metabase /api/dataset."
+    operation: { method: POST, path: "/api/dataset" }
+    body:
+      fields: ["database", "type", "native"]
+      required: ["database", "type"]
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto

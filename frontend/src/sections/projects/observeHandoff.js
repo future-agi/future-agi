@@ -1,3 +1,4 @@
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import { UNITS } from "./observePopulation";
 
 // Hand-offs from the Observe views to Instant eval's Ask page (a question
@@ -6,6 +7,7 @@ import { UNITS } from "./observePopulation";
 // the URL; row ids, which can run to thousands, ride in session storage under
 // a short key so links stay short and survive a reload of the target page.
 
+export const HUB_TARGET = "hub";
 const PREFIX = "observe-handoff:";
 export const INSIGHTS_NEW_PARAM = "new";
 export const INSIGHTS_SEED_PARAM = "seed";
@@ -84,10 +86,14 @@ export function readHandoff(key) {
  *   source?: string                      // "Instant eval: <question>"
  * }
  */
-export function insightsReportLink(projectId, seed) {
+export function insightsReportLink(projectId, seed, { target } = {}) {
   const params = new URLSearchParams({ [INSIGHTS_NEW_PARAM]: "1" });
   params.set(INSIGHTS_SEED_PARAM, stashHandoff(seed));
-  return `/dashboard/observe/${projectId}/insights?${params.toString()}`;
+  const base =
+    target === HUB_TARGET
+      ? hubPath(projectId, HUB_TABS.REPORTS)
+      : `/dashboard/observe/${projectId}/insights`;
+  return `${base}?${params.toString()}`;
 }
 
 // The Observe tab bar entry a unit's rows come from. Spans live on the
@@ -115,7 +121,7 @@ export const UNIT_TAB = {
  *   questions?: [{question, answerType: "yes_no" | "category", categories?, definitions?}],
  * }
  */
-export function askLink(projectId, ask) {
+export function askLink(projectId, ask, { target } = {}) {
   const unit = UNITS[ask?.unit] ? ask.unit : "traces";
   const params = new URLSearchParams({
     [ASK_NEW_PARAM]: "1",
@@ -123,5 +129,9 @@ export function askLink(projectId, ask) {
     unit,
     tab: UNIT_TAB[unit],
   });
-  return `/dashboard/observe/${projectId}/ask?${params.toString()}`;
+  const base =
+    target === HUB_TARGET
+      ? hubPath(projectId, HUB_TABS.ASK)
+      : `/dashboard/observe/${projectId}/ask`;
+  return `${base}?${params.toString()}`;
 }

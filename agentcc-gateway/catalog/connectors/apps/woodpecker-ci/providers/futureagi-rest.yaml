@@ -1,8 +1,9 @@
 schema: "connector-manifest/v1#provider"
 app: "woodpecker-ci"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "1.0.1"
 kind: "rest"
+hostKind: "self_hosted"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -42,7 +43,8 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "upstream.spec"
     url: "https://woodpecker-ci.org/docs/usage/api"

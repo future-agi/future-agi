@@ -3,21 +3,26 @@
 from __future__ import annotations
 
 import io
+import logging
 import tarfile
 import time
+from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
 import pytest
 
-from simulate.models import AgentScan
+from simulate.models import AgentScan, HostedHarnessJob
 from simulate.serializers.harness_job import HarnessPreflightResponseSerializer
 from simulate.services.harness_provider import (
     _connector_credential_readiness,
+    _preflight_source_connectors,
     run_preflight_checks,
 )
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_agent_creation import (
     PREFLIGHT_URL,
+    _body,
+    _post,
     _repo,
 )
 from simulate.tests.test_harness_agent_creation import (
@@ -674,3 +679,253 @@ def test_a_hosted_provider_build_has_no_entrypoint_choice(
 
     entry = [c for c in checks if c.get("reason_code") == "entrypoint_ambiguous"]
     assert bool(entry) is warned
+
+
+@contextmanager
+def _submit_gates(archive: bytes, *, commit: str = "a" * 40):
+    """Stub non-source submit gates while running real source inspection and validation."""
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch("simulate.services.harness_provider._validate_known_hosted_egress")
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.harness_agent_changes.validate_github_source",
+                return_value=None,
+            )
+        )
+        stack.enter_context(
+            patch("simulate.services.harness_provider._validate_phone_connectivity")
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.hosted_harness_gateway.platform_dialer_status",
+                return_value={"available": True, "missing": []},
+            )
+        )
+        stack.enter_context(
+            patch("simulate.services.harness_usage.require_harness_run_usage")
+        )
+        stack.enter_context(
+            patch("simulate.services.harness_usage.require_harness_source_call_usage")
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.harness_provider._preflight_credential_probe",
+                return_value=[],
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+                return_value=(archive, commit),
+            )
+        )
+        start = stack.enter_context(
+            patch("simulate.temporal.client.start_hosted_harness_gateway_workflow")
+        )
+        yield start
+
+
+def test_direct_submit_blocks_go_archive_with_422_and_zero_jobs(
+    client,  # noqa: F811
+    workspace,
+):
+    go_archive = _tarball(
+        {
+            "go.mod": "module example.com/adk-go\n\ngo 1.23\n",
+            "main.go": "package main\nfunc main() {}\n",
+        }
+    )
+    with _submit_gates(go_archive) as start:
+        response = _post(
+            client,
+            workspace,
+            _body(values={"OPENAI_API_KEY": "sk-dummy-test-val"}),
+        )
+
+    assert response.status_code == 422, response.content
+    body = response.json()
+    assert body["error"] == "language_unsupported"
+    assert body["reason_code"] == "language_unsupported"
+    assert body["attribution"] == "outside_scope"
+    assert {"path": "go.mod", "line": 1} in body["evidence"]
+    assert HostedHarnessJob.no_workspace_objects.count() == 0
+    start.assert_not_called()
+
+
+def test_direct_submit_blocks_go_archive_before_credential_file_scan(
+    client,  # noqa: F811
+    workspace,
+    settings,
+):
+    go_with_vertex_archive = _tarball(
+        {
+            "go.mod": "module example.com/adk-go\n\ngo 1.23\n",
+            "main.go": "package main\nfunc main() {}\n",
+            ".env.example": "GOOGLE_APPLICATION_CREDENTIALS=./sa.json\n",
+        }
+    )
+    with _submit_gates(go_with_vertex_archive) as start:
+        response = _post(
+            client,
+            workspace,
+            _body(values={"OPENAI_API_KEY": "sk-dummy-test-val"}),
+        )
+
+    assert response.status_code == 422, response.content
+    body = response.json()
+    assert body["error"] == "language_unsupported"
+    assert body["attribution"] == "outside_scope"
+    assert HostedHarnessJob.no_workspace_objects.count() == 0
+    start.assert_not_called()
+
+    # Confirm the same archive hits the credential-file gate when static inspection is off.
+    settings.HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED = False
+    with _submit_gates(go_with_vertex_archive) as start_off:
+        response_off = _post(
+            client,
+            workspace,
+            _body(values={"OPENAI_API_KEY": "sk-dummy-test-val"}),
+        )
+
+    assert response_off.status_code == 422, response_off.content
+    assert response_off.json()["error"] == "credential_file_required"
+    assert HostedHarnessJob.no_workspace_objects.count() == 0
+    start_off.assert_not_called()
+
+
+def test_direct_submit_blocks_committed_secret_without_leaking_value(
+    client,  # noqa: F811
+    workspace,
+    caplog,
+):
+    caplog.set_level(logging.DEBUG)
+    leaked_secret = "sk-liveSecretValue1234567890abcdef"
+    secret_archive = _tarball(
+        {
+            "pyproject.toml": '[project]\nname = "leaky"\n',
+            "agent/config.py": f'API_KEY = "{leaked_secret}"\n',
+        }
+    )
+    with _submit_gates(secret_archive) as start:
+        response = _post(
+            client,
+            workspace,
+            _body(values={"OPENAI_API_KEY": "sk-dummy-test-val"}),
+        )
+
+    assert response.status_code == 422, response.content
+    assert leaked_secret not in response.content.decode("utf-8")
+    assert leaked_secret not in caplog.text
+    body = response.json()
+    assert body["error"] == "secret_in_repo"
+    assert body["reason_code"] == "secret_in_repo"
+    assert body["attribution"] == "user_actionable"
+    assert body["evidence"] == [{"path": "agent/config.py", "line": 1}]
+    assert HostedHarnessJob.no_workspace_objects.count() == 0
+    start.assert_not_called()
+
+
+def test_direct_submit_allows_clean_python_archive(
+    client,  # noqa: F811
+    workspace,
+):
+    python_archive = _tarball(
+        {
+            "pyproject.toml": '[project]\nname = "clean"\n',
+            "main.py": "print('ready')\n",
+        }
+    )
+    with _submit_gates(python_archive) as start:
+        response = _post(
+            client,
+            workspace,
+            _body(values={"OPENAI_API_KEY": "sk-dummy-test-val"}),
+        )
+
+    assert response.status_code == 202, response.content
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+    start.assert_called_once()
+
+
+def test_direct_submit_flag_off_allows_go_archive(
+    client,  # noqa: F811
+    workspace,
+    settings,
+):
+    settings.HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED = False
+    go_archive = _tarball(
+        {
+            "go.mod": "module example.com/adk-go\n\ngo 1.23\n",
+            "main.go": "package main\nfunc main() {}\n",
+        }
+    )
+    with _submit_gates(go_archive) as start:
+        response = _post(
+            client,
+            workspace,
+            _body(values={"OPENAI_API_KEY": "sk-dummy-test-val"}),
+        )
+
+    assert response.status_code == 202, response.content
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+    start.assert_called_once()
+
+
+def test_direct_submit_idempotency_replay_returns_existing_job_after_flag_enabled(
+    client,  # noqa: F811
+    workspace,
+    settings,
+):
+    go_archive = _tarball(
+        {
+            "go.mod": "module example.com/adk-go\n\ngo 1.23\n",
+            "main.go": "package main\nfunc main() {}\n",
+        }
+    )
+    payload = _body(values={"OPENAI_API_KEY": "sk-dummy-test-val"})
+    idempotency_key = "replay-go-before-flag-on"
+
+    settings.HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED = False
+    with _submit_gates(go_archive) as first_start:
+        first = _post(client, workspace, payload, key=idempotency_key)
+
+    assert first.status_code == 202, first.content
+    first_job_id = first.json()["job"]["job_id"]
+    first_start.assert_called_once()
+
+    settings.HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED = True
+    with _submit_gates(go_archive) as replay_start:
+        replayed = _post(client, workspace, payload, key=idempotency_key)
+
+    assert replayed.status_code == 202, replayed.content
+    assert replayed.json()["job"]["job_id"] == first_job_id
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+    replay_start.assert_called_once()
+    assert replay_start.call_args.args[0] == first_job_id
+
+
+@pytest.mark.parametrize("source_kind", ["remote", "provider", "website"])
+def test_preflight_source_connectors_skips_non_repo_sources_when_refuse_blocked(
+    user, workspace, source_kind
+):
+    payload = {
+        "source": {"kind": source_kind},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+    with (
+        patch(
+            "simulate.services.harness_provider._acquire_preflight_source_archive"
+        ) as acquire,
+        patch(
+            "simulate.services.harness_source_inspection.inspect_source"
+        ) as inspect_mock,
+    ):
+        result = _preflight_source_connectors(
+            user.organization, payload, workspace.id, refuse_blocked=True
+        )
+
+    assert result == ([], [], 0, [], [], [])
+    acquire.assert_not_called()
+    inspect_mock.assert_not_called()

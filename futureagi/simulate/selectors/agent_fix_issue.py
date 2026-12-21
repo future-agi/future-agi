@@ -5,15 +5,30 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import structlog
 from django.conf import settings
-from django.db.models import Q, QuerySet
+from django.db.models import (
+    Case,
+    Count,
+    Exists,
+    F,
+    OuterRef,
+    Prefetch,
+    Q,
+    QuerySet,
+    Subquery,
+    UUIDField,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce
 
 from simulate.models import (
     AgentDefinition,
+    AgentFixCandidate,
     AgentFixIssueJob,
     AgentFixRun,
     EvidenceImport,
@@ -52,6 +67,7 @@ from simulate.selectors.agent_fix import (
     is_retryable,
     launch_surfaces,
     limited_validation,
+    retries_taking_the_retry,
     unsaved_changes,
 )
 from simulate.selectors.environment_documents import version_contract
@@ -72,6 +88,7 @@ from tracer.queries.feed import _current_memberships, is_voice_project
 from tracer.queries.grouping_redirect import (
     MAX_ISSUE_REDIRECT_EDGES,
     resolve_issue_redirect,
+    resolve_issue_row,
 )
 
 logger = structlog.get_logger(__name__)
@@ -113,7 +130,7 @@ def live_issue(issue: TraceErrorGroup | None) -> TraceErrorGroup | None:
     to; None once no live issue is left."""
     if issue is None or not issue.deleted:
         return issue
-    return requested_issue(issue.cluster_id, issue.project)
+    return resolve_issue_row(issue)
 
 
 def environment_blocker(environment: HostedHarnessJob) -> HostedHarnessError | None:
@@ -248,6 +265,21 @@ def _pool(issue: TraceErrorGroup) -> list[tuple[str, PickReason]]:
     return list(pool.items())
 
 
+def _clickhouse_read_errors() -> tuple[type[Exception], ...]:
+    errors: list[type[Exception]] = [TimeoutError]
+    from tracer.services.clickhouse.client import CLICKHOUSE_AVAILABLE, CHError
+
+    if CLICKHOUSE_AVAILABLE:
+        errors.append(CHError)
+    try:
+        from clickhouse_connect.driver.exceptions import ClickHouseError
+    except ImportError:
+        pass
+    else:
+        errors.append(ClickHouseError)
+    return tuple(errors)
+
+
 def member_units(
     issue: TraceErrorGroup, member_ids: list[str]
 ) -> dict[str, tuple[SampleUnit, str, str | None]]:
@@ -260,8 +292,22 @@ def member_units(
         return {member: ("session", member, None) for member in member_ids}
     from tracer.services.clickhouse.v2 import get_reader
 
-    with get_reader() as reader:
-        roots = reader.trace_units(member_ids, project_id=str(issue.project_id))
+    try:
+        with get_reader() as reader:
+            roots = reader.trace_units(member_ids, project_id=str(issue.project_id))
+    except _clickhouse_read_errors() as exc:
+        logger.warning(
+            "agent_fix_issue_member_units_read_failed",
+            issue=str(issue.id),
+            project_id=str(issue.project_id),
+            exc_info=True,
+        )
+        raise HostedHarnessError(
+            "fix_traces_unreadable",
+            "Could not read this issue's traces; try again.",
+            status_code=503,
+            retryable=True,
+        ) from exc
     units: dict[str, tuple[SampleUnit, str, str | None]] = {}
     for trace_id, root in roots.items():
         unit: SampleUnit
@@ -275,21 +321,40 @@ def member_units(
     return units
 
 
-def sources_in_review(environment: HostedHarnessJob) -> set[tuple[str, str]]:
+def sources_in_review(
+    environment: HostedHarnessJob,
+    *,
+    candidates: Iterable[tuple[str, str]] | None = None,
+) -> set[tuple[str, str]]:
     """The Observe sources the environment's other imports still draft or review: a new
-    import of one becomes their repeat, which cannot join the suite until they do."""
-    return set(
-        EvidenceImportCase.no_workspace_objects.filter(
-            evidence_import__environment=environment,
-            evidence_import__deleted=False,
-            evidence_import__source_kind__in=_OBSERVE_KINDS,
-            status__in=(
-                EvidenceImportCase.Status.PENDING,
-                EvidenceImportCase.Status.DRAFTED,
-            ),
-            duplicate_of__isnull=True,
-        ).values_list("evidence_import__source_kind", "source_id")
+    import of one becomes their repeat, which cannot join the suite until they do.
+    When ``candidates`` is given, only those ``(source_kind, source_id)`` pairs are
+    checked."""
+    qs = EvidenceImportCase.no_workspace_objects.filter(
+        evidence_import__environment=environment,
+        evidence_import__deleted=False,
+        evidence_import__source_kind__in=_OBSERVE_KINDS,
+        status__in=(
+            EvidenceImportCase.Status.PENDING,
+            EvidenceImportCase.Status.DRAFTED,
+        ),
+        duplicate_of__isnull=True,
     )
+    if candidates is not None:
+        by_kind: dict[str, set[str]] = {}
+        for kind, source_id in candidates:
+            if kind in _OBSERVE_KINDS:
+                by_kind.setdefault(kind, set()).add(source_id)
+        if not by_kind:
+            return set()
+        candidate_q = Q()
+        for kind, source_ids in by_kind.items():
+            candidate_q |= Q(
+                evidence_import__source_kind=kind,
+                source_id__in=source_ids,
+            )
+        qs = qs.filter(candidate_q)
+    return set(qs.values_list("evidence_import__source_kind", "source_id"))
 
 
 def issue_sample(
@@ -305,7 +370,12 @@ def issue_sample(
     out. The rest beyond ``picks`` are the alternates offered to swap one for."""
     pool = _pool(issue)
     units = member_units(issue, [member for member, _ in pool])
-    busy = sources_in_review(environment) if environment is not None else set()
+    candidates = {(kind, source) for kind, source, _ in units.values()}
+    busy = (
+        sources_in_review(environment, candidates=candidates)
+        if environment is not None
+        else set()
+    )
     chosen: list[SamplePick] = []
     unit: SampleUnit | None = None
     seen: set[str] = set()
@@ -364,7 +434,10 @@ def issue_job_phase(job: AgentFixIssueJob) -> IssueJobPhase:
         return IssueJobPhase.MEASURING
     if job.evidence_import.drafting_job_id is not None:
         return IssueJobPhase.DRAFTING
-    if runnable_cases(job.evidence_import).exists():
+    runnable = getattr(job, "has_runnable_case", None)
+    if runnable is None:
+        runnable = runnable_cases(job.evidence_import).exists()
+    if runnable:
         return IssueJobPhase.REVIEW
     return IssueJobPhase.BLOCKED
 
@@ -423,6 +496,41 @@ def _merged_into(projects: dict[UUID, UUID]) -> dict[UUID, UUID]:
     return reaches
 
 
+def _issue_jobs(
+    issues: Iterable[TraceErrorGroup], environments: QuerySet[HostedHarnessJob] | None
+) -> QuerySet[AgentFixIssueJob]:
+    """Jobs of ``issues`` and every retired issue merged into them, annotated with
+    their live issue id (``live_id``)."""
+    projects = {
+        issue.id: issue.project_id for issue in issues if issue.project_id is not None
+    }
+    if not projects:
+        return AgentFixIssueJob.no_workspace_objects.none()
+    roots = _merged_into(projects)
+    source = "evidence_import__source_issue_id"
+    jobs = AgentFixIssueJob.no_workspace_objects.filter(
+        environment__deleted=False, evidence_import__source_issue_id__in=list(roots)
+    )
+    if environments is not None:
+        jobs = jobs.filter(environment__in=environments)
+    merged: dict[UUID, list[UUID]] = {}
+    for pk, root in roots.items():
+        if pk != root:
+            merged.setdefault(root, []).append(pk)
+    branches = [
+        When(
+            evidence_import__source_issue_id__in=pks,
+            then=Value(root, output_field=UUIDField()),
+        )
+        for root, pks in merged.items()
+    ]
+    return jobs.annotate(
+        live_id=Case(*branches, default=F(source), output_field=UUIDField())
+    ).select_related(
+        "environment", "evidence_import__source_issue", "baseline_run", "fix_run"
+    )
+
+
 def jobs_of_issues(
     issues: Iterable[TraceErrorGroup],
     *,
@@ -432,35 +540,92 @@ def jobs_of_issues(
     many merges back as live_issue follows forward; only jobs on ``environments`` when
     given. A job on a deleted environment is gone with it: it holds its issue no
     more."""
-    projects = {
-        issue.id: issue.project_id for issue in issues if issue.project_id is not None
-    }
-    if not projects:
-        return {}
-    reaches = _merged_into(projects)
-    match = Q(
-        evidence_import__source_issue_id__in=list(reaches), environment__deleted=False
-    )
-    if environments is not None:
-        match &= Q(environment__in=environments)
-    jobs = (
-        AgentFixIssueJob.no_workspace_objects.filter(match)
-        .select_related(
-            "environment",
-            "evidence_import__source_issue",
-            "baseline_run",
-            "fix_run",
-        )
-        .order_by("-created_at", "-id")
-    )
     found: dict[UUID, list[AgentFixIssueJob]] = {}
-    for job in jobs:
-        source_issue_id = job.evidence_import.source_issue_id
-        if source_issue_id is None:
-            continue
-        issue = reaches[source_issue_id]
-        found.setdefault(issue, []).append(job)
+    for job in _issue_jobs(issues, environments).order_by("-created_at", "-id"):
+        live_id: UUID = cast(Any, job).live_id
+        found.setdefault(live_id, []).append(job)
     return found
+
+
+def issue_status_page(
+    issues: list[TraceErrorGroup], environments: QuerySet[HostedHarnessJob]
+) -> dict[UUID, dict[str, Any]]:
+    """The newest visible job per live issue, with its newest retry."""
+    if not issues:
+        return {}
+    by_id = {issue.pk: issue for issue in issues}
+    jobs = list(
+        _issue_jobs(issues, environments)
+        .annotate(
+            has_runnable_case=Exists(
+                EvidenceImportCase.no_workspace_objects.filter(
+                    RUNNABLE_CASES, evidence_import_id=OuterRef("evidence_import_id")
+                )
+            )
+        )
+        .order_by("live_id", "-created_at", "-id")
+        .distinct("live_id")
+    )
+    epochs = _status_epochs(jobs)
+    result: dict[UUID, dict[str, Any]] = {}
+    for job in jobs:
+        live_id: UUID = cast(Any, job).live_id
+        epoch = epochs.get(job.fix_run_id) if job.fix_run_id is not None else None
+        result[live_id] = _job_view(job, by_id[live_id], epoch)
+    return result
+
+
+def _status_epochs(jobs: Iterable[AgentFixIssueJob]) -> dict[UUID, AgentFixRun]:
+    newest: dict[UUID, UUID] = {
+        job.fix_run_id: job.fix_run_id for job in jobs if job.fix_run_id is not None
+    }
+    frontier = set(newest)
+    seen = set(frontier)
+    while frontier:
+        children = dict(
+            AgentFixRun.no_workspace_objects.filter(retried_from_id__in=frontier)
+            .order_by("retried_from_id", "-created_at", "-pk")
+            .distinct("retried_from_id")
+            .values_list("retried_from_id", "pk")
+        )
+        newest = {root: children.get(pk, pk) for root, pk in newest.items()}
+        frontier = set(children.values()) - seen
+        seen.update(frontier)
+    numbers = (
+        AgentFixRun.no_workspace_objects.filter(
+            environment_id=OuterRef("environment_id"),
+            created_at__lte=OuterRef("created_at"),
+        )
+        .order_by()
+        .values("environment_id")
+        .annotate(total=Count("pk"))
+        .values("total")
+    )
+    epochs = {
+        run.pk: run
+        for run in AgentFixRun.no_workspace_objects.filter(pk__in=newest.values())
+        .annotate(
+            number=Subquery(numbers),
+            retry_taken=Exists(
+                retries_taking_the_retry(
+                    Coalesce(
+                        OuterRef("retried_from_id"),
+                        OuterRef("pk"),
+                        output_field=UUIDField(),
+                    )
+                )
+            ),
+        )
+        .prefetch_related(
+            Prefetch(
+                "candidates",
+                queryset=AgentFixCandidate.objects.filter(
+                    outcome=AgentFixCandidate.Outcome.WINNER
+                ).only("fix_run_id", "outcome", "pull_request_url"),
+            )
+        )
+    }
+    return {root: epochs[pk] for root, pk in newest.items() if pk in epochs}
 
 
 # An issue has one open job, whichever environment it runs in. A caller who cannot
@@ -580,7 +745,9 @@ def _epoch_view(epoch: AgentFixRun) -> dict[str, Any]:
     return {
         "id": epoch.id,
         # Its place among the environment's epochs: "Epoch 6".
-        "number": AgentFixRun.no_workspace_objects.filter(
+        "number": epoch.number
+        if hasattr(epoch, "number")
+        else AgentFixRun.no_workspace_objects.filter(
             environment_id=epoch.environment_id, created_at__lte=epoch.created_at
         ).count(),
         "environment_id": epoch.environment_id,
@@ -602,7 +769,7 @@ def issue_view(issue: TraceErrorGroup | None) -> dict[str, Any] | None:
     return {
         "cluster_id": issue.cluster_id,
         "project_id": issue.project_id,
-        "title": issue.title,
+        "title": issue.title or None,
     }
 
 
@@ -647,12 +814,30 @@ def issue_job_view(
     ``readable``: for a coding agent, the environment's cases it may read; its import
     leaves out the others (import_bundle, with what Observe said this request,
     ``traces``)."""
+    return _job_view(
+        job,
+        live_issue(job.evidence_import.source_issue),
+        job_epoch(job),
+        detail=detail,
+        readable=readable,
+        traces=traces,
+    )
+
+
+def _job_view(
+    job: AgentFixIssueJob,
+    issue: TraceErrorGroup | None,
+    epoch: AgentFixRun | None,
+    *,
+    detail: bool = False,
+    readable: frozenset[str] | None = None,
+    traces: SessionTraces | None = None,
+) -> dict[str, Any]:
     baseline = job.baseline_run
-    epoch = job_epoch(job)
     view: dict[str, Any] = {
         "id": job.id,
         "phase": issue_job_phase(job).value,
-        "issue": issue_view(live_issue(job.evidence_import.source_issue)),
+        "issue": issue_view(issue),
         "environment": {
             "id": job.environment_id,
             "name": environment_name(job.environment),

@@ -172,6 +172,13 @@ func (hm *HealthMonitor) RecordSuccess(providerID string) {
 // RecordError records a failed request for a provider.
 // Model/policy refusals are not upstream provider outages and are excluded.
 func (hm *HealthMonitor) RecordError(providerID string, err error) {
+	hm.RecordErrorWithSecrets(providerID, err)
+}
+
+// RecordErrorWithSecrets records a failed request for a provider, removing the
+// request's own secrets in addition to global config secrets before storing
+// lastError.
+func (hm *HealthMonitor) RecordErrorWithSecrets(providerID string, err error, secrets ...string) {
 	if hm == nil || IsModelOrPolicyRefusal(err) {
 		return
 	}
@@ -183,7 +190,7 @@ func (hm *HealthMonitor) RecordError(providerID string, err error) {
 	if err != nil {
 		// Served as last_error by /-/health/providers: a *url.Error names the
 		// whole URL it tried, credentials and all.
-		errMsg = models.RedactSecrets(err.Error())
+		errMsg = models.RedactSecrets(err.Error(), secrets...)
 	}
 	s.mu.Lock()
 	s.lastError = errMsg

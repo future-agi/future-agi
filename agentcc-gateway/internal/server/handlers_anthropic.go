@@ -365,7 +365,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	// cannot create a managed hold or generation. Refuse a credit-funded route
 	// before the pipeline instead of returning a count for a different model.
 	if credentialType(rc) == models.CredentialManaged {
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		anthropicfmt.WriteError(w, http.StatusNotImplemented, "not_supported_error",
 			"count_tokens is not supported for a Future AGI credits route; use /v1/messages for usage")
 		return
@@ -417,7 +417,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
-			h.setAgentccHeaders(w, rc)
+			h.setAgentccErrorHeaders(w, rc)
 			writeAnthropicErrorFromError(w, failure)
 			return
 		}
@@ -440,7 +440,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 		writeAnthropicErrorFromError(w, apiErr)
 		return
 	}
-	h.setAgentccHeaders(w, rc)
+	h.setAgentccErrorHeaders(w, rc)
 	anthropicfmt.WriteError(w, http.StatusNotImplemented, "not_supported_error",
 		fmt.Sprintf("count_tokens is not supported for provider %q (api_format is not anthropic). "+
 			"Use /v1/messages — token counts are in the response usage block.", rc.Provider))
@@ -468,9 +468,20 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 			return refusal
 		}
 		defer h.endNativeAttempt(attempt, capbudget.NativeAborted)
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, rc.Provider, h.isOrgOwnedProvider(rc, rc.Provider, ap))
+		if rlErr != nil {
+			h.recordProviderRateLimitRejection(rc, rlErr)
+			return rlErr
+		}
 		respBody, statusCode, callErr = ap.CreateAnthropicMessage(callCtx, body, headers)
 		if callErr != nil {
+			hold.Rollback()
 			return callErr
+		}
+		if statusCode >= 400 {
+			hold.Rollback()
+		} else {
+			hold.Attach(rc)
 		}
 		recordServedBy(rc, ap)
 		if statusCode >= 400 && rc.Inspection != nil && rc.Inspection.Required(models.InspectionOutput) {
@@ -515,7 +526,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolStatusOutcome(rc, statusCode, failure)
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		writeAnthropicErrorFromError(w, failure)
 		return
 	}
@@ -636,16 +647,20 @@ func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
 // writeAnthropicShortCircuit renders a plugin-produced response in Anthropic
 // wire format.
 func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.RequestContext) {
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 	translator, ok := translation.InboundFor("anthropic")
 	if !ok || rc.Response == nil {
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		anthropicfmt.WriteError(w, http.StatusInternalServerError, "api_error",
 			"request was answered internally but the response could not be formatted")
 		return
 	}
 	out, err := translator.ResponseFromCanonical(rc.Response)
 	if err != nil {
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		anthropicfmt.WriteError(w, http.StatusInternalServerError, "api_error",
 			"failed to format response: "+err.Error())
 		return
@@ -662,7 +677,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	postComplete := false
 	defer func() {
 		h.endNativeAttempt(nativeAttempt, capbudget.NativeAborted)
-		if nativeAttempt != nil && !postComplete {
+		if !postComplete {
 			h.engine.RunPostPlugins(context.WithoutCancel(ctx), rc)
 		}
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
@@ -690,11 +705,18 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		if refusal != nil {
 			return refusal
 		}
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, rc.Provider, h.isOrgOwnedProvider(rc, rc.Provider, ap))
+		if rlErr != nil {
+			h.endNativeAttempt(attempt, capbudget.NativeAborted)
+			h.recordProviderRateLimitRejection(rc, rlErr)
+			return rlErr
+		}
 		streamCallCtx = callCtx
 		nativeAttempt = attempt
 		opened := false
 		defer func() {
 			if !opened {
+				hold.Rollback()
 				h.endNativeAttempt(attempt, capbudget.NativeAborted)
 			}
 		}()
@@ -706,6 +728,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			}
 			return callErr
 		}
+		hold.Attach(rc)
 		recordServedBy(rc, ap)
 		stream = gate.wrap(callCtx, stream)
 		opened = true
@@ -721,6 +744,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		return
 	}
 
+	if rc.Flags.ShortCircuited {
+		postComplete = true
+	}
 	if rc.Flags.ShortCircuited && rc.Response != nil {
 		// JSON even though a stream was asked for, as the chat handler does.
 		h.writeAnthropicShortCircuit(w, rc)
@@ -771,8 +797,10 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			logUpstreamErrorWithheld(rc, statusCode)
 			errBody = withheldErrorBody
 		}
-		h.setAgentccHeaders(w, rc)
-		writeAnthropicErrorFromError(w, nativeStreamOpenFailure(rc, statusCode, errBody))
+		h.setAgentccErrorHeaders(w, rc)
+		failure := nativeStreamOpenFailure(rc, statusCode, errBody)
+		rc.AddError(failure)
+		writeAnthropicErrorFromError(w, failure)
 		finalize(false)
 		return
 	}
@@ -998,12 +1026,16 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 				Message: models.RedactCredentials(err.Error()),
 			}
 		}
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		writeAnthropicErrorFromError(w, apiErr)
 		return
 	}
 
 	// A plugin answered instead of the provider — a cache hit.
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 	if canonicalResp == nil {
 		canonicalResp = rc.Response
 	}
@@ -1013,7 +1045,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 			Type:    models.ErrTypeServer,
 			Message: "no response from provider",
 		})
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(status)
 		w.Write(errBody)
@@ -1059,7 +1091,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 			Type:    models.ErrTypeServer,
 			Message: "failed to format response: " + marshalErr.Error(),
 		})
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(status)
 		w.Write(errBody)
@@ -1261,15 +1293,15 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	var translatorErrCh <-chan error
 	if mapping != nil {
 		type streamMappingRestorer interface {
-			StreamEventsFromCanonicalWithMapping(ctx context.Context, chunks <-chan models.StreamChunk, mapping map[string]string) (<-chan []byte, <-chan error)
+			StreamEventsFromCanonicalWithMapping(ctx context.Context, rc *models.RequestContext, chunks <-chan models.StreamChunk, mapping map[string]string) (<-chan []byte, <-chan error)
 		}
 		if smr, ok := translator.(streamMappingRestorer); ok {
-			eventCh, translatorErrCh = smr.StreamEventsFromCanonicalWithMapping(streamCtx, chunkCh, mapping)
+			eventCh, translatorErrCh = smr.StreamEventsFromCanonicalWithMapping(streamCtx, rc, chunkCh, mapping)
 		} else {
-			eventCh, translatorErrCh = translator.StreamEventsFromCanonical(streamCtx, chunkCh)
+			eventCh, translatorErrCh = translator.StreamEventsFromCanonical(streamCtx, rc, chunkCh)
 		}
 	} else {
-		eventCh, translatorErrCh = translator.StreamEventsFromCanonical(streamCtx, chunkCh)
+		eventCh, translatorErrCh = translator.StreamEventsFromCanonical(streamCtx, rc, chunkCh)
 	}
 
 	if held != nil {
@@ -1343,7 +1375,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		if withheld := withheldAnswerError(rc); withheld != nil {
 			apiErr = withheld
 		}
-		if _, writeErr := w.Write(anthropicfmt.StreamErrorEvent(apiErr)); writeErr != nil {
+		if _, writeErr := w.Write(anthropicfmt.StreamErrorEvent(rc.RedactAPIErrorForCaller(apiErr))); writeErr != nil {
 			slog.Warn("error writing anthropic provider error", "request_id", rc.RequestID, "error", writeErr)
 			return
 		}

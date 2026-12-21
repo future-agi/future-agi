@@ -293,15 +293,25 @@ class TestEntitlementsSection:
         assert m["boost"] == 15
         assert m["scale"] == -1
 
-    def test_all_shorthand_exists(self):
+    def test_free_allowances_are_set_per_plan(self):
+        # Pricing V2 (ee billing.yaml): the free allowances differ by plan,
+        # so none of them uses the `_all` shorthand.
         raw = load_raw_yaml()
-        assert "_all" in raw["entitlements"]["free_ai_credits"]
+        for key in ("free_storage_gb", "free_ai_credits", "free_gateway_requests"):
+            assert "_all" not in raw["entitlements"][key]
 
     def test_free_allowances(self):
+        # Pricing V2 (ee billing.yaml): Free (Developer) has 1 GB of storage
+        # and no AI credits or gateway requests; usage beyond that is paid
+        # from the wallet. Pay-as-you-go keeps the earlier allowances.
         raw = load_raw_yaml()
-        assert raw["entitlements"]["free_storage_gb"]["_all"] == 50
-        assert raw["entitlements"]["free_ai_credits"]["_all"] == 2000
-        assert raw["entitlements"]["free_gateway_requests"]["_all"] == 100000
+        ent = raw["entitlements"]
+        assert ent["free_storage_gb"]["free"] == 1
+        assert ent["free_ai_credits"]["free"] == 0
+        assert ent["free_gateway_requests"]["free"] == 0
+        assert ent["free_storage_gb"]["payg"] == 50
+        assert ent["free_ai_credits"]["payg"] == 2000
+        assert ent["free_gateway_requests"]["payg"] == 100000
 
     def test_boolean_features_are_booleans(self):
         raw = load_raw_yaml()
@@ -311,7 +321,9 @@ class TestEntitlementsSection:
     def test_retention_values(self):
         raw = load_raw_yaml()
         r = raw["entitlements"]["retention_traces_days"]
-        assert r["free"] == 30
+        # Pricing V2: Developer keeps traces 14 days, Team 30.
+        assert r["free"] == 14
+        assert r["payg"] == 30
         assert r["boost"] == 90
         assert r["scale"] == 365
         assert r["enterprise"] == 2555
@@ -555,12 +567,16 @@ class TestBillingConfigService:
         assert config.get_entitlement_default("nonexistent_feature", "free") is None
 
     def test_get_free_allowance_storage(self):
+        # Pricing V2 (ee billing.yaml free_storage_gb): 1 GB on Free, 50 on PAYG.
         config = BillingConfig.get()
-        assert config.get_free_allowance("storage", "free") == Decimal("50")
+        assert config.get_free_allowance("storage", "free") == Decimal("1")
+        assert config.get_free_allowance("storage", "payg") == Decimal("50")
 
     def test_get_free_allowance_ai_credits(self):
+        # Pricing V2 (ee billing.yaml free_ai_credits): none on Free, 2000 on PAYG.
         config = BillingConfig.get()
-        assert config.get_free_allowance("ai_credits", "free") == Decimal("2000")
+        assert config.get_free_allowance("ai_credits", "free") == Decimal("0")
+        assert config.get_free_allowance("ai_credits", "payg") == Decimal("2000")
 
     def test_get_free_allowance_unknown_returns_zero(self):
         config = BillingConfig.get()

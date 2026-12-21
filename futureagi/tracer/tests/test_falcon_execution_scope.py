@@ -596,7 +596,12 @@ def test_child_only_trace_does_not_enable_foreground_score(
         for call in scoring_followups:
             call.assert_not_called()
     finally:
-        delete_ch_spans([sid])
+        from tracer.tests._falcon_analysis import clear_owned_falcon_redis_state
+
+        delete_ch_spans([sid], project_ids=[project.pk])
+        clear_owned_falcon_redis_state(
+            org_ids=[project.organization_id], trace_ids=[tid]
+        )
 
 
 @pytest.mark.django_db

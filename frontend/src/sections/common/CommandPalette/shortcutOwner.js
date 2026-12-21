@@ -25,3 +25,39 @@ export function appPaletteOwnsCommandShortcut() {
 
 // The earlier name of the palette's answer.
 export const dsxOwnsCommandShortcut = appPaletteOwnsCommandShortcut;
+
+const falconCommandKOwners = [];
+
+/** Register a mounted Falcon AI Cmd/Ctrl+K owner; returns the cleanup function. */
+export const registerFalconCommandKOwner = (id) =>
+  register(falconCommandKOwners, id);
+
+/** Which surface currently owns plain Cmd/Ctrl+K on this page ("falcon" or "palette"). */
+export function commandKOwner() {
+  if (falconCommandKOwners.length > 0) return "falcon";
+  return "palette";
+}
+
+/** True when focus is inside a text input, textarea, contenteditable, or Monaco editor. */
+export function isEditableShortcutTarget(target) {
+  const el =
+    target && target.nodeType === 1
+      ? target
+      : typeof document !== "undefined"
+        ? document.activeElement
+        : null;
+  if (!el || el.nodeType !== 1) return false;
+  const tag = (el.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (el.isContentEditable) return true;
+  if (typeof el.getAttribute === "function") {
+    const ce = el.getAttribute("contenteditable");
+    if (ce === "" || ce === "true" || ce === "plaintext-only") return true;
+  }
+  if (typeof el.closest === "function") {
+    if (el.closest('[contenteditable="true"], [contenteditable=""], .monaco-editor')) {
+      return true;
+    }
+  }
+  return false;
+}

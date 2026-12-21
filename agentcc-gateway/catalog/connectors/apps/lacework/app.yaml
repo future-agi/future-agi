@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "lacework"
-version: "1.0.0"
+version: "1.0.1"
 name: "Lacework FortiCNAPP"
 description: "Cloud security platform using Polygraph anomaly detection and agent-based runtime defense."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.lacework.net/api/v2/docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.lacework.net/api/v2/docs/"

@@ -17,6 +17,7 @@ from agent_playground.serializers.dataset_link import (
     DeleteRowsSerializer,
     ExecuteRequestSerializer,
 )
+from agent_playground.serializers.graph import max_concurrent_nodes_error_message
 from agent_playground.services.dataset_bridge import (
     _get_exposed_input_display_names,
     execute_rows,
@@ -28,6 +29,7 @@ from agent_playground.utils.graph import (
 from common.utils.pagination import paginate_queryset
 from model_hub.models.develop_dataset import Cell, Column, Row
 from tfc.routers import primary_required
+from tfc.temporal.agent_playground.client import GraphExecutionDeletedError
 from tfc.utils.base_viewset import reads_every_workspace_of
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -369,10 +371,16 @@ class GraphDatasetViewSet(GenericViewSet):
 
             serializer = self.get_serializer(data=request.data)
             if not serializer.is_valid():
+                errors = serializer.errors
+                if isinstance(errors, dict) and errors.get("max_concurrent_nodes"):
+                    return self._gm.bad_request(
+                        max_concurrent_nodes_error_message(errors)
+                    )
                 return self._gm.bad_request(serializer.errors)
 
             row_ids = serializer.validated_data.get("row_ids")
             task_queue = serializer.validated_data.get("task_queue")
+            max_concurrent_nodes = serializer.validated_data.get("max_concurrent_nodes")
             dataset = graph_dataset.dataset
 
             if row_ids is not None:
@@ -392,11 +400,15 @@ class GraphDatasetViewSet(GenericViewSet):
                 status=GraphVersionStatus.ACTIVE,
             )
 
+            if max_concurrent_nodes is None:
+                max_concurrent_nodes = graph_dataset.graph.max_concurrent_nodes
+
             execution_ids = execute_rows(
                 graph_version=graph_version,
                 dataset=dataset,
                 row_ids=row_ids,
                 task_queue=task_queue,
+                max_concurrent_nodes=max_concurrent_nodes,
             )
 
             return self._gm.create_response({"execution_ids": execution_ids})
@@ -405,6 +417,8 @@ class GraphDatasetViewSet(GenericViewSet):
             return self._gm.not_found(get_error_message("GRAPH_DATASET_NOT_FOUND"))
         except GraphVersion.DoesNotExist:
             return self._gm.not_found(get_error_message("GRAPH_VERSION_NOT_ACTIVE"))
+        except GraphExecutionDeletedError:
+            return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
         except ValueError as e:
             return self._gm.bad_request(str(e))
         except Exception as e:

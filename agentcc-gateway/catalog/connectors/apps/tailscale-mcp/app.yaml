@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "tailscale-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Tailscale Tailnet MCP"
 description: "Remote MCP server for auditing Tailscale tailnet devices, ACL policies, MagicDNS, and routes."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://tailscale.com/api"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://tailscale.com/api"

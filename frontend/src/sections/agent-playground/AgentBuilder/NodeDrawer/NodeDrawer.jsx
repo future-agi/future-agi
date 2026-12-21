@@ -449,7 +449,7 @@ export default function NodeDrawer({
                 >
                   <IconButton
                     size="small"
-                    aria-label="Close"
+                    aria-label="Close node editor"
                     onClick={handleClose}
                     sx={{ color: "text.primary" }}
                   >

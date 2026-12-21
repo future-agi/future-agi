@@ -1,13 +1,7 @@
 import React, { useState } from "react";
-import {
-  Box,
-  Chip,
-  Drawer,
-  IconButton,
-  Tooltip,
-  TextField,
-} from "@mui/material";
+import { Box, Chip, IconButton, Tooltip, TextField } from "@mui/material";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import { useParams } from "react-router";
 import PropTypes from "prop-types";
 import { useMutation } from "@tanstack/react-query";
@@ -166,14 +160,14 @@ const LeftMenu = ({
         ) : null}
       </Box>
 
-      <Drawer
+      <SideDrawer
         anchor={drawerAnchor}
+        size="sm"
         open={open}
         onClose={() => setOpen(false)}
         PaperProps={{
           sx: {
             height: "100vh",
-            width: "480px",
             position: "fixed",
             zIndex: 9999,
             borderRadius: "8px",
@@ -224,7 +218,7 @@ const LeftMenu = ({
             />
           ) : null}
         </Box>
-      </Drawer>
+      </SideDrawer>
     </Box>
   );
 };

@@ -800,6 +800,112 @@ class TestEditRunPromptColumnView:
         assert response.status_code == status.HTTP_200_OK
 
     @pytest.mark.usefixtures("owner_membership")
+    def test_edit_run_prompt_column_model_switch_drops_old_model_keys(
+        self,
+        auth_client,
+        dataset,
+        run_prompt_column,
+        run_prompter,
+    ):
+        """A partial run_prompt_config patch keeps only the saved template_format.
+
+        The edit form always sends the whole config it renders and removes keys
+        by leaving them out, so the patch stands alone: after a model switch the
+        previous model's keys (reasoning, voice, ...) must not survive, while
+        the saved template_format (issue #5948) is carried over.
+        """
+        run_prompt_column.source_id = run_prompter.id
+        run_prompt_column.save()
+        run_prompter.run_prompt_config = {
+            "template_format": "f-string",
+            "modelType": "tts",
+            "reasoning": {"effort": "high"},
+            "voice": "alloy",
+        }
+        run_prompter.save()
+
+        payload = {
+            "dataset_id": str(dataset.id),
+            "column_id": str(run_prompt_column.id),
+            "name": "Model Switch Edit",
+            "config": {
+                "model": "gpt-4",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "What is {{Input Column}}?"}
+                        ],
+                    }
+                ],
+                "output_format": "string",
+                # Partial patch switching models: no template_format and none
+                # of the old model's keys.
+                "run_prompt_config": {"modelType": "llm"},
+            },
+        }
+
+        with patch("model_hub.tasks.run_prompt.process_prompts_single.apply_async"):
+            response = auth_client.post(
+                "/model-hub/develops/edit_run_prompt_column/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        run_prompter.refresh_from_db()
+        # Exactly the patch plus the carried saved format — the old model's
+        # keys are gone.
+        assert run_prompter.run_prompt_config == {
+            "modelType": "llm",
+            "template_format": "f-string",
+        }
+
+    @pytest.mark.usefixtures("owner_membership")
+    def test_edit_run_prompt_column_empty_run_prompt_config_clears_fields(
+        self,
+        auth_client,
+        dataset,
+        run_prompt_column,
+        run_prompter,
+    ):
+        """An empty run_prompt_config dict is an explicit clear."""
+        run_prompt_column.source_id = run_prompter.id
+        run_prompt_column.save()
+        run_prompter.run_prompt_config = {"template_format": "f-string"}
+        run_prompter.save()
+
+        payload = {
+            "dataset_id": str(dataset.id),
+            "column_id": str(run_prompt_column.id),
+            "name": "Cleared Config Edit",
+            "config": {
+                "model": "gpt-4",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "What is {{Input Column}}?"}
+                        ],
+                    }
+                ],
+                "output_format": "string",
+                "run_prompt_config": {},
+            },
+        }
+
+        with patch("model_hub.tasks.run_prompt.process_prompts_single.apply_async"):
+            response = auth_client.post(
+                "/model-hub/develops/edit_run_prompt_column/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        run_prompter.refresh_from_db()
+        assert run_prompter.run_prompt_config == {}
+
+    @pytest.mark.usefixtures("owner_membership")
     def test_edit_run_prompt_column_invalid_column_source(
         self,
         auth_client,
@@ -1058,6 +1164,11 @@ class TestRunPromptForRowsView:
             )
 
         assert response.status_code == status.HTTP_200_OK
+        run_prompter.refresh_from_db()
+        assert run_prompter.queued_row_ids == [str(row.id)]
+        assert mock_task.call_args.kwargs["kwargs"]["revisions"] == {
+            str(run_prompter.id): run_prompter.updated_at.isoformat()
+        }
 
     def test_run_prompt_for_rows_all_rows(
         self, auth_client, dataset, run_prompter, row
@@ -1145,6 +1256,20 @@ class TestProviderApiKeys:
     def auth_client(self, organization, workspace):
         member = _tts_member(organization, workspace)
         return _tts_jwt_client(member, organization, workspace)
+
+    def test_create_probes_provider_key_only_once(self, auth_client):
+        with patch(
+            "model_hub.utils.provider_key_probe.validate_provider_api_key",
+            return_value="verified",
+        ) as mock_probe:
+            response = auth_client.post(
+                API_KEYS_URL,
+                {"provider": "openai", "key": "sk-test-single-probe-key"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        mock_probe.assert_called_once_with("openai", "sk-test-single-probe-key")
 
     def test_text_provider_key_responses_are_masked_only(self, auth_client):
         raw_key = "secret-provider-key-value"
@@ -1625,7 +1750,13 @@ class TestLitellmAPIView:
         assert run_prompter.workspace_id == workspace.id
         assert run_prompter.status == StatusType.RUNNING.value
         mock_apply_async.assert_called_once_with(
-            args=({"type": "not_started", "prompt_id": str(run_prompter.id)},)
+            args=(
+                {
+                    "type": "not_started",
+                    "prompt_id": str(run_prompter.id),
+                    "revision": run_prompter.updated_at.isoformat(),
+                },
+            )
         )
 
     def test_litellm_api_rejects_other_workspace_dataset(
@@ -2556,10 +2687,10 @@ class TestRunPromptDatabaseState:
         # After successful add, status should be RUNNING
         assert run_prompter.status == StatusType.RUNNING.value
 
-    def test_workflow_failure_sets_failed_status(
+    def test_uncertain_dispatch_leaves_revision_available_for_recovery(
         self, auth_client, dataset, input_column
     ):
-        """Verify status is set to FAILED when workflow fails to start."""
+        """A failed dispatch response may still have started its workflow."""
         config = {
             "model": "gpt-4",
             "messages": [
@@ -2586,7 +2717,7 @@ class TestRunPromptDatabaseState:
         assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
 
         run_prompter = RunPrompter.objects.get(name="Failure Test")
-        assert run_prompter.status == StatusType.FAILED.value
+        assert run_prompter.status == StatusType.RUNNING.value
 
 
 # ==================== DatasetRunPromptStatsView Tests ====================

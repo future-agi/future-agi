@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "phoenixnap-bmc"
-version: "1.0.0"
+version: "1.0.1"
 name: "phoenixNAP Bare Metal Cloud"
 description: "Deploy phoenixNAP Bare Metal Cloud servers, private VLANs, IP blocks, and storage networks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.phoenixnap.com/apis"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.phoenixnap.com/apis"

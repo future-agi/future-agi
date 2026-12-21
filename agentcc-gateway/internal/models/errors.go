@@ -58,6 +58,9 @@ type APIError struct {
 	Metadata any
 	// RetryAfterSec, when positive, is sent as the Retry-After header.
 	RetryAfterSec int
+	// Headers, when non-empty, are written onto the HTTP error response before
+	// the status code by SetRetryAfter across every API dialect.
+	Headers map[string]string `json:"-"`
 	// UpstreamStatus is the HTTP status the error was made with, when that
 	// is set: the openai and azure adapters put the provider's own status
 	// here when they parse its JSON error (parseProviderError), and
@@ -304,6 +307,17 @@ func IsProviderBusy(err error) bool {
 		apiErr.Status == http.StatusServiceUnavailable && apiErr.UpstreamStatus == 0
 }
 
+// IsGatewayRateLimit reports whether err is a local rate-limit refusal raised
+// by the gateway itself (never an upstream provider's 429).
+func IsGatewayRateLimit(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr != nil &&
+		apiErr.Status == http.StatusTooManyRequests &&
+		apiErr.UpstreamStatus == 0 &&
+		apiErr.Headers != nil &&
+		apiErr.Headers["x-agentcc-ratelimit-scope"] != ""
+}
+
 // BearerChallenge is the WWW-Authenticate challenge on every 401 the gateway
 // writes. RFC 7235 requires a challenge on a 401, and MCP clients read it to
 // learn that the endpoint wants a bearer token.
@@ -363,14 +377,14 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 }
 
 // RedactParam is an error's param as a client may see it, with its URL
-// credentials removed: a provider's param is relayed as the provider wrote
-// it, next to its metadata. A param with no credential, or none, is returned
-// itself; the caller's string is never modified.
+// credentials and registered secrets removed: a provider's param is relayed
+// as the provider wrote it, next to its metadata. A param with no credential,
+// or none, is returned itself; the caller's string is never modified.
 func RedactParam(param *string) *string {
 	if param == nil {
 		return nil
 	}
-	if r := RedactCredentials(*param); r != *param {
+	if r := RedactForCaller(*param); r != *param {
 		return &r
 	}
 	return param
@@ -715,8 +729,15 @@ func metadataElemsHoldCredential(rv reflect.Value, depth int, seen map[metadataR
 // of an APIError calls it before writing the status, whatever the dialect of
 // the body.
 func SetRetryAfter(w http.ResponseWriter, err *APIError) {
+	if err == nil {
+		return
+	}
+	for k, v := range err.Headers {
+		if k != "" && v != "" {
+			w.Header().Set(k, v)
+		}
+	}
 	switch {
-	case err == nil:
 	case err.RetryAfterSec > 0:
 		w.Header().Set("Retry-After", strconv.Itoa(err.RetryAfterSec))
 	case err.RetryAfter != "":

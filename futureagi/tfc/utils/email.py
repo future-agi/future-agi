@@ -9,8 +9,11 @@ import structlog
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives, get_connection
 from django.core.mail.backends.console import EmailBackend as ConsoleEmailBackend
+from django.core.mail.backends.dummy import EmailBackend as DummyEmailBackend
+from django.core.mail.backends.filebased import EmailBackend as FilebasedEmailBackend
 from django.template.loader import render_to_string
 from django.utils.html import strip_tags
+from django.utils.module_loading import import_string
 
 from tfc.ee_loader import is_cloud_env
 
@@ -29,10 +32,79 @@ _UNDELIVERED_BACKENDS = frozenset(
     {
         _CONSOLE_BACKEND,
         "django.core.mail.backends.dummy.EmailBackend",
+        "django.core.mail.backends.filebased.EmailBackend",
     }
+)
+_UNDELIVERED_BACKEND_CLASSES = (
+    ConsoleEmailBackend,
+    DummyEmailBackend,
+    FilebasedEmailBackend,
 )
 logger = structlog.get_logger(__name__)
 _WHITESPACE_RE = re.compile(r"\n[ \t]*\n[ \t]*\n+")
+
+
+class SMTPDeliveryError(smtplib.SMTPException):
+    """SMTP failure without recipient addresses or raw server response text."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        smtp_error_type: str = "SMTPException",
+        smtp_codes: tuple[int, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.smtp_error_type = smtp_error_type
+        self.smtp_codes = smtp_codes
+
+
+def sanitize_smtp_exception(exc: smtplib.SMTPException) -> SMTPDeliveryError:
+    """Return an SMTP exception with recipient addresses and raw text removed.
+
+    Preserves the original failure class name, numeric SMTP status codes, and
+    rejected recipient count so logs and Temporal workflow history do not keep
+    email addresses.
+    """
+    if isinstance(exc, SMTPDeliveryError):
+        if exc.__cause__ is None and exc.__context__ is None:
+            return exc
+        return SMTPDeliveryError(
+            str(exc),
+            smtp_error_type=exc.smtp_error_type,
+            smtp_codes=exc.smtp_codes,
+        )
+    error_type = type(exc).__name__
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        raw_recipients: object = getattr(exc, "recipients", None)
+        recipients = raw_recipients if isinstance(raw_recipients, dict) else {}
+        code_set: set[int] = set()
+        for entry in recipients.values():
+            if isinstance(entry, tuple) and entry:
+                first = entry[0]
+                if isinstance(first, int) and not isinstance(first, bool):
+                    code_set.add(first)
+        codes = tuple(sorted(code_set))
+        code_summary = (
+            f" (codes={','.join(str(code) for code in codes)})" if codes else ""
+        )
+        return SMTPDeliveryError(
+            f"{error_type}: {len(recipients)} recipient(s) rejected{code_summary}",
+            smtp_error_type=error_type,
+            smtp_codes=codes,
+        )
+    if isinstance(exc, smtplib.SMTPResponseException):
+        raw_code: object = getattr(exc, "smtp_code", None)
+        if isinstance(raw_code, int) and not isinstance(raw_code, bool):
+            return SMTPDeliveryError(
+                f"{error_type}: SMTP error {raw_code}",
+                smtp_error_type=error_type,
+                smtp_codes=(raw_code,),
+            )
+    return SMTPDeliveryError(
+        f"{error_type}: SMTP delivery failed",
+        smtp_error_type=error_type,
+    )
 
 
 def _html_to_text(html_body):
@@ -60,9 +132,24 @@ def _html_to_text(html_body):
 
 
 def email_delivery_configured() -> bool:
-    """Whether a sent email reaches its recipient."""
+    """Whether a sent email reaches its recipient.
+
+    Empty, unimportable, and non-delivering backends (console, dummy,
+    filebased) — including custom subclasses of those backends — return False.
+    Operators declaring a delivering custom backend should subclass
+    ``django.core.mail.backends.base.BaseEmailBackend`` or a real transport
+    backend such as SMTP or Anymail.
+    """
     backend = (getattr(settings, "EMAIL_BACKEND", "") or "").strip()
-    return bool(backend) and backend not in _UNDELIVERED_BACKENDS
+    if not backend or backend in _UNDELIVERED_BACKENDS:
+        return False
+    try:
+        backend_cls = import_string(backend)
+    except ImportError:
+        return False
+    if not isinstance(backend_cls, type):
+        return False
+    return not issubclass(backend_cls, _UNDELIVERED_BACKEND_CLASSES)
 
 
 def redact_email_address(address: str) -> str:
@@ -247,7 +334,8 @@ def email_helper(
     # A failure for one recipient must not stop the rest, nor make a caller
     # that retries on error (integration alerts) re-send to those already
     # reached; so raise only when nobody received it.
-    delivered, last_error = 0, None
+    delivered = 0
+    last_error: Exception | None = None
     with get_connection() as connection:
         for link in links:
             try:
@@ -272,18 +360,24 @@ def email_helper(
                     text_footer=f"Unsubscribe from these emails: {url}",
                 )
                 delivered += 1
-            except Exception as exc:  # mail backend: best-effort per recipient
-                last_error = exc
+            except Exception as exc:  # noqa: BLE001 - best-effort per recipient
+                if isinstance(exc, smtplib.SMTPException):
+                    sanitized = sanitize_smtp_exception(exc)
+                    error_type = sanitized.smtp_error_type
+                    last_error = sanitized
+                else:
+                    error_type = type(exc).__name__
+                    last_error = exc
                 # An SMTP server that dropped the session fails every later
                 # send on it; closing makes the next send open a fresh one.
                 # Closing a dead session can itself fail; the reopen is the point.
                 with contextlib.suppress(OSError, smtplib.SMTPException):
                     connection.close()
-                logger.exception(
+                logger.error(
                     "notification_email_send_failed",
                     category=notification_category,
                     template=template_name,
-                    error=str(exc),
+                    error_type=error_type,
                 )
     if last_error is not None and delivered == 0:
         raise last_error
@@ -324,4 +418,10 @@ def _send(
         headers=headers,
     )
     msg.attach_alternative(html_body, "text/html")
-    msg.send()
+    sanitized_error: SMTPDeliveryError | None = None
+    try:
+        msg.send()
+    except smtplib.SMTPException as exc:
+        sanitized_error = sanitize_smtp_exception(exc)
+    if sanitized_error is not None:
+        raise sanitized_error

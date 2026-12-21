@@ -3,7 +3,8 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import ButtonGroup from "@mui/material/ButtonGroup";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Chip from "@mui/material/Chip";
 import Collapse from "@mui/material/Collapse";
 import DialogActions from "@mui/material/DialogActions";
@@ -295,31 +296,28 @@ export function TracingProjectAndSamplingFields({
           Sampling rate
         </Typography>
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-          <ButtonGroup
+          <ToggleButtonGroup
+            exclusive
             size="small"
-            variant="outlined"
+            value={tracing.sampleRate}
             disabled={disabled}
             aria-label="Tracing sampling rate"
             sx={{ flexWrap: "wrap" }}
+            onChange={(_e, next) => {
+              if (next !== null) onChange({ ...tracing, sampleRate: next });
+            }}
           >
-            {SAMPLING_OPTIONS.map((opt) => {
-              const active = tracing.sampleRate === opt.value;
-              return (
-                <Button
-                  key={opt.key}
-                  data-testid={`tracing-sample-${opt.key}`}
-                  variant={active ? "contained" : "outlined"}
-                  color={active ? "primary" : "inherit"}
-                  onClick={() => onChange({ ...tracing, sampleRate: opt.value })}
-                  sx={{
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {opt.label}
-                </Button>
-              );
-            })}
-          </ButtonGroup>
+            {SAMPLING_OPTIONS.map((opt) => (
+              <ToggleButton
+                key={opt.key}
+                value={opt.value}
+                data-testid={`tracing-sample-${opt.key}`}
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {opt.label}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
         </Box>
         <Typography
           typography="s3"
@@ -497,19 +495,16 @@ export default function ObserveTracingSection({
             <Collapse in={showOtlp}>
               <Box
                 data-testid="tracing-otlp-preview-panel"
-                sx={(theme) => ({
+                sx={{
                   p: 1.5,
                   borderRadius: 1,
                   border: "1px solid",
                   borderColor: "divider",
-                  bgcolor:
-                    theme.palette.mode === "dark"
-                      ? alpha(theme.palette.common.white, 0.03)
-                      : alpha(theme.palette.common.black, 0.025),
+                  bgcolor: "background.neutral",
                   display: "flex",
                   flexDirection: "column",
                   gap: 0.5,
-                })}
+                }}
               >
                 {otlpVars.map((v) => (
                   <Box

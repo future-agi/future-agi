@@ -15,9 +15,9 @@ while Redis is down, the org's ManagedCreditAccount row in Postgres.
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Protocol
 
 import structlog
 from redis.exceptions import NoScriptError, RedisError
@@ -57,12 +57,69 @@ def _eval_check_quota(usage_key: str, limit: float, amount: float):
         return get_redis().evalsha(_get_lua_sha(reload=True), *args)
 
 
+LEGACY_PAYG_PLANS = frozenset({"payg", "legacy_payg"})
+V2_SUBSCRIPTION_PLANS = frozenset({"developer", "team", "business", "enterprise"})
+
+
+LIFETIME_PERIOD = "lifetime"
+
+
+class _UsageKeyReader(Protocol):
+    def get(self, name: str) -> str | bytes | None: ...
+
+
 def _get_current_period() -> str:
-    """Get current billing period as YYYY-MM string."""
-    return datetime.utcnow().strftime("%Y-%m")
+    """Get current UTC billing period as a ``YYYY-MM`` string."""
+    return datetime.now(UTC).strftime("%Y-%m")
 
 
-def _get_cached_plan(org_id: str, *, use_cache: bool = True) -> str:
+def monthly_usage_key(org_id: str, dimension: str, period: str | None = None) -> str:
+    """Monthly Redis usage counter key matching Go gateway and fi-collector."""
+    target_period = period or _get_current_period()
+    return f"usage:{org_id}:{dimension}:{target_period}"
+
+
+def lifetime_usage_key(org_id: str, dimension: str) -> str:
+    """Non-expiring lifetime Redis counter shared with Go gateway and fi-collector."""
+    return f"usage:{org_id}:{dimension}:{LIFETIME_PERIOD}"
+
+
+def resolve_usage_key(
+    org_id: str,
+    dimension: str,
+    *,
+    period: str | None = None,
+    redis_client: _UsageKeyReader | None = None,
+) -> str:
+    """Resolve the single authoritative Redis counter key for ``(org_id, dimension)``.
+
+    Uses ``usage:{org_id}:{dimension}:lifetime`` when ``period == "lifetime"`` or
+    when a lifetime counter key exists in Redis, and otherwise falls back to the
+    UTC monthly key ``usage:{org_id}:{dimension}:{YYYY-MM}`` — matching
+    ``fi-collector`` and ``agentcc-gateway`` so requests are neither dropped on
+    monthly-keyed dimensions nor double-counted across monthly and lifetime keys.
+    """
+    lt_key = lifetime_usage_key(org_id, dimension)
+    if period == LIFETIME_PERIOD:
+        return lt_key
+    client = redis_client if redis_client is not None else get_redis()
+    if client.get(lt_key) is not None:
+        return lt_key
+    return monthly_usage_key(org_id, dimension, period)
+
+
+def is_v2_first_plan_hint(plan: str | None) -> bool:
+    """Return True only when the cached plan explicitly belongs to Pricing V2.
+
+    OME-2292: Never guess that a legacy PAYG org is V2-first from a cached plan hint.
+    """
+    normalized = str(plan or "").strip().lower()
+    if normalized in LEGACY_PAYG_PLANS:
+        return False
+    return normalized in V2_SUBSCRIPTION_PLANS
+
+
+def get_cached_plan(org_id: str, *, use_cache: bool = True) -> str:
     """Get org's plan from Redis cache, or fetch from DB and cache (5 min TTL)."""
     cache_key = f"plan:{org_id}"
     r = None
@@ -129,6 +186,87 @@ def _get_cached_billing_status(org_id: str) -> str:
     return status
 
 
+_V2_VOICE_ADMISSION_DIMENSION = "rl_environment_model_usd"
+_V2_VOICE_ADMISSION_ESTIMATE_USD_PER_CALL = 0.01
+
+
+def _is_v2_voice_per_minute_retired() -> bool:
+    """Return True when Cloud Pricing V2 has retired per-minute ``voice_sim_minutes``."""
+    try:
+        from ee.cloud.billing import pricing_v2 as pv2
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return False
+
+    retired = set(getattr(pv2, "V2_RETIRED_LEGACY_DIMENSIONS", ()))
+    if "voice_sim_minutes" in retired:
+        return True
+    try:
+        cat = pv2.load_catalog()
+    except Exception:  # noqa: BLE001 - treat unreadable catalog conservatively
+        return False
+    usage_rates = getattr(cat, "usage_rates", None)
+    return isinstance(usage_rates, dict) and "voice_sim_minutes" not in usage_rates
+
+
+def _resolve_v2_admission_target(dimension: str, amount: float) -> tuple[str, float]:
+    """Map retired per-minute voice admission onto the funded model-credit dimension.
+
+    Under Pricing V2, ``voice_sim_minutes`` is informational ($0), so passing it
+    directly to ``check_v2_usage_admission`` would allow zero-wallet Developer
+    orgs to run unlimited platform-funded native voice calls. Gating on
+    ``rl_environment_model_usd`` enforces the Developer wallet hard stop while
+    preserving per-minute admission when the legacy tariff is still active.
+    """
+    if dimension == "voice_sim_minutes" and _is_v2_voice_per_minute_retired():
+        qty = amount if amount > 0 else 1.0
+        estimated_usd = max(
+            _V2_VOICE_ADMISSION_ESTIMATE_USD_PER_CALL,
+            qty * _V2_VOICE_ADMISSION_ESTIMATE_USD_PER_CALL,
+        )
+        return _V2_VOICE_ADMISSION_DIMENSION, estimated_usd
+    return dimension, amount
+
+
+def _resolve_v2_call_type_fallback(
+    event_type: str,
+) -> tuple[str, float | None, float] | None:
+    """Resolve V2-only event types (e.g. ``rl_environment_model_usd``) from Cloud V2."""
+    try:
+        from ee.cloud.billing import pricing_v2 as pv2
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return None
+
+    try:
+        cat = pv2.load_catalog()
+    except Exception:  # noqa: BLE001 - fall back to unknown-event handling
+        return None
+
+    resolver = getattr(cat, "resolve_v2_call_type", None)
+    if callable(resolver):
+        v2_ct = resolver(event_type)
+        if v2_ct is not None:
+            divisor = float(getattr(v2_ct, "divisor", 1) or 1)
+            per_call = getattr(v2_ct, "per_call", None)
+            return (
+                str(v2_ct.dimension),
+                float(per_call) if per_call is not None else None,
+                divisor,
+            )
+
+    usage_rates = getattr(cat, "usage_rates", None)
+    if isinstance(usage_rates, dict) and event_type in usage_rates:
+        return event_type, None, 1.0
+    return None
+
+
 def _check_cloud_v2_usage_admission(
     org_id: str,
     dimension: str,
@@ -148,6 +286,8 @@ def _check_cloud_v2_usage_admission(
             raise
         return None
 
+    target_dimension, target_amount = _resolve_v2_admission_target(dimension, amount)
+
     org_ref: Any = SimpleNamespace(id=org_id, pk=org_id)
     try:
         from accounts.models.organization import Organization
@@ -164,18 +304,20 @@ def _check_cloud_v2_usage_admission(
 
     v2_res = check_v2_usage_admission(
         org_ref,
-        dimension,
-        amount=amount,
+        target_dimension,
+        amount=target_amount,
         period=period,
     )
     if v2_res.get("allowed"):
-        return CheckResult(allowed=True, dimension=dimension)
+        return CheckResult(allowed=True, dimension=target_dimension)
 
     return CheckResult(
         allowed=False,
         error_code=str(v2_res.get("error_code") or "FREE_TIER_LIMIT"),
-        reason=str(v2_res.get("reason") or f"Usage limit reached for {dimension}"),
-        dimension=dimension,
+        reason=str(
+            v2_res.get("reason") or f"Usage limit reached for {target_dimension}"
+        ),
+        dimension=target_dimension,
         current_usage=float(v2_res.get("current_usage") or 0.0),
         limit=float(v2_res.get("free_allowance") or 0.0),
         upgrade_cta=UpgradeCTA(
@@ -252,20 +394,34 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
         return refusal
 
     # Resolve event_type → dimension + amount
+    v2_only_call_type = False
+    v2_divisor = 1.0
+    per_call_default: float | None = None
     try:
         call_type_config = config.get_call_type(event_type)
+        dimension = call_type_config.dimension
+        per_call_default = call_type_config.per_call
     except KeyError:
-        logger.warning(
-            "check_usage_unknown_event_type", event_type=event_type, org_id=org_id
-        )
-        return CheckResult(
-            allowed=True
-        )  # Unknown type — don't block, log for investigation
+        v2_fallback = _resolve_v2_call_type_fallback(event_type)
+        if v2_fallback is None:
+            logger.warning(
+                "check_usage_unknown_event_type", event_type=event_type, org_id=org_id
+            )
+            return CheckResult(
+                allowed=True
+            )  # Unknown type — don't block, log for investigation
+        dimension, per_call_default, v2_divisor = v2_fallback
+        v2_only_call_type = True
 
-    dimension = call_type_config.dimension
     refusal = _budget_pause_refusal(org_id, dimension)
     if refusal is not None:
         return refusal
+
+    effective_v2_dim, _ = _resolve_v2_admission_target(dimension, amount or 1.0)
+    if effective_v2_dim != dimension:
+        refusal = _budget_pause_refusal(org_id, effective_v2_dim)
+        if refusal is not None:
+            return refusal
 
     # Stripe exhausted its retry window (grace period) without payment.
     # past_due stays soft — the grace period itself never blocks.
@@ -285,15 +441,30 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
     # Resolve amount from config if not explicitly provided
     resolved_amount = amount
     if resolved_amount == 0:
-        if call_type_config.per_call is not None:
-            resolved_amount = call_type_config.per_call
+        if per_call_default is not None:
+            resolved_amount = per_call_default
         else:
             resolved_amount = 1
+    if v2_only_call_type and v2_divisor > 1:
+        resolved_amount = resolved_amount / v2_divisor
 
     # Get plan
-    plan = _get_cached_plan(org_id)
-    plan_config = config.get_plan(plan)
+    plan = get_cached_plan(org_id)
     period = _get_current_period()
+    try:
+        plan_config = config.get_plan(plan)
+    except KeyError:
+        if not v2_only_call_type:
+            raise
+        # Call types resolved via the V2 fallback (for example under an empty V1
+        # billing config in test_the_credits_are_what_jev_is_charged) delegate
+        # directly to Cloud V2 admission when V1 plan definitions are absent.
+        v2_result = _check_cloud_v2_usage_admission(
+            org_id, dimension, resolved_amount, period
+        )
+        if v2_result is not None:
+            return v2_result
+        return CheckResult(allowed=True, dimension=dimension)
 
     # Check free tier hard cap
     if plan_config.usage_caps == "hard":
@@ -302,6 +473,8 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
         )
         if v2_result is not None:
             return v2_result
+        if v2_only_call_type:
+            return CheckResult(allowed=True, dimension=dimension)
 
         dim_config = config.get_dimension(dimension)
         configured_allowance = _configured_free_allowance(config, dimension, plan)
@@ -310,7 +483,7 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
             free_allowance_native = float(
                 configured_allowance * dim_config.native_to_display_divisor
             )
-            usage_key = f"usage:{org_id}:{dimension}:{period}"
+            usage_key = resolve_usage_key(org_id, dimension, period=period)
             result = _eval_check_quota(
                 usage_key, free_allowance_native, resolved_amount
             )
@@ -319,6 +492,7 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
             if current == -1:
                 # Over limit (includes explicit 0 allowance on hard-cap plans)
                 actual_current = float(get_redis().get(usage_key) or 0)
+                is_v2_plan = is_v2_first_plan_hint(plan)
                 return CheckResult(
                     allowed=False,
                     error_code="FREE_TIER_LIMIT",
@@ -330,8 +504,12 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
                     current_usage=actual_current,
                     limit=free_allowance_native,
                     upgrade_cta=UpgradeCTA(
-                        text="Upgrade to Team for pay-as-you-go usage",
-                        plan="team",
+                        text=(
+                            "Upgrade to Team for pay-as-you-go usage"
+                            if is_v2_plan
+                            else "Upgrade to Pay-as-you-go"
+                        ),
+                        plan="team" if is_v2_plan else "payg",
                     ),
                 )
 
@@ -350,7 +528,7 @@ def publish_quota(org_id: str, dimension: str, limit_native: float) -> None:
 def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
     config = BillingConfig.get()
     if plan is None:
-        plan = _get_cached_plan(org_id)
+        plan = get_cached_plan(org_id)
     else:
         try:
             get_redis().setex(f"plan:{org_id}", 300, plan)

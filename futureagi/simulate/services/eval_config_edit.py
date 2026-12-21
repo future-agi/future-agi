@@ -6,6 +6,10 @@ applied one way. Nothing here grades anything; each caller words its own
 answer to a refusal.
 """
 
+import uuid
+from typing import Any
+
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 
 from model_hub.models.eval_groups import EvalGroup
@@ -15,8 +19,18 @@ from model_hub.utils.eval_knowledge_base import (
     resolve_eval_knowledge_base,
     validate_eval_config_knowledge_bases,
 )
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from simulate.models import SimulateEvalConfig
+from simulate.services.harness_evals import regrade_mapping
+from tfc.utils.tenant_scope import scope_to_accessible_workspace
+
+# Machine-readable code returned with 409 when editing or re-running a harness result column.
+HARNESS_RESULT_COLUMN = "harness_result_column"
+
+# Deterministic PK namespace used by harness ingestion; checked as an O(1) read-time
+# belt alongside the persisted ``harness_managed`` flag before backfill completes.
+_HARNESS_EVAL_NAMESPACE = uuid.UUID("754ea237-3306-4c91-a718-c3e1c304689c")
 
 
 class EvalConfigEditRefused(Exception):
@@ -26,29 +40,152 @@ class EvalConfigEditRefused(Exception):
 def has_own_mapping(eval_config) -> bool:
     """Whether the config maps inputs of its own.
 
-    A row the harness fills keeps an empty mapping on purpose: later harness
-    runs write into it by its fixed id. A mapping that is not a dict reads as
-    empty, the way ``regrade_mapping`` reads it.
+    A mapping that is not a dict reads as empty, the way ``regrade_mapping``
+    reads it.
     """
     mapping = eval_config.mapping
     return isinstance(mapping, dict) and bool(mapping)
 
 
-def visible_eval_template_query(user_organization, workspace):
-    """Templates available from the active workspace plus global system templates."""
-    template_query = Q(organization__isnull=True)
-    if workspace is None:
-        return template_query | Q(organization=user_organization)
+def is_harness_managed(eval_config) -> bool:
+    """Whether the harness owns this result column.
 
-    workspace_query = Q(organization=user_organization, workspace=workspace)
-    if getattr(workspace, "is_default", False):
-        workspace_query |= Q(
-            organization=user_organization,
-            workspace__is_default=True,
-            workspace__organization_id=user_organization.id,
-        ) | Q(organization=user_organization, workspace__isnull=True)
+    Checks the persisted ``harness_managed`` flag first, then falls back to the
+    O(1) deterministic UUID5 primary key derived by harness ingestion so rows
+    written mid-deploy before backfill finishes are still protected without
+    extra database queries.
+    """
+    if bool(getattr(eval_config, "harness_managed", False)):
+        return True
+    name = getattr(eval_config, "name", None)
+    config_id = getattr(eval_config, "id", None)
+    run_test_id = getattr(eval_config, "run_test_id", None)
+    eval_template_id = getattr(eval_config, "eval_template_id", None)
+    if not (name and config_id and run_test_id and eval_template_id):
+        return False
+    expected_id = uuid.uuid5(
+        _HARNESS_EVAL_NAMESPACE,
+        f"{run_test_id}:{eval_template_id}:{name}",
+    )
+    return bool(config_id == expected_id)
 
-    return template_query | workspace_query
+
+def harness_column_refusal(
+    eval_config, *, harness_run: bool = False, bare_rerun: bool = False
+) -> str | None:
+    """The refusal for editing or re-running a harness-managed result column, or None.
+
+    Later harness runs write into a harness-managed column by its fixed id, so
+    neither edit route may change it.
+
+    ``bare_rerun`` is a request that changes no field and only grades the
+    column again. On a hosted harness run, the platform can grade a built-in
+    suite column (it has a ``regrade_mapping``), so that request is let
+    through; any other harness-managed column is refused.
+    """
+    if not is_harness_managed(eval_config):
+        return None
+    name = eval_config.name or "This evaluation"
+    if not bare_rerun:
+        return f"{name} is set by the harness and can't be edited here."
+    if harness_run and regrade_mapping(eval_config) is not None:
+        return None
+    if harness_run:
+        return (
+            f"{name} is set by the harness and can't be re-run here. "
+            'Use "Re-run evals" on the run to grade again the evals the platform can.'
+        )
+    return f"{name} is set by the harness and can't be re-run here."
+
+
+def keeps_own_mapping(name: str):
+    """A ``before_save`` for ``update_eval_config`` that refuses an edit leaving no mapping of its own.
+
+    ``name`` is taken before the edit, so a rename sent in the same body
+    doesn't change the words.
+    """
+
+    def refuse_without_mapping(edited):
+        if not has_own_mapping(edited):
+            raise EvalConfigEditRefused(f"{name} needs at least one input mapped")
+
+    return refuse_without_mapping
+
+
+def visible_eval_template_query(user_organization: Any, workspace: Any) -> Q:
+    """Templates visible from the active workspace plus built-in system templates.
+
+    Built-in templates (``owner="system"``, no organization, no workspace) are
+    visible everywhere. With no organization, no workspace, or a workspace of
+    another organization, only built-in templates are visible. Otherwise the
+    caller's workspace templates are visible, and the default workspace also
+    sees legacy organization-level rows (``workspace=None``).
+    """
+    organization_id = getattr(
+        user_organization,
+        "pk",
+        getattr(user_organization, "id", user_organization),
+    )
+    return visible_eval_template_q(organization_id or None, workspace)
+
+
+def unknown_eval_group_ids(eval_group_ids, user_organization, workspace):
+    """The ids among ``eval_group_ids`` that name neither a sample eval group
+    nor one of ``user_organization``'s eval groups visible from ``workspace``.
+
+    Empty values are ignored. Another organization's group is reported like an
+    id that does not exist.
+    """
+    wanted = {str(group_id) for group_id in eval_group_ids if group_id}
+    if not wanted:
+        return set()
+    workspace_groups = scope_to_accessible_workspace(
+        EvalGroup.no_workspace_objects.all(), user_organization, workspace
+    )
+    found = EvalGroup.no_workspace_objects.filter(id__in=wanted).filter(
+        Q(is_sample=True) | Q(pk__in=workspace_groups.values("pk"))
+    )
+    return wanted - {str(group_id) for group_id in found.values_list("id", flat=True)}
+
+
+def resolve_eval_templates(
+    evaluations_config: Any,
+    user_organization: Any,
+    workspace: Any,
+) -> dict[str, EvalTemplate] | None:
+    """Map each ``template_id`` in ``evaluations_config`` to its visible template.
+
+    Only non-deleted templates from ``visible_eval_template_query`` resolve.
+    Returns ``None`` when any id is unknown, malformed, deleted, or outside
+    that scope, so the caller can answer before writing anything.
+    """
+    if not evaluations_config:
+        return {}
+    try:
+        template_ids = {
+            str(uuid.UUID(str(eval_config_data["template_id"])))
+            for eval_config_data in evaluations_config
+            if eval_config_data.get("template_id")
+        }
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if not template_ids:
+        return {}
+
+    try:
+        templates = {
+            str(template.id): template
+            for template in EvalTemplate.no_workspace_objects.filter(
+                visible_eval_template_query(user_organization, workspace),
+                id__in=template_ids,
+                deleted=False,
+            )
+        }
+    except (ValueError, ValidationError):
+        return None
+    if set(templates) != template_ids:
+        return None
+    return templates
 
 
 def visible_eval_group_query(user_organization, workspace):
@@ -107,6 +244,7 @@ def update_eval_config(
             new_template = EvalTemplate.no_workspace_objects.get(
                 visible_eval_template_query(organization, workspace),
                 id=template_id,
+                deleted=False,
             )
         except EvalTemplate.DoesNotExist as missing:
             raise EvalConfigEditRefused("Evaluation template not found") from missing

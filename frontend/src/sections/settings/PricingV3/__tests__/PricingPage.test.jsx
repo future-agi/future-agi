@@ -21,6 +21,7 @@ vi.mock("src/utils/axios", () => ({
         upgradeToPayg: "/usage/v2/upgrade-to-payg/",
         addAddon: "/usage/v2/add-addon/",
         removeAddon: "/usage/v2/remove-addon/",
+        downgradeToFree: "/usage/v2/downgrade-to-free/",
       },
     },
   },
@@ -257,18 +258,20 @@ describe("PricingPage", () => {
     expect(screen.getByText("Data Retention")).toBeInTheDocument();
   });
 
-  it("toggles annual billing and shows save badge", async () => {
+  it("shows no annual saving or annual switch when the reply carries no catalog annual prices", async () => {
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
 
-    await waitFor(() => screen.getByText("Save 20%"));
-
-    // Toggle should exist
-    const toggle = screen.getByRole("checkbox");
-    expect(toggle).not.toBeChecked();
-
-    fireEvent.click(toggle);
-    expect(toggle).toBeChecked();
+    expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
+    // No hard-coded discount: without pricing_v2 annual prices there is
+    // nothing to state, so neither the switch nor a "Save" chip renders.
+    expect(
+      screen.queryByTestId("annual-billing-toggle"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Save \d+%/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/billed annually/i)).not.toBeInTheDocument();
+    // Add-on cards keep their monthly price.
+    expect(screen.getByTestId("addon-card-boost")).toHaveTextContent("$250.00");
   });
 
   it("renders usage-based pricing tiers from API", async () => {
@@ -336,7 +339,16 @@ describe("PricingPage", () => {
     );
   });
 
-  it("renders RL Environments & Simulate pricing without markup multipliers and keeps 0.0% markup scoped to AI Gateway", async () => {
+  // The only rate factor on the page is the AI Gateway's "1.0×"; RL
+  // Environments & Simulate are priced in credits, with no "<n>×" / "<n.n>x".
+  const expectOnlyGatewayRateFactor = (text) => {
+    const factors = (text.match(/\d+(?:\.\d+)?\s*×|\b\d+\.\d+x\b/gi) || []).map(
+      (m) => m.replace(/\s+/g, "").toLowerCase(),
+    );
+    expect(factors.filter((f) => f !== "1.0×")).toEqual([]);
+  };
+
+  it("renders RL Environments & Simulate pricing in credits and the AI Gateway row at 1.0×", async () => {
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
 
@@ -345,16 +357,24 @@ describe("PricingPage", () => {
     expect(rateTable).toHaveTextContent(
       "Active sandbox compute + model credits + Evals",
     );
+    const rlRow = screen.getByText("RL Environments & Simulate").closest("tr");
+    expect(rlRow).toHaveTextContent(
+      "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
+    );
+    expect(rlRow).toHaveTextContent("Includes Text & Voice Simulation");
+    expect(rateTable).not.toHaveTextContent("$0.25/min");
+    expect(rateTable).not.toHaveTextContent("$0.20/min");
+    expect(rlRow?.textContent || "").not.toMatch(/\$0\s*model fee|on BYOK/i);
     expect(rateTable).toHaveTextContent("AI Gateway (Direct Model Usage)");
     expect(rateTable).toHaveTextContent("0.0% markup (1.0×)");
-    expect(rateTable.textContent).not.toMatch(/1\.2[×x]/i);
-    expect(document.body.textContent).not.toMatch(/1\.2[×x]/i);
+    expectOnlyGatewayRateFactor(rateTable.textContent);
+    expectOnlyGatewayRateFactor(document.body.textContent);
 
     fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
     await waitFor(() => {
       expect(screen.getByLabelText("Close usage rates")).toBeInTheDocument();
     });
-    expect(document.body.textContent).not.toMatch(/1\.2[×x]/i);
+    expectOnlyGatewayRateFactor(document.body.textContent);
   });
 
   it("discloses exact prorated amount charged today and next renewal date before confirming upgrade (OME-1622)", async () => {
@@ -467,7 +487,7 @@ describe("PricingPage", () => {
     renderWithQuery(<PricingPage />);
 
     fireEvent.click(
-      await screen.findByRole("button", { name: /Switch to Free/i }),
+      await screen.findByRole("button", { name: /Switch to Developer/i }),
     );
     const details = await screen.findByTestId("downgrade-preview-details");
     expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
@@ -480,6 +500,59 @@ describe("PricingPage", () => {
     );
     expect(screen.getByTestId("downgrade-lost-features")).toHaveTextContent(
       "Workspaces: 10 -> 1",
+    );
+  });
+
+  it("uses Developer wording, never 'Free', from the switch button to the success toast (OME-1622)", async () => {
+    const { enqueueSnackbar } = await import("notistack");
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              target_plan: "developer",
+              billing_interval: "monthly",
+              direction: "downgrade",
+              estimated_charge_today_usd: 0.0,
+              recurring_usd: 0.0,
+              effective_date: "2027-01-01",
+              next_renewal_date: "2027-01-01",
+              removed_addons: [],
+              lost_features: [],
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Switch to Free/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Switch to Developer/i }),
+    );
+    await screen.findByTestId("downgrade-preview-details");
+    expect(screen.getByText("Switch to Developer plan?")).toBeInTheDocument();
+    expect(screen.queryByText(/downgrade to free/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Downgrade Plan/i }));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/downgrade-to-free/", {}),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Downgraded to Developer plan",
+        { variant: "success" },
+      ),
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      "Downgraded to Free plan",
+      expect.anything(),
     );
   });
 
@@ -498,7 +571,9 @@ describe("PricingPage", () => {
     renderWithQuery(<PricingPage />);
 
     expect(
-      await screen.findByText(/Additional organization — one-time sign-up credits/i),
+      await screen.findByText(
+        /Additional organization — one-time sign-up credits/i,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/SCIM Provisioning/i)).not.toBeInTheDocument();
   });
@@ -604,7 +679,6 @@ describe("PricingPage", () => {
     ).toBeInTheDocument();
   });
 
-
   it("renders V2 plan columns in Compare plans and catalog-driven usage rates without $0-only rows", async () => {
     mockGet.mockResolvedValue({
       data: {
@@ -688,9 +762,11 @@ describe("PricingPage", () => {
       allAddonItems.some((item) => item.toLowerCase().includes("scim")),
     ).toBe(false);
 
-    const allMatrixFeatures = getFeatureGroups((v) => String(v)).flatMap(
-      (g) => g.features,
-    );
+    const { getV2FeatureGroups } = await import("../constants");
+    const allMatrixFeatures = [
+      ...getFeatureGroups((v) => String(v)),
+      ...getV2FeatureGroups(),
+    ].flatMap((g) => g.features);
     expect(allMatrixFeatures.some((f) => f.key === "has_scim")).toBe(false);
     expect(
       allMatrixFeatures.some((f) =>
@@ -703,7 +779,11 @@ describe("PricingPage", () => {
     vi.useFakeTimers();
     const { enqueueSnackbar } = await import("notistack");
     const originalUrl = window.location.href;
-    window.history.replaceState({}, "", "/pricing?upgrade=success&session_id=cs_pending_123");
+    window.history.replaceState(
+      {},
+      "",
+      "/pricing?upgrade=success&session_id=cs_pending_123",
+    );
 
     mockPut.mockResolvedValueOnce({
       status: 202,
@@ -817,10 +897,190 @@ describe("PricingPage", () => {
 
     expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
     // Expired Enterprise must NOT mark Pay-as-you-go as Current plan or mark Team/Business as Included
-    expect(screen.getByRole("button", { name: "Upgrade to PAYG" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Upgrade to PAYG" }),
+    ).toBeEnabled();
     expect(screen.queryByText("Included in your plan")).not.toBeInTheDocument();
     expect(screen.queryByText("Remove add-on")).not.toBeInTheDocument();
     expect(screen.queryByText(/Current: Enterprise/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Current:\s*Pay-as-you-go/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows immediate-removal and proration copy when removing Security Pack instead of end-of-period text", async () => {
+    const { enqueueSnackbar } = await import("notistack");
+    const { UNIFIED_PLANS, SECURITY_PACK_ADDON } = await import(
+      "../hostedSandboxPricing"
+    );
+    const staticText = JSON.stringify({ UNIFIED_PLANS, SECURITY_PACK_ADDON });
+    expect(staticText).not.toMatch(/\bSCIM\b/i);
+
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "business",
+          plan_v2: "business",
+          addons: [
+            {
+              key: "security_pack",
+              display_name: "Security Pack",
+              platform_fee_monthly: 250,
+              is_current: true,
+              features: {
+                has_saml_sso: true,
+                has_custom_roles: true,
+                has_audit_logs: true,
+              },
+            },
+          ],
+        },
+      },
+    });
+    mockPost.mockResolvedValueOnce({
+      data: { result: { action: "updated", plan: "security_pack" } },
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const removeBtn = await screen.findByRole("button", {
+      name: /Remove add-on/i,
+    });
+    fireEvent.click(removeBtn);
+
+    const notice = await screen.findByTestId("addon-remove-timing-notice");
+    expect(notice).toHaveTextContent(/turns off.*immediately/i);
+    expect(notice).toHaveTextContent(/prorated on your next invoice/i);
+    expect(notice.textContent).not.toMatch(
+      /remain active until the end of the current billing period/i,
+    );
+
+    const confirmBtn = screen.getByRole("button", { name: /^Remove$/i });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Security Pack removed immediately. Prorated credit will appear on your next invoice.",
+        expect.objectContaining({ variant: "info" }),
+      );
+    });
+  });
+  it("never renders Current: Pay-as-you-go status alert when plan is developer and reflects dynamic team monthly_usd (OME-1818 / OME-1618)", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "developer",
+          plan_v2: "developer",
+          pricing_v2: {
+            plans: {
+              developer: {
+                display_name: "Developer",
+                monthly_usd: 0,
+                features: {},
+              },
+              team: {
+                display_name: "Team",
+                monthly_usd: 49,
+                features: {},
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+    expect(
+      await screen.findByText(/Team \(\$49\.00\/mo\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Current:\s*Pay-as-you-go/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("allows upgrade confirmation when plan-change preview endpoint returns 404 or 501 (PR #9895)", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "free",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (String(url).includes("preview")) {
+        // Real frontend/src/utils/axios.js interceptor rejects with { statusCode, ...errData }
+        return Promise.reject({
+          statusCode: 404,
+          result: "Not Found",
+          transportCode: "ERR_BAD_REQUEST",
+        });
+      }
+      return Promise.resolve({
+        data: { result: { checkout_url: "https://checkout.stripe.com/test" } },
+      });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const upgradeBtn = await screen.findByRole("button", {
+      name: /Upgrade to PAYG/i,
+    });
+    fireEvent.click(upgradeBtn);
+
+    const confirmBtn = await screen.findByRole("button", {
+      name: /Confirm upgrade/i,
+    });
+    await waitFor(() => {
+      expect(confirmBtn).toBeEnabled();
+    });
+    expect(
+      screen.getByText(
+        /The exact amount, including any proration, is shown by Stripe before you pay\./i,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("allows upgrade confirmation when preview endpoint rejects with axios interceptor { statusCode: 501 }", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "free",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (String(url).includes("preview")) {
+        return Promise.reject({
+          statusCode: 501,
+          result: "Not Implemented",
+        });
+      }
+      return Promise.resolve({
+        data: { result: { checkout_url: "https://checkout.stripe.com/test" } },
+      });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const upgradeBtn = await screen.findByRole("button", {
+      name: /Upgrade to PAYG/i,
+    });
+    fireEvent.click(upgradeBtn);
+
+    const confirmBtn = await screen.findByRole("button", {
+      name: /Confirm upgrade/i,
+    });
+    await waitFor(() => {
+      expect(confirmBtn).toBeEnabled();
+    });
   });
 
   describe("Dedicated Warm Pool purchase gate (OME-1592)", () => {

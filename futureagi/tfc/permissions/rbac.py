@@ -222,7 +222,11 @@ def bound_key_names_other_workspace(request, workspace_id) -> bool:
     if not _is_workspace_bound_key(request):
         return False
     own_workspace = request.org_api_key.workspace
-    if own_workspace is None or own_workspace.deleted:
+    if (
+        own_workspace is None
+        or own_workspace.deleted
+        or not getattr(own_workspace, "is_active", True)
+    ):
         return True
     own = uuid.UUID(str(request.org_api_key.workspace_id))
     current = getattr(getattr(request, "workspace", None), "id", None)

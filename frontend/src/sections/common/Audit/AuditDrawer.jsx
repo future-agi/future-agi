@@ -9,7 +9,6 @@ import {
   Button,
   Collapse,
   Divider,
-  Drawer,
   IconButton,
   MenuItem,
   Select,
@@ -19,6 +18,7 @@ import {
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import {
   fetchAllAudit,
   isAuditLogConfigured,
@@ -438,7 +438,7 @@ AuditLogPanel.propTypes = {
 
 export default function AuditDrawer({ open, onClose, scope, title }) {
   return (
-    <Drawer
+    <SideDrawer
       anchor="right"
       open={open}
       onClose={onClose}
@@ -452,7 +452,7 @@ export default function AuditDrawer({ open, onClose, scope, title }) {
         enabled={Boolean(open)}
         onClose={onClose}
       />
-    </Drawer>
+    </SideDrawer>
   );
 }
 

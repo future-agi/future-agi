@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ionos-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "IONOS Cloud"
 description: "Orchestrate IONOS Cloud virtual data centers, compute servers, volumes, and managed Kubernetes."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://api.ionos.com/docs/cloud/v6/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.ionos.com/docs/cloud/v6/"

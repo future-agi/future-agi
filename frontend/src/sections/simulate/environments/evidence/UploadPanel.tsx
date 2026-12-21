@@ -310,7 +310,7 @@ function TranscriptMode({
               </Stack>
             ))}
             <Box>
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => {
@@ -429,6 +429,7 @@ function FileMode({ onDataset }: { onDataset: (datasetId: string) => void }) {
   const datasetId = upload.data?.dataset_id ?? null;
   const progress = useDatasetCreationProgress(datasetId);
   const done = progress.data?.is_completed;
+  const partial = progress.data?.processing_status === "partial";
   const failed = progress.data?.is_failed;
 
   useEffect(() => {
@@ -451,7 +452,10 @@ function FileMode({ onDataset }: { onDataset: (datasetId: string) => void }) {
     upload.mutate(file);
   };
 
-  if (upload.isPending || (datasetId && !done && !failed && !progress.isError))
+  if (
+    upload.isPending ||
+    (datasetId && !done && !partial && !failed && !progress.isError)
+  )
     return (
       <Box sx={{ p: 2 }}>
         <ContentSkeleton variant="rows" rows={3} label={UPLOAD_COPY.reading} />
@@ -460,14 +464,18 @@ function FileMode({ onDataset }: { onDataset: (datasetId: string) => void }) {
         </Typography>
       </Box>
     );
-  if (upload.isError || failed || progress.isError)
+  if (upload.isError || partial || failed || progress.isError)
     return (
       <Box sx={{ p: 2 }}>
         <ErrorState
           title={UPLOAD_COPY.fileError}
           detail={
             progress.data?.error_message ||
-            (upload.error ? errorText(upload.error) : undefined)
+            (partial
+              ? "Dataset import completed partially. Some rows could not be saved."
+              : upload.error
+                ? errorText(upload.error)
+                : undefined)
           }
           onRetry={() => {
             upload.reset();

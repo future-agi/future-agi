@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,9 +30,10 @@ import (
 //
 // Thread-safe: protects the cache with a RWMutex.
 type OrgProviderCache struct {
-	mu        sync.RWMutex
-	providers map[string]Provider              // key: "orgID:providerID"
-	baseCfgs  map[string]config.ProviderConfig // providerID → base config
+	mu           sync.RWMutex
+	providers    map[string]Provider              // key: "orgID:providerID"
+	fingerprints map[string][32]byte              // key: "orgID:providerID" -> credential digest
+	baseCfgs     map[string]config.ProviderConfig // providerID → base config
 
 	// allowPrivateBaseURLs lets an org base_url point at private and LAN
 	// addresses; see validateBaseURL.
@@ -47,9 +49,38 @@ type OrgProviderCache struct {
 func NewOrgProviderCache(baseCfgs map[string]config.ProviderConfig, allowPrivateBaseURLs bool) *OrgProviderCache {
 	return &OrgProviderCache{
 		providers:            make(map[string]Provider),
+		fingerprints:         make(map[string][32]byte),
 		baseCfgs:             baseCfgs,
 		allowPrivateBaseURLs: allowPrivateBaseURLs && !config.IsCloudDeployment(),
 	}
+}
+
+// credentialDigest hashes the credential fields that identify a cached org
+// provider instance so any key rotation automatically evicts a stale instance.
+func credentialDigest(apiKey string, tenantCfg *tenant.ProviderConfig) [32]byte {
+	h := sha256.New()
+	write := func(s string) {
+		var lenBuf [8]byte
+		n := uint64(len(s))
+		for i := range lenBuf {
+			lenBuf[i] = byte(n >> (8 * i))
+		}
+		h.Write(lenBuf[:])
+		h.Write([]byte(s))
+	}
+	write(apiKey)
+	if tenantCfg != nil {
+		write(tenantCfg.APIKey)
+		write(tenantCfg.BaseURL)
+		write(tenantCfg.AWSAccessKeyID)
+		write(tenantCfg.AWSSecretAccessKey)
+		write(tenantCfg.AWSRegion)
+		write(tenantCfg.AWSSessionToken)
+		write(tenantCfg.ServiceAccountJSON)
+	}
+	var sum [32]byte
+	h.Sum(sum[:0])
+	return sum
 }
 
 // SetDefaultQueueTimeout sets the queue wait (provider_defaults.queue_timeout)
@@ -79,22 +110,30 @@ func (c *OrgProviderCache) GetOrCreate(orgID, providerID, apiKey string) (Provid
 // providerID (managed mode); otherwise it is layered onto that entry.
 func (c *OrgProviderCache) GetOrCreateWithTenantConfig(orgID, providerID, apiKey string, tenantCfg *tenant.ProviderConfig, dryRun ...bool) (Provider, error) {
 	key := orgID + ":" + providerID
+	digest := credentialDigest(apiKey, tenantCfg)
 
-	// Fast path: already cached.
+	// Fast path: already cached with matching credentials.
 	c.mu.RLock()
 	if p, ok := c.providers[key]; ok {
-		c.mu.RUnlock()
-		return p, nil
+		if fp, hasFP := c.fingerprints[key]; hasFP && fp == digest {
+			c.mu.RUnlock()
+			return p, nil
+		}
 	}
 	c.mu.RUnlock()
 
-	// Slow path: create new provider instance.
+	// Slow path: create new provider instance (evicting any stale credentials).
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	// Double-check under write lock.
 	if p, ok := c.providers[key]; ok {
-		return p, nil
+		if fp, hasFP := c.fingerprints[key]; hasFP && fp == digest {
+			return p, nil
+		}
+		p.Close()
+		delete(c.providers, key)
+		delete(c.fingerprints, key)
 	}
 
 	baseCfg, ok := c.baseConfig(providerID, tenantCfg)
@@ -146,7 +185,11 @@ func (c *OrgProviderCache) GetOrCreateWithTenantConfig(orgID, providerID, apiKey
 		return nil, fmt.Errorf("creating org provider %s/%s: %w", orgID, providerID, err)
 	}
 
+	if c.fingerprints == nil {
+		c.fingerprints = make(map[string][32]byte)
+	}
 	c.providers[key] = p
+	c.fingerprints[key] = digest
 	slog.Info("created per-org provider",
 		"org_id", orgID,
 		"provider", providerID,
@@ -155,6 +198,93 @@ func (c *OrgProviderCache) GetOrCreateWithTenantConfig(orgID, providerID, apiKey
 	)
 
 	return p, nil
+}
+
+// CreateTransientWithKey constructs a one-shot provider instance for a single
+// request using apiKey layered over tenantCfg (when present) or the base config
+// for providerID. The instance is never inserted into the cache so per-request
+// credentials cannot evict an org's stored provider or leak across requests;
+// callers must Close the returned provider when the request ends.
+func (c *OrgProviderCache) CreateTransientWithKey(orgID, providerID, apiKey string, tenantCfg *tenant.ProviderConfig) (Provider, error) {
+	if strings.TrimSpace(apiKey) == "" {
+		return nil, fmt.Errorf("provider key is required for transient provider %q", providerID)
+	}
+	baseCfg, ok := c.baseConfig(providerID, tenantCfg)
+	if !ok {
+		fallbackURL, fallbackFormat, hasFallback := defaultProviderEndpoint(providerID)
+		if !hasFallback {
+			return nil, fmt.Errorf("no base config for provider %q", providerID)
+		}
+		baseCfg = config.ProviderConfig{
+			BaseURL:        fallbackURL,
+			APIFormat:      fallbackFormat,
+			DefaultTimeout: 60 * time.Second,
+		}
+	}
+	if tenantCfg != nil && tenantCfg.BaseURL != "" {
+		if err := validateBaseURL(tenantCfg.BaseURL, c.allowPrivateBaseURLs); err != nil {
+			return nil, fmt.Errorf("org %s provider %s: %w", orgID, providerID, err)
+		}
+	}
+	orgCfg := resolveOrgConfig(baseCfg, apiKey, tenantCfg)
+	if orgCfg.BaseURL == "" && !hasDefaultUpstream(providerID, orgCfg) {
+		return nil, &ConfigurationError{
+			ProviderID: providerID,
+			Problem:    "base_url is required because no upstream endpoint is configured for this provider",
+		}
+	}
+	c.mu.RLock()
+	qt := c.queueTimeout
+	c.mu.RUnlock()
+	applyConcurrencyDefaults(&orgCfg, qt)
+	if tenantCfg != nil && tenantCfg.BaseURL != "" {
+		if IsSystemOneFormat(orgCfg.APIFormat) {
+			orgCfg.DialContext, orgCfg.Proxy = netguard.Proxied(net.Dialer{}, c.allowPrivateBaseURLs, decisionProxy)
+		} else {
+			orgCfg.DialContext = orgDialContext(c.allowPrivateBaseURLs)
+			if orgCfg.APIFormat == "openai" {
+				orgCfg.DecisionDialContext, orgCfg.DecisionProxy = netguard.Proxied(net.Dialer{}, c.allowPrivateBaseURLs, decisionProxy)
+			}
+		}
+	}
+	p, err := createProvider(orgInstanceID(providerID, orgID), orgCfg)
+	if err != nil {
+		return nil, fmt.Errorf("creating transient org provider %s/%s: %w", orgID, providerID, err)
+	}
+	return p, nil
+}
+
+// defaultProviderEndpoint returns the standard upstream endpoint and wire
+// format for well-known providers when config.yaml has no entry for providerID.
+func defaultProviderEndpoint(providerID string) (baseURL, apiFormat string, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(providerID)) {
+	case "openai":
+		return "https://api.openai.com/v1", "openai", true
+	case "anthropic":
+		return "https://api.anthropic.com", "anthropic", true
+	case "gemini", "google":
+		return "https://generativelanguage.googleapis.com", "gemini", true
+	case "groq":
+		return "https://api.groq.com/openai/v1", "openai", true
+	case "mistral":
+		return "https://api.mistral.ai/v1", "openai", true
+	case "openrouter":
+		return "https://openrouter.ai/api/v1", "openai", true
+	case "xai":
+		return "https://api.x.ai/v1", "openai", true
+	case "deepseek":
+		return "https://api.deepseek.com/v1", "openai", true
+	case "together", "together_ai":
+		return "https://api.together.xyz/v1", "openai", true
+	case "fireworks", "fireworks_ai":
+		return "https://api.fireworks.ai/inference/v1", "openai", true
+	case "perplexity":
+		return "https://api.perplexity.ai", "openai", true
+	case "cohere":
+		return "https://api.cohere.com/compatibility/v1", "openai", true
+	default:
+		return "", "", false
+	}
 }
 
 // orgInstanceID is the ID of the instance GetOrCreateWithTenantConfig builds
@@ -504,6 +634,7 @@ func (c *OrgProviderCache) Evict(orgID string) {
 		if len(key) > len(orgID) && key[:len(orgID)+1] == orgID+":" {
 			p.Close()
 			delete(c.providers, key)
+			delete(c.fingerprints, key)
 		}
 	}
 }
@@ -516,6 +647,7 @@ func (c *OrgProviderCache) EvictAll() {
 	for key, p := range c.providers {
 		p.Close()
 		delete(c.providers, key)
+		delete(c.fingerprints, key)
 	}
 }
 

@@ -68,7 +68,6 @@ def no_outbound_email():
         patch("accounts.utils.process_post_registration"),
         patch("accounts.utils.track_mixpanel_event"),
         patch("accounts.utils.mixpanel_tracker"),
-        patch("accounts.views.signup.track_mixpanel_event"),
     ):
         yield mail
 
@@ -507,10 +506,17 @@ class TestFailedSignupsDoNotCount:
         response = _signup(api_client, f"taken@{DOMAIN}")
 
         assert response.status_code == status.HTTP_200_OK
-        assert cache.get(_ip_key()) == 0
-        assert cache.get(_unconfirmed_domain_key()) == 0
+        assert cache.get(_ip_key()) == 1
+        assert cache.get(_unconfirmed_domain_key()) == 1
         assert cache.get(_domain_key()) is None
-        assert _signup(api_client, f"fresh@{DOMAIN}").status_code == 200
+        assert (
+            _signup(api_client, f"taken@{DOMAIN}").status_code
+            == status.HTTP_403_FORBIDDEN
+        )
+        assert (
+            _signup(api_client, f"fresh@{DOMAIN}").status_code
+            == status.HTTP_403_FORBIDDEN
+        )
 
     def test_rejected_address(self, db, api_client):
         """A personal address is refused inside account creation, after the
@@ -548,6 +554,27 @@ class TestFailedSignupsDoNotCount:
         assert cache.get(_ip_key()) == 0
         assert cache.get(_unconfirmed_domain_key()) == 0
         assert cache.get(_domain_key()) is None
+
+    def test_unexpected_error_log_names_the_error_type_only(self, db, api_client):
+        """The catch-all logs no traceback or message: a database error from
+        account creation can quote the submitted address."""
+        from django.db import IntegrityError
+
+        email = f"quoted-in-error@{DOMAIN}"
+        error = IntegrityError(f"duplicate key value (email)=({email})")
+        with (
+            patch("accounts.views.signup.first_signup", side_effect=error),
+            capture_logs() as logs,
+        ):
+            response = _signup(api_client, email)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        (record,) = [e for e in logs if e["event"] == "Error during signup"]
+        assert record["log_level"] == "error"
+        assert record["error_type"] == "IntegrityError"
+        assert record["reason"] == "unexpected_error"
+        assert "exc_info" not in record
+        assert email not in str(record)
 
 
 @pytest.mark.integration

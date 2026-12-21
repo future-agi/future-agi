@@ -93,7 +93,7 @@ func TestBedrockClaudeMessagesDialectUsageStream(t *testing.T) {
 	}
 	close(chunks)
 
-	events, errs := anthropicfmt.New().StreamEventsFromCanonical(context.Background(), chunks)
+	events, errs := anthropicfmt.New().StreamEventsFromCanonical(context.Background(), nil, chunks)
 	var delta map[string]any
 	timeout := time.After(3 * time.Second)
 	for done := false; !done; {

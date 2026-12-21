@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cloudflare-r2"
-version: "1.0.0"
+version: "1.0.1"
 name: "Cloudflare R2 Storage"
 description: "Manage Cloudflare R2 zero-egress S3-compatible buckets, custom domains, lifecycle rules, and Sippy."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.cloudflare.com/api/resources/r2/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.cloudflare.com/api/resources/r2/"

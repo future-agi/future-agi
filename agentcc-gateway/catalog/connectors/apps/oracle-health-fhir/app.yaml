@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "oracle-health-fhir"
-version: "1.0.0"
+version: "1.0.1"
 name: "Oracle Health FHIR"
 description: "Integrate Millennium hospital charts, allergy lists, diagnostics, and scheduling via Oracle Health."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.oracle.com/en/industries/health/millennium-platform-apis/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.oracle.com/en/industries/health/millennium-platform-apis/"

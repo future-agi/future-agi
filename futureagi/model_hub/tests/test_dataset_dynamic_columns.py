@@ -15,17 +15,21 @@ Endpoints covered:
 """
 
 import json
+import logging
 import socket
 import time
 import uuid
 from concurrent.futures import Future
+from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 import pytest
 import urllib3
+from django.test import override_settings
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
+from sentry_sdk.integrations.logging import LoggingIntegration
 from structlog.processors import format_exc_info
 from structlog.testing import capture_logs
 
@@ -43,10 +47,12 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.openai_tools import Tools
+from model_hub.utils.api_column_errors import ApiColumnCellError, api_column_error_cell
 from model_hub.utils.api_column_request import (
     ADDRESS_REFUSED_MESSAGE,
     HOST_NOT_RESOLVED_MESSAGE,
     INVALID_HEADER_MESSAGE,
+    INVALID_METHOD_MESSAGE,
     INVALID_URL_MESSAGE,
     SECRET_NOT_FOUND_MESSAGE,
     URL_CREDENTIALS_MESSAGE,
@@ -79,7 +85,8 @@ from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
-from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked
+from tfc.tests.sentry_capture import sentry_capture
+from tfc.utils.ssrf_guard import _DEFAULT_MAX_BODY_BYTES, HostNotResolved, SsrfBlocked
 
 
 def _submit_inline(fn, *args):
@@ -714,6 +721,7 @@ def main(**kwargs):
 class TestExecutePythonCodeViewSecurity(DynamicColumnsBaseTestCase):
     """Security tests for ExecutePythonCodeView."""
 
+    @override_settings(CUSTOM_CODE_COLUMNS_ENABLED=True)
     def test_dangerous_constructs_blocked(self):
         """Dangerous Python constructs (imports, eval, exec, open) must be blocked.
 
@@ -754,15 +762,61 @@ class TestExecutePythonCodeViewSecurity(DynamicColumnsBaseTestCase):
         assert result == "diagnosis complete"
         assert error_info is None
 
+    @override_settings(CUSTOM_CODE_COLUMNS_ENABLED=True)
     def test_missing_main_function(self):
-        """Test that missing main function returns error."""
+        """A missing main function comes back from the sandbox as a cell error."""
         view = ExecutePythonCodeView()
         dataset, _, rows = self.create_test_dataset()
 
-        result, error_info = view._execute_python_code(rows[0], "x = 1 + 1")
+        # The code-executor's own answer to code without main(); its test is
+        # tests/test_code_executor_raw_result.py.
+        with patch(
+            "agentic_eval.core_evals.fi_utils.sandbox.execute_sandboxed_python",
+            return_value={
+                "status": "error",
+                "data": "Must define evaluate() or main()",
+            },
+        ):
+            result, error_info = view._execute_python_code(rows[0], "x = 1 + 1")
 
         assert "main" in result.lower()
-        assert error_info is not None
+        assert error_info == {"reason": result}
+
+    @override_settings(CUSTOM_CODE_COLUMNS_ENABLED=True)
+    def test_python_column_fails_closed_without_executor(self):
+        """With no code-executor reachable, the cell gets the setup error."""
+        from agentic_eval.core_evals.fi_utils import sandbox
+
+        _, _, rows = self.create_test_dataset()
+        with patch.object(sandbox, "_call_executor_service", return_value=None):
+            result, error_info = ExecutePythonCodeView()._execute_python_code(
+                rows[0], "def main(**kwargs): return 42"
+            )
+
+        assert result == sandbox.EXECUTOR_UNAVAILABLE_MESSAGE
+        assert error_info == {"reason": result}
+
+    @override_settings(CUSTOM_CODE_COLUMNS_ENABLED=True)
+    def test_python_column_keeps_raw_string_number_and_dict(self):
+        from model_hub.views.develop_dataset import (
+            ExecutePythonCodeView as LegacyExecutePythonCodeView,
+        )
+
+        _, _, rows = self.create_test_dataset()
+        for view_class in (ExecutePythonCodeView, LegacyExecutePythonCodeView):
+            for raw_value in ("HI THERE", 42, {"score": 42, "label": "answer"}):
+                with self.subTest(view=view_class.__module__, raw_value=raw_value):
+                    with patch(
+                        "agentic_eval.core_evals.fi_utils.sandbox.execute_sandboxed_python",
+                        return_value={"status": "success", "data": raw_value},
+                    ) as sandbox_call:
+                        value, error_info = view_class()._execute_python_code(
+                            rows[0], "def main(**kwargs): return 42"
+                        )
+
+                    assert value == str(raw_value)
+                    assert error_info is None
+                    assert sandbox_call.call_args.kwargs["raw_result"] is True
 
 
 # =============================================================================
@@ -824,6 +878,98 @@ class TestConditionalColumnView(DynamicColumnsBaseTestCase):
             "conditional_branch_processing",
         }
         assert all(marker not in str(record) for record in logs)
+
+    def test_evaluate_condition_resolves_json_dot_and_array_notation(self):
+        """Conditional criteria resolve nested JSON dot and array paths."""
+        _, columns, rows = self.create_test_dataset(num_columns=1, num_rows=1)
+        column = columns[0]
+        row = rows[0]
+        cell = Cell.objects.get(row=row, column=column)
+        cell.value = json.dumps(
+            {
+                "user": {"tier": "pro"},
+                "items": [{"name": "alpha"}],
+                "score": 95,
+            }
+        )
+        cell.save()
+
+        captured_prompts = []
+
+        class _FakeRunPrompt:
+            def __init__(self, **kwargs):
+                captured_prompts.append(kwargs["messages"][0]["content"])
+
+            def litellm_response(self):
+                return "True", {}
+
+        view = ConditionalColumnView()
+        with patch(
+            "model_hub.views.dynamic_columns.RunPrompt", side_effect=_FakeRunPrompt
+        ):
+            assert (
+                view._evaluate_condition(
+                    f"{{{{{column.id}.user.tier}}}} == 'pro' and "
+                    f"{{{{ {column.id}.items[0].name }}}} == 'alpha' and "
+                    f"{{{{{column.id}.missing}}}} == ''",
+                    row,
+                )
+                is True
+            )
+
+        assert len(captured_prompts) == 1
+        assert "pro == 'pro'" in captured_prompts[0]
+        assert "alpha == 'alpha'" in captured_prompts[0]
+        assert " == ''" in captured_prompts[0]
+
+    def test_develop_dataset_evaluate_condition_resolves_json_dot_and_array_notation(
+        self,
+    ):
+        """develop_dataset.ConditionalColumnView (used by its conditional_column_async
+        Temporal activity) also resolves nested JSON dot and array paths."""
+        from model_hub.views.develop_dataset import (
+            ConditionalColumnView as DevelopConditionalColumnView,
+        )
+
+        _, columns, rows = self.create_test_dataset(num_columns=1, num_rows=1)
+        column = columns[0]
+        row = rows[0]
+        cell = Cell.objects.get(row=row, column=column)
+        cell.value = json.dumps(
+            {
+                "user": {"tier": "pro"},
+                "items": [{"name": "alpha"}],
+            }
+        )
+        cell.save()
+
+        captured_prompts = []
+
+        class _FakeRunPrompt:
+            def __init__(self, **kwargs):
+                captured_prompts.append(kwargs["messages"][0]["content"])
+
+            def litellm_response(self):
+                return "True", {}
+
+        view = DevelopConditionalColumnView()
+        with patch(
+            "model_hub.views.develop_dataset.RunPrompt", side_effect=_FakeRunPrompt
+        ):
+            assert (
+                view._evaluate_condition(
+                    f"{{{{{column.id}.user.tier}}}} == 'pro' and "
+                    f"{{{{ {column.id}.items[0].name }}}} == 'alpha' and "
+                    f"{{{{{column.id}.missing}}}} == ''",
+                    row,
+                )
+                is True
+            )
+
+        assert len(captured_prompts) == 1
+        assert "pro == 'pro'" in captured_prompts[0]
+        assert "alpha == 'alpha'" in captured_prompts[0]
+        assert " == ''" in captured_prompts[0]
 
     def test_conditional_missing_config(self):
         """Test that missing config returns bad request."""
@@ -1645,6 +1791,806 @@ class TestAddApiColumnViewHelpers(DynamicColumnsBaseTestCase):
 
 
 # =============================================================================
+# AddApiColumnView call failures
+# =============================================================================
+SECRET_VALUE = "sk-test-SECRET-VALUE"
+API_HOST = "api.example.test"
+API_URL = f"https://{API_HOST}/v1"
+LEAKY_URL = f"{API_URL}?api_key={SECRET_VALUE}"
+PUBLIC_IP = "203.0.113.10"
+SECRET_MESSAGE = SECRET_NOT_FOUND_MESSAGE
+SECRET_FAILURE = (
+    SECRET_MESSAGE,
+    {"reason": SECRET_MESSAGE, "error_code": "secret_unavailable"},
+)
+UNEXPECTED_MESSAGE = "Unexpected error while calling the API."
+REQUEST_INVALID_MESSAGE = "The API request could not be sent as configured."
+INVALID_RESPONSE_MESSAGE = "The API response could not be read."
+HTTP_500_MESSAGE = "API request failed with status 500."
+HTTP_500_INFOS = {
+    "reason": HTTP_500_MESSAGE,
+    "error_code": "http_error",
+    "response_status": 500,
+}
+CONNECTION_MESSAGE = "Could not connect to the API host."
+
+
+def _api_config(
+    *, url=API_URL, method="GET", params=None, headers=None, output_type="string"
+):
+    return {
+        "url": url,
+        "method": method,
+        "output_type": output_type,
+        "params": params or {},
+        "headers": headers or {},
+    }
+
+
+def _missing_secret_config():
+    return _api_config(
+        headers={"Authorization": {"type": "Secret", "value": str(uuid.uuid4())}}
+    )
+
+
+def _leaky_params():
+    """A resolved secret travels in the query string, so error text can hold it."""
+    return {"api_key": {"type": "PlainText", "value": SECRET_VALUE}}
+
+
+@contextmanager
+def _public_pool(*outcomes):
+    """Every host resolves to a public address and the pinned pool is a mock:
+    each request gets the next outcome, raised when it is an exception."""
+    with (
+        patch(
+            "tfc.utils.ssrf_guard._resolve_pinned_ip", return_value=PUBLIC_IP
+        ) as resolve,
+        patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
+    ):
+        open_pool.return_value.request.side_effect = list(outcomes)
+        yield resolve, open_pool
+
+
+def _ok_upstream(text="ok"):
+    return _upstream(200, text.encode())
+
+
+# Transport errors from the pool. Their text holds the full request URL.
+def _protocol_error():
+    return urllib3.exceptions.ProtocolError(f"Connection aborted: {LEAKY_URL}")
+
+
+def _new_connection_error():
+    return urllib3.exceptions.NewConnectionError(
+        None, f"Failed to establish a new connection: {LEAKY_URL}"
+    )
+
+
+def _connect_timeout():
+    return urllib3.exceptions.ConnectTimeoutError(f"Connect timed out: {LEAKY_URL}")
+
+
+def _read_timeout():
+    return urllib3.exceptions.ReadTimeoutError(None, LEAKY_URL, "Read timed out.")
+
+
+def _ssl_error():
+    return urllib3.exceptions.SSLError(f"certificate verify failed: {LEAKY_URL}")
+
+
+# Plain ValueErrors that safe_fetch does not wrap. http.client's text for a
+# refused header value holds the value itself.
+def _header_value_error():
+    return ValueError(f"Invalid header value b'{SECRET_VALUE}\\n'")
+
+
+def _header_encode_error():
+    return UnicodeEncodeError(
+        "latin-1", f"{SECRET_VALUE}’", 20, 21, "ordinal not in range(256)"
+    )
+
+
+def _oversized_upstream():
+    """A 200 whose body streams past safe_fetch's size limit."""
+    response = _upstream(200)
+    chunk = b"x" * (1024 * 1024)
+    response.stream.return_value = iter(
+        [chunk] * (_DEFAULT_MAX_BODY_BYTES // len(chunk) + 1)
+    )
+    return response
+
+
+def _undecodable_upstream():
+    """A 200 whose gzip body does not decode, after the request was sent."""
+    response = _upstream(200, headers={"Content-Encoding": "gzip"})
+    response.stream.side_effect = urllib3.exceptions.DecodeError(
+        "Received response with content-encoding: gzip, but failed to decode it."
+    )
+    return response
+
+
+def _long_integer_upstream():
+    """A 200 JSON body json.loads refuses with a plain ValueError (Python
+    limits int parsing to 4300 digits by default)."""
+    return _ok_upstream('{"n": ' + "1" * 5000 + "}")
+
+
+def _submit_inline(fn, *args):
+    future: Future[object] = Future()
+    try:
+        future.set_result(fn(*args))
+    except ApiColumnError as exc:
+        future.set_exception(exc)
+    return future
+
+
+def _run_api_worker(module, activity, *args, **kwargs):
+    with patch(f"model_hub.views.{module}.ThreadPoolExecutor") as pool:
+        pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
+        activity._original_func(*args, **kwargs)
+
+
+def _running_cells(dataset, column, rows):
+    for row in rows:
+        Cell.objects.create(
+            dataset=dataset,
+            column=column,
+            row=row,
+            value=None,
+            value_infos=json.dumps({}),
+            status=CellStatus.RUNNING.value,
+        )
+
+
+def _assert_handled_quietly(caplog, sentry_transport, error_code, count=1):
+    """Each failure is one warning; nothing reaches Sentry or leaks."""
+    failures = [
+        record
+        for record in caplog.records
+        if "api_column_call_failed" in record.getMessage()
+    ]
+    assert [record.levelno for record in failures] == [logging.WARNING] * count
+    assert all(error_code in record.getMessage() for record in failures)
+    # structlog's format_exc_info moves exc_info into an "exception" key of
+    # the event dict, which reaches the stdlib record as record.msg.
+    assert all(
+        isinstance(record.msg, dict)
+        and "exception" not in record.msg
+        and "exc_info" not in record.msg
+        for record in failures
+    )
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert sentry_transport.events == []
+    log_text = "\n".join(record.getMessage() for record in caplog.records)
+    assert SECRET_VALUE not in log_text
+    assert API_HOST not in log_text
+
+
+@pytest.fixture
+def sentry_transport():
+    with sentry_capture(
+        LoggingIntegration(level=logging.INFO, event_level=logging.ERROR)
+    ) as transport:
+        yield transport
+
+
+REQUEST_FAILURES = [
+    pytest.param(
+        lambda: _upstream(500),
+        "http_error",
+        "API request failed with status 500.",
+        id="http_error",
+    ),
+    pytest.param(
+        _protocol_error,
+        "connection_error",
+        "Could not connect to the API host.",
+        id="connection_error",
+    ),
+    pytest.param(
+        _new_connection_error,
+        "connection_error",
+        "Could not connect to the API host.",
+        id="connection_refused",
+    ),
+    pytest.param(
+        _connect_timeout,
+        "timeout",
+        "The API did not respond in time.",
+        id="connect_timeout",
+    ),
+    pytest.param(
+        _read_timeout,
+        "timeout",
+        "The API did not respond in time.",
+        id="read_timeout",
+    ),
+    pytest.param(
+        _ssl_error,
+        "tls_error",
+        "Could not establish a secure (TLS) connection to the API host.",
+        id="ssl_error",
+    ),
+    pytest.param(
+        lambda: _ok_upstream(f"<html>{SECRET_VALUE}</html>"),
+        "invalid_json",
+        "The API response was not valid JSON.",
+        id="invalid_json",
+    ),
+    pytest.param(
+        _oversized_upstream,
+        "response_too_large",
+        "The API response was too large.",
+        id="response_too_large",
+    ),
+    pytest.param(
+        _undecodable_upstream,
+        "invalid_response",
+        INVALID_RESPONSE_MESSAGE,
+        id="undecodable_body",
+    ),
+    pytest.param(
+        _long_integer_upstream,
+        "invalid_response",
+        INVALID_RESPONSE_MESSAGE,
+        id="integer_over_digit_limit",
+    ),
+    pytest.param(
+        _header_value_error,
+        "request_invalid",
+        REQUEST_INVALID_MESSAGE,
+        id="invalid_header_value",
+    ),
+    pytest.param(
+        _header_encode_error,
+        "request_invalid",
+        REQUEST_INVALID_MESSAGE,
+        id="non_latin1_header_value",
+    ),
+]
+
+# Both copies of the create task: the module whose ThreadPoolExecutor is
+# patched, the activity, and its extra keyword arguments.
+API_COLUMN_WORKERS = [
+    pytest.param(
+        "dynamic_columns",
+        add_api_column_async,
+        {"is_rerun": False},
+        id="dynamic_columns",
+    ),
+    pytest.param(
+        "develop_dataset",
+        develop_dataset_views.add_api_column_async,
+        {},
+        id="develop_dataset",
+    ),
+]
+
+
+@pytest.mark.django_db
+class TestAddApiColumnCallFailures:
+    """API-column call failures become per-cell errors with safe reasons."""
+
+    @pytest.fixture(autouse=True)
+    def _capture_info_logs(self, caplog):
+        caplog.set_level(logging.INFO)
+
+    @pytest.fixture
+    def api_dataset(self, organization, workspace, user):
+        dataset = Dataset.objects.create(
+            name="API Dataset",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            source=DatasetSourceChoices.BUILD.value,
+            model_type=ModelTypes.GENERATIVE_LLM.value,
+            column_order=[],
+            column_config={},
+        )
+        rows = [Row.objects.create(dataset=dataset, order=i) for i in range(3)]
+        column = Column.objects.create(
+            name="API Result",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.API_CALL.value,
+            dataset=dataset,
+        )
+        return dataset, column, rows
+
+    def test_missing_secret_header_fails_cell_without_request(
+        self, api_dataset, caplog, sentry_transport
+    ):
+        dataset, _, _ = api_dataset
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            result = AddApiColumnView()._make_api_call(
+                None, _missing_secret_config(), dataset=dataset
+            )
+
+        open_pool.assert_not_called()
+        assert result == SECRET_FAILURE
+        _assert_handled_quietly(caplog, sentry_transport, "secret_unavailable")
+
+    def test_malformed_secret_id_matches_missing_message(
+        self, api_dataset, caplog, sentry_transport
+    ):
+        dataset, _, _ = api_dataset
+        config = _api_config(
+            headers={"Authorization": {"type": "Secret", "value": "not-a-uuid"}}
+        )
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            result = AddApiColumnView()._make_api_call(None, config, dataset=dataset)
+
+        open_pool.assert_not_called()
+        assert result == SECRET_FAILURE
+        _assert_handled_quietly(caplog, sentry_transport, "secret_unavailable")
+
+    def test_deleted_secret_param_matches_missing_message(
+        self, api_dataset, organization, workspace, caplog, sentry_transport
+    ):
+        dataset, _, _ = api_dataset
+        secret = SecretModel.objects.create(
+            name="Deleted API key",
+            key=SECRET_VALUE,
+            organization=organization,
+            workspace=workspace,
+        )
+        secret.delete()
+        config = _api_config(
+            params={"api_key": {"type": "Secret", "value": str(secret.id)}}
+        )
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            result = AddApiColumnView()._make_api_call(None, config, dataset=dataset)
+
+        open_pool.assert_not_called()
+        assert result == SECRET_FAILURE
+        assert SECRET_VALUE not in json.dumps(result)
+        _assert_handled_quietly(caplog, sentry_transport, "secret_unavailable")
+
+    @pytest.mark.parametrize(
+        ("make_outcome", "error_code", "message"), REQUEST_FAILURES
+    )
+    def test_request_failures_are_handled_cell_errors(
+        self, make_outcome, error_code, message, caplog, sentry_transport
+    ):
+        config = _api_config(params=_leaky_params(), output_type="object")
+
+        with _public_pool(make_outcome()) as (_, open_pool):
+            result = AddApiColumnView()._make_api_call(None, config)
+
+        request = open_pool.return_value.request
+        request.assert_called_once()
+        assert f"api_key={SECRET_VALUE}" in request.call_args.args[1]
+        expected_infos = {"reason": message, "error_code": error_code}
+        if error_code == "http_error":
+            expected_infos["response_status"] = 500
+        assert result == (message, expected_infos)
+        assert SECRET_VALUE not in json.dumps(result)
+        assert API_HOST not in json.dumps(result)
+        _assert_handled_quietly(caplog, sentry_transport, error_code)
+
+    def test_unsupported_method_is_a_handled_cell_error(self, caplog, sentry_transport):
+        config = _api_config(method="TRACE", params=_leaky_params())
+
+        with _public_pool() as (resolve, open_pool):
+            result = AddApiColumnView()._make_api_call(None, config)
+
+        resolve.assert_not_called()
+        open_pool.assert_not_called()
+        assert result == (
+            INVALID_METHOD_MESSAGE,
+            {"reason": INVALID_METHOD_MESSAGE, "error_code": "request_invalid"},
+        )
+        _assert_handled_quietly(caplog, sentry_transport, "request_invalid")
+
+    def test_refused_address_is_a_handled_cell_error(self, caplog, sentry_transport):
+        config = _api_config(params=_leaky_params())
+
+        with (
+            patch(
+                "tfc.utils.ssrf_guard.socket.getaddrinfo",
+                return_value=[(2, 1, 6, "", ("10.0.0.5", 0))],
+            ) as resolve,
+            patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
+        ):
+            result = AddApiColumnView()._make_api_call(None, config)
+
+        resolve.assert_called_once()
+        open_pool.assert_not_called()
+        assert result == (
+            ADDRESS_REFUSED_MESSAGE,
+            {"reason": ADDRESS_REFUSED_MESSAGE, "error_code": "address_refused"},
+        )
+        _assert_handled_quietly(caplog, sentry_transport, "address_refused")
+
+    def test_bad_port_is_a_handled_cell_error(self, caplog, sentry_transport):
+        config = _api_config(url=f"https://{API_HOST}:99999/v1", params=_leaky_params())
+
+        with _public_pool() as (resolve, open_pool):
+            result = AddApiColumnView()._make_api_call(None, config)
+
+        resolve.assert_not_called()
+        open_pool.assert_not_called()
+        assert result == (
+            ADDRESS_REFUSED_MESSAGE,
+            {"reason": ADDRESS_REFUSED_MESSAGE, "error_code": "address_refused"},
+        )
+        _assert_handled_quietly(caplog, sentry_transport, "address_refused")
+
+    def test_secret_header_with_newline_is_a_handled_cell_error(
+        self, api_dataset, organization, workspace, caplog, sentry_transport
+    ):
+        dataset, _, _ = api_dataset
+        secret = SecretModel.objects.create(
+            name="Pasted API key",
+            key=f"{SECRET_VALUE}\nX-Injected: 1",
+            organization=organization,
+            workspace=workspace,
+        )
+        config = _api_config(
+            headers={"Authorization": {"type": "Secret", "value": str(secret.id)}}
+        )
+
+        with _public_pool(_header_value_error()) as (_, open_pool):
+            result = AddApiColumnView()._make_api_call(None, config, dataset=dataset)
+
+        open_pool.assert_not_called()
+        assert result[1]["error_code"] == "request_invalid"
+        assert SECRET_VALUE not in json.dumps(result)
+        _assert_handled_quietly(caplog, sentry_transport, "request_invalid")
+
+    def test_unexpected_exception_still_reaches_sentry(self, caplog, sentry_transport):
+        with patch(
+            "model_hub.views.dynamic_columns.send_api_request",
+            side_effect=RuntimeError("synthetic failure"),
+        ):
+            result = AddApiColumnView()._make_api_call(None, _api_config())
+
+        assert result == (
+            UNEXPECTED_MESSAGE,
+            {"reason": UNEXPECTED_MESSAGE, "error_code": "unexpected"},
+        )
+        assert len(sentry_transport.events) == 1
+        assert sentry_transport.events[0]["level"] == "error"
+        errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert len(errors) == 1
+        assert "api_column_call_unexpected_error" in errors[0].getMessage()
+
+    def test_worker_create_marks_failed_cells_error_and_column_failed(
+        self, api_dataset, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            _run_api_worker(
+                "dynamic_columns",
+                add_api_column_async,
+                _missing_secret_config(),
+                dataset.id,
+                1,
+                column.id,
+                is_rerun=False,
+            )
+
+        open_pool.assert_not_called()
+        cells = list(Cell.objects.filter(column=column))
+        assert len(cells) == len(rows)
+        for cell in cells:
+            assert cell.status == CellStatus.ERROR.value
+            assert cell.value is None
+            assert json.loads(cell.value_infos) == SECRET_FAILURE[1]
+        column.refresh_from_db()
+        assert column.status == StatusType.FAILED.value
+        _assert_handled_quietly(
+            caplog, sentry_transport, "secret_unavailable", count=len(rows)
+        )
+
+    def test_worker_rerun_partial_failure(self, api_dataset, caplog, sentry_transport):
+        dataset, column, rows = api_dataset
+        # The last row has no cell yet, as for a row added after the first run.
+        _running_cells(dataset, column, rows[:2])
+        outcomes = [_ok_upstream("first"), _protocol_error(), _ok_upstream("third")]
+
+        with _public_pool(*outcomes):
+            _run_api_worker(
+                "dynamic_columns",
+                add_api_column_async,
+                _api_config(params=_leaky_params()),
+                dataset.id,
+                1,
+                column.id,
+                is_rerun=True,
+            )
+
+        cells = {cell.row_id: cell for cell in Cell.objects.filter(column=column)}
+        assert set(cells) == {row.id for row in rows}
+        assert [cells[row.id].status for row in rows] == [
+            CellStatus.PASS.value,
+            CellStatus.ERROR.value,
+            CellStatus.PASS.value,
+        ]
+        assert [cells[row.id].value for row in rows] == ["first", None, "third"]
+        assert json.loads(cells[rows[1].id].value_infos) == {
+            "reason": "Could not connect to the API host.",
+            "error_code": "connection_error",
+        }
+        assert all(SECRET_VALUE not in str(cell.value_infos) for cell in cells.values())
+        column.refresh_from_db()
+        assert column.status == StatusType.PARTIAL_COMPLETED.value
+        _assert_handled_quietly(caplog, sentry_transport, "connection_error")
+
+    @pytest.mark.parametrize("is_rerun", [False, True], ids=["create", "rerun"])
+    def test_worker_success_unchanged(self, api_dataset, is_rerun, sentry_transport):
+        dataset, column, rows = api_dataset
+        if is_rerun:
+            _running_cells(dataset, column, rows)
+
+        with _public_pool(*[_ok_upstream("ok") for _ in rows]):
+            _run_api_worker(
+                "dynamic_columns",
+                add_api_column_async,
+                _api_config(),
+                dataset.id,
+                1,
+                column.id,
+                is_rerun=is_rerun,
+            )
+
+        cells = list(Cell.objects.filter(column=column))
+        assert len(cells) == len(rows)
+        for cell in cells:
+            assert cell.status == CellStatus.PASS.value
+            assert cell.value == "ok"
+            assert json.loads(cell.value_infos) == {"response_status": 200}
+        column.refresh_from_db()
+        assert column.status == StatusType.COMPLETED.value
+        assert sentry_transport.events == []
+
+    def test_worker_rerun_missing_secret_fails_every_cell(
+        self, api_dataset, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+        # The last row has no cell yet, as for a row added after the first run.
+        _running_cells(dataset, column, rows[:2])
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            _run_api_worker(
+                "dynamic_columns",
+                add_api_column_async,
+                _missing_secret_config(),
+                dataset.id,
+                1,
+                column.id,
+                is_rerun=True,
+            )
+
+        open_pool.assert_not_called()
+        cells = list(Cell.objects.filter(column=column))
+        assert sorted(cell.row_id for cell in cells) == sorted(row.id for row in rows)
+        for cell in cells:
+            assert cell.status == CellStatus.ERROR.value
+            assert cell.value is None
+            assert json.loads(cell.value_infos) == SECRET_FAILURE[1]
+        column.refresh_from_db()
+        assert column.status == StatusType.FAILED.value
+        _assert_handled_quietly(
+            caplog, sentry_transport, "secret_unavailable", count=len(rows)
+        )
+
+    def test_preview_api_call_missing_secret(
+        self, auth_client, api_dataset, sentry_transport
+    ):
+        dataset, _, _ = api_dataset
+        url = reverse(
+            "preview-dataset-operation",
+            kwargs={"dataset_id": dataset.id, "operation_type": "api_call"},
+        )
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            response = auth_client.post(
+                url, {"config": _missing_secret_config()}, format="json"
+            )
+
+        # The config is checked before any row is run.
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert SECRET_NOT_FOUND_MESSAGE in json.dumps(response.json())
+        open_pool.assert_not_called()
+        assert sentry_transport.events == []
+
+    def test_preview_api_call_request_failure_shows_only_the_safe_reason(
+        self, auth_client, api_dataset, caplog, sentry_transport
+    ):
+        dataset, _, rows = api_dataset
+        url = reverse(
+            "preview-dataset-operation",
+            kwargs={"dataset_id": dataset.id, "operation_type": "api_call"},
+        )
+        # Valid, so the config check passes; the secret is in the query string.
+        config = _api_config(params=_leaky_params())
+
+        with _public_pool(*[_protocol_error() for _ in rows]) as (_, open_pool):
+            response = auth_client.post(url, {"config": config}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        request = open_pool.return_value.request
+        assert request.call_count == len(rows)
+        assert f"api_key={SECRET_VALUE}" in request.call_args.args[1]
+        results = response.json()["result"]["preview_results"]
+        assert len(results) == len(rows)
+        expected = [
+            CONNECTION_MESSAGE,
+            {"reason": CONNECTION_MESSAGE, "error_code": "connection_error"},
+        ]
+        outputs = [json.loads(result["output"]) for result in results]
+        assert outputs == [expected] * len(rows)
+        response_text = json.dumps(response.json())
+        assert SECRET_VALUE not in response_text
+        assert API_HOST not in response_text
+        _assert_handled_quietly(
+            caplog, sentry_transport, "connection_error", count=len(rows)
+        )
+
+    def test_conditional_api_branch_failure_is_error(self, api_dataset, organization):
+        _, _, rows = api_dataset
+        branches = [
+            {
+                "branch_type": "else",
+                "condition": "",
+                "branch_node_config": {
+                    "type": "api_call",
+                    "config": {"config": _missing_secret_config()},
+                },
+            }
+        ]
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            value, value_infos = ConditionalColumnView()._process_row(
+                rows[0], branches, org_id=organization.id
+            )
+
+        open_pool.assert_not_called()
+        # The conditional worker stores a result with a "reason" as an ERROR
+        # cell; a None value would instead read as "no branch matched".
+        assert value == SECRET_MESSAGE
+        assert value_infos == SECRET_FAILURE[1]
+
+    def test_legacy_make_api_call_sanitizes_http_error(self, caplog, sentry_transport):
+        config = _api_config(params=_leaky_params())
+
+        with _public_pool(_upstream(502)) as (_, open_pool):
+            view = develop_dataset_views.AddApiColumnView()
+            result = view._make_api_call(None, config)
+
+        request = open_pool.return_value.request
+        request.assert_called_once()
+        assert f"api_key={SECRET_VALUE}" in request.call_args.args[1]
+        message = "API request failed with status 502."
+        assert result == (
+            message,
+            {"reason": message, "error_code": "http_error", "response_status": 502},
+        )
+        assert SECRET_VALUE not in json.dumps(result)
+        assert API_HOST not in json.dumps(result)
+        _assert_handled_quietly(caplog, sentry_transport, "http_error")
+
+    def test_legacy_worker_marks_failed_cells_error_and_column_failed(
+        self, api_dataset, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            _run_api_worker(
+                "develop_dataset",
+                develop_dataset_views.add_api_column_async,
+                _missing_secret_config(),
+                dataset.id,
+                1,
+                column.id,
+            )
+
+        open_pool.assert_not_called()
+        cells = list(Cell.objects.filter(column=column))
+        assert len(cells) == len(rows)
+        for cell in cells:
+            assert cell.status == CellStatus.ERROR.value
+            assert cell.value is None
+            assert json.loads(cell.value_infos) == SECRET_FAILURE[1]
+        column.refresh_from_db()
+        assert column.status == StatusType.FAILED.value
+        _assert_handled_quietly(
+            caplog, sentry_transport, "secret_unavailable", count=len(rows)
+        )
+
+    @pytest.mark.parametrize(("module", "task", "kwargs"), API_COLUMN_WORKERS)
+    def test_worker_create_http_error_fails_every_cell(
+        self, api_dataset, module, task, kwargs, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+
+        with _public_pool(*[_upstream(500) for _ in rows]) as (_, open_pool):
+            _run_api_worker(
+                module,
+                task,
+                _api_config(params=_leaky_params()),
+                dataset.id,
+                1,
+                column.id,
+                **kwargs,
+            )
+
+        assert open_pool.return_value.request.call_count == len(rows)
+        cells = list(Cell.objects.filter(column=column))
+        assert sorted(cell.row_id for cell in cells) == sorted(row.id for row in rows)
+        for cell in cells:
+            assert cell.status == CellStatus.ERROR.value
+            assert cell.value is None
+            assert json.loads(cell.value_infos) == HTTP_500_INFOS
+        column.refresh_from_db()
+        assert column.status == StatusType.FAILED.value
+        _assert_handled_quietly(caplog, sentry_transport, "http_error", count=len(rows))
+
+    @pytest.mark.parametrize(("module", "task", "kwargs"), API_COLUMN_WORKERS)
+    def test_worker_create_partial_failure(
+        self, api_dataset, module, task, kwargs, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+        outcomes = [_ok_upstream("ok"), _upstream(500), _ok_upstream("ok")]
+
+        with _public_pool(*outcomes):
+            _run_api_worker(
+                module,
+                task,
+                _api_config(params=_leaky_params()),
+                dataset.id,
+                1,
+                column.id,
+                **kwargs,
+            )
+
+        # The develop_dataset copy does not order its rows, so the failed cell
+        # is found by its status rather than by its row.
+        cells = list(Cell.objects.filter(column=column))
+        assert sorted(cell.row_id for cell in cells) == sorted(row.id for row in rows)
+        errors = [cell for cell in cells if cell.status == CellStatus.ERROR.value]
+        passes = [cell for cell in cells if cell.status == CellStatus.PASS.value]
+        assert len(errors) == 1
+        assert len(passes) == 2
+        assert errors[0].value is None
+        assert json.loads(errors[0].value_infos) == HTTP_500_INFOS
+        for cell in passes:
+            assert cell.value == "ok"
+            assert json.loads(cell.value_infos) == {"response_status": 200}
+        column.refresh_from_db()
+        assert column.status == StatusType.PARTIAL_COMPLETED.value
+        _assert_handled_quietly(caplog, sentry_transport, "http_error")
+
+    def test_legacy_worker_success_completes(self, api_dataset, sentry_transport):
+        dataset, column, rows = api_dataset
+
+        with _public_pool(*[_ok_upstream("ok") for _ in rows]):
+            _run_api_worker(
+                "develop_dataset",
+                develop_dataset_views.add_api_column_async,
+                _api_config(),
+                dataset.id,
+                1,
+                column.id,
+            )
+
+        cells = list(Cell.objects.filter(column=column))
+        assert len(cells) == len(rows)
+        for cell in cells:
+            assert cell.status == CellStatus.PASS.value
+            assert cell.value == "ok"
+            assert json.loads(cell.value_infos) == {"response_status": 200}
+        column.refresh_from_db()
+        assert column.status == StatusType.COMPLETED.value
+        assert sentry_transport.events == []
+
+
+# =============================================================================
 # AddVectorDBColumnView Tests
 # =============================================================================
 @pytest.mark.django_db
@@ -1974,6 +2920,11 @@ def _upstream(status_code, body=b"", headers=None):
     return response
 
 
+def _cell_error(message, error_code):
+    """The value_infos of an API-call cell that failed with ``message``."""
+    return {"reason": message, "error_code": error_code}
+
+
 @pytest.mark.django_db
 class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
     """API-call columns reach only public addresses and own-scope secrets."""
@@ -2096,10 +3047,8 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
                 assert [cell.status for cell in cells] == [
                     CellStatus.ERROR.value
                 ] * len(rows)
-                assert all(
-                    json.loads(cell.value_infos) == {"reason": ADDRESS_REFUSED_MESSAGE}
-                    for cell in cells
-                )
+                refused = _cell_error(ADDRESS_REFUSED_MESSAGE, "address_refused")
+                assert all(json.loads(cell.value_infos) == refused for cell in cells)
 
     @patch("model_hub.views.dynamic_columns.add_api_column_async.delay")
     def test_name_resolving_to_internal_address_is_saved_without_lookup(
@@ -2270,7 +3219,7 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
 
         assert results["missing"] == (
             SECRET_NOT_FOUND_MESSAGE,
-            {"response_status": 400},
+            _cell_error(SECRET_NOT_FOUND_MESSAGE, "secret_unavailable"),
         )
         assert results["other"] == results["missing"]
         assert results["own"] == ("ok", {"response_status": 200})
@@ -2356,7 +3305,10 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
                 cell, self._config("https://missing.example.com/data")
             )
 
-        assert result == (HOST_NOT_RESOLVED_MESSAGE, {"response_status": 400})
+        assert result == (
+            HOST_NOT_RESOLVED_MESSAGE,
+            _cell_error(HOST_NOT_RESOLVED_MESSAGE, "host_not_resolved"),
+        )
         open_pool.assert_not_called()
 
     @patch("model_hub.views.dynamic_columns.add_api_column_async.delay")
@@ -2375,7 +3327,10 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert URL_CREDENTIALS_MESSAGE in json.dumps(response.json())
         mock_task.assert_not_called()
-        assert result == (URL_CREDENTIALS_MESSAGE, {"response_status": 400})
+        assert result == (
+            URL_CREDENTIALS_MESSAGE,
+            _cell_error(URL_CREDENTIALS_MESSAGE, "url_credentials"),
+        )
         resolve.assert_not_called()
         open_pool.assert_not_called()
 
@@ -2405,13 +3360,18 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
             )
             cells = self._run_cells(dataset, column, config)
 
-        assert dc_res == (expected_msg, {"response_status": 502})
-        assert dd_res == (expected_msg, {"response_status": 502})
+        expected_infos = {
+            "reason": expected_msg,
+            "error_code": "http_error",
+            "response_status": 502,
+        }
+        assert dc_res == (expected_msg, expected_infos)
+        assert dd_res == (expected_msg, expected_infos)
         dc_exc.assert_not_called()
         dd_exc.assert_not_called()
         assert [c.value for c in cells] == [None]
         assert [c.status for c in cells] == [CellStatus.ERROR.value]
-        assert json.loads(cells[0].value_infos) == {"reason": expected_msg}
+        assert json.loads(cells[0].value_infos) == expected_infos
 
     def test_missing_secret_fails_the_cell_at_run_time(self):
         dataset, _, rows = self.create_test_dataset(num_rows=2)
@@ -2428,10 +3388,8 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         open_pool.assert_not_called()
         assert [cell.value for cell in cells] == [None] * len(rows)
         assert [cell.status for cell in cells] == [CellStatus.ERROR.value] * len(rows)
-        assert all(
-            json.loads(cell.value_infos) == {"reason": SECRET_NOT_FOUND_MESSAGE}
-            for cell in cells
-        )
+        missing = _cell_error(SECRET_NOT_FOUND_MESSAGE, "secret_unavailable")
+        assert all(json.loads(cell.value_infos) == missing for cell in cells)
 
     # The older copies in develop_dataset register activities under the same
     # names, so a worker may run them instead of the dynamic_columns ones.
@@ -2454,9 +3412,8 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
 
         assert resolve.called
         open_pool.assert_not_called()
-        assert results == [(ADDRESS_REFUSED_MESSAGE, {"response_status": 400})] * len(
-            targets
-        )
+        refused = _cell_error(ADDRESS_REFUSED_MESSAGE, "address_refused")
+        assert results == [(ADDRESS_REFUSED_MESSAGE, refused)] * len(targets)
 
     def test_older_copy_reads_other_organization_secret_as_missing(self):
         dataset, _, rows = self.create_test_dataset(num_rows=1)
@@ -2492,7 +3449,7 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
 
         assert results["missing"] == (
             SECRET_NOT_FOUND_MESSAGE,
-            {"response_status": 400},
+            _cell_error(SECRET_NOT_FOUND_MESSAGE, "secret_unavailable"),
         )
         assert results["other"] == results["missing"]
         assert results["own"] == ("ok", {"response_status": 200})
@@ -2518,10 +3475,8 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         open_pool.assert_not_called()
         assert [cell.value for cell in cells] == [None] * len(rows)
         assert [cell.status for cell in cells] == [CellStatus.ERROR.value] * len(rows)
-        assert all(
-            json.loads(cell.value_infos) == {"reason": ADDRESS_REFUSED_MESSAGE}
-            for cell in cells
-        )
+        refused = _cell_error(ADDRESS_REFUSED_MESSAGE, "address_refused")
+        assert all(json.loads(cell.value_infos) == refused for cell in cells)
 
     def test_vector_db_key_comes_only_from_the_dataset_scope(self):
         dataset, _, _ = self.create_test_dataset()
@@ -2637,7 +3592,10 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
 
         open_pool.assert_not_called()
         assert [cell.status for cell in cells] == [CellStatus.ERROR.value]
-        assert json.loads(cells[0].value_infos) == {"reason": SECRET_NOT_FOUND_MESSAGE}
+        assert json.loads(cells[0].value_infos) == {
+            "reason": SECRET_NOT_FOUND_MESSAGE,
+            "error_code": "secret_unavailable",
+        }
 
     @staticmethod
     def _variable(column):
@@ -2754,7 +3712,8 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         open_pool.assert_not_called()
         assert [cell.status for cell in cells] == [CellStatus.ERROR.value] * len(rows)
         assert all(
-            json.loads(cell.value_infos) == {"reason": ADDRESS_REFUSED_MESSAGE}
+            json.loads(cell.value_infos)
+            == {"reason": ADDRESS_REFUSED_MESSAGE, "error_code": "address_refused"}
             for cell in cells
         )
 
@@ -3749,3 +4708,303 @@ def test_a_line_break_inside_a_header_is_refused(fetch, headers):
 
     assert str(refused.value) == INVALID_HEADER_MESSAGE
     fetch.assert_not_called()
+    assert api_column_error_cell(refused.value) == ApiColumnCellError(
+        "request_invalid", INVALID_HEADER_MESSAGE
+    )
+
+
+@pytest.mark.django_db
+class TestCodeColumnGuardsAndThrottles(DynamicColumnsBaseTestCase):
+    """Fail-closed enforcement of CUSTOM_CODE_COLUMNS_ENABLED, CUSTOM_CODE_EVALS_PAUSED,
+    and CodeColumnThrottle across all custom-code column paths."""
+
+    CODE = "def main(**kwargs):\n    return 'RAN'\n"
+    CONDITIONAL_CODE_CONFIG = [
+        {
+            "branch_type": "else",
+            "condition": "",
+            "branch_node_config": {
+                "type": "extract_code",
+                "config": {"code": "def main(**kwargs):\n    return 'RAN'\n"},
+            },
+        }
+    ]
+
+    def _create_code_column(self, dataset):
+        return Column.objects.create(
+            name="Code Col",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.PYTHON_CODE.value,
+            dataset=dataset,
+            status=StatusType.COMPLETED.value,
+            metadata={"code": self.CODE, "concurrency": 2},
+        )
+
+    def test_all_four_paths_fail_closed_with_zero_executor_calls(self):
+        for enabled, paused in ((False, True), (False, False), (True, True)):
+            with self.subTest(enabled=enabled, paused=paused):
+                self._assert_all_four_paths_fail_closed(enabled, paused)
+
+    def _assert_all_four_paths_fail_closed(self, enabled, paused):
+        from agentic_eval.core_evals.fi_utils import sandbox
+        from model_hub.services import column_code
+
+        dataset, _, rows = self.create_test_dataset(num_rows=3)
+        code_col = self._create_code_column(dataset)
+        cond_col = Column.objects.create(
+            name="Cond Code Col",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.CONDITIONAL.value,
+            dataset=dataset,
+            status=StatusType.COMPLETED.value,
+            metadata={"config": self.CONDITIONAL_CODE_CONFIG, "concurrency": 2},
+        )
+
+        with (
+            override_settings(
+                CUSTOM_CODE_COLUMNS_ENABLED=enabled,
+                CUSTOM_CODE_EVALS_PAUSED=paused,
+            ),
+            patch.object(
+                sandbox,
+                "_call_executor_service",
+                return_value={"status": "success", "data": "RAN"},
+            ) as executor_call,
+            patch(
+                "model_hub.views.dynamic_columns.execute_python_code_async.delay"
+            ) as mock_code_delay,
+            patch(
+                "model_hub.views.dynamic_columns.conditional_column_async.delay"
+            ) as mock_cond_delay,
+        ):
+            # 1) POST preview/execute_code/
+            preview_url = reverse(
+                "preview-dataset-operation",
+                kwargs={
+                    "dataset_id": str(dataset.id),
+                    "operation_type": "execute_code",
+                },
+            )
+            resp = self.client.post(
+                preview_url, data={"code": self.CODE}, format="json"
+            )
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST
+            assert executor_call.call_count == 0
+
+            # 1b) POST preview/conditional/ with extract_code branch
+            preview_cond_url = reverse(
+                "preview-dataset-operation",
+                kwargs={
+                    "dataset_id": str(dataset.id),
+                    "operation_type": "conditional",
+                },
+            )
+            resp = self.client.post(
+                preview_cond_url,
+                data={"config": self.CONDITIONAL_CODE_CONFIG},
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST
+            assert executor_call.call_count == 0
+
+            # 2) POST rerun-operation/ for execute_code & conditional extract_code
+            rerun_url = reverse(
+                "rerun-operation", kwargs={"column_id": str(code_col.id)}
+            )
+            resp = self.client.post(
+                rerun_url, data={"operation_type": "execute_code"}, format="json"
+            )
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST
+            mock_code_delay.assert_not_called()
+            code_col.refresh_from_db()
+            assert code_col.status == StatusType.COMPLETED.value
+
+            rerun_cond_url = reverse(
+                "rerun-operation", kwargs={"column_id": str(cond_col.id)}
+            )
+            resp = self.client.post(
+                rerun_cond_url, data={"operation_type": "conditional"}, format="json"
+            )
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST
+            mock_cond_delay.assert_not_called()
+
+            # 3) ConditionalColumnView POST and _process_branch extract_code
+            cond_url = reverse(
+                "conditional-column", kwargs={"dataset_id": str(dataset.id)}
+            )
+            resp = self.client.post(
+                cond_url,
+                data={
+                    "config": self.CONDITIONAL_CODE_CONFIG,
+                    "new_column_name": "Blocked Cond Code",
+                },
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST
+            mock_cond_delay.assert_not_called()
+
+            val, infos = ConditionalColumnView()._process_branch(
+                rows[0], self.CONDITIONAL_CODE_CONFIG[0]
+            )
+            assert val is None
+            assert infos and "reason" in infos
+            assert executor_call.call_count == 0
+
+            # 4) Control: direct legacy _execute_python_code and column_code.run_row
+            val, infos = ExecutePythonCodeView()._execute_python_code(
+                rows[0], self.CODE
+            )
+            assert val is None
+            assert infos and "reason" in infos
+            val, infos = (
+                develop_dataset_views.ExecutePythonCodeView()._execute_python_code(
+                    rows[0], self.CODE
+                )
+            )
+            assert val is None
+            assert infos and "reason" in infos
+            with pytest.raises(column_code.ColumnCodeSetupError):
+                column_code.run_row(rows[0], self.CODE, target_column_id=code_col.id)
+            assert executor_call.call_count == 0
+
+    def test_code_column_throttle_enforced_across_views_when_enabled(self):
+        from django.core.cache import cache
+
+        from model_hub.throttles import CodeColumnThrottle
+        from model_hub.views.dynamic_columns import (
+            PreviewDatasetOperationView,
+            RerunOperationView,
+        )
+
+        assert PreviewDatasetOperationView.platform_throttle is CodeColumnThrottle
+        assert RerunOperationView.platform_throttle is CodeColumnThrottle
+        assert ConditionalColumnView.platform_throttle is CodeColumnThrottle
+        assert ExecutePythonCodeView.platform_throttle is CodeColumnThrottle
+
+        dataset, _, _ = self.create_test_dataset(num_rows=1)
+        code_col = self._create_code_column(dataset)
+        cache.clear()
+
+        with (
+            override_settings(
+                CUSTOM_CODE_COLUMNS_ENABLED=True,
+                CUSTOM_CODE_EVALS_PAUSED=False,
+                CODE_COLUMN_USER_THROTTLE_RATE="1/min",
+                CODE_COLUMN_ORG_THROTTLE_RATE="10/min",
+            ),
+            patch(
+                "agentic_eval.core_evals.fi_utils.sandbox.execute_sandboxed_python",
+                return_value={"status": "success", "data": "OK"},
+            ),
+            patch("model_hub.views.dynamic_columns.execute_python_code_async.delay"),
+            patch("model_hub.views.dynamic_columns.conditional_column_async.delay"),
+        ):
+            preview_url = reverse(
+                "preview-dataset-operation",
+                kwargs={
+                    "dataset_id": str(dataset.id),
+                    "operation_type": "execute_code",
+                },
+            )
+            first = self.client.post(
+                preview_url, data={"code": self.CODE}, format="json"
+            )
+            assert first.status_code == status.HTTP_200_OK
+
+            # Second code request within 1/min budget is throttled across views.
+            second = self.client.post(
+                preview_url, data={"code": self.CODE}, format="json"
+            )
+            assert second.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+
+            rerun_url = reverse(
+                "rerun-operation", kwargs={"column_id": str(code_col.id)}
+            )
+            rerun_resp = self.client.post(
+                rerun_url, data={"operation_type": "execute_code"}, format="json"
+            )
+            assert rerun_resp.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+
+            cond_url = reverse(
+                "conditional-column", kwargs={"dataset_id": str(dataset.id)}
+            )
+            cond_resp = self.client.post(
+                cond_url,
+                data={
+                    "config": self.CONDITIONAL_CODE_CONFIG,
+                    "new_column_name": "Throttled Cond",
+                },
+                format="json",
+            )
+            assert cond_resp.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+
+            # Non-code preview still passes (not counted against CodeColumnThrottle).
+            non_code_cond_resp = self.client.post(
+                cond_url,
+                data={
+                    "config": [
+                        {
+                            "branch_type": "else",
+                            "condition": "",
+                            "branch_node_config": {
+                                "type": "static_value",
+                                "config": {"value": "plain"},
+                            },
+                        }
+                    ],
+                    "new_column_name": "Plain Cond",
+                },
+                format="json",
+            )
+            assert non_code_cond_resp.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.parametrize(
+    "enabled,paused",
+    [
+        (False, True),
+        (False, False),
+        (True, True),
+    ],
+)
+def test_code_column_workers_fail_closed_before_db_or_executor(enabled, paused):
+    """Worker activities refuse before touching the DB or calling the executor."""
+    from temporalio.exceptions import ApplicationError
+
+    from agentic_eval.core_evals.fi_utils import sandbox
+    from model_hub.services import column_code
+    from model_hub.views.dynamic_columns import execute_python_code_async
+
+    code = TestCodeColumnGuardsAndThrottles.CODE
+    cond_cfg = TestCodeColumnGuardsAndThrottles.CONDITIONAL_CODE_CONFIG
+    expected_exc = ApplicationError if not enabled else column_code.ColumnCodeSetupError
+    fake_id = str(uuid.uuid4())
+
+    with (
+        override_settings(
+            CUSTOM_CODE_COLUMNS_ENABLED=enabled,
+            CUSTOM_CODE_EVALS_PAUSED=paused,
+        ),
+        patch.object(
+            sandbox,
+            "_call_executor_service",
+            return_value={"status": "success", "data": "RAN"},
+        ) as executor_call,
+        # The temporal_activity wrapper closes stale connections; without a DB
+        # fixture that reaches the database whenever an earlier test on the
+        # same worker left a connection open.
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+    ):
+        with pytest.raises(expected_exc):
+            execute_python_code_async(code, fake_id, 2, fake_id, is_rerun=True)
+        with pytest.raises(expected_exc):
+            execute_python_code_async(code, fake_id, 2, fake_id, is_rerun=False)
+        with pytest.raises(expected_exc):
+            develop_dataset_views.execute_python_code_async(code, fake_id, 2, fake_id)
+        with pytest.raises(expected_exc):
+            conditional_column_async(cond_cfg, fake_id, 2, fake_id, is_rerun=True)
+        with pytest.raises(expected_exc):
+            develop_dataset_views.conditional_column_async(
+                cond_cfg, fake_id, 2, fake_id
+            )
+        assert executor_call.call_count == 0

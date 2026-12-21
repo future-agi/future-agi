@@ -203,6 +203,8 @@ class BaseTool(ABC):
     description: str
     category: str
     input_model: ClassVar[type[PydanticBaseModel]] = EmptyInput
+    # Wall-clock seconds an agent gives this tool; None uses the caller default.
+    timeout_seconds: ClassVar[float | None] = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -266,12 +268,13 @@ class BaseTool(ABC):
             ):
                 return self.execute(params, context)
         except Exception as e:
-            from ai_tools.error_codes import code_from_exception
+            from ai_tools.error_codes import public_tool_error
 
             logger.exception(f"Tool {self.name} failed: {e}")
+            safe_msg, error_code = public_tool_error(e)
             return ToolResult.error(
-                f"Tool execution failed: {e}",
-                error_code=code_from_exception(e),
+                safe_msg,
+                error_code=error_code,
             )
 
     def _clean_params(self, raw_params: dict) -> dict:

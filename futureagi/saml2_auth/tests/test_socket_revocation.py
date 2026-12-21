@@ -151,3 +151,31 @@ def test_refused_saml_credential_closes_the_falcon_socket_and_stops_its_run(
         patch.object(consumers.FalconAIConsumer, "_handle_chat", start_run),
     ):
         asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "route_template",
+    [
+        "/ws/prompt-stream/?workspace_id={workspace_id}",
+        "/ws/simulation-updates/?scope=epochs&workspace_id={workspace_id}",
+    ],
+    ids=["prompt-stream", "simulation-updates"],
+)
+def test_refused_saml_credential_closes_other_socket_routes(
+    saml_tenants, idp_a, member_saml_token, route_template
+):
+    path = route_template.format(workspace_id=saml_tenants.workspace_a.pk)
+
+    async def run():
+        socket = WebsocketCommunicator(
+            APPLICATION, path, subprotocols=offer(member_saml_token)
+        )
+        assert await socket.connect(timeout=10) == (True, AUTH_PROTOCOL)
+        try:
+            await sync_to_async(change_idp)(saml_tenants, idp_a, "edit")
+            events = await outputs(socket, settle=0.5)
+            assert (frames(events), closed(events)) == ([], [SAML_CLOSE_CODE])
+        finally:
+            await socket.disconnect()
+
+    asyncio.run(run())

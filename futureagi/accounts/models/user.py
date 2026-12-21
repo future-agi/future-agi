@@ -11,15 +11,29 @@ from django.contrib.auth.models import (
     BaseUserManager,
     PermissionsMixin,
 )
-from django.db import models, transaction
+from django.db import models, router, transaction
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from accounts import api_secrets
+from accounts.key_scopes import KEY_SCOPE_CHOICES, SCOPE_FULL, SCOPE_HELP_TEXT
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from accounts.services.org_api_key_secret import (
+    SealedSecretKeyField,
+    has_api_secret_pepper,
+    hash_org_api_secret,
+    sync_secret_key_hash_and_hint,
+)
 from tfc.constants.roles import OrganizationRoles, RoleMapping
-from tfc.utils.base_model import BaseModel
+from tfc.middleware.workspace_context import _membership_request, membership_memo
+from tfc.utils.base_model import (
+    AllObjectsManager,
+    BaseModel,
+    BaseModelManager,
+    NoWorkspaceFilterManager,
+)
 from tfc.utils.email_fields import AccountEmailField
 from tracer.services.derived_metrics.pg_response_hooks import (
     PgResponseManagerMixin,
@@ -71,7 +85,7 @@ class CustomUserManager(PgResponseManagerMixin, BaseUserManager):
 # unticking "active" in the Django admin records it (CustomUserAdmin).
 # Invocation-scoped memo for active membership lookups during a single
 # authorization check. Remains ``None`` outside ``scoped_membership_read_memo()``
-# so direct calls always query live rows.
+# so only the authenticated request can still supply a cached membership.
 _MEMBERSHIP_READ_MEMO: ContextVar[dict[tuple[str, Any, Any], Any] | None] = ContextVar(
     "_membership_read_memo", default=None
 )
@@ -90,10 +104,12 @@ def scoped_membership_read_memo():
 @contextmanager
 def uncached_membership_reads():
     """Ensure live database membership reads inside an outer memo scope."""
+    request_token = _membership_request.set(None)
     token = _MEMBERSHIP_READ_MEMO.set(None)
     try:
         yield
     finally:
+        _membership_request.reset(request_token)
         _MEMBERSHIP_READ_MEMO.reset(token)
 
 
@@ -214,6 +230,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     @pg_response_save
     def save(self, *args, **kwargs):
         force_insert = kwargs.get("force_insert", args[0] if len(args) > 0 else False)
+        force_update = kwargs.get("force_update", args[1] if len(args) > 1 else False)
+        using = kwargs.get("using", args[2] if len(args) > 2 else None)
         update_fields = kwargs.get("update_fields", args[3] if len(args) > 3 else None)
         if update_fields is not None:
             # Materialize single-use iterables before membership checks so
@@ -311,7 +329,40 @@ class User(AbstractBaseUser, PermissionsMixin):
                         kwargs["update_fields"] = update_fields
                     else:
                         args = (*args[:3], update_fields, *args[4:])
-        result = super().save(*args, **kwargs)
+
+        using = using or router.db_for_write(type(self), instance=self)
+        check_password_change = not (
+            force_insert
+            or (self._state.adding and not force_update and update_fields is None)
+            or (update_fields is not None and "password" not in update_fields)
+            or (
+                update_fields is None
+                and using == self._state.db
+                and "password" in deferred
+            )
+        )
+        if check_password_change:
+            # Admin forms, invitations and recovery commands all save the account.
+            # Compare the persisted hash under the same lock used to issue links:
+            # an ordinary full save must not retire the user's outstanding link.
+            with transaction.atomic(using=using):
+                previous_password = (
+                    type(self)
+                    ._base_manager.using(using)
+                    .select_for_update(no_key=True)
+                    .filter(pk=self.pk)
+                    .values_list("password", flat=True)
+                    .first()
+                )
+                result = super().save(*args, **kwargs)
+                if previous_password is not None and previous_password != self.password:
+                    from accounts.services.token_service import (
+                        retire_password_reset_links,
+                    )
+
+                    retire_password_reset_links(self, using=using)
+        else:
+            result = super().save(*args, **kwargs)
         if "config" not in self.get_deferred_fields() and (
             update_fields is None or "config" in update_fields
         ):
@@ -346,15 +397,24 @@ class User(AbstractBaseUser, PermissionsMixin):
         the other one's invite link is refused too.
         ``ever_activated_q`` is the same check as a filter.
         """
-        if self.activated_at is not None:
+        if (
+            self.activated_at is not None
+            or self.deactivation_source is not None
+            or self.last_login is not None
+        ):
             return True
         if self.invited_by_id is None and self.organization_id is not None:
             return True
-        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
         from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
         if AuthToken._base_manager.filter(
-            user_id=self.pk, auth_type=AuthTokenType.REFRESH.value
+            models.Q(auth_type=AuthTokenType.REFRESH.value)
+            | models.Q(
+                auth_type=AuthTokenType.ACCESS.value,
+                auth_origin=AuthTokenOrigin.SAML.value,
+            ),
+            user_id=self.pk,
         ).exists():
             return True
         accepted_invites = OrganizationInvite._base_manager.filter(
@@ -365,17 +425,24 @@ class User(AbstractBaseUser, PermissionsMixin):
         if self.created_at is None or self.created_at >= ACTIVATED_AT_INTRODUCED:
             return False
         return accepted_invites.filter(
-            target_email__iexact=self.email, accepted_by__isnull=True
+            target_email__iexact=self.email,
+            accepted_by__isnull=True,
+            created_at__gte=self.created_at,
         ).exists()
 
     @classmethod
     def ever_activated_q(cls):
         """``ever_activated`` as a filter on User rows."""
-        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
         from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
-        refresh_tokens = AuthToken._base_manager.filter(
-            user_id=models.OuterRef("pk"), auth_type=AuthTokenType.REFRESH.value
+        sign_in_tokens = AuthToken._base_manager.filter(
+            models.Q(auth_type=AuthTokenType.REFRESH.value)
+            | models.Q(
+                auth_type=AuthTokenType.ACCESS.value,
+                auth_origin=AuthTokenOrigin.SAML.value,
+            ),
+            user_id=models.OuterRef("pk"),
         )
         accepted_invites = OrganizationInvite._base_manager.filter(
             status=InviteStatus.ACCEPTED
@@ -386,14 +453,18 @@ class User(AbstractBaseUser, PermissionsMixin):
         unrecorded_accepted_invites = accepted_invites.filter(
             target_email__iexact=models.OuterRef("email"),
             accepted_by__isnull=True,
+            created_at__gte=models.OuterRef("created_at"),
         ).values("pk")
         return (
             models.Q(activated_at__isnull=False)
+            | models.Q(deactivation_source__isnull=False)
+            | models.Q(last_login__isnull=False)
             | models.Q(invited_by__isnull=True, organization__isnull=False)
-            | models.Q(models.Exists(refresh_tokens))
+            | models.Q(models.Exists(sign_in_tokens))
             | models.Q(models.Exists(own_accepted_invites))
             | (
-                models.Q(created_at__lt=ACTIVATED_AT_INTRODUCED)
+                models.Q(created_at__isnull=False)
+                & models.Q(created_at__lt=ACTIVATED_AT_INTRODUCED)
                 & models.Q(models.Exists(unrecorded_accepted_invites))
             )
         )
@@ -436,9 +507,15 @@ class User(AbstractBaseUser, PermissionsMixin):
                 if locked is not None:
                     locked.is_active = False
                     locked.deactivation_source = str(source)
-                    locked.save(update_fields=["is_active", "deactivation_source"])
+                    update_fields = ["is_active", "deactivation_source"]
+                    if locked.activated_at is None:
+                        locked.activated_at = timezone.now()
+                        update_fields.append("activated_at")
+                    locked.save(update_fields=update_fields)
                     locked._disable_api_keys()
-        self.refresh_from_db(fields=["is_active", "deactivation_source"])
+        self.refresh_from_db(
+            fields=["is_active", "deactivation_source", "activated_at"]
+        )
         return locked is not None
 
     def _disable_api_keys(self):
@@ -457,6 +534,7 @@ class User(AbstractBaseUser, PermissionsMixin):
                 enabled=True,
                 deleted=False,
             )
+            .exclude(type="system")
             .order_by("pk")
             .values_list("pk", "api_key", "secret_key")
         )
@@ -494,15 +572,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     # --- Multi-org helpers ---
 
     def get_membership(self, organization):
-        """Get the active OrganizationMembership for a specific org, or None.
-
-        Membership changes can happen during invite, removal, and org-switch
-        flows. Always query the current active row outside an explicit
-        ``scoped_membership_read_memo()`` block so access-control decisions do
-        not reuse stale per-instance state after a membership is changed.
-        """
-        memo = _MEMBERSHIP_READ_MEMO.get()
+        """Reuse active membership reads within a check or authenticated request."""
         org_id = getattr(organization, "pk", organization)
+        memo = _MEMBERSHIP_READ_MEMO.get()
         key = (
             ("org", self.pk, org_id)
             if memo is not None and self.pk is not None and org_id is not None
@@ -510,12 +582,17 @@ class User(AbstractBaseUser, PermissionsMixin):
         )
         if memo is not None and key is not None and key in memo:
             return memo[key]
+        request_memo = membership_memo(self)
+        if request_memo is not None and org_id in request_memo:
+            return request_memo[org_id]
         try:
             membership = OrganizationMembership.no_workspace_objects.get(
                 user=self, organization=organization, is_active=True
             )
         except OrganizationMembership.DoesNotExist:
             membership = None
+        if request_memo is not None:
+            request_memo[org_id] = membership
         if key is not None and memo is not None:
             memo[key] = membership
         return membership
@@ -686,6 +763,7 @@ class User(AbstractBaseUser, PermissionsMixin):
                 _level_to_role = {
                     Level.WORKSPACE_ADMIN: OrganizationRoles.WORKSPACE_ADMIN,
                     Level.WORKSPACE_MEMBER: OrganizationRoles.WORKSPACE_MEMBER,
+                    Level.WORKSPACE_OPERATOR: OrganizationRoles.WORKSPACE_OPERATOR,
                     Level.WORKSPACE_VIEWER: OrganizationRoles.WORKSPACE_VIEWER,
                 }
                 return _level_to_role.get(membership.level, membership.role)
@@ -735,13 +813,97 @@ class User(AbstractBaseUser, PermissionsMixin):
         return has_totp or has_passkey
 
 
+_ORG_API_KEY_BULK_UPDATE: ContextVar[bool] = ContextVar(
+    "_ORG_API_KEY_BULK_UPDATE", default=False
+)
+
+
+class _OrgApiKeyQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        if "secret_key" in kwargs and not _ORG_API_KEY_BULK_UPDATE.get():
+            raw_secret = kwargs["secret_key"]
+            if hasattr(raw_secret, "resolve_expression"):
+                raise ValueError(
+                    "Updating OrgApiKey.secret_key with a SQL expression is not supported."
+                )
+            if not isinstance(raw_secret, str) or not raw_secret:
+                raise ValueError(
+                    "Updating OrgApiKey.secret_key requires a non-empty plaintext string."
+                )
+            if "secret_key_hint" not in kwargs:
+                kwargs["secret_key_hint"] = api_secrets.secret_hint(raw_secret)
+            if "secret_key_hash" not in kwargs:
+                kwargs["secret_key_hash"] = (
+                    hash_org_api_secret(raw_secret) if has_api_secret_pepper() else None
+                )
+        return super().update(**kwargs)
+
+    def bulk_create(self, objs, *args, **kwargs):
+        obj_list = list(objs)
+        for obj in obj_list:
+            if not obj.api_key:
+                obj.api_key = obj.generate_api_key()
+            if obj.secret_key is None or obj.secret_key == "":
+                obj.secret_key = obj.generate_secret_key()
+            sync_secret_key_hash_and_hint(obj)
+        return super().bulk_create(obj_list, *args, **kwargs)
+
+    def bulk_update(self, objs, fields, *args, **kwargs):
+        obj_list = list(objs)
+        field_list = list(fields)
+        if "secret_key" in field_list:
+            for obj in obj_list:
+                if obj.secret_key is None or obj.secret_key == "":
+                    raise ValueError(
+                        "Cannot bulk_update empty or unreadable OrgApiKey.secret_key."
+                    )
+                sync_secret_key_hash_and_hint(obj)
+            if "secret_key_hash" not in field_list:
+                field_list.append("secret_key_hash")
+            if "secret_key_hint" not in field_list:
+                field_list.append("secret_key_hint")
+        token = _ORG_API_KEY_BULK_UPDATE.set(True)
+        try:
+            return super().bulk_update(obj_list, field_list, *args, **kwargs)
+        finally:
+            _ORG_API_KEY_BULK_UPDATE.reset(token)
+
+
+class _OrgApiKeyObjectsManager(BaseModelManager):
+    _queryset_class = _OrgApiKeyQuerySet
+
+
+class _OrgApiKeyAllObjectsManager(AllObjectsManager):
+    _queryset_class = _OrgApiKeyQuerySet
+
+
+class _OrgApiKeyNoWorkspaceManager(NoWorkspaceFilterManager):
+    _queryset_class = _OrgApiKeyQuerySet
+
+
+class _OrgApiKeyRawManager(models.Manager):
+    _queryset_class = _OrgApiKeyQuerySet
+
+
 class OrgApiKey(BaseModel):
     disable_auto_workspace_assignment = False
+
+    # django-stubs makes BaseModel's managers ClassVars; overriding them is intended.
+    objects = _OrgApiKeyObjectsManager()  # type: ignore[misc]
+    all_objects = _OrgApiKeyAllObjectsManager()  # type: ignore[misc]
+    no_workspace_objects = _OrgApiKeyNoWorkspaceManager()  # type: ignore[misc]
+    raw_objects = _OrgApiKeyRawManager()
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=100, default="system_org_key")
     api_key = models.CharField(max_length=255, unique=True)
-    secret_key = models.CharField(max_length=255)
+    secret_key = SealedSecretKeyField(max_length=255)
+    secret_key_hash = models.CharField(
+        max_length=128, null=True, blank=True, editable=False
+    )
+    secret_key_hint = models.CharField(
+        max_length=64, null=True, blank=True, editable=False
+    )
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="api_keys"
     )
@@ -760,6 +922,17 @@ class OrgApiKey(BaseModel):
         ],
     )
     enabled = models.BooleanField(default=True)
+    scope = models.CharField(
+        max_length=32,
+        default=SCOPE_FULL,
+        null=True,
+        blank=True,
+        choices=KEY_SCOPE_CHOICES,
+        help_text=SCOPE_HELP_TEXT,
+    )
+    retired_at = models.DateTimeField(null=True, blank=True)
+    retired_reason = models.CharField(max_length=32, null=True, blank=True, default="")
+    prior_enabled = models.BooleanField(null=True, blank=True)
     expires_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -795,6 +968,7 @@ class OrgApiKey(BaseModel):
     )
 
     class Meta:
+        base_manager_name = "raw_objects"
         constraints = [
             models.CheckConstraint(
                 condition=~models.Q(type="coding_agent")
@@ -856,21 +1030,61 @@ class OrgApiKey(BaseModel):
         return self.expires_at is not None and self.expires_at <= timezone.now()
 
     def save(self, *args, **kwargs):
-        if not self.api_key:
-            self.api_key = self.generate_api_key()
-        if not self.secret_key:
-            self.secret_key = self.generate_secret_key()
-        # Do not compare with a previous timestamp: concurrent full saves can
-        # restore an old value, and every persisted expiry must evict snapshots.
-        # Respect partial/deferred saves that do not write expires_at at all.
         update_fields = kwargs.get("update_fields", args[3] if len(args) > 3 else None)
         if update_fields is not None:
             # Django accepts any iterable, including a single-use generator.
             update_fields = frozenset(update_fields)
-            if "update_fields" in kwargs:
-                kwargs["update_fields"] = update_fields
-            elif len(args) > 3:
+        force_update = bool(
+            kwargs.get("force_update", args[1] if len(args) > 1 else False)
+        )
+        is_insert = self._state.adding and not force_update
+        deferred = self.get_deferred_fields()
+
+        if not self.api_key and (
+            is_insert or update_fields is None or "api_key" in update_fields
+        ):
+            self.api_key = self.generate_api_key()
+
+        if self.secret_key is None:
+            if is_insert:
+                self.secret_key = self.generate_secret_key()
+            elif update_fields is not None and "secret_key" in update_fields:
+                raise ValueError(
+                    "Cannot overwrite unreadable OrgApiKey.secret_key with None."
+                )
+            elif update_fields is None and "secret_key" not in deferred:
+                # Preserve existing unreadable ciphertext/hash/hint on metadata saves.
+                update_fields = frozenset(
+                    field.name
+                    for field in self._meta.concrete_fields
+                    if not field.primary_key
+                    and field.name not in deferred
+                    and field.name
+                    not in {"secret_key", "secret_key_hash", "secret_key_hint"}
+                )
+        elif not self.secret_key and is_insert:
+            self.secret_key = self.generate_secret_key()
+
+        # Do not compare with a previous timestamp: concurrent full saves can
+        # restore an old value, and every persisted expiry must evict snapshots.
+        # Respect partial/deferred saves that do not write expires_at at all.
+        syncs_secret_meta = (
+            update_fields is None and "secret_key" not in deferred
+        ) or (update_fields is not None and "secret_key" in update_fields)
+        if syncs_secret_meta and self.secret_key is not None:
+            sync_secret_key_hash_and_hint(self)
+            if update_fields is not None:
+                extra_fields = set()
+                if "secret_key_hash" not in deferred:
+                    extra_fields.add("secret_key_hash")
+                if "secret_key_hint" not in deferred:
+                    extra_fields.add("secret_key_hint")
+                update_fields = update_fields | frozenset(extra_fields)
+        if update_fields is not None:
+            if len(args) > 3:
                 args = (*args[:3], update_fields, *args[4:])
+            else:
+                kwargs["update_fields"] = update_fields
         writes_expiry = (
             "expires_at" not in self.get_deferred_fields()
             if update_fields is None
@@ -885,6 +1099,7 @@ class OrgApiKey(BaseModel):
 
             # A partial save may leave generated or edited credentials only in
             # memory. Evict the pair actually stored with the persisted expiry.
+            secret_key: str | None
             if update_fields is not None:
                 api_key, secret_key = (
                     type(self)

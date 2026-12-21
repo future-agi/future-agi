@@ -46,11 +46,17 @@ EXTRA_DISPOSABLE_EMAIL_DOMAINS = frozenset(
         "ethereal.email",
         "euploading.com",
         "futureagi-probe.com",
+        "hackermail.com",
+        "hackermail.net",
+        "hackermail.org",
         "inbox.mailtrap.io",
         "insight-travel.my.id",
         "mailinator.com",
         "mailosaur.net",
+        "passbox.pw",
         "securitytest.net",
+        "spamgourmet.com",
+        "strixsecuritytest.com",
         "testmail.app",
         "uberip.com",
         "web-library.net",
@@ -76,15 +82,25 @@ def normalize_domain_separators(domain: str) -> str:
 def normalize_email_domain(domain_or_email: str) -> str:
     """The lowercased domain (from a bare domain or email); IDN as punycode."""
     domain = domain_or_email.rsplit("@", 1)[-1]
+    cleaned = normalize_domain_separators(domain).strip().rstrip(".")
     try:
-        return domain.encode("idna").decode("ascii").lower()
+        return cleaned.encode("idna").decode("ascii").lower().rstrip(".")
     except UnicodeError:
-        return domain.lower()
+        return cleaned.lower()
+
+
+def _matches_domain_suffix(domain: str, candidates: frozenset[str]) -> bool:
+    parts = [part for part in domain.split(".") if part]
+    for i in range(len(parts) - 1):
+        if ".".join(parts[i:]) in candidates:
+            return True
+    return False
 
 
 def is_disposable_email_domain(domain: str) -> bool:
     """Use the most specific listed suffix or exception, excluding the bare TLD."""
-    parts = domain.split(".")
+    normalized = normalize_email_domain(domain)
+    parts = [part for part in normalized.split(".") if part]
     for i in range(len(parts) - 1):
         suffix = ".".join(parts[i:])
         if suffix in NEVER_DISPOSABLE_EMAIL_DOMAINS:
@@ -98,14 +114,15 @@ def is_disposable_email_domain(domain: str) -> bool:
 
 
 def classify_email_domain(domain: str) -> EmailDomainKind:
-    """Classify a normalized domain. Only disposable entries match by suffix."""
-    if is_disposable_email_domain(domain):
+    """Classify a normalized domain. Disposable and test entries match by suffix."""
+    normalized = normalize_email_domain(domain)
+    if is_disposable_email_domain(normalized):
         return EmailDomainKind.DISPOSABLE
-    if domain in TEST_EMAIL_DOMAINS:
+    if _matches_domain_suffix(normalized, TEST_EMAIL_DOMAINS):
         return EmailDomainKind.TEST
-    if domain in SHARED_MAIL_PROVIDER_DOMAINS:
+    if normalized in SHARED_MAIL_PROVIDER_DOMAINS:
         return EmailDomainKind.SHARED_PROVIDER
-    if domain in OTHER_PERSONAL_MAIL_DOMAINS:
+    if normalized in OTHER_PERSONAL_MAIL_DOMAINS:
         return EmailDomainKind.PERSONAL
     return EmailDomainKind.COMPANY
 

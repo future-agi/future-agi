@@ -659,7 +659,7 @@ describe("Real SSE/JSON Code runner parsing & honest AuthProxy enforcement statu
     });
     fireEvent.click(screen.getByTestId("code-interpreter-run"));
     await waitFor(() => expect(exec).toHaveBeenCalledTimes(2));
-    expect(exec.mock.calls[1][1].command).toBe("echo hello-bash");
+    expect(exec.mock.calls[1][1].command).toBe("bash -c 'echo hello-bash'");
     expect(runCode).toHaveBeenCalledTimes(2);
   });
 

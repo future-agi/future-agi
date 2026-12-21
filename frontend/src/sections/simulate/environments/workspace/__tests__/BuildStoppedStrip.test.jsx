@@ -346,4 +346,53 @@ describe("BuildStoppedStrip attribution rendering", () => {
       "/dashboard/simulate/environments?build=vapi",
     );
   });
+
+  it("never offers a build retry button for paused continuable designs", () => {
+    const publicFailure = {
+      attribution: "user_actionable",
+      code: "design_waiting",
+      title: "Waiting for your answer",
+      message:
+        "Nobody answered the design's question in time, so it paused. Continue it to answer and carry on.",
+      actions: ["continue"],
+      incident_ref: null,
+      charge_waived: false,
+      retryable: false,
+    };
+
+    const { rerender } = render(
+      <BuildStoppedStrip
+        envId="env-design"
+        publicFailure={publicFailure}
+        status={{
+          stage: "failed",
+          retry_from: "start",
+          public_failure: publicFailure,
+        }}
+        step={STEP}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Waiting for your answer")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /try again/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /start over/i })).toBeNull();
+
+    // Even without public_failure (flag off), a continuable design must not offer build retry.
+    rerender(
+      <BuildStoppedStrip
+        envId="env-design"
+        status={{
+          stage: "failed",
+          retry_from: "start",
+          failure: { code: "design_unfinished", message: "Design ran out of time." },
+        }}
+        step={STEP}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /try again/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /start over/i })).toBeNull();
+  });
 });

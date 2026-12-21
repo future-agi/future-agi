@@ -1423,7 +1423,7 @@ function StoredAnalysis({ error, readOnly, showInDepth, onExplain }) {
               : "The in-depth analysis samples the failing traces, compares them with passing ones and writes the full explanation here."}
           </Typography>
           {!readOnly && (
-            <Tooltip title="Uses 1 credit" arrow describeChild>
+            <Tooltip title="Billed by measured usage" arrow describeChild>
               <Button
                 size="small"
                 variant="outlined"
@@ -1595,11 +1595,14 @@ export default function AnalyzeTab({ error }) {
         )}
         <Box sx={{ flex: 1 }} />
         {!readOnly && (
-          <Tooltip title="Re-run with current cluster state (1 credit)" arrow>
+          <Tooltip
+            title="Re-run with current cluster state (billed by measured usage)"
+            arrow
+          >
             <span>
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 disabled={isStreaming}
                 onClick={onTriggerRun}
                 startIcon={<Iconify icon="solar:refresh-linear" width={12} />}
@@ -1711,7 +1714,7 @@ export default function AnalyzeTab({ error }) {
             Showing the last saved analysis
           </Typography>
         ) : null
-      ) : mainRunDone && thread?.conversationId ? (
+      ) : mainRunDone && (thread?.conversationId || thread?.cachedOnly) ? (
         <ComposeArea
           suggestions={composeSuggestions}
           suggestionsHeader={composeHeader}
@@ -1721,17 +1724,6 @@ export default function AnalyzeTab({ error }) {
           }
           onSubmit={runFollowUp}
         />
-      ) : mainRunDone && thread?.cachedOnly ? (
-        // Cached result from a prior session — the live conversation (and its
-        // reasoning trail) isn't persisted yet, so re-run to chat / watch it.
-        <Typography
-          fontSize="12px"
-          color="text.disabled"
-          sx={{ textAlign: "center", flexShrink: 0, py: 0.5 }}
-        >
-          Showing the last analysis · Re-run to watch the full investigation and
-          ask follow-ups
-        </Typography>
       ) : null}
     </Stack>
   );

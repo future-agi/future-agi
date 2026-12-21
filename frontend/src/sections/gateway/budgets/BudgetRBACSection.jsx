@@ -952,6 +952,18 @@ export default function BudgetRBACSection() {
                 : "—"
             }
           />
+          <Figure
+            label="Avg cost/request"
+            value={(() => {
+              if (!month) return "—";
+              const reqs = Number(val(month.total_requests) ?? 0);
+              const spent = Number(val(month.total_cost) ?? 0);
+              if (!Number.isFinite(reqs) || reqs <= 0 || !Number.isFinite(spent)) {
+                return "—";
+              }
+              return formatCost(spent / reqs);
+            })()}
+          />
         </Box>
       </SettingsPanel>
     </>,

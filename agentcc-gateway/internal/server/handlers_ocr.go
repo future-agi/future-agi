@@ -97,6 +97,12 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 	h.resolveContentMode(rc, orgCfg)
 	req.KeepText = rc.Privacy.ContentMode == models.ContentModeFull && orgOptedIntoFullContent(orgCfg)
 
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
+
 	// Resolve provider from model.
 	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
 	if err != nil {
@@ -119,6 +125,9 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 		if shouldApplyOrgProviderOverride(rc) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
 	}
 	if apiErr := h.routedModelACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))

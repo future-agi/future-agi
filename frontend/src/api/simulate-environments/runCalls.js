@@ -15,6 +15,11 @@ import {
 } from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
 import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
 import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/workspace/runs/runs.constants";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /** Adapt the v3 run-results contract for the trace table. */
 
@@ -603,7 +608,52 @@ export function runCallsQueryOptions(executionId, opts = {}) {
         ...(unit === "scenario" ? { rows: "scenarios" } : {}),
       }),
     staleTime: 1000 * 60,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
   };
+}
+
+/**
+ * A run waiting for sandbox capacity moves up the queue when a run ahead of it
+ * leaves, and that push carries the other run's ids, never this one's. So while
+ * a cached snapshot of this run says it is waiting, any hosted job update may
+ * have moved it, and a mount reads it again instead of showing an old position.
+ */
+export function isWaitingForCapacity(snapshot) {
+  return snapshot?.execution?.capacity_queue?.state === "waiting_for_capacity";
+}
+
+/** Whether any cached read of this run says it is waiting for capacity. */
+export function cachedRunWaitsForCapacity(queryClient, executionId) {
+  return queryClient
+    .getQueriesData({ queryKey: ["simulation-run-results-v3", executionId] })
+    .some(([, snapshot]) => isWaitingForCapacity(snapshot));
+}
+
+/** The push events that can change a run: its own, or any job's while it waits for capacity. */
+export function runUpdateMatches(event, queryClient, executionId) {
+  if (
+    event.resource !== ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+    event.resource !== ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB
+  ) {
+    return false;
+  }
+  if (event.test_execution_id === String(executionId)) return true;
+  return (
+    event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+    cachedRunWaitsForCapacity(queryClient, executionId)
+  );
+}
+
+/** Read a waiting run again on every mount: its queue position may have moved while it was off screen. */
+export const refetchWaitingRunOnMount = (q) =>
+  isWaitingForCapacity(q.state.data) ? "always" : true;
+
+function isActiveOrScoring(snapshot) {
+  return (
+    ACTIVE_EXECUTION_STATUSES.has(snapshot?.execution?.status) ||
+    snapshot?.summary?.scoring?.pending > 0
+  );
 }
 
 /**
@@ -618,23 +668,46 @@ export function runCallsQueryOptions(executionId, opts = {}) {
 export function useRunCalls(executionId, opts = {}) {
   // `keepPrevious` keeps the last page's facets and columns visible while the next loads.
   const { enabled = true, keepPrevious = false, ...listOpts } = opts;
+  const queryClient = useQueryClient();
+  const wholeRun = countsWholeRun(listOpts);
+  const queryOptions = runCallsQueryOptions(executionId, listOpts);
+  const isEnabled = !!executionId && enabled;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) => runUpdateMatches(event, queryClient, executionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", executionId],
+      });
+    },
+  });
   const query = useQuery({
-    ...runCallsQueryOptions(executionId, listOpts),
+    ...queryOptions,
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
-    enabled: !!executionId && enabled,
+    enabled: isEnabled,
+    refetchOnMount: refetchWaitingRunOnMount,
     // A finished run can still have calls scoring (an eval added later, a
     // failed run's late verdicts), so keep polling until none are pending.
-    refetchInterval: (query) =>
-      ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status) ||
-      query.state.data?.summary?.scoring?.pending > 0
-        ? 3000
-        : false,
+    // Clearing filters can restore a page older than the active run header.
+    refetchInterval: (q) => {
+      const page = q.state.data;
+      const header = wholeRun
+        ? queryClient.getQueryData(runSummaryKey(executionId))
+        : undefined;
+      return fallbackRefetchInterval(q, {
+        active:
+          isActiveOrScoring(page) ||
+          (header?.requestedAt != null &&
+            page?.requestedAt != null &&
+            header.requestedAt > page.requestedAt &&
+            isActiveOrScoring(header)),
+        baseMs: MIN_FALLBACK_POLL_MS,
+      });
+    },
   });
 
   const data = query.data;
   const { dataUpdatedAt, isPlaceholderData } = query;
-  const queryClient = useQueryClient();
-  const wholeRun = countsWholeRun(listOpts);
   useEffect(() => {
     // A page kept on screen while the next loads answers the query before
     // this one, whose counts may not be the whole run's.
@@ -643,19 +716,42 @@ export function useRunCalls(executionId, opts = {}) {
     const key = runSummaryKey(executionId);
     const header = queryClient.getQueryData(key);
     // Only a snapshot requested later than the header's replaces it.
-    if (header?.requestedAt != null && header.requestedAt >= data.requestedAt)
+    if (header?.requestedAt != null && header.requestedAt >= data.requestedAt) {
+      // Clearing a filter within staleTime can restore an older cached
+      // unfiltered page that says completed while the header knows the run is
+      // still active or scoring; refetch that page so the header can settle.
+      if (
+        wholeRun &&
+        header.requestedAt > data.requestedAt &&
+        isActiveOrScoring(header) &&
+        !isActiveOrScoring(data)
+      ) {
+        queryClient.invalidateQueries({ queryKey: queryOptions.queryKey });
+      }
       return;
+    }
     if (!wholeRun) {
       // A search or filter counts only the calls it matches, so the header
       // reads the run itself. It reads again when this page saw what it
-      // hasn't: the run in another state, or calls still scoring.
+      // hasn't: the run in another state, or calls still scoring. Also
+      // invalidate any active whole-run table query in case the table owns the
+      // header cache (making the header's own query disabled).
       if (
         header &&
         (data.execution.status !== header.execution?.status ||
           (data.summary?.scoring?.pending > 0 &&
             !(header.summary?.scoring?.pending > 0)))
-      )
+      ) {
         queryClient.invalidateQueries({ queryKey: key });
+        queryClient.invalidateQueries({
+          queryKey: ["simulation-run-results-v3", executionId],
+          predicate: (q) =>
+            countsWholeRun({
+              search: q.queryKey[4],
+              filters: q.queryKey[5],
+            }),
+        });
+      }
       return;
     }
     queryClient.setQueryData(
@@ -676,6 +772,7 @@ export function useRunCalls(executionId, opts = {}) {
     executionId,
     isPlaceholderData,
     queryClient,
+    queryOptions.queryKey,
     wholeRun,
   ]);
   const { tasks, columns, count, groups, facets, summary, totalPages } =

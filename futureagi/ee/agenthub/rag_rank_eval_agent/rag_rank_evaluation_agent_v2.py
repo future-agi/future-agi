@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.paid_dispatch import dispatch_worker
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -243,7 +244,7 @@ class RagRankEval:
 
         with ThreadPoolExecutor(max_workers=RAG_RANK_THREAD_WORKER_COUNT) as executor:
             results = list(
-                executor.map(lambda args: self.process_instruction(args), task_list)
+                executor.map(dispatch_worker(self.process_instruction), task_list)
             )
 
         # Combining results

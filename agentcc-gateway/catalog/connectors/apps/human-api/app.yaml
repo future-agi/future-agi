@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "human-api"
-version: "1.0.0"
+version: "1.0.1"
 name: "Human API"
 description: "Aggregate consumer-permissioned EHR clinical records and biometric wellness feeds via Human API."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://reference.humanapi.co/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://reference.humanapi.co/"

@@ -25,6 +25,7 @@ func initCredits(d *wiringDeps) error {
 		return nil
 	}
 	plugin := creditsplugin.New(true, d.keyStore)
+	d.creditsPlugin = plugin
 	plugin.SetOrgLedger(d.orgLedger, d.cfg.Managed.RequireCredits)
 	m := d.cfg.Managed
 	plugin.SetSettings(creditsplugin.Settings{

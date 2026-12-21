@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hume-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Hume AI"
 description: "Empathic Voice Interface (EVI) configs and multimodal expression measurement."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://dev.hume.ai"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://dev.hume.ai"

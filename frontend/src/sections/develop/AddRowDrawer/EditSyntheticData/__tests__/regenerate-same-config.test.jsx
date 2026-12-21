@@ -65,9 +65,13 @@ vi.mock(
   "src/sections/develop/AddRowDrawer/CreateSyntheticData/Summary/EachColumnSummary",
   () => ({ default: () => null }),
 );
-vi.mock("src/sections/develop/AddRowDrawer/CreateSyntheticData/common", () => ({
-  transformColumnPayload: (columns) => columns,
-}));
+vi.mock(
+  "src/sections/develop/AddRowDrawer/CreateSyntheticData/common",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    transformColumnPayload: (columns) => columns,
+  }),
+);
 
 import SyntheticSummaryDrawer from "../SyntheticSummaryDrawer";
 import { resetEditSyntheticStates, useEditSyntheticDataStore } from "../state";
@@ -114,12 +118,12 @@ const CONFIG = {
   kb_id: null,
 };
 
-const renderDrawer = () => {
+const renderDrawer = (resultOverrides = {}) => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   queryClient.setQueryData(["ds-table", "ds-1"], {
-    data: { result: { synthetic_dataset: true } },
+    data: { result: { synthetic_dataset: true, ...resultOverrides } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -196,6 +200,28 @@ describe("Synthetic summary drawer: Re-Generate same Configuration", () => {
     );
     expect(refreshGrid).toHaveBeenCalled();
     expect(useEditSyntheticDataStore.getState().openSummaryDrawer).toBe(false);
+    expect(useEditSyntheticDataStore.getState().failedToGenerateData).toBe(
+      false,
+    );
+    expect(useEditSyntheticDataStore.getState().syntheticGenerationError).toBe(
+      null,
+    );
+  });
+
+  it("shows the button when cached dataset table reports a failure string even if store flag is false", async () => {
+    useEditSyntheticDataStore.setState({
+      openSummaryDrawer: true,
+      failedToGenerateData: false,
+    });
+    renderDrawer({
+      dataset_config: {
+        synthetic_generation_status: "failed",
+        synthetic_generation_error: "Provider quota exceeded",
+      },
+    });
+
+    expect(await screen.findByText(CONFIG.dataset.name)).toBeTruthy();
+    expect(screen.getByRole("button", { name: REGENERATE })).toBeTruthy();
   });
 
   it("does not show the button when generation has not failed", async () => {

@@ -21,7 +21,7 @@ from deploy.update import standalone_state as state
 from deploy.update import docker_host as host
 from deploy.update.compatibility import topology_profile
 from deploy.update.discovery import DiscoveredRelease
-from deploy.update.envfile import read_env, render_changes
+from deploy.update.envfile import Literal, read_env, render_changes
 from deploy.update.install import Installation
 from deploy.update.manifest import manifest_hash, canonical_json
 from deploy.update.orchestrator import GuardRefused, fingerprints
@@ -701,6 +701,120 @@ class RuntimeBindingTests(unittest.TestCase):
         self.inst.model["volumes"]["extra"] = {}
         with self.assertRaises(GuardRefused): self.runtime()
 
+    def test_a_service_the_layout_names_as_not_covered_refuses_the_install(self):
+        named = host.load_fixed_data("automatic-layout.json")["automatic_unsupported"]["services"]
+        self.assertEqual(named, {})
+        self.assertTrue(self.runtime())
+        contract = host.load_fixed_data("automatic-layout.json")
+        contract["automatic_unsupported"]["services"]["code-executor"] = "Synthetic unsupported service"
+        original = state.load_fixed_data
+        model = copy.deepcopy(self.inst.model)
+        self.inst.model["services"]["code-executor"] = {"image": "fixture/code-executor:1", "restart": "unless-stopped",
+                                                        "volumes": []}
+        with patch.object(state, "load_fixed_data",
+                          side_effect=lambda name: copy.deepcopy(contract) if name == "automatic-layout.json" else original(name)):
+            with self.assertRaises(GuardRefused) as caught:
+                self.runtime()
+        self.assertEqual(caught.exception.reason_code, ReasonCode.UNSUPPORTED_INSTALLATION)
+        self.assertEqual(caught.exception.not_covered, ("code-executor",))
+        self.inst.model = model
+
+    def _enable_code_executor(self):
+        comp = self.inst.manifest["components"]["code_executor"]
+        ref = comp["image"]
+        dgst = comp["digest"]
+        cid = "4" * 64
+        iid = "sha256:4" + "0" * 63
+        self.inst.model["services"]["code-executor"] = {
+            "image": ref, "environment": {"FIXTURE": "yes"}, "restart": "unless-stopped",
+            "tmpfs": [
+                "/sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700",
+                "/tmp:rw,nosuid,nodev,mode=1777",
+            ],
+        }
+        self.inst.records[cid] = {
+            "Id": cid, "Image": iid, "State": {"Running": True, "StartedAt": "start", "Health": {"Status": "healthy"}},
+            "Config": {"Env": ["FIXTURE=yes"]}, "RestartCount": 0,
+            "HostConfig": {
+                "Privileged": False, "NetworkMode": "fixture_default", "RestartPolicy": {"Name": "unless-stopped"},
+                "Tmpfs": {
+                    "/sandbox/scripts": "rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700",
+                    "/tmp": "rw,nosuid,nodev,mode=1777",
+                },
+            },
+            "Mounts": [],
+            "NetworkSettings": {"Networks": {"fixture_default": {"NetworkID": "d" * 64}}},
+        }
+        self.inst.conts.append({"id": cid, "service": "code-executor", "image_id": iid, "status": "running", "health": "healthy"})
+        setattr(self.inst, "img_code-executor", {"id": iid, "repo_digests": [ref.split(":")[0] + "@" + dgst]})
+        return cid
+
+    def test_four_service_code_executor_ephemeral_tmpfs_runtime_observe_and_hold(self):
+        cid = self._enable_code_executor()
+        layout4 = topology_profile("standalone", (), has_code_executor=True)
+        images, identities, volumes = state._runtime(self.inst, self.inst.binding, self.release, layout4)
+        self.assertEqual(set(images), {"app", "code-executor", "postgres", "clickhouse"})
+        self.assertIsNone(identities["code-executor"]["volume"])
+        self.assertEqual(sorted(identities["code-executor"]["tmpfs"]), ["/sandbox/scripts", "/tmp"])
+
+        verified = VerificationSnapshot(True, "synthetic", "fixture", "fixture", "unit-test-only", NOW)
+        release = DiscoveredRelease(canonical_json(self.inst.manifest), b"fixture", manifest_hash(self.inst.manifest), "d" * 64, verified)
+        ticks = [0.0]
+        observer = state.StandaloneStateObserver(SimpleNamespace(binding=self.inst.binding), clock=lambda: NOW,
+            stability_period_seconds=2, monotonic=lambda: ticks[0], sleeper=lambda s: ticks.__setitem__(0, ticks[0] + s))
+        files = {"docker-compose.yml": state._sha(self.inst.compose_file.read_bytes())}
+        storage = host.VolumeStorageObservation("available", tuple(host.VolumeFilesystem(role, "fixture-" + role,
+            "2049:" + str(i), "8:1", "ext4", "e" * 64, 999999, 99999, 100, 200, 2) for i, role in enumerate(host.VOLUME_ROLES, 1)))
+        with patch.object(state, "bounded_installation", side_effect=lambda obj, *args: obj),                 patch.object(state, "check_binding"), patch.object(state, "inspect_volume_storage", return_value=storage),                 patch.object(observer, "_probe", return_value=canonical_json(DOCUMENT)):
+            observed = observer.observe(self.inst, current_release=release, execution_deployment={"files": files}, boundary="enrollment")
+        self.assertEqual(set(observed.containers), {"app", "code-executor", "postgres", "clickhouse"})
+
+        for row in self.inst.records.values():
+            row["State"].update(Running=False, Status="exited", ExitCode=0)
+        with patch.object(state, "bounded_installation", side_effect=lambda obj, *args: obj), patch.object(state, "check_binding"),                 patch.object(state, "inspect_volume_storage", return_value=storage), patch.object(observer, "_probe") as probe:
+            hold = observer.observe_cold_hold(self.inst, source_observation=observed)
+            self.assertEqual(hold.source_observation_sha256, observed.runtime.sha256)
+            probe.assert_not_called()
+
+            # Missing/extra Tmpfs or unexpected mount during cold hold refuses cleanly.
+            saved_tmpfs = copy.deepcopy(self.inst.records[cid]["HostConfig"]["Tmpfs"])
+            del self.inst.records[cid]["HostConfig"]["Tmpfs"]["/tmp"]
+            with self.assertRaises(GuardRefused) as caught:
+                observer.observe_cold_hold(self.inst, source_observation=observed)
+            self.assertEqual(caught.exception.reason_code, ReasonCode.RECOVERY_REQUIRED)
+            self.inst.records[cid]["HostConfig"]["Tmpfs"] = saved_tmpfs
+
+            self.inst.records[cid]["Mounts"] = [{"Type": "volume", "Name": "extra", "Destination": "/extra", "RW": True}]
+            with self.assertRaises(GuardRefused) as caught:
+                observer.observe_cold_hold(self.inst, source_observation=observed)
+            self.assertEqual(caught.exception.reason_code, ReasonCode.RECOVERY_REQUIRED)
+            self.inst.records[cid]["Mounts"] = []
+
+        # Live runtime check also refuses altered tmpfs or unexpected mount.
+        for row in self.inst.records.values():
+            row["State"].update(Running=True, Status="running")
+        self.inst.records[cid]["HostConfig"]["Tmpfs"]["/scratch"] = "rw"
+        with self.assertRaises(GuardRefused) as caught:
+            state._runtime(self.inst, self.inst.binding, self.release, layout4)
+        self.assertEqual(caught.exception.reason_code, ReasonCode.UNSUPPORTED_INSTALLATION)
+
+    def test_tmpfs_on_a_covered_service_refuses_unless_the_layout_names_it(self):
+        self.assertTrue(self.runtime())
+        self.inst.model["services"]["app"]["tmpfs"] = ["/scratch:rw,nosuid"]
+        with self.assertRaises(GuardRefused) as caught:
+            self.runtime()
+        self.assertEqual(caught.exception.reason_code, ReasonCode.UNSUPPORTED_INSTALLATION)
+
+    def test_a_layout_without_the_not_covered_list_refuses(self):
+        contract = host.load_fixed_data("automatic-layout.json")
+        del contract["automatic_unsupported"]
+        original = state.load_fixed_data
+        with patch.object(state, "load_fixed_data",
+                          side_effect=lambda name: copy.deepcopy(contract) if name == "automatic-layout.json" else original(name)):
+            with self.assertRaises(GuardRefused) as caught:
+                self.runtime()
+        self.assertEqual(caught.exception.reason_code, ReasonCode.UNSUPPORTED_INSTALLATION)
+
     def make_observation(self, *, probe_effect=None, storage=None):
         verified = VerificationSnapshot(True, "synthetic", "fixture", "fixture", "unit-test-only", NOW)
         release = DiscoveredRelease(canonical_json(self.inst.manifest), b"fixture", manifest_hash(self.inst.manifest), "d" * 64, verified)
@@ -1090,6 +1204,52 @@ class RendererTests(unittest.TestCase):
         self.inst.environ.pop("FUTURE_AGI_VERSION")
         self.inst.env_overlay["SECRET"] = "changed"
         with self.assertRaises(GuardRefused): state.fingerprint_for_env(self.inst, self.raw)
+
+    # An automatic run's env commit writes the pins together with the API
+    # secret pepper rotation and the code-executor token (envfile.Literal,
+    # single-quoted). Before the renderer accepted declared extras, the
+    # before_env_commit prediction refused them (configuration_changed) and
+    # every real install without its own pepper failed before rollout.
+    EXTRAS = {
+        "FI_API_SECRET_PEPPER": Literal("rotated-pepper-0123456789abcdef0123456789abcdef"),
+        "FI_API_SECRET_PEPPERS_RETIRED": Literal("local-dev-only-api-secret-pepper-replace-me"),
+        "CODE_EXECUTOR_API_TOKEN": Literal("generated-token-0123456789abcdef"),
+    }
+
+    def _commit_bytes(self, extras):
+        return render_changes(self.raw.decode(), {"FUTURE_AGI_VERSION": "v1.52.0", **extras}).encode()
+
+    def test_declared_commit_extras_predict_the_committed_model(self):
+        future = self._commit_bytes(self.EXTRAS)
+        # The pin-only renderer refuses the pepper/token commit (the regression).
+        with self.assertRaises(GuardRefused):
+            state.fingerprint_for_env(self.inst, future)
+        # Current bytes with the same declared extras still reproduce the current model.
+        self.assertEqual(state.fingerprint_for_env(self.inst, self.raw, extra_env_changes=self.EXTRAS),
+                         fingerprints(self.inst)[0])
+        expected = state.fingerprint_for_env(self.inst, future, extra_env_changes=self.EXTRAS)
+        self.assertEqual(self.inst.env_file.read_bytes(), self.raw)
+        self.inst.env_file.write_bytes(future)
+        self.inst.reload_env()
+        self.assertEqual(expected, fingerprints(self.inst)[0])
+
+    def test_declared_extras_never_admit_other_changes(self):
+        future = self._commit_bytes(self.EXTRAS)
+        other_value = dict(self.EXTRAS, FI_API_SECRET_PEPPER=Literal("another-pepper-0123456789abcdef0123456789"))
+        undeclared = {k: v for k, v in self.EXTRAS.items() if k != "CODE_EXECUTOR_API_TOKEN"}
+        cases = (
+            (future, other_value),                                   # not the declared value
+            (future, undeclared),                                    # a non-pin change nobody declared
+            (future.replace(b"SECRET=kept", b"SECRET=changed"), self.EXTRAS),  # unrelated key
+            (self._commit_bytes({k: str(v) for k, v in self.EXTRAS.items()}), self.EXTRAS),  # not the commit's quoting
+            (future, dict(self.EXTRAS, FUTURE_AGI_VERSION="v1.52.0")),  # a pin is never an extra
+        )
+        for raw, extras in cases:
+            with self.subTest(extras=sorted(extras)), self.assertRaises(GuardRefused):
+                state.fingerprint_for_env(self.inst, raw, extra_env_changes=extras)
+        self.inst.environ["FI_API_SECRET_PEPPER"] = "exported"
+        with self.assertRaises(GuardRefused):
+            state.fingerprint_for_env(self.inst, future, extra_env_changes=self.EXTRAS)
 
     def test_current_reconstruction_must_match_real_model(self):
         self.render_patch.stop()

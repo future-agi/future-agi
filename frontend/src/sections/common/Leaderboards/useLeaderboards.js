@@ -12,6 +12,7 @@ import {
 import axios, { endpoints } from "src/utils/axios";
 import { datasetRunsParams, fetchDatasetRuns } from "src/api/develop/runs";
 import { runsCatalogFor } from "src/sections/common/filters/runsScope";
+import { assignCompetitionRanks } from "./boardStats";
 import { columnOptions } from "./leaderboardModel";
 
 export const LEADERBOARDS_KEY = ["w5", "leaderboards"];
@@ -83,13 +84,29 @@ export const retryBoardRead = (failureCount, error) =>
 /** The query key of one board's read. */
 export const leaderboardKey = (id) => [...LEADERBOARDS_KEY, "one", id];
 
+/** Normalize board row ranks to standard competition ranking on read. */
+export function normalizeBoardRanks(result) {
+  if (!result || !Array.isArray(result.rows) || !result.rows.length) {
+    return result;
+  }
+  const sort = result.sort ?? result.definition?.sort;
+  if (!sort?.column) return result;
+  const normalizedRows = assignCompetitionRanks(
+    result.rows,
+    sort,
+    result.columns ?? [],
+  );
+  if (normalizedRows === result.rows) return result;
+  return { ...result, rows: normalizedRows };
+}
+
 export function useLeaderboard(id) {
   return useQuery({
     queryKey: leaderboardKey(id),
     retry: retryBoardRead,
     queryFn: ({ signal }) =>
       readBoardPages(endpoints.develop.w5.leaderboard(id), signal),
-    select: (res) => res?.data?.result ?? null,
+    select: (res) => normalizeBoardRanks(res?.data?.result ?? null),
     enabled: Boolean(id),
   });
 }

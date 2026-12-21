@@ -255,6 +255,7 @@ const ReviewTab = ({
     );
   const queue = isPair ? pairQueue : rubricQueue;
   const here = `${location.pathname}${location.search}`;
+  const backVariant = tally.skipped.length ? "outlined" : "contained";
 
   return (
     <Stack spacing={2} sx={{ p: 2 }}>
@@ -295,7 +296,7 @@ const ReviewTab = ({
             }
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
           >
-            <Iconify icon="mdi:format-list-checks" width={15} />
+            <Iconify icon="solar:checklist-linear" width={15} />
             Review in queue
             {Number.isFinite(queue.item_count)
               ? ` (${queue.completed_count ?? 0}/${queue.item_count})`
@@ -317,7 +318,7 @@ const ReviewTab = ({
         >
           <Stack direction="row" alignItems="center" gap={1}>
             <Iconify
-              icon="mdi:check-circle"
+              icon="solar:check-circle-bold"
               width={20}
               sx={{ color: tally.skipped.length ? "status.warning.fg" : "status.success.fg" }}
             />
@@ -355,7 +356,7 @@ const ReviewTab = ({
             ) : null}
             <Button
               size="small"
-              variant={tally.skipped.length ? "outlined" : "contained"}
+              variant={backVariant}
               color="primary"
               onClick={() => onClose?.()}
               data-testid="review-back"

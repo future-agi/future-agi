@@ -339,3 +339,37 @@ def test_running_the_saved_suite_again_returns_the_new_run_to_poll(
         )
         == previous_calls
     )
+
+
+@pytest.mark.django_db
+def test_a_rerun_does_not_inherit_a_place_the_old_attempt_lapsed_with(
+    auth_client, finished_run, calls, workflow
+):
+    from datetime import timedelta
+
+    from simulate.models import SandboxSlot
+    from simulate.services import sandbox_admission
+
+    two_days_ago = timezone.now() - timedelta(days=2)
+    lapsed = SandboxSlot.no_workspace_objects.create(
+        organization_id=finished_run.organization_id,
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        owner_id=str(finished_run.id),
+        state=SandboxSlot.State.RELEASED,
+        release_reason="lease_expired",
+        provider_ref="",
+        enqueued_at=two_days_ago,
+        max_wait_alerted_at=two_days_ago,
+        released_at=two_days_ago,
+    )
+    assert sandbox_admission._carried_wait(str(finished_run.id)) == (
+        two_days_ago,
+        two_days_ago,
+    )
+    chosen, _ = calls
+
+    assert _rerun(auth_client, finished_run, chosen).status_code == 202
+
+    lapsed.refresh_from_db()
+    assert lapsed.release_reason != "lease_expired"
+    assert sandbox_admission._carried_wait(str(finished_run.id)) == (None, None)

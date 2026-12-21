@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "snyk"
-version: "1.0.0"
+version: "1.0.1"
 name: "Snyk"
 description: "Audit software supply-chain vulnerabilities, monitored repositories, security issues, and SBOM."
 vendor:
@@ -19,7 +19,8 @@ tags:
 docsUrl: "https://apidocs.snyk.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://apidocs.snyk.io/"

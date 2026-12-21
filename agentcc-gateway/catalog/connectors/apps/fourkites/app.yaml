@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "fourkites"
-version: "1.0.0"
+version: "1.0.1"
 name: "FourKites"
 description: "Monitor real-time freight tracking, reefer cold-chain temperatures, and yard detention in FourKites."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.fourkites.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.fourkites.com/"

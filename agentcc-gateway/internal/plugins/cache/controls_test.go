@@ -281,10 +281,15 @@ func TestCacheStatusHeader(t *testing.T) {
 		t.Fatalf("a miss got status %q", seed.status())
 	}
 
+	// A conditional hit revalidates a stored entry against the ETag issued
+	// for it (derived from the key and the entry, never the raw key).
 	edge, _ := newTestPlugin()
 	edge.SetEdgeHandler(NewEdgeCacheHandler(config.CacheEdgeConfig{Enabled: true}))
+	primed := newCacheCall(t, "org-a", "hello")
+	primed.request(edge)
+	primed.respond(edge, "primed")
 	conditional := newCacheCall(t, "org-a", "hello")
-	conditional.rc.Metadata["if_none_match"] = `"` + BuildCacheKey(cache.OrgScope("org-a"), "default", conditional.rc.Request) + `"`
+	conditional.rc.Metadata["if_none_match"] = primed.rc.Metadata["edge_cache_etag"]
 	if edge.ProcessRequest(context.Background(), conditional.rc); conditional.status() != "HIT" {
 		t.Errorf("a conditional 304 got status %q, want HIT", conditional.status())
 	}

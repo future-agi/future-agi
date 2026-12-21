@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "shelly-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Shelly Cloud"
 description: "Control Wi-Fi smart relays, DIN-rail 3-phase energy meters, and roller shutters via Shelly Cloud."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://shelly-api-docs.shelly.cloud/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://shelly-api-docs.shelly.cloud/"

@@ -4,11 +4,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, renderHook, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import {
+  MemoryRouter,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+} from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { palette } from "src/theme/palette";
 
-const capabilities = vi.hoisted(() => ({ features: {}, metrics_enabled: false }));
+const capabilities = vi.hoisted(() => ({
+  features: {},
+  metrics_enabled: false,
+}));
 const authState = vi.hoisted(() => ({
   user: { organization_role: "Owner", ws_enabled: false },
 }));
@@ -71,6 +80,7 @@ vi.mock("src/utils/axios", async (importOriginal) => {
 import CapabilityGate, { EnterpriseMark } from "../index";
 import { CAPABILITY, CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 import {
+  OPENS_AI_GATEWAY,
   useNavData,
   useNavSettingsData,
 } from "src/layouts/dashboard/config-navigation";
@@ -151,7 +161,9 @@ describe("Community OSS vs Enterprise CapabilityGate parity", () => {
   ])(
     "renders the canonical OSSUpgradeGate card for %s in Community OSS",
     async (featureId, expectedTitle) => {
-      const { Wrapper } = makeWrapper(makeCapabilities(false, "LICENSE_MISSING"));
+      const { Wrapper } = makeWrapper(
+        makeCapabilities(false, "LICENSE_MISSING"),
+      );
       render(
         <Wrapper>
           <CapabilityGate feature={featureId}>
@@ -222,7 +234,7 @@ describe("Community OSS vs Enterprise CapabilityGate parity", () => {
 });
 
 describe("Sidebar EnterpriseMark indicators in OSS vs Enterprise", () => {
-  it("marks Error Feed, Chat, and Connectors with EnterpriseMark in OSS mode", () => {
+  it("marks Error Feed and Chat with EnterpriseMark in OSS mode", () => {
     const { Wrapper } = makeWrapper(makeCapabilities(false, "LICENSE_MISSING"));
     const nav = renderHook(() => useNavData(), { wrapper: Wrapper }).result
       .current;
@@ -239,12 +251,14 @@ describe("Sidebar EnterpriseMark indicators in OSS vs Enterprise", () => {
     expect(chat?.info?.type).toBe(EnterpriseMark);
     expect(tracing?.info).toBeUndefined();
 
+    // Settings → Connectors redirects to AI Gateway Connectors, which is not
+    // an Enterprise page: it carries the AI Gateway cue, not EnterpriseMark.
     const allSettings = settingsNav.flatMap((section) => section.items);
     const connectors = allSettings.find((item) => item.title === "Connectors");
-    expect(connectors?.info?.type).toBe(EnterpriseMark);
+    expect(connectors?.info).toBe(OPENS_AI_GATEWAY);
   });
 
-  it("removes EnterpriseMark from Error Feed, Chat, and Connectors when licensed", () => {
+  it("removes EnterpriseMark from Error Feed and Chat when licensed", () => {
     const { Wrapper } = makeWrapper(makeCapabilities(true));
     const nav = renderHook(() => useNavData(), { wrapper: Wrapper }).result
       .current;
@@ -257,9 +271,9 @@ describe("Sidebar EnterpriseMark indicators in OSS vs Enterprise", () => {
     expect(allNav.find((i) => i.title === "Chat")?.info).toBeUndefined();
 
     const allSettings = settingsNav.flatMap((section) => section.items);
-    expect(
-      allSettings.find((i) => i.title === "Connectors")?.info,
-    ).toBeUndefined();
+    expect(allSettings.find((i) => i.title === "Connectors")?.info).toBe(
+      OPENS_AI_GATEWAY,
+    );
   });
 });
 
@@ -280,7 +294,9 @@ describe("Gateway Enterprise controls (Data Masking & Protect) in OSS vs Enterpr
     );
 
     expect(
-      screen.getByText(/Privacy & PII redaction requires an Enterprise license/),
+      screen.getByText(
+        /Privacy & PII redaction requires an Enterprise license/,
+      ),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Enable privacy mode")).toBeDisabled();
     unmount();
@@ -299,7 +315,9 @@ describe("Gateway Enterprise controls (Data Masking & Protect) in OSS vs Enterpr
       </ee.Wrapper>,
     );
     expect(
-      screen.queryByText(/Privacy & PII redaction requires an Enterprise license/),
+      screen.queryByText(
+        /Privacy & PII redaction requires an Enterprise license/,
+      ),
     ).toBeNull();
     expect(screen.getByLabelText("Enable privacy mode")).not.toBeDisabled();
   });
@@ -321,7 +339,10 @@ describe("Gateway Enterprise controls (Data Masking & Protect) in OSS vs Enterpr
     const oss = makeWrapper(makeCapabilities(false, "LICENSE_MISSING"));
     render(
       <oss.Wrapper>
-        <AuditConfigTab audit={{ enabled: false, sinks: [] }} onChange={() => {}} />
+        <AuditConfigTab
+          audit={{ enabled: false, sinks: [] }}
+          onChange={() => {}}
+        />
       </oss.Wrapper>,
     );
 
@@ -337,13 +358,18 @@ describe("Gateway Enterprise controls (Data Masking & Protect) in OSS vs Enterpr
     const ee = makeWrapper(makeCapabilities(true));
     render(
       <ee.Wrapper>
-        <AuditConfigTab audit={{ enabled: false, sinks: [] }} onChange={() => {}} />
+        <AuditConfigTab
+          audit={{ enabled: false, sinks: [] }}
+          onChange={() => {}}
+        />
       </ee.Wrapper>,
     );
 
     expect(screen.getByRole("checkbox")).not.toBeDisabled();
     expect(
-      screen.queryByText(/Audit log export sinks require Future AGI Enterprise/i),
+      screen.queryByText(
+        /Audit log export sinks require Future AGI Enterprise/i,
+      ),
     ).not.toBeInTheDocument();
   });
 });
@@ -365,7 +391,10 @@ describe("Root /console alias redirect", () => {
         <QueryClientProvider client={client}>
           <MemoryRouter initialEntries={["/console/runs/1?tab=logs"]}>
             <Routes>
-              <Route path="/dashboard/console/*" element={<CaptureLocation />} />
+              <Route
+                path="/dashboard/console/*"
+                element={<CaptureLocation />}
+              />
               <Route path="*" element={<Router />} />
             </Routes>
           </MemoryRouter>

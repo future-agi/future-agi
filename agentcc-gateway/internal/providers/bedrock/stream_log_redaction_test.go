@@ -116,3 +116,58 @@ func TestStreamExceptionLogOmitsCredential(t *testing.T) {
 		t.Error("the log line lost its diagnosis")
 	}
 }
+
+func TestStreamExceptionLogOmitsRequestAndProviderSecrets(t *testing.T) {
+	orgKey := "bedrock-org-unshaped-secret-" + strings.Repeat("6", 16)
+	awsSecret := "bedrock-aws-unshaped-secret-" + strings.Repeat("7", 16)
+
+	logs := &bedrockLogBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	defer slog.SetDefault(prev)
+
+	payload, _ := json.Marshal(map[string]string{
+		"message": "upstream rejected " + orgKey + " and " + awsSecret,
+	})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		w.WriteHeader(http.StatusOK)
+		w.Write(encodeEventStreamMessage(map[string]string{
+			":message-type":   "exception",
+			":exception-type": "validationException",
+		}, payload))
+	}))
+	defer server.Close()
+
+	p := newTestProvider(t, server.URL)
+	p.credentials.SecretAccessKey = awsSecret
+	defer p.Close()
+
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.AddLogSecrets(orgKey)
+	ctx := models.WithRequestContext(context.Background(), rc)
+
+	chunks, errs := p.StreamChatCompletion(ctx, &models.ChatCompletionRequest{
+		Model:    "anthropic.claude-3-sonnet-20240229-v1:0",
+		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"Hello"`)}},
+	})
+	for range chunks {
+	}
+	for range errs {
+	}
+
+	out := logs.String()
+	if !strings.Contains(out, "error parsing stream event") {
+		t.Fatal("no stream event log line")
+	}
+	if strings.Contains(out, orgKey) {
+		t.Error("request org secret reached bedrock stream log")
+	}
+	if strings.Contains(out, awsSecret) {
+		t.Error("bedrock provider secret reached stream log")
+	}
+	if !strings.Contains(out, "upstream rejected") {
+		t.Error("bedrock stream log lost diagnosis")
+	}
+}

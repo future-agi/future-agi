@@ -11,6 +11,7 @@ import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import {
   Box,
   Checkbox,
+  Chip,
   FormControlLabel,
   Skeleton,
   Stack,
@@ -111,7 +112,7 @@ import ResultsVerdict from "./ResultsVerdict";
 import { movedOn, triageRunOf } from "./triageRun";
 import usePagePair from "../paths/usePagePair";
 import RunsChip from "./RunsChip";
-import { primaryPassMetric } from "./resultsSimple";
+import { primaryPassMetric, resolveRequestedMetric } from "./resultsSimple";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
 import { useVoiceSummary } from "src/api/develop/r4";
 import { callTable } from "src/sections/common/Analysis/voiceSummaryModel";
@@ -601,13 +602,30 @@ const RunResultsView = ({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  const focusedMetric = useMemo(
+    () => resolveRequestedMetric(url.metric, summary),
+    [url.metric, summary],
+  );
+  const defaultPrimaryMetric = useMemo(
+    () => primaryPassMetric(metrics),
+    [metrics],
+  );
+  const primaryMetric = useMemo(
+    () =>
+      focusedMetric && metrics.some((m) => m.key === focusedMetric.key)
+        ? focusedMetric
+        : defaultPrimaryMetric,
+    [focusedMetric, metrics, defaultPrimaryMetric],
+  );
+  const primaryMetricKey =
+    focusedMetric?.key ?? defaultPrimaryMetric?.key ?? null;
   const scorePin = useMemo(
     () =>
       scorePinFor(summary, {
         gridWidth,
-        primaryKey: primaryPassMetric(summary?.metrics)?.key ?? null,
+        primaryKey: primaryMetricKey,
       }),
-    [summary, gridWidth],
+    [summary, gridWidth, primaryMetricKey],
   );
   const below1500 = useMediaQuery("(max-width:1499.95px)");
   const layout = useResultsColumns({
@@ -626,7 +644,7 @@ const RunResultsView = ({
     taskSuite,
     voice: Boolean(voice),
     scorePin,
-    primaryKey: primaryPassMetric(summary?.metrics)?.key ?? null,
+    primaryKey: primaryMetricKey,
     expectedDefault: !(
       below1500 &&
       ((summary?.runs ?? []).filter((r) => !r.not_found).length >= 3 ||
@@ -700,7 +718,19 @@ const RunResultsView = ({
       rescoreRuns,
     ],
   );
-  const primaryMetric = useMemo(() => primaryPassMetric(metrics), [metrics]);
+  useEffect(() => {
+    if (!focusedMetric?.key) return undefined;
+    const targetRun = firstCandidate || baselineId || runIds[0];
+    if (!targetRun) return undefined;
+    const t = setTimeout(() => {
+      const api = gridRef.current?.api;
+      const colId = `${focusedMetric.key}|${targetRun}`;
+      if (api && !api.isDestroyed?.() && api.getColumn?.(colId)) {
+        api.ensureColumnVisible(colId, "auto");
+      }
+    }, 150);
+    return () => clearTimeout(t);
+  }, [focusedMetric?.key, firstCandidate, baselineId, runIds]);
   // Below 1500 px the toolbar keeps one row with a shorter Search and an
   // icon Filter; the ActionBar folds the rest by priority.
   const narrowToolbar = useMediaQuery("(max-width:1439.95px)");
@@ -1379,7 +1409,7 @@ const RunResultsView = ({
         id: "results.regressed",
         label: "Show rows worse than the baseline",
         keywords: ["regressed", "worse", "filter"],
-        icon: "mdi:trending-down",
+        icon: "solar:graph-down-linear",
         run: () => patch({ show: "regressed" }),
       },
       {
@@ -1391,7 +1421,7 @@ const RunResultsView = ({
               : "Show diff vs expected"
             : `Switch diff vs ${nextDiff === "expected" ? "expected" : "baseline"}`,
         keywords: ["diff", "expected", "reference", "compare"],
-        icon: "mdi:vector-difference",
+        icon: "solar:transfer-horizontal-linear",
         run: () =>
           patch({
             diff:
@@ -1409,14 +1439,14 @@ const RunResultsView = ({
           id: `results.baseline.${r.run_id}`,
           label: `Make ${r.label} baseline`,
           keywords: ["baseline", r.label],
-          icon: "mdi:flag-outline",
+          icon: "solar:flag-linear",
           run: () => onBaselineChange(r.run_id),
         },
         {
           id: `results.pair.${r.run_id}`,
           label: `Compare ${r.label} vs ${baseLabel}`,
           keywords: ["side by side", r.label],
-          icon: "mdi:compare-horizontal",
+          icon: "solar:transfer-horizontal-linear",
           run: () =>
             navigate(
               taskCompareHref({
@@ -1433,6 +1463,8 @@ const RunResultsView = ({
       ...[
         ["avg", "Average"],
         ["median", "Median"],
+        ["lowest", "Minimum"],
+        ["highest", "Maximum"],
         // L7c g6 (agg:basic, HIDE): `Pass rate` read a second pass rate
         // (ties counted as passes, CI in score units) that disagreed with
         // the leaderboard on multi-try runs; Average is the pass rate of a
@@ -1448,8 +1480,16 @@ const RunResultsView = ({
       ].map(([agg, label]) => ({
         id: `results.agg.${agg}`,
         label: `Header numbers: ${label}`,
-        keywords: ["aggregate", "average", "median", "pass rate", "header"],
-        icon: "mdi:sigma",
+        keywords: [
+          "aggregate",
+          "average",
+          "median",
+          "minimum",
+          "maximum",
+          "pass rate",
+          "header",
+        ],
+        icon: "solar:chart-square-linear",
         // One this build's results read does not answer stays listed with
         // the shared line, and running it changes nothing.
         ...(resultsAggOffered(agg) ? {} : { hint: NOT_IN_RELEASE }),
@@ -1462,7 +1502,7 @@ const RunResultsView = ({
         id: "results.clearFilters",
         label: "Clear filters and search",
         keywords: ["reset", "all rows"],
-        icon: "mdi:filter-remove-outline",
+        icon: "solar:filter-linear",
         when: () =>
           url.pills.length > 0 || !!url.filter || show !== "all" || !!search,
         run: () => {
@@ -1474,7 +1514,7 @@ const RunResultsView = ({
         id: "results.sideBySideRow",
         label: "Open side by side for this row",
         shortcut: "openSideBySide",
-        icon: "mdi:compare-horizontal",
+        icon: "solar:transfer-horizontal-linear",
         run: () => openSideBySide(url.row, url.run, url.trial),
       },
     ].filter(Boolean),
@@ -2218,6 +2258,29 @@ const RunResultsView = ({
         />
       ) : null}
 
+      {url.metric && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          gap={0.75}
+          data-testid="results-focused-metric-bar"
+        >
+          <Chip
+            size="small"
+            color="primary"
+            variant="outlined"
+            data-testid="results-focused-metric-chip"
+            label={`Metric: ${
+              focusedMetric
+                ? evaluatorLabel(focusedMetric) ||
+                  focusedMetric.name ||
+                  focusedMetric.key
+                : String(url.metric).replace(/^(?:eval|ops|system|human):/, "")
+            }`}
+            onDelete={() => patch({ metric: null })}
+          />
+        </Stack>
+      )}
       {url.diff !== "off" && (
         <Stack
           direction="row"

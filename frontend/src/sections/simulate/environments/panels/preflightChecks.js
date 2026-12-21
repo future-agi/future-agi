@@ -52,6 +52,7 @@ const FIELDS_OF_CHECK = {
   provider_target: [PREFLIGHT_FIELD.agent],
   phone_routing: [PREFLIGHT_FIELD.phone],
   source: [PREFLIGHT_FIELD.repo, PREFLIGHT_FIELD.upload],
+  prebuild_gate: [PREFLIGHT_FIELD.repo, PREFLIGHT_FIELD.upload],
 };
 
 // Where the check can be fixed, best first. The form on screen may have none of them.
@@ -84,17 +85,24 @@ const checkIdOfProbe = (provider = "") =>
       ? "phone_routing"
       : "credentials_valid";
 
+const ACTIONABLE_CHECK_STATUSES = new Set(["failed", "block", "warn"]);
+
 export const checkOfProbe = (result, probe) =>
   (result?.checks || []).find(
     (check) =>
-      check.status === "failed" && check.id === checkIdOfProbe(probe.provider),
+      ACTIONABLE_CHECK_STATUSES.has(check.status) &&
+      check.id === checkIdOfProbe(probe.provider),
   ) || null;
 
 // Every failed check's fields in order, for the headline to take the first one on the form.
-export const fixFields = (result) =>
-  (result?.checks || [])
-    .filter((check) => check.status === "failed")
-    .flatMap(fieldsOfCheck);
+export const fixFields = (result) => {
+  const checks = result?.checks || [];
+  const failing = checks.filter(
+    (check) => check.status === "failed" || check.status === "block",
+  );
+  const warnings = checks.filter((check) => check.status === "warn");
+  return [...failing, ...warnings].flatMap(fieldsOfCheck);
+};
 
 export function goToField(id) {
   const field = document.getElementById(id);

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "graphite-dev"
-version: "1.0.0"
+version: "1.0.1"
 name: "Graphite"
 description: "Orchestrate Graphite stacked PR queues, repository merge rules, reviewer insights, and AI reviews."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://graphite.dev/docs/graphite-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://graphite.dev/docs/graphite-api"

@@ -175,8 +175,9 @@ test('ALERT-E2E-003: alert owners configure webhooks without private destination
     expect(afterPrivate).toEqual([{ webhook_url: savedWebhook }]);
 
     for (const [label, actor, expected] of [
-      // UserAlertMonitorView._update_monitor returns 404 when the scoped row is
-      // not visible to the actor, rather than exposing its existence.
+      // UserAlertMonitorView._update_monitor answers a row outside the actor's
+      // organization or workspace with the same 404 as a missing row, so the
+      // foreign row is never exposed.
       ['cross-organization', scopeActors.ownerB, 404],
       ['cross-workspace', scopeActors.withWorkspace(owner, scopeActors.emptyWorkspace.id), 404],
       ['viewer', scopeActors.viewer, 403],

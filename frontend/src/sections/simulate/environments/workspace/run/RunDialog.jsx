@@ -23,6 +23,10 @@ import {
   fixIsActive,
   useFixRun,
 } from "src/api/simulate-environments/readinessFix";
+import {
+  creditLimitInputValue,
+  parseCredits,
+} from "src/api/simulate-environments/runCost";
 import { DRAFTS_COPY, RUN_DIALOG_COPY as COPY } from "../workspace.constants";
 import {
   inlineRunError,
@@ -132,15 +136,17 @@ export default function RunDialog({
       ? env.benchmarkRelease.repeats
       : null;
   const effectiveTrials = benchmarkLockedRepeats ?? trials;
-  const versions = useEnvironmentVersions(env?.id, { enabled: open });
-  const { data } = versions;
   const versioned = Boolean(env?.versioning?.enabled);
+  const versions = useEnvironmentVersions(env?.id, {
+    enabled: open && versioned,
+  });
+  const { data } = versions;
   // Sealed release compositions have their own run plan; authored readiness
   // requires draft/default pointers that these environments intentionally lack.
   const authored = versioned && !env?.composition;
   const lookupFailed = versioned && versions.isError;
   const versionsReady =
-    !versions.isLoading && (!versioned || (Boolean(data) && !lookupFailed));
+    !versioned || (!versions.isLoading && Boolean(data) && !lookupFailed);
   const { data: drafts } = useDrafts(env?.id, {
     enabled: open && authored,
   });
@@ -181,11 +187,13 @@ export default function RunDialog({
   const [seed, setSeed] = useState(() => initialSeed ?? "");
   const seedValue = seed.trim() || null;
   // Per-run credit limit at list rates; seeded from initialMaxCredits or the workspace max.
+  // A run's saved limit can arrive as decimal text ("100.00"); it reads as 100.
+  const initialLimit = parseCredits(initialMaxCredits);
   const [maxCreditsInput, setMaxCreditsInput] = useState(() =>
-    initialMaxCredits != null ? String(initialMaxCredits) : "",
+    creditLimitInputValue(initialLimit),
   );
   const [maxCreditsTouched, setMaxCreditsTouched] = useState(
-    () => initialMaxCredits != null,
+    () => initialLimit != null,
   );
   // Per piece, the fix's saved version whose switch prompt was turned down.
   const [kept, setKept] = useState({});
@@ -310,24 +318,25 @@ export default function RunDialog({
     keepPrevious: true,
   });
   const planCost = plan.data?.cost ?? null;
+  const planMaxAllowed = parseCredits(planCost?.max_allowed);
   useEffect(() => {
     if (maxCreditsTouched || !planCost || planCost.reason === "billing_off") {
       return;
     }
-    if (planCost.max_allowed != null) {
-      setMaxCreditsInput(String(planCost.max_allowed));
+    if (planMaxAllowed != null) {
+      setMaxCreditsInput(creditLimitInputValue(planMaxAllowed));
     }
-  }, [maxCreditsTouched, planCost]);
+  }, [maxCreditsTouched, planCost, planMaxAllowed]);
   useEffect(() => {
     if (
-      initialMaxCredits != null &&
-      planCost?.max_allowed != null &&
-      initialMaxCredits > planCost.max_allowed &&
-      maxCreditsInput === String(initialMaxCredits)
+      initialLimit != null &&
+      planMaxAllowed != null &&
+      initialLimit > planMaxAllowed &&
+      maxCreditsInput === creditLimitInputValue(initialLimit)
     ) {
-      setMaxCreditsInput(String(planCost.max_allowed));
+      setMaxCreditsInput(creditLimitInputValue(planMaxAllowed));
     }
-  }, [initialMaxCredits, planCost?.max_allowed, maxCreditsInput]);
+  }, [initialLimit, planMaxAllowed, maxCreditsInput]);
   const allWarnings = plan.data?.warnings || [];
   const changed = allWarnings.filter(
     (one) => one.code === CHANGED_SINCE_PROVED,
@@ -741,7 +750,7 @@ export default function RunDialog({
     .find(Boolean);
 
   const body = (close) => {
-    if (versions.isLoading) {
+    if (versioned && versions.isLoading) {
       return (
         <Box role="progressbar" aria-busy="true" aria-label={COPY.loading}>
           {ROW_ORDER.map((piece) => (
@@ -761,6 +770,7 @@ export default function RunDialog({
           severity="warning"
           action={
             <Button
+              variant="outlined"
               size="small"
               color="inherit"
               onClick={() => versions.refetch()}
@@ -773,7 +783,7 @@ export default function RunDialog({
         </RunPlanNote>
       );
     }
-    if (!data) {
+    if (versioned && !data) {
       return (
         <>
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
@@ -789,22 +799,23 @@ export default function RunDialog({
     return (
       <>
         <Box>
-          {ROW_ORDER.filter(
-            (piece) =>
-              piece !== "agent" || !env?.composition || options.agent.length,
-          ).map((piece) => (
-            <VersionPickerRow
-              key={piece}
-              piece={piece}
-              agentName={agentName}
-              value={selected[piece]}
-              options={options[piece]}
-              unoffered={piece === "agent" ? unoffered : []}
-              disabled={submitting || rerun === "fellBack"}
-              errorText={pickerError === piece ? errorText : null}
-              onChange={(id) => pick(piece, id)}
-            />
-          ))}
+          {versioned &&
+            ROW_ORDER.filter(
+              (piece) =>
+                piece !== "agent" || !env?.composition || options.agent.length,
+            ).map((piece) => (
+              <VersionPickerRow
+                key={piece}
+                piece={piece}
+                agentName={agentName}
+                value={selected[piece]}
+                options={options[piece]}
+                unoffered={piece === "agent" ? unoffered : []}
+                disabled={submitting || rerun === "fellBack"}
+                errorText={pickerError === piece ? errorText : null}
+                onChange={(id) => pick(piece, id)}
+              />
+            ))}
           {lockedVersion && (
             <SplitRow
               lockedVersion={lockedVersion}
@@ -822,6 +833,7 @@ export default function RunDialog({
           {authored && (
             <ReadyToRunSection
               envId={env?.id}
+              isBenchmark={Boolean(env?.benchmarkRelease)}
               picks={picks}
               keys={selectionKeys}
               exclude={askLeftOut}
@@ -975,7 +987,7 @@ export default function RunDialog({
             severity="warning"
             data-testid="rerun-fallback"
             action={
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => {
@@ -1005,7 +1017,7 @@ export default function RunDialog({
             data-testid="run-drafts-note"
             action={
               fixOffered && onReviewChanges && !drafts.stale ? (
-                <Button size="small" onClick={onReviewChanges}>
+                <Button variant="outlined" size="small" onClick={onReviewChanges}>
                   {RUN_PLAN_COPY.reviewChanges}
                 </Button>
               ) : null
@@ -1058,7 +1070,7 @@ export default function RunDialog({
             action={
               // A refused read (4xx) fails the same way again; only a server failure is worth retrying.
               !membersRefused && (
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   onClick={() =>
@@ -1078,7 +1090,7 @@ export default function RunDialog({
             severity="warning"
             data-testid="run-split-failed"
             action={
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => splitPlan.refetch()}
@@ -1107,7 +1119,7 @@ export default function RunDialog({
               severity="warning"
               data-testid="run-plan-failed"
               action={
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   onClick={() => plan.refetch()}
@@ -1248,7 +1260,7 @@ RunDialog.propTypes = {
   // {agent, environment, suite} → version id and the split ("train" or "test"), pre-selected (a re-run's).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,
-  initialMaxCredits: PropTypes.number,
+  initialMaxCredits: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   initialPersonaId: PropTypes.string,
   initialPersonaName: PropTypes.string,
   onClose: PropTypes.func,

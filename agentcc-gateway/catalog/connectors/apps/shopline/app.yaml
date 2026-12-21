@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "shopline"
-version: "1.0.0"
+version: "1.0.1"
 name: "SHOPLINE"
 description: "Global omnichannel ecommerce storefront and social commerce platform for APAC and Western brands."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.shopline.com/docs/admin-rest-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.shopline.com/docs/admin-rest-api/"

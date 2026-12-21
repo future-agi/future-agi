@@ -226,6 +226,9 @@ class SamplingPreviewMixin:
         from tracer.selectors.eval_tasks.row_resolver import (
             EvalTaskSelectionRejected,
         )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
 
         actor = f"{project.organization_id}:{getattr(request.user, 'pk', '')}"
         try:
@@ -243,6 +246,10 @@ class SamplingPreviewMixin:
             # Validation, unsupported filters, oversized identities and read
             # ceilings are deterministic for this request: fix the request.
             return self._gm.bad_request(str(exc))
+        except TrajectoryHydrationUnavailable:
+            # A refused or unreadable trajectory read is the typed 503 from
+            # custom_exception_handler, never a 500 or a preview.
+            raise
         except Exception as exc:
             import logging
 
@@ -281,6 +288,9 @@ class SamplingPreviewMixin:
         from tracer.selectors.eval_tasks.row_resolver import (
             EvalTaskSelectionRejected,
         )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
 
         query = request.validated_query_data
         # A project FK join does not apply Project's simulation-excluding
@@ -318,6 +328,8 @@ class SamplingPreviewMixin:
             EvalTaskSelectionRejected,
         ) as exc:
             return self._gm.bad_request(str(exc))
+        except TrajectoryHydrationUnavailable:
+            raise
         except Exception as exc:
             import logging
 

@@ -6,10 +6,12 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from django.conf import settings
+from django.utils import timezone
 
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.v11.inventory import canonical_json, fingerprint
@@ -54,10 +56,11 @@ class ResolvedConnection:
         }
 
 
-def _model_spec(model_id: str) -> dict:
+def _model_spec(model_id: str, at: datetime | None = None) -> dict:
     import litellm
 
     from agentic_eval.core_evals.run_prompt.available_models import OSS_AVAILABLE_MODELS
+    from agentic_eval.core_evals.run_prompt.model_pricing import scheduled_rates
 
     if model_id not in getattr(settings, "SKILLS_VERIFIED_MODELS", ()):
         raise SkillsHubError(
@@ -97,6 +100,11 @@ def _model_spec(model_id: str) -> dict:
             "Verified context and token pricing are required.",
             status=422,
         )
+    # A dated schedule row in force at ``at`` (the clock when None) replaces
+    # the package's token rates.
+    rates = scheduled_rates(model_id, at=at)
+    if rates is not None:
+        prices = [rates["input_cost_per_token"], rates["output_cost_per_token"]]
     return {
         "provider": catalog["providers"],
         "context_limit": int(info["max_input_tokens"]),
@@ -107,7 +115,30 @@ def _model_spec(model_id: str) -> dict:
     }
 
 
-def resolve_test_connection(*, scope: SkillScope, model_id: str) -> ResolvedConnection:
+def frozen_pricing_instant(value: str | None) -> datetime | None:
+    """The pricing instant a plan froze beside its connections, or None for
+    a plan kept before it was frozen (resolved at the clock). One that cannot
+    be read as an aware time is a changed plan."""
+    if not value:
+        return None
+    try:
+        at = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        at = None
+    if at is None or at.tzinfo is None:
+        raise SkillsHubError(
+            "test_plan_changed",
+            "The accepted plan's pricing instant cannot be read.",
+            status=409,
+        )
+    return at
+
+
+def resolve_test_connection(
+    *, scope: SkillScope, model_id: str, at: datetime | None = None
+) -> ResolvedConnection:
+    """The workspace's connection for ``model_id``, priced at ``at`` (the
+    pricing clock when None)."""
     from accounts.models.workspace import Workspace
     from model_hub.models.api_key import ApiKey
 
@@ -119,7 +150,7 @@ def resolve_test_connection(*, scope: SkillScope, model_id: str) -> ResolvedConn
             "An active organization workspace is required.",
             status=403,
         )
-    spec = _model_spec(model_id)
+    spec = _model_spec(model_id, at=at)
     key = (
         ApiKey.no_workspace_objects.filter(
             organization_id=scope.organization_id,
@@ -262,6 +293,17 @@ def _normal_message(raw: dict) -> dict:
     return message
 
 
+class EvidenceExpiredBeforeSendError(SkillsHubError):
+    """The local expiry check stopped the request before provider transport."""
+
+
+def require_live_evidence(expires_at: datetime | None) -> None:
+    if expires_at is not None and timezone.now() >= expires_at:
+        raise EvidenceExpiredBeforeSendError(
+            "evidence_expired", "Detailed evidence expired.", status=410
+        )
+
+
 async def complete_skill_turn(
     *,
     connection: ResolvedConnection,
@@ -269,6 +311,7 @@ async def complete_skill_turn(
     tools: list[dict],
     parameters: dict,
     timeout_ms: int,
+    evidence_expires_at: datetime | None = None,
 ) -> CompletionResult:
     import litellm
 
@@ -323,6 +366,7 @@ async def complete_skill_turn(
     payload["api_base"] = STANDARD_PROVIDER_BASES[connection.provider]
     payload["custom_llm_provider"] = connection.provider
     started = time.monotonic()
+    require_live_evidence(evidence_expires_at)
     try:
         response = await asyncio.wait_for(
             litellm.acompletion(

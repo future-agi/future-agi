@@ -88,12 +88,12 @@ from simulate.services.harness_environment import environment_name
 
 
 class CreditsField(serializers.FloatField):
-    """US dollars billed, read as credits: 1 credit is $0.01."""
+    """US dollars billed, read as credits: 1 credit is $1.00 (unified with Billing V2)."""
 
     def to_representation(self, value):
         if value is None:
             return None
-        return round(float(value) * 100, 2)
+        return round(float(value), 2)
 
 
 class AgentFixLaunchSerializer(serializers.Serializer):
@@ -1054,7 +1054,10 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     @swagger_serializer_method(serializer_or_field=AgentFixEnvironmentSerializer)
     def get_environment(self, fix_run: AgentFixRun) -> dict:
         environment = fix_run.environment
-        version = environment.environment_version
+        version = fix_run.source_run.environment_version if fix_run.source_run else None
+        # Legacy fixes may have no source run or pinned environment version.
+        if version is None:
+            version = environment.environment_version
         return {
             "name": environment_name(environment),
             "version": version.version_number if version else None,

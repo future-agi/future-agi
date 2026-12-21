@@ -1192,6 +1192,11 @@ class TestSandboxLogsEndpoints:
         assert scan_res.json()["scope"] == "scan"
         assert scan_res.json()["available"] is True
         assert scan_res.json()["sandbox_id"] == "sbx-scan-9"
+        scan_start = next(
+            s for s in scan_res.json()["steps"] if s["id"] == "start-sandbox"
+        )
+        assert "sbx-scan-9" not in scan_start["summary"]
+        assert scan_start["summary"] == "Sandbox started"
 
         # Version preflight endpoint
         agent = AgentDefinition.objects.create(
@@ -1243,6 +1248,11 @@ class TestSandboxLogsEndpoints:
         assert ver_res.json()["scope"] == "connect"
         assert ver_res.json()["available"] is True
         assert ver_res.json()["sandbox_id"] == "sbx-pf-1"
+        pf_start = next(
+            s for s in ver_res.json()["steps"] if s["id"] == "start-sandbox"
+        )
+        assert "sbx-pf-1" not in pf_start["summary"]
+        assert pf_start["summary"] == "Sandbox started"
 
         # Cross-org 404
         other_client, _, _ = _make_other_org_client()
@@ -1359,6 +1369,9 @@ class TestSandboxLogsEndpoints:
             assert body["scope"] == "epoch"
             assert body["available"] is True
             assert body["sandbox_id"] == "sbx-epoch-9"
+            ep_start = next(s for s in body["steps"] if s["id"] == "start-sandbox")
+            assert "sbx-epoch-9" not in ep_start["summary"]
+            assert ep_start["summary"] == "Sandbox started (attempt 1)"
             cand_step = next(s for s in body["steps"] if s["id"] == "try-candidate-1")
             assert cand_step["status"] == "warning"
             assert cand_step["summary"] == "Not kept: Regressed escalation case"

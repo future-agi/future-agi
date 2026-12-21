@@ -1316,12 +1316,12 @@ class TestTestExecutionRerunView:
 
         snapshot_of = run_test_view.call_snapshot
 
-        def snapshot_then_written(call):
+        def snapshot_then_written(call, **kwargs):
             # A worker read lands on the row after the rerun loaded it.
             CallExecution.objects.filter(id=call.id).update(
                 call_metadata={**(call.call_metadata or {}), "written_meanwhile": True}
             )
-            return snapshot_of(call)
+            return snapshot_of(call, **kwargs)
 
         with patch.object(run_test_view, "call_snapshot", snapshot_then_written):
             response = auth_client.post(
@@ -5501,3 +5501,761 @@ def test_rerun_call_executions_refuses_cross_mode_merge(
     client.start_workflow.assert_awaited_once()
     assert result["merged"] is False
     assert result["workflow_id"].startswith(expected_prefix)
+
+
+@pytest.fixture
+def plan_limit(monkeypatch):
+    """The organization's free allowance is used up; records each rail checked."""
+    from ee.usage.schemas.events import CheckResult
+    from ee.usage.services import metering
+
+    checked = []
+
+    def refuse(org_id, event_type, *args, **kwargs):
+        checked.append(event_type)
+        return CheckResult(
+            allowed=False,
+            error_code="FREE_TIER_LIMIT",
+            dimension="voice_sim_minutes",
+            reason="Free plan limit reached",
+            current_usage=60,
+            limit=60,
+        )
+
+    monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: False)
+    monkeypatch.setattr(metering, "check_usage", refuse)
+    return checked
+
+
+def _assert_plan_limit(response):
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.json()
+    body = response.json()
+    assert body["error_code"] == "FREE_TIER_LIMIT"
+    assert body["dimension"] == "voice_sim_minutes"
+
+
+@pytest.mark.requires_ee
+class TestRerunAtThePlanLimit:
+    CALLS_URL = "/simulate/test-executions/{}/rerun-calls/"
+    EXECUTIONS_URL = "/simulate/run-tests/{}/rerun-test-executions/"
+
+    @pytest.mark.parametrize("hosted", [False, True])
+    @patch("simulate.temporal.client.start_simulation_runner_workflow")
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_call_rerun_is_refused_before_any_call_is_reset(
+        self,
+        mock_rerun,
+        mock_runner,
+        hosted,
+        auth_client,
+        test_execution,
+        call_execution,
+        plan_limit,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(
+            "simulate.views.run_test._hosted_execution_eligible",
+            lambda *args, **kwargs: hosted,
+        )
+        original_metadata = dict(call_execution.call_metadata)
+
+        response = auth_client.post(
+            self.CALLS_URL.format(test_execution.id),
+            {"rerun_type": "call_and_eval", "select_all": True},
+            format="json",
+        )
+
+        _assert_plan_limit(response)
+        assert plan_limit == ["voice_call"]
+        mock_rerun.assert_not_called()
+        mock_runner.assert_not_called()
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.COMPLETED
+        assert call_execution.call_metadata == original_metadata
+
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_an_evals_only_rerun_still_runs(
+        self, mock_rerun, auth_client, test_execution, call_execution, plan_limit
+    ):
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+
+        response = auth_client.post(
+            self.CALLS_URL.format(test_execution.id),
+            {"rerun_type": "eval_only", "select_all": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert plan_limit == []
+
+    @patch("simulate.services.native_run_budget.resume_native_voice_run")
+    @patch("simulate.services.hosted_harness.resume_run")
+    def test_resume_is_refused_while_the_org_is_at_its_cap(
+        self,
+        resume_run,
+        resume_native,
+        auth_client,
+        test_execution,
+        call_execution,
+        plan_limit,
+    ):
+        response = auth_client.post(
+            self.CALLS_URL.format(test_execution.id),
+            {"rerun_type": "call_and_eval", "unfinished_only": True},
+            format="json",
+        )
+
+        _assert_plan_limit(response)
+        resume_run.assert_not_called()
+        resume_native.assert_not_called()
+
+    @patch("simulate.views.run_test._voice_sim_gate_response", return_value=None)
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_execution_rerun_is_refused_before_any_call_is_reset(
+        self,
+        mock_rerun,
+        _voice_gate,
+        auth_client,
+        run_test,
+        test_execution,
+        call_execution,
+        plan_limit,
+    ):
+        response = auth_client.post(
+            self.EXECUTIONS_URL.format(run_test.id),
+            {
+                "rerun_type": "call_and_eval",
+                "test_execution_ids": [str(test_execution.id)],
+            },
+            format="json",
+        )
+
+        _assert_plan_limit(response)
+        assert plan_limit == ["voice_call"]
+        mock_rerun.assert_not_called()
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.COMPLETED
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cancel_test_cancels_eval_only_analyzing_and_leaves_fresh_analyzing_intact(
+    monkeypatch,
+    test_execution,
+    call_execution,
+    call_execution_2,
+    scenario,
+):
+    """DB cancel cancels eval-only ANALYZING and call-phase calls, strips
+    eval-only stamps, releases phones / ends provider calls ONLY for call-phase
+    calls, and leaves unstamped fresh ANALYZING calls untouched."""
+    import sys
+    import types
+    from types import SimpleNamespace
+
+    from simulate.services.test_executor import TestExecutor
+
+    try:
+        import ee.voice.services.types.voice  # noqa: F401
+    except ImportError:
+        for pkg_name in (
+            "ee",
+            "ee.voice",
+            "ee.voice.services",
+            "ee.voice.services.types",
+        ):
+            if pkg_name not in sys.modules:
+                pkg = types.ModuleType(pkg_name)
+                pkg.__path__ = []
+                monkeypatch.setitem(sys.modules, pkg_name, pkg)
+        voice_types_mod = types.ModuleType("ee.voice.services.types.voice")
+        voice_types_mod.EndCallInput = lambda **kwargs: SimpleNamespace(**kwargs)
+        monkeypatch.setitem(
+            sys.modules, "ee.voice.services.types.voice", voice_types_mod
+        )
+
+    test_execution.status = TestExecution.ExecutionStatus.EVALUATING
+    test_execution.execution_metadata = {"eval_only_rerun_claim": {"token": "keep"}}
+    test_execution.save(update_fields=["status", "execution_metadata"])
+
+    # Call 1: stamped eval-only ANALYZING call (cancelled, no provider end_call).
+    call_execution.status = CallExecution.CallStatus.ANALYZING
+    call_execution.service_provider_call_id = "vapi-analyzing-call"
+    call_execution.call_metadata = {
+        "call_direction": "outbound",
+        "simulation_phone_id": "phone-analyzing",
+        "eval_only_rerun_id": "e1733000000000deadbeef",
+        "eval_only_prior_status": CallExecution.CallStatus.COMPLETED,
+    }
+    call_execution.save(
+        update_fields=["status", "service_provider_call_id", "call_metadata"]
+    )
+
+    # Call 2: ongoing outbound voice call (cancelled + release phone + end_call).
+    call_execution_2.status = CallExecution.CallStatus.ONGOING
+    call_execution_2.service_provider_call_id = "vapi-ongoing-call"
+    call_execution_2.provider_call_data = {"vapi": {"id": "vapi-ongoing-call"}}
+    call_execution_2.call_metadata = {
+        "call_direction": "outbound",
+        "simulation_phone_id": "phone-ongoing",
+    }
+    call_execution_2.save(
+        update_fields=[
+            "status",
+            "service_provider_call_id",
+            "provider_call_data",
+            "call_metadata",
+        ]
+    )
+
+    # Call 3: fresh unstamped ANALYZING call (must remain ANALYZING untouched).
+    fresh_analyzing = CallExecution.objects.create(
+        test_execution=test_execution,
+        scenario=scenario,
+        phone_number="+1234567890",
+        status=CallExecution.CallStatus.ANALYZING,
+        call_metadata={"eval_started": True},
+    )
+
+    executor = TestExecutor(initialize_voice_service=False)
+    executor.voice_service_manager = MagicMock()
+    executor.system_voice_provider = SimpleNamespace(value="vapi")
+
+    mock_phone_svc = MagicMock()
+    with patch("simulate.services.test_executor.PhoneNumberService", mock_phone_svc):
+        result = executor.cancel_test(test_execution_id=str(test_execution.id))
+
+    assert result["success"] is True
+    assert result["cancelled_calls"] == 2
+
+    call_execution.refresh_from_db()
+    call_execution_2.refresh_from_db()
+    fresh_analyzing.refresh_from_db()
+    test_execution.refresh_from_db()
+
+    assert call_execution.status == CallExecution.CallStatus.CANCELLED
+    assert "eval_only_rerun_id" not in call_execution.call_metadata
+    assert "eval_only_prior_status" not in call_execution.call_metadata
+    assert call_execution_2.status == CallExecution.CallStatus.CANCELLED
+    assert fresh_analyzing.status == CallExecution.CallStatus.ANALYZING
+    assert test_execution.status == TestExecution.ExecutionStatus.CANCELLED
+    assert test_execution.execution_metadata == {
+        "eval_only_rerun_claim": {"token": "keep"}
+    }
+
+    mock_phone_svc.release_phone_number.assert_called_once_with("phone-ongoing")
+    executor.voice_service_manager.end_call.assert_called_once()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_eval_only_owner_stamp_setting_gate_and_failed_terminate_abort(
+    auth_client,
+    run_test,
+    test_execution,
+    call_execution,
+    organization,
+):
+    """Owner stamping is gated behind EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED;
+    when enabled, failed-terminate abort restores verdicts and blocks zombie
+    activities, and workflow-id parsers accept -r2 suffixes while rejecting
+    non-eval-only IDs."""
+    from types import SimpleNamespace
+
+    from asgiref.sync import async_to_sync
+
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_CLAIM_KEY,
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+        extract_eval_only_child_rerun_id,
+        extract_eval_only_coordinator_rerun_id,
+    )
+    from simulate.temporal.activities.small import (
+        persist_processing_skip_state,
+        update_call_status,
+    )
+    from simulate.temporal.types.activities import (
+        PersistProcessingSkipStateInput,
+        UpdateCallStatusInput,
+    )
+
+    # Parser grammar checks (including -r2 relaunch suffix).
+    sample_rid = "e1733000000000deadbeef"
+    assert (
+        extract_eval_only_child_rerun_id(
+            f"call-exec-rerun-{call_execution.id}-{sample_rid}"
+        )
+        == sample_rid
+    )
+    assert (
+        extract_eval_only_child_rerun_id(
+            f"call-exec-rerun-{call_execution.id}-{sample_rid}-r2"
+        )
+        == sample_rid
+    )
+    assert (
+        extract_eval_only_child_rerun_id(
+            f"call-exec-rerun-{call_execution.id}-1733000000000"
+        )
+        is None
+    )
+    assert extract_eval_only_child_rerun_id("call-exec-rerun-123-eval") is None
+    assert extract_eval_only_child_rerun_id("call-exec-rerun-123-eabc") is None
+    assert (
+        extract_eval_only_coordinator_rerun_id(
+            f"rerun-coord-eval-{test_execution.id}-{sample_rid}"
+        )
+        == sample_rid
+    )
+    assert (
+        extract_eval_only_coordinator_rerun_id(
+            f"rerun-coord-eval-{test_execution.id}-eval"
+        )
+        is None
+    )
+    assert (
+        extract_eval_only_coordinator_rerun_id(
+            f"rerun-coord-eval-{test_execution.id}-eabc"
+        )
+        is None
+    )
+
+    url = f"/simulate/test-executions/{test_execution.id}/rerun-calls/"
+    body = {
+        "rerun_type": "eval_only",
+        "call_execution_ids": [str(call_execution.id)],
+    }
+
+    # (a) Flag OFF: no eval_only_rerun_id stamp, no claim rerun_id, numeric dispatch.
+    seen_flag_off: dict = {}
+
+    def dispatch_flag_off(**kwargs):
+        seen_flag_off["kwargs"] = kwargs
+        call_execution.refresh_from_db()
+        test_execution.refresh_from_db()
+        seen_flag_off["call_meta"] = dict(call_execution.call_metadata or {})
+        seen_flag_off["claim"] = dict(
+            (test_execution.execution_metadata or {}).get(EVAL_ONLY_CLAIM_KEY) or {}
+        )
+        return {
+            "workflow_id": f"rerun-coord-eval-{test_execution.id}-1733000000000",
+            "rerun_id": "1733000000000",
+            "merged": False,
+        }
+
+    with (
+        override_settings(EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED=False),
+        patch(
+            "simulate.temporal.client.rerun_call_executions",
+            side_effect=dispatch_flag_off,
+        ),
+    ):
+        resp_off = auth_client.post(url, body, format="json")
+
+    assert resp_off.status_code == status.HTTP_200_OK
+    assert EVAL_ONLY_RERUN_ID_KEY not in seen_flag_off["call_meta"]
+    assert "rerun_id" not in seen_flag_off["claim"]
+    assert seen_flag_off["kwargs"].get("rerun_id") is None
+
+    # (b) Flag ON: stamps hyphen-free e<digit>... ID; cancel + failed terminate
+    # restores verdicts + COMPLETED and blocks zombie skip/status activities.
+    template = EvalTemplate.objects.create(
+        name="Stamp Gate Template",
+        config={"required_keys": ["conversation"]},
+        organization=organization,
+    )
+    eval_cfg = SimulateEvalConfig.objects.create(
+        name="Stamp Gate Eval",
+        eval_template=template,
+        run_test=run_test,
+        mapping={"conversation": "transcript"},
+        config={},
+    )
+    verdict = {"output": "Pass", "reason": "original"}
+    TestExecution.objects.filter(id=test_execution.id).update(
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        execution_metadata={},
+    )
+    CallExecution.objects.filter(id=call_execution.id).update(
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={str(eval_cfg.id): dict(verdict)},
+        call_metadata={"eval_started": True, "eval_completed": True},
+    )
+
+    seen_flag_on: dict = {}
+
+    def dispatch_flag_on_then_cancel(**kwargs):
+        rid = kwargs.get("rerun_id")
+        seen_flag_on["rerun_id"] = rid
+        call_execution.refresh_from_db()
+        test_execution.refresh_from_db()
+        seen_flag_on["call_meta"] = dict(call_execution.call_metadata or {})
+        seen_flag_on["claim"] = dict(
+            (test_execution.execution_metadata or {}).get(EVAL_ONLY_CLAIM_KEY) or {}
+        )
+        # Child enters ANALYZING, then user cancels run before Tx2 commits.
+        CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.ANALYZING
+        )
+        TestExecution.objects.filter(id=test_execution.id).update(
+            status=TestExecution.ExecutionStatus.CANCELLED
+        )
+        return {
+            "workflow_id": f"rerun-coord-eval-{test_execution.id}-{rid}",
+            "rerun_id": rid,
+            "merged": False,
+        }
+
+    with (
+        override_settings(EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED=True),
+        patch(
+            "simulate.temporal.client.rerun_call_executions",
+            side_effect=dispatch_flag_on_then_cancel,
+        ),
+        patch(
+            "simulate.temporal.client.terminate_eval_only_rerun_workflow",
+            return_value=False,
+        ),
+    ):
+        resp_on = auth_client.post(url, body, format="json")
+
+    assert resp_on.status_code == status.HTTP_200_OK
+    stamped_rid = seen_flag_on["rerun_id"]
+    assert isinstance(stamped_rid, str)
+    assert stamped_rid.startswith("e") and stamped_rid[1].isdigit()
+    assert "-" not in stamped_rid
+    assert seen_flag_on["call_meta"][EVAL_ONLY_RERUN_ID_KEY] == stamped_rid
+    assert (
+        seen_flag_on["call_meta"][EVAL_ONLY_PRIOR_STATUS_KEY]
+        == CallExecution.CallStatus.COMPLETED
+    )
+    assert seen_flag_on["claim"]["rerun_id"] == stamped_rid
+
+    call_execution.refresh_from_db()
+    assert call_execution.status == CallExecution.CallStatus.COMPLETED
+    assert call_execution.eval_outputs == {str(eval_cfg.id): verdict}
+    assert EVAL_ONLY_RERUN_ID_KEY not in call_execution.call_metadata
+
+    # Zombie activities carrying the aborted rerun_id cannot overwrite restored state.
+    zombie_wf = f"call-exec-rerun-{call_execution.id}-{stamped_rid}"
+    with (
+        patch("simulate.temporal.activities.small.close_old_connections"),
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=zombie_wf),
+        ),
+    ):
+        async_to_sync(persist_processing_skip_state)(
+            PersistProcessingSkipStateInput(
+                call_id=str(call_execution.id),
+                processing_skipped=True,
+                processing_skip_reason="zombie failure",
+                mark_eval_outputs_skipped=True,
+            )
+        )
+        async_to_sync(update_call_status)(
+            UpdateCallStatusInput(
+                call_id=str(call_execution.id),
+                status=CallExecution.CallStatus.FAILED,
+                test_execution_id=str(test_execution.id),
+            )
+        )
+
+    call_execution.refresh_from_db()
+    assert call_execution.status == CallExecution.CallStatus.COMPLETED
+    assert call_execution.eval_outputs == {str(eval_cfg.id): verdict}
+    assert "processing_skipped" not in call_execution.call_metadata
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "active_kind",
+    ["claim", "numeric_marker", "stamped_marker"],
+)
+def test_call_and_eval_returns_409_while_eval_only_claim_or_marker_active(
+    active_kind,
+    auth_client,
+    run_test,
+    test_execution,
+    call_execution,
+    user,
+    organization,
+):
+    """CallExecutionRerunView, TestExecutionRerunView, and resume_native_voice_run
+    all return 409 while an eval-only claim or rerun-coord-eval-* marker holds
+    the run; dispatch failure during a concurrent eval-only rerun never flips
+    TestExecution to terminal FAILED."""
+    from simulate.services.call_rerun import EVAL_ONLY_CLAIM_KEY
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.native_run_budget import resume_native_voice_run
+    from simulate.views.run_test import _record_call_and_eval_dispatch_locked
+
+    if active_kind == "claim":
+        exec_meta = {
+            EVAL_ONLY_CLAIM_KEY: {
+                "token": "live-claim",
+                "claimed_at": timezone.now().isoformat(),
+                "rerun_id": "e1733000000000deadbeef",
+            }
+        }
+    elif active_kind == "numeric_marker":
+        exec_meta = {
+            "active_rerun_workflow_id": (
+                f"rerun-coord-eval-{test_execution.id}-1733000000000"
+            )
+        }
+    else:
+        exec_meta = {
+            "active_rerun_workflow_id": (
+                f"rerun-coord-eval-{test_execution.id}-e1733000000000deadbeef"
+            )
+        }
+
+    # Keep TestExecution status COMPLETED so the marker/claim itself is what blocks.
+    test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+    test_execution.execution_metadata = dict(exec_meta)
+    test_execution.save(update_fields=["status", "execution_metadata"])
+
+    with (
+        patch("simulate.views.run_test._voice_sim_gate_response", return_value=None),
+        patch("simulate.views.run_test._hosted_execution_eligible", return_value=False),
+        patch("simulate.temporal.client.rerun_call_executions") as mock_rerun,
+    ):
+        resp_single = auth_client.post(
+            f"/simulate/test-executions/{test_execution.id}/rerun-calls/",
+            {
+                "rerun_type": "call_and_eval",
+                "call_execution_ids": [str(call_execution.id)],
+            },
+            format="json",
+        )
+        resp_bulk = auth_client.post(
+            f"/simulate/run-tests/{run_test.id}/rerun-test-executions/",
+            {
+                "rerun_type": "call_and_eval",
+                "test_execution_ids": [str(test_execution.id)],
+            },
+            format="json",
+        )
+
+    assert resp_single.status_code == status.HTTP_409_CONFLICT
+    assert resp_bulk.status_code == status.HTTP_409_CONFLICT
+    mock_rerun.assert_not_called()
+    assert CallExecutionSnapshot.objects.count() == 0
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        resume_native_voice_run(
+            test_execution,
+            user=user,
+            organization=organization,
+            create_rerun_call_execution=lambda _c: None,
+        )
+    assert exc_info.value.status_code == 409
+
+    # Dispatch error during a concurrent eval-only rerun keeps EVALUATING intact.
+    TestExecution.objects.filter(id=test_execution.id).update(
+        status=TestExecution.ExecutionStatus.EVALUATING,
+        picked_up_by_executor=True,
+        execution_metadata=dict(exec_meta),
+    )
+    _record_call_and_eval_dispatch_locked(
+        test_execution.id,
+        dispatch_error_message="rpc timed out",
+        workflow_id=None,
+        merged=False,
+    )
+    test_execution.refresh_from_db()
+    assert test_execution.status == TestExecution.ExecutionStatus.EVALUATING
+    assert test_execution.picked_up_by_executor is True
+    assert test_execution.execution_metadata["rerun_dispatch_failed"] == "rpc timed out"
+    for key, val in exec_meta.items():
+        assert test_execution.execution_metadata[key] == val
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cancel_test_clears_active_rerun_workflow_id_allowing_call_and_eval_rerun(
+    auth_client,
+    test_execution,
+    call_execution,
+):
+    """TestExecutor.cancel_test clears active_rerun_workflow_id (while keeping
+    any eval_only_rerun_claim intact) so a subsequent call_and_eval rerun is
+    not permanently blocked with HTTP 409."""
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_CLAIM_KEY,
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+    )
+    from simulate.services.test_executor import TestExecutor
+
+    rerun_id = "e1733000000000deadbeef"
+    eval_only_wf = f"rerun-coord-eval-{test_execution.id}-{rerun_id}"
+    test_execution.status = TestExecution.ExecutionStatus.EVALUATING
+    test_execution.picked_up_by_executor = True
+    test_execution.execution_metadata = {
+        "active_rerun_workflow_id": eval_only_wf,
+        "keep_key": "preserved",
+    }
+    test_execution.save(
+        update_fields=["status", "picked_up_by_executor", "execution_metadata"]
+    )
+    call_execution.status = CallExecution.CallStatus.ANALYZING
+    call_execution.call_metadata = {
+        EVAL_ONLY_RERUN_ID_KEY: rerun_id,
+        EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+    }
+    call_execution.save(update_fields=["status", "call_metadata"])
+
+    executor = TestExecutor(initialize_voice_service=False)
+    cancel_result = executor.cancel_test(test_execution_id=str(test_execution.id))
+    assert cancel_result["success"] is True
+
+    test_execution.refresh_from_db()
+    assert test_execution.status == TestExecution.ExecutionStatus.CANCELLED
+    assert test_execution.picked_up_by_executor is False
+    assert "active_rerun_workflow_id" not in test_execution.execution_metadata
+    assert test_execution.execution_metadata["keep_key"] == "preserved"
+
+    # A subsequent call_and_eval rerun succeeds (not 409).
+    with (
+        patch("simulate.views.run_test._voice_sim_gate_response", return_value=None),
+        patch("simulate.views.run_test._hosted_execution_eligible", return_value=False),
+        patch(
+            "simulate.temporal.client.rerun_call_executions",
+            return_value={
+                "workflow_id": f"rerun-coord-{test_execution.id}-2000",
+                "merged": False,
+            },
+        ) as mock_rerun,
+    ):
+        resp = auth_client.post(
+            f"/simulate/test-executions/{test_execution.id}/rerun-calls/",
+            {
+                "rerun_type": "call_and_eval",
+                "call_execution_ids": [str(call_execution.id)],
+            },
+            format="json",
+        )
+
+    assert resp.status_code == status.HTTP_200_OK
+    mock_rerun.assert_called_once()
+
+    # When both active_rerun_workflow_id and eval_only_rerun_claim exist,
+    # cancel_test clears active_rerun_workflow_id while keeping the claim.
+    claim_payload = {
+        "token": "inflight-tok",
+        "claimed_at": timezone.now().isoformat(),
+        "rerun_id": rerun_id,
+    }
+    TestExecution.objects.filter(id=test_execution.id).update(
+        status=TestExecution.ExecutionStatus.EVALUATING,
+        execution_metadata={
+            "active_rerun_workflow_id": eval_only_wf,
+            EVAL_ONLY_CLAIM_KEY: claim_payload,
+        },
+    )
+    executor.cancel_test(test_execution_id=str(test_execution.id))
+    test_execution.refresh_from_db()
+    assert test_execution.status == TestExecution.ExecutionStatus.CANCELLED
+    assert "active_rerun_workflow_id" not in test_execution.execution_metadata
+    assert test_execution.execution_metadata[EVAL_ONLY_CLAIM_KEY] == claim_payload
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("route_kind", ["single", "bulk"])
+def test_call_and_eval_rerun_dispatch_advances_updated_at_for_stranded_sweep(
+    auth_client,
+    run_test,
+    test_execution,
+    call_execution,
+    route_kind,
+):
+    """Dispatching a call_and_eval rerun on a run last saved >12h ago advances
+    TestExecution.updated_at so sweep_stranded_test_executions does not kill
+    the active rerun as overdue."""
+    from datetime import timedelta
+
+    from simulate.services.stranded_runs_sweep import (
+        _test_execution_latest_start,
+        sweep_stranded_test_executions,
+    )
+    from simulate.views.run_test import _record_call_and_eval_dispatch_locked
+
+    old_ts = timezone.now() - timedelta(hours=14)
+    TestExecution.objects.filter(id=test_execution.id).update(
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        picked_up_by_executor=False,
+        created_at=old_ts,
+        started_at=old_ts,
+        updated_at=old_ts,
+        execution_metadata={},
+    )
+    test_execution.refresh_from_db()
+    assert test_execution.updated_at == old_ts
+
+    wf_id = f"rerun-coord-{test_execution.id}-fresh"
+    with (
+        patch("simulate.views.run_test._voice_sim_gate_response", return_value=None),
+        patch("simulate.views.run_test._hosted_execution_eligible", return_value=False),
+        patch(
+            "simulate.temporal.client.rerun_call_executions",
+            return_value={"workflow_id": wf_id, "merged": False},
+        ),
+    ):
+        if route_kind == "single":
+            resp = auth_client.post(
+                f"/simulate/test-executions/{test_execution.id}/rerun-calls/",
+                {
+                    "rerun_type": "call_and_eval",
+                    "call_execution_ids": [str(call_execution.id)],
+                },
+                format="json",
+            )
+        else:
+            resp = auth_client.post(
+                f"/simulate/run-tests/{run_test.id}/rerun-test-executions/",
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+
+    assert resp.status_code == status.HTTP_200_OK
+    test_execution.refresh_from_db()
+    assert test_execution.status == TestExecution.ExecutionStatus.RUNNING
+    assert test_execution.execution_metadata["active_rerun_workflow_id"] == wf_id
+    assert test_execution.updated_at > old_ts + timedelta(hours=13)
+    assert (
+        _test_execution_latest_start(test_execution, test_execution.execution_metadata)
+        == test_execution.updated_at
+    )
+
+    with (
+        patch(
+            "simulate.services.stranded_runs_sweep.workflow_running_by_id",
+            return_value=True,
+        ),
+        patch(
+            "simulate.services.stranded_runs_sweep.test_execution_workflow_running",
+            return_value=False,
+        ),
+    ):
+        sweep_counts = sweep_stranded_test_executions(
+            now=timezone.now() + timedelta(minutes=10)
+        )
+
+    assert sweep_counts["failed"] == 0
+    test_execution.refresh_from_db()
+    assert test_execution.status == TestExecution.ExecutionStatus.RUNNING
+
+    # Error branch also advances updated_at.
+    TestExecution.objects.filter(id=test_execution.id).update(updated_at=old_ts)
+    _record_call_and_eval_dispatch_locked(
+        test_execution.id,
+        dispatch_error_message="dispatch failed",
+        workflow_id=None,
+        merged=False,
+    )
+    test_execution.refresh_from_db()
+    assert test_execution.status == TestExecution.ExecutionStatus.FAILED
+    assert test_execution.updated_at > old_ts + timedelta(hours=13)

@@ -280,6 +280,7 @@ from simulate.services.evidence_import import (
 from simulate.services.harness_actor_rules import UPLOAD_MAX_BYTES, ActorLimits
 from simulate.services.harness_actor_validation import Problem
 from simulate.services.harness_environment import (
+    EnvironmentStatusPredicates,
     annotate_for_list,
     environment_detail,
     environment_rows,
@@ -305,7 +306,7 @@ from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
-    max_executions_per_run,
+    effective_max_executions_per_run,
 )
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.throttles import HarnessSecretCompareThrottle
@@ -322,6 +323,7 @@ from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     ApiErrorWithDetailsResponseSerializer,
+    ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
 )
 from tfc.utils.errors import format_validation_error
@@ -2083,7 +2085,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             job,
             op=body["op"],
             kind=body["kind"],
-            item_id=body["id"],
+            item_id=body.get("id") or "",
             text=body.get("text"),
             user=request.user,
         )
@@ -3412,12 +3414,16 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         selected = plan["scenario_keys"] if "scenario_keys" in plan else scenario_keys
         if selected is None:
             selected = all_run_keys(job, picks=picks, hidden=hidden)
+        calls = len(selected) * query["trials"]
+        plan_payload = {**(job.payload or {}), "scenario_count": calls}
         return Response(
             {
                 **plan,
                 "trials": query["trials"],
-                "calls": len(selected) * query["trials"],
-                "max_executions": max_executions_per_run(),
+                "calls": calls,
+                "max_executions": effective_max_executions_per_run(
+                    plan_payload, environment=job
+                ),
             }
         )
 
@@ -3552,8 +3558,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         scoped = deduplicate_environment_rows(self._scoped_jobs(request, designs=True))
         # Filter and paginate on lightweight ids first so COUNT(*) and page slicing
         # avoid joins, subqueries and JSONB detoasting on non-page rows.
+        predicates = EnvironmentStatusPredicates()
         filtered = filter_for_list(
             scoped,
+            predicates=predicates,
             search=query.get("search"),
             status=query.get("status"),
             agent_type=query.get("agent_type"),
@@ -3577,7 +3585,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 job.id: job
                 for job in with_version_contract(
                     annotate_for_list(
-                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
+                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids),
+                        predicates=predicates,
                     )
                 )
             }
@@ -3589,7 +3598,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         else:
             page = []
         response = paginator.get_paginated_response(environment_rows(page))
-        response.data["status_counts"] = status_counts(scoped)
+        response.data["status_counts"] = status_counts(scoped, predicates=predicates)
         return response
 
     @validated_request(
@@ -3613,11 +3622,15 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         from simulate.services.harness_failure_attribution import viewer_audience
 
         version = request.validated_query_data["contract_version"]
+        hidden = _held_back_from(request, job)
         detail = detail_without(
             environment_detail(
-                job, contract_version=version, audience=viewer_audience(request)
+                job,
+                contract_version=version,
+                audience=viewer_audience(request),
+                hidden_scenarios=hidden,
             ),
-            _held_back_from(request, job),
+            hidden,
         )
         if version == 2:
             return Response(HarnessEnvironmentDetailV2Serializer(detail).data)
@@ -4321,7 +4334,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @viewer_denied("edit evaluations")
     @validated_request(
         request_serializer=HarnessEnvironmentEvalEditSerializer,
-        responses={200: SimulateEvalConfigResponseSerializer},
+        responses={
+            200: SimulateEvalConfigResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+        },
         request_methods=["PATCH"],
         reject_unknown_fields=True,
         operation_id="simulate_api_harness-environments_edit_evaluation",
@@ -4338,23 +4354,24 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         checks and their sentences are the same, but nothing here grades:
         grading a run again is ``runs/{id}/evaluations/run``.
 
-        A row the harness fills is refused whatever the body says. It keeps an
-        empty mapping on purpose, and later harness runs write into it by its
-        fixed id, so for the same reason an edit may not leave a row without
-        inputs of its own. Every refusal comes before the row is saved.
+        A harness-managed column is refused with 409 whatever the body says.
+        A mapped eval may not have all of its inputs cleared. Every refusal
+        comes before the row is saved.
         """
         from django.db import transaction
 
         from simulate.models.eval_config import SimulateEvalConfig
         from simulate.serializers.run_test import SimulateEvalConfigSimpleSerializer
         from simulate.services.eval_config_edit import (
+            HARNESS_RESULT_COLUMN,
             EvalConfigEditRefused,
+            harness_column_refusal,
             has_own_mapping,
+            keeps_own_mapping,
             update_eval_config,
         )
         from simulate.services.harness_evals import (
             EvalSelectionRefused,
-            is_harness_run_test,
             require_recording_if_mapped,
         )
 
@@ -4377,13 +4394,15 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
         name = config.name or "This evaluation"
-        if is_harness_run_test(job.run_test_id) and not has_own_mapping(config):
+        harness_refusal = harness_column_refusal(config)
+        if harness_refusal is not None:
             return Response(
                 build_error_envelope(
-                    f"{name} is set by the harness and can't be edited here.",
-                    status_code=status.HTTP_400_BAD_REQUEST,
+                    harness_refusal,
+                    status_code=status.HTTP_409_CONFLICT,
+                    code=HARNESS_RESULT_COLUMN,
                 ),
-                status=status.HTTP_400_BAD_REQUEST,
+                status=status.HTTP_409_CONFLICT,
             )
         if not request.validated_data:
             return Response(
@@ -4393,9 +4412,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        def keeps_its_inputs(edited):
-            if not has_own_mapping(edited):
-                raise EvalConfigEditRefused(f"{name} needs at least one input mapped")
+        had_mapping = has_own_mapping(config)
+        keep_mapping = keeps_own_mapping(name) if had_mapping else None
+
+        def before_save(edited):
+            if keep_mapping is not None:
+                keep_mapping(edited)
             if "mapping" in request.validated_data:
                 require_recording_if_mapped(name, edited.mapping, job.artifact_level)
 
@@ -4406,7 +4428,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     request.validated_data,
                     organization=request_organization(request),
                     workspace=request_workspace(request),
-                    before_save=keeps_its_inputs,
+                    before_save=before_save,
                 )
                 _touch_content(job)
         except (EvalConfigEditRefused, EvalSelectionRefused) as refused:

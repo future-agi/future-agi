@@ -7,6 +7,7 @@ from simulate.serializers.harness_job import (
     SUBFOLDER_PATTERN,
     source_entry,
 )
+from tfc.utils.serializer_fields import JsonValueField
 
 AGENT_SCAN_SCHEMA = "futureagi.agent-scan.v1"
 MAX_AGENTS = 50
@@ -16,12 +17,26 @@ FRAMEWORK_NAMES = (
     "langgraph",
     "livekit",
     "claude_agent_sdk",
+    "anthropic_sdk",
     "openai_agents",
     "pydantic_ai",
     "google_adk",
     "crewai",
+    "autogen",
+    "llamaindex",
+    "vercel_ai",
+    "mastra",
     "pipecat",
+    "vapi",
+    "retell",
     "deepagents",
+    "agno",
+    "smolagents",
+    "strands",
+    "browser_use",
+    "mcp",
+    "dspy",
+    "custom_loop",
     "other",
     "none",
     "unknown",
@@ -74,8 +89,156 @@ class FrameworkSerializer(serializers.Serializer):
 
 
 class EstimatesSerializer(serializers.Serializer):
-    tools = serializers.IntegerField(min_value=0)
+    tools = serializers.IntegerField(min_value=0, allow_null=True)
     prompt_files = serializers.IntegerField(min_value=0)
+    tools_counted = serializers.BooleanField(required=False, allow_null=True)
+
+
+class FoundAgentToolSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=255)
+    file = serializers.CharField(
+        max_length=512, required=False, allow_blank=True, allow_null=True
+    )
+    source = serializers.CharField(  # type: ignore[assignment]
+        max_length=512, required=False, allow_blank=True, allow_null=True
+    )
+    line = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    kind = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    description = serializers.CharField(
+        max_length=2000, required=False, allow_blank=True, allow_null=True
+    )
+
+
+class FoundAgentPromptSerializer(serializers.Serializer):
+    has_prompt = serializers.BooleanField(required=False)
+    prompt_text = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    text = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    prompt_files = serializers.ListField(
+        child=serializers.CharField(max_length=512), required=False
+    )
+    files = serializers.ListField(
+        child=serializers.CharField(max_length=512), required=False
+    )
+    prompt_source = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, allow_null=True
+    )
+    confidence = serializers.CharField(
+        max_length=32, required=False, allow_blank=True, allow_null=True
+    )
+    evidence = serializers.ListField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+
+
+class FoundAgentRunModeSerializer(serializers.Serializer):
+    mode = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    language = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    runtime_version = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    port = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    install_family = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    install_command = serializers.CharField(
+        max_length=1000, required=False, allow_blank=True, allow_null=True
+    )
+    start_command = serializers.CharField(
+        max_length=1000, required=False, allow_blank=True, allow_null=True
+    )
+    runtime_supported = serializers.BooleanField(required=False)
+    confidence = serializers.CharField(
+        max_length=32, required=False, allow_blank=True, allow_null=True
+    )
+
+
+class ScanIssueSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=128)
+    message = serializers.CharField(max_length=2000, allow_blank=True)
+    fix_suggestion = serializers.CharField(
+        max_length=2000, required=False, allow_blank=True, allow_null=True
+    )
+    evidence = serializers.ListField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+
+
+class ScanMissingEnvPromptSerializer(serializers.Serializer):
+    required = serializers.ListField(  # type: ignore[assignment]
+        child=serializers.CharField(), required=False
+    )
+    either_or_groups = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()), required=False
+    )
+    optional = serializers.ListField(child=serializers.CharField(), required=False)
+    missing_required = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+    unsatisfied_groups = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()), required=False
+    )
+    all_required = serializers.ListField(child=serializers.CharField(), required=False)
+    all_optional = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class EstimatedComputeSavedSerializer(serializers.Serializer):
+    sandbox_skipped = serializers.BooleanField(required=False)
+    sandbox_seconds = serializers.FloatField(min_value=0, required=False)
+    estimated_credits = serializers.FloatField(min_value=0, required=False)
+
+
+class ScanPrebuildGateSerializer(serializers.Serializer):
+    verdict = serializers.ChoiceField(choices=("pass", "warn", "block"), required=False)
+    should_start_sandbox = serializers.BooleanField(required=False)
+    archive_inspected = serializers.BooleanField(required=False)
+    agent_found = serializers.BooleanField(required=False)
+    framework = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    framework_version = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    entrypoints = serializers.ListField(
+        child=serializers.CharField(max_length=512), required=False
+    )
+    run_mode = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    install_command = serializers.CharField(
+        max_length=1000, required=False, allow_blank=True, allow_null=True
+    )
+    install_family = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    start_command = serializers.CharField(
+        max_length=1000, required=False, allow_blank=True, allow_null=True
+    )
+    blocks = serializers.ListField(
+        child=ScanIssueSerializer(), max_length=20, required=False
+    )
+    warnings = serializers.ListField(
+        child=ScanIssueSerializer(), max_length=50, required=False
+    )
+    info_notes = serializers.ListField(
+        child=ScanIssueSerializer(), max_length=50, required=False
+    )
+    missing_env_prompt = ScanMissingEnvPromptSerializer(required=False, allow_null=True)
+    estimated_compute_saved = EstimatedComputeSavedSerializer(
+        required=False, allow_null=True
+    )
+    picked_entry = serializers.CharField(
+        max_length=512, required=False, allow_blank=True, allow_null=True
+    )
+    picked_entry_exists = serializers.BooleanField(required=False)
+    bypassed_no_agent = serializers.BooleanField(required=False)
 
 
 class FoundAgentSerializer(serializers.Serializer):
@@ -110,10 +273,72 @@ class FoundAgentSerializer(serializers.Serializer):
         default=list,
     )
     estimates = EstimatesSerializer()
+    tools = serializers.ListField(
+        child=FoundAgentToolSerializer(),
+        max_length=200,
+        required=False,
+    )
+    tool_names = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        max_length=200,
+        required=False,
+    )
+    prompt = FoundAgentPromptSerializer(required=False, allow_null=True)
+    run_mode = FoundAgentRunModeSerializer(required=False, allow_null=True)
+    install_command = serializers.CharField(
+        max_length=1000,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    install_family = serializers.CharField(
+        max_length=64,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    start_command = serializers.CharField(
+        max_length=1000,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    framework_version = serializers.CharField(
+        max_length=64,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    secondary_frameworks = serializers.ListField(
+        child=serializers.CharField(max_length=64),
+        max_length=20,
+        required=False,
+    )
+    verdict = serializers.ChoiceField(
+        choices=("pass", "warn", "block"),
+        required=False,
+        allow_null=True,
+    )
+    warnings = serializers.ListField(
+        child=ScanIssueSerializer(),
+        max_length=50,
+        required=False,
+    )
+    field_confidence = serializers.DictField(
+        child=serializers.CharField(max_length=32), required=False
+    )
+    structured_evidence = JsonValueField(required=False, allow_null=True)
     instrumentation = serializers.ChoiceField(
         choices=INSTRUMENTATION_NAMES,
         required=False,
         default="none",
+    )
+    code_project = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
     )
 
 
@@ -131,6 +356,28 @@ class AgentScanSerializer(serializers.Serializer):
     )
     truncated = serializers.BooleanField()
     error = ScanErrorSerializer(allow_null=True)
+    verdict = serializers.ChoiceField(
+        choices=("pass", "warn", "block"),
+        required=False,
+        allow_null=True,
+    )
+    warnings = serializers.ListField(
+        child=ScanIssueSerializer(),
+        max_length=50,
+        required=False,
+    )
+    blocks = serializers.ListField(
+        child=ScanIssueSerializer(),
+        max_length=20,
+        required=False,
+    )
+    confidence = JsonValueField(required=False, allow_null=True)
+    evidence = JsonValueField(required=False, allow_null=True)
+    prebuild_gate = ScanPrebuildGateSerializer(required=False, allow_null=True)
+    prebuild_gate_skipped_sandbox = serializers.BooleanField(required=False)
+    estimated_compute_saved = EstimatedComputeSavedSerializer(
+        required=False, allow_null=True
+    )
 
     def validate(self, attrs):
         status, agents, error = attrs["status"], attrs["agents"], attrs["error"]

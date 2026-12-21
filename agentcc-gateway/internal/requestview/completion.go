@@ -62,6 +62,19 @@ func (p *CompletionPrompt) ChatRequest(context.Context) (*models.ChatCompletionR
 	return nil, "the gateway cannot read this request: prompt is neither a string nor a list of strings"
 }
 
+// Body returns the serialized completion request so key-policy projection
+// verification can inspect the prompt and suffix sent to the provider.
+func (p *CompletionPrompt) Body() []byte {
+	if p.req == nil {
+		return nil
+	}
+	b, err := json.Marshal(p.req)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
 // ApplyChecks writes a check's rewrite of the chat request's message into
 // the prompt: a prompt string becomes the rewritten text, and a list of
 // prompts, which the chat request holds joined with newlines, gets each its

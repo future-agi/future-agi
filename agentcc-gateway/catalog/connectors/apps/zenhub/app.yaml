@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zenhub"
-version: "1.0.0"
+version: "1.0.1"
 name: "Zenhub"
 description: "Agile sprint planning, epics, roadmaps, and story point velocity tracking."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.zenhub.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.zenhub.com"

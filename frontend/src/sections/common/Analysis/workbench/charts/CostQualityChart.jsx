@@ -143,7 +143,7 @@ const CostQualityChart = ({
             `${pair.cand.label} ${label.toLowerCase()} than ${pair.base.label}`,
           )
         }
-        sx={{ height: 24, typography: "s3" }}
+        sx={{ typography: "s3" }}
       />
     );
     return (

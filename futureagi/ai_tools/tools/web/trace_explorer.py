@@ -26,6 +26,8 @@ from common.utils.data_injection import is_hosted_call_context
 
 logger = structlog.get_logger(__name__)
 
+TRACE_EXPLORER_CONSUMER = "falcon_trace_explorer"
+
 # In-memory store for eval context data during an eval run.
 # Keyed by (eval_id, root) so each auto-context root (row/span/trace/
 # session/call) has its own slot. Cleared per eval run in the evaluator
@@ -203,6 +205,9 @@ class TraceExplorerTool(BaseTool):
                 )
                 if not full_span:
                     return ToolResult.error(f"Span '{params.query}' not found")
+                refused = _content_unavailable_error(full_span)
+                if refused is not None:
+                    return refused
                 # Render using the same format as _span_detail's tail.
                 lines = [f"## Span Detail: {full_span.get('name', '?')}\n"]
                 for key, val in full_span.items():
@@ -479,14 +484,53 @@ class TraceExplorerTool(BaseTool):
         return ToolResult(content="\n".join(lines), data={"key_count": len(data)})
 
     def _summary(self, data, spans):
-        """High-level trace overview."""
-        total_spans = len(spans)
-        error_count = sum(1 for s in spans if s.get("status") == "ERROR")
+        """High-level trace overview.
+
+        Full-trace aggregates supplied with the context (``span_count``,
+        ``error_count``, ``total_tokens``) win over sums of the inline span
+        list, which the producer caps; a supplied zero is a real zero.
+        """
+        total_spans = _supplied_count(data, "span_count")
+        if total_spans is None:
+            total_spans = len(spans)
+        error_count = _supplied_count(data, "error_count")
+        if error_count is None:
+            error_count = sum(1 for s in spans if s.get("status") == "ERROR")
         total_latency = data.get(
             "total_latency_ms", sum(s.get("latency_ms") or 0 for s in spans)
         )
-        total_tokens = sum(s.get("total_tokens") or 0 for s in spans)
-        total_cost = sum(s.get("cost") or 0 for s in spans)
+        total_tokens = _supplied_count(data, "total_tokens")
+        if total_tokens is None:
+            total_tokens = sum(s.get("total_tokens") or 0 for s in spans)
+        supplied_cost = data.get("total_cost") if isinstance(data, dict) else None
+        if isinstance(supplied_cost, (int, float)) and not isinstance(
+            supplied_cost, bool
+        ):
+            total_cost = float(supplied_cost)
+        else:
+            total_cost = sum(s.get("cost") or 0 for s in spans)
+        cost_coverage = data.get("cost_coverage") if isinstance(data, dict) else None
+        cost_note = data.get("cost_note") if isinstance(data, dict) else None
+        coverage_status = (
+            cost_coverage.get("status") if isinstance(cost_coverage, dict) else None
+        )
+        unknown_facts = (
+            cost_coverage.get("unknown_fact_count", 0)
+            if isinstance(cost_coverage, dict)
+            else 0
+        )
+        if coverage_status == "unknown":
+            cost_line = (
+                f"**Total cost:** unknown ({unknown_facts} unpriced span(s); "
+                "NOT a complete total)"
+            )
+        elif coverage_status == "partial":
+            cost_line = (
+                f"**Total cost:** ${total_cost:.4f} (partial — {unknown_facts} "
+                "unpriced span(s); NOT a complete total)"
+            )
+        else:
+            cost_line = f"**Total cost:** ${total_cost:.4f}"
         types = {}
         models = set()
         for s in spans:
@@ -505,11 +549,27 @@ class TraceExplorerTool(BaseTool):
             f"**Errors:** {error_count}",
             f"**Total latency:** {total_latency}ms",
             f"**Total tokens:** {total_tokens}",
-            f"**Total cost:** ${total_cost:.4f}",
+            cost_line,
+            *(
+                [f"**Cost coverage:** {json.dumps(cost_coverage)}"]
+                if isinstance(cost_coverage, dict)
+                else []
+            ),
+            *(
+                [f"**Cost note:** {cost_note}"]
+                if isinstance(cost_note, str)
+                and cost_note
+                and coverage_status in ("partial", "unknown")
+                else []
+            ),
             f"**Models:** {', '.join(models) if models else 'none'}",
             f"**Span types:** {json.dumps(types)}",
             "",
-            "**Span list:**",
+            (
+                f"**Span list (partial: first {len(spans)} of {total_spans}):**"
+                if total_spans > len(spans)
+                else "**Span list:**"
+            ),
         ]
         for i, s in enumerate(spans):
             status_icon = "❌" if s.get("status") == "ERROR" else "✓"
@@ -523,7 +583,13 @@ class TraceExplorerTool(BaseTool):
 
         return ToolResult(
             content="\n".join(lines),
-            data={"span_count": total_spans, "error_count": error_count},
+            data={
+                "span_count": total_spans,
+                "error_count": error_count,
+                "total_tokens": total_tokens,
+                "spans_listed": len(spans),
+                "status": _status,
+            },
         )
 
     def _search(self, spans, query, limit):
@@ -584,6 +650,11 @@ class TraceExplorerTool(BaseTool):
         # If the span is a lightweight summary (no input/output), fetch
         # the full span from DB for detailed inspection.
         if target.get("id") and "input" not in target and "output" not in target:
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                TrajectoryContentUnavailable,
+                TrajectoryHydrationUnavailable,
+            )
+
             try:
                 full_span = (
                     _fetch_full_span(target["id"], context=context)
@@ -592,10 +663,19 @@ class TraceExplorerTool(BaseTool):
                 )
                 if full_span:
                     target = full_span
+            except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+                return ToolResult.error(
+                    f"The content of span '{target.get('id')}' cannot be read "
+                    "right now. Do not quote or infer its input or output.",
+                    error_code="CONTENT_UNAVAILABLE",
+                )
             except Exception as exc:  # noqa: BLE001 - Use the loaded span summary.
                 logger.warning(
                     "explorer_span_summary_used", error_type=type(exc).__name__
                 )
+        refused = _content_unavailable_error(target)
+        if refused is not None:
+            return refused
 
         lines = [f"## Span Detail: {target.get('name', '?')}\n"]
         for key, val in target.items():
@@ -834,6 +914,12 @@ class TraceExplorerTool(BaseTool):
                     content=f"No spans found for trace `{trace_id}`.",
                     data={"span_count": 0},
                 )
+            # Trace-wide totals come from every eligible span, not the
+            # display cap, so a hidden error never reads as zero errors.
+            total_count = len(ch_spans_raw)
+            error_count = sum(1 for s in ch_spans_raw if s.status == "ERROR")
+            omitted = ch_spans_raw[len(spans) :]
+            omitted_error_ids = [str(s.id) for s in omitted if s.status == "ERROR"]
 
             # Build a tree view
             children = {}
@@ -847,11 +933,23 @@ class TraceExplorerTool(BaseTool):
             if not roots:
                 roots = spans
 
-            error_count = sum(1 for s in spans if s.get("status") == "ERROR")
             lines = [
                 f"## Spans for trace `{trace_id}` "
-                f"({len(spans)} spans, {error_count} errors)\n",
+                f"({total_count} spans, {error_count} errors in the whole trace)",
             ]
+            if omitted:
+                note = (
+                    f"Showing the first {len(spans)} spans; {len(omitted)} "
+                    f"omitted. The counts above include the omitted spans."
+                )
+                if omitted_error_ids:
+                    shown_ids = ", ".join(f"`{i}`" for i in omitted_error_ids[:5])
+                    note += (
+                        f" {len(omitted_error_ids)} of the errors are in omitted "
+                        f"spans (ids: {shown_ids}); use action='span_detail'."
+                    )
+                lines.append(note)
+            lines.append("")
 
             def _render(span, depth=0):
                 indent = "  " * depth
@@ -876,7 +974,13 @@ class TraceExplorerTool(BaseTool):
 
             return ToolResult(
                 content="\n".join(lines),
-                data={"span_count": len(spans), "trace_id": trace_id},
+                data={
+                    "span_count": total_count,
+                    "error_count": error_count,
+                    "displayed_count": len(spans),
+                    "omitted_count": len(omitted),
+                    "trace_id": trace_id,
+                },
             )
         except Exception as exc:  # noqa: BLE001 - Return a fixed tool error.
             logger.warning(
@@ -970,6 +1074,14 @@ def _read_on(path: str, sliced: tuple[str, range] | None, value) -> str:
     return (
         f" This list has {len(value)} items: read it in parts: {', then '.join(reads)}."
     )
+
+
+def _supplied_count(data, key: str):
+    """Return a numeric aggregate supplied in ``data``, or None if absent."""
+    value = data.get(key) if isinstance(data, dict) else None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    return None
 
 
 def _extract_spans(data):
@@ -1267,7 +1379,17 @@ def _fetch_full_span(
     no URL at all. A read or lookup that fails serves no span: None, or,
     with raise_unavailable, SpanReadUnavailable, so that a caller can
     tell it from a span that is not there.
+
+    A side whose full content could not be read keeps ``content_unavailable``
+    in the result (callers refuse it); a read that cannot be answered now
+    raises instead of reading as "not found".
     """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+    )
+
     try:
         from tracer.services.clickhouse.v2 import get_reader
 
@@ -1338,7 +1460,14 @@ def _fetch_full_span(
             "parent_span_id": full["parent_span_id"],
             "span_attributes": full["span_attributes"] or {},
         }
+        if full.get(CONTENT_UNAVAILABLE_KEY):
+            # The sides that hold a preview, not the span's content: kept so
+            # every caller can refuse them.
+            result[CONTENT_UNAVAILABLE_KEY] = list(full[CONTENT_UNAVAILABLE_KEY])
         return result
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # Content that cannot be read now is not "span not found".
+        raise
     except Exception as exc:  # noqa: BLE001 - no span is served on any failure
         logger.warning("explorer_full_span_unavailable", error_type=type(exc).__name__)
         if raise_unavailable:
@@ -1346,3 +1475,23 @@ def _fetch_full_span(
             # answers unavailable, not "not found".
             raise SpanReadUnavailable("span read failed") from exc
         return None
+
+
+def _content_unavailable_error(span: dict) -> ToolResult | None:
+    """A tool error when a span's full input or output could not be read, so
+    its preview is never shown to the agent as the span's content."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        require_full_content,
+    )
+
+    try:
+        require_full_content(span, consumer=TRACE_EXPLORER_CONSUMER)
+    except TrajectoryContentUnavailable:
+        return ToolResult.error(
+            f"The full content of span '{span.get('id', '?')}' is unavailable "
+            "(its stored trajectory content could not be read). Do not quote or "
+            "infer its input or output.",
+            error_code="CONTENT_UNAVAILABLE",
+        )
+    return None

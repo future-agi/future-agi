@@ -976,8 +976,15 @@ class TestV2TenantGate:
             "ev_leaf_overflow": "throw",
             "ev_timeout_overflow": "throw",
             "ev_timeout_leaf_overflow": "throw",
+            "ev_set_overflow": "throw",
+            "ev_group_by_overflow": "throw",
+            "ev_result_overflow": "throw",
+            "ev_distinct_overflow": "throw",
             "ev_final": 0,
             "ev_table_filters": "{}",
+            "ev_limit": 0,
+            "ev_offset": 0,
+            "ev_result_filter": "",
         }
         analytics = _SequenceAnalytics([[identity, deleted], [span], [], [probe]])
         with ExitStack() as stack:
@@ -1003,7 +1010,9 @@ class TestV2TenantGate:
         assert len(analytics.query_calls) == 4
         probe_call = analytics.query_calls[3]
         probe_sql, probe_params, probe_timeout_ms, probe_kwargs = probe_call
-        assert probe_sql == simulation_recordings.capped_candidate_probe_statement()
+        assert probe_sql == (
+            simulation_recordings.capped_candidate_probe_statement(provider_ids=False)
+        )
         assert probe_params["ev_pairs"] == (("P1", "T1"), ("", ""))
         assert probe_kwargs["settings"]["max_result_rows"] == 2
         # The server is asked to stop the probe at what is left of the wall.

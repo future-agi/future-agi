@@ -11,11 +11,17 @@ import {
 import SvgColor from "src/components/svg-color";
 import { copyText } from "./copyText";
 import { GATEWAY_MONO } from "../utils/fonts";
+import { useToggleGroupKeyboardNav } from "../components/useToggleGroupKeyboardNav";
 
 // A request example in one of several languages, with a copy button.
 const CodeSnippet = ({ snippets, ariaLabel = "Code example" }) => {
   const [active, setActive] = useState(snippets[0]?.key);
   const current = snippets.find((s) => s.key === active) || snippets[0];
+  const { getItemProps } = useToggleGroupKeyboardNav({
+    values: snippets.map((s) => s.key),
+    value: current?.key,
+    onSelect: setActive,
+  });
 
   const handleCopy = () => {
     copyText(current.code);
@@ -43,8 +49,12 @@ const CodeSnippet = ({ snippets, ariaLabel = "Code example" }) => {
           aria-label={ariaLabel}
           onChange={(_, value) => value && setActive(value)}
         >
-          {snippets.map((s) => (
-            <ToggleButton key={s.key} value={s.key}>
+          {snippets.map((s, index) => (
+            <ToggleButton
+              key={s.key}
+              value={s.key}
+              {...getItemProps(s.key, index)}
+            >
               {s.label}
             </ToggleButton>
           ))}

@@ -79,7 +79,7 @@ function ResponseColumn({ title, color, run, result, blind, mode }) {
         }}
       >
         {result?.status === "error" ? (
-          <Typography typography="s2" color="error.main">
+          <Typography typography="s2" color="status.danger.fg">
             {result.error || "This run errored on this row."}
           </Typography>
         ) : result?.status === "missing" || !result ? (
@@ -306,7 +306,7 @@ export default function PairwiseCard({
           })}
         >
           <Iconify
-            icon="mdi:robot-outline"
+            icon="solar:cpu-bolt-linear"
             width={16}
             sx={{ color: "info.main", mt: "2px", flexShrink: 0 }}
           />
@@ -324,8 +324,8 @@ export default function PairwiseCard({
               key={opt.key}
               fullWidth
               size="medium"
-              variant={active ? "contained" : "outlined"}
-              color={active ? "primary" : "inherit"}
+              variant="outlined"
+              color="inherit"
               disabled
               aria-describedby={unavailableId}
               aria-pressed={active}
@@ -342,17 +342,11 @@ export default function PairwiseCard({
               sx={{
                 justifyContent: "flex-start",
                 gap: 1,
-                borderColor: active ? undefined : "divider",
-                ...(active && fromTeam
-                  ? {
-                      bgcolor: (t) => alpha(t.palette.primary.main, 0.12),
-                      color: "primary.main",
-                      boxShadow: "none",
-                      "&:hover": {
-                        bgcolor: (t) => alpha(t.palette.primary.main, 0.2),
-                      },
-                    }
-                  : {}),
+                borderColor: active ? "text.primary" : "divider",
+                ...(active && {
+                  bgcolor: "action.selected",
+                  color: "text.primary",
+                }),
               }}
             >
               <Typography typography="s1" fontWeight="fontWeightMedium" noWrap>

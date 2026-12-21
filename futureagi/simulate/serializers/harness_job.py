@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any, get_args
 from urllib.parse import urlsplit
 
@@ -25,11 +26,14 @@ from simulate.credential_validation import (
     MAX_AGENT_ENV_NAMES,
     MAX_CHOICE_NAMES,
     MAX_ENV_CHOICES,
+    STORED_PREFIX_ERROR,
     check_credential_values,
     check_variable_values,
     filter_user_environment_names,
+    has_encrypted_prefix,
     is_runner_reserved_environment,
     is_sensitive_environment_name,
+    is_valid_stored_credential_alias,
     usable_env_choices,
 )
 from simulate.models.harness_versioning import TaskSplit
@@ -377,7 +381,7 @@ class HarnessSourceSerializer(serializers.Serializer):
     build_options = HarnessBuildOptionsSerializer(required=False, allow_null=True)
 
     def validate_environment_values(self, values):
-        problems = check_variable_values(values)
+        problems = check_credential_values(values)
         if problems:
             raise serializers.ValidationError(problems[0])
         sensitive = sorted(
@@ -390,6 +394,8 @@ class HarnessSourceSerializer(serializers.Serializer):
                 "(or credential_values / agent.secret_refs): "
                 f"{', '.join(sensitive)}"
             )
+        if any(has_encrypted_prefix(item) for item in values.values()):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
         return values
 
     def validate(self, attrs):
@@ -470,6 +476,7 @@ PROVIDER_TARGET_CONNECTORS = {
     "retell_chat",
     "phone",
     "livekit",
+    "http",
     CUA_ENDPOINT,
 }
 
@@ -649,7 +656,15 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     "SIMULATOR_ aliases are reserved for platform-managed credentials"
                 )
-            if is_runner_reserved_environment(alias):
+            allow_legacy = bool(
+                self.context.get("adaptation") or self.context.get("composition")
+            )
+            reserved_alias = (
+                not is_valid_stored_credential_alias(alias)
+                if allow_legacy
+                else is_runner_reserved_environment(alias)
+            )
+            if reserved_alias:
                 raise serializers.ValidationError(
                     f"runner-reserved environment-variable alias: {alias!r}"
                 )
@@ -1070,7 +1085,12 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             data.get("credential_values"), Mapping
         ):
             secret_values = data["credential_values"]
-            problems = check_credential_values(secret_values)
+            allow_legacy = bool(
+                self.context.get("adaptation") or self.context.get("composition")
+            )
+            problems = check_credential_values(
+                secret_values, allow_legacy_stored=allow_legacy
+            )
             if problems:
                 raise serializers.ValidationError({"credential_values": problems})
             agent = data.get("agent")
@@ -1096,6 +1116,8 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "agent_source_repository_id",
             "agent_source_seen",
             "attempt_cycle_start",
+            "launch_generation",
+            "dispatch_follow_up",
             "build_agent_version_id",
             "parallelism_clamped",
             "parallelism_warnings",
@@ -1193,12 +1215,24 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                     )
                 }
             )
-        provider_target_mode = agent["connector"] == HOSTED_AGENT or agent.get(
-            "mode"
-        ) in (
-            {"connect_only", "provider_import"} if release_context else {"connect_only"}
+        provider_target_mode = (
+            agent["connector"] == HOSTED_AGENT
+            or (
+                agent["connector"] in {"http", "chat_endpoint"}
+                and agent.get("mode") in (None, "connect_only")
+            )
+            or agent.get("mode")
+            in (
+                {"connect_only", "provider_import"}
+                if release_context
+                else {"connect_only"}
+            )
         )
-        no_source = PROVIDER_TARGET_CONNECTORS | {HOSTED_AGENT}
+        no_source = PROVIDER_TARGET_CONNECTORS | {
+            "http",
+            "chat_endpoint",
+            HOSTED_AGENT,
+        }
         if source is None:
             if agent["connector"] not in no_source or not provider_target_mode:
                 raise serializers.ValidationError(
@@ -1357,11 +1391,44 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         # An alias may not appear in BOTH the inline plaintext
         # source.environment_values (Channel 1) and agent.secret_refs — only
         # here are both operands visible (secret_refs lives on the sibling agent).
+        # Because to_internal_value already seeds non-blank credential_values
+        # into agent.secret_refs, an exact-name clash with a non-blank
+        # credential_values entry is also refused here.
         source_environment = attrs["source"].get("environment_values") or {}
         if set(source_environment) & set(attrs["agent"]["secret_refs"]):
             raise serializers.ValidationError(
                 "an environment variable cannot be both uploaded and a secret reference"
             )
+        if (
+            source_environment
+            and attrs["source"]["kind"] in {"github", "archive", "bundle"}
+            and agent["connector"] not in {"phone", HOSTED_AGENT}
+        ):
+            # Merge inline environment_values into credential_values while keeping
+            # source.environment_values intact. On preflight, credential_values may
+            # carry blank placeholders; never let a blank entry overwrite a value
+            # supplied via source.environment_values.
+            existing_credentials = attrs.get("credential_values") or {}
+            merged_credentials = dict(source_environment)
+            for alias, value in existing_credentials.items():
+                if value or alias not in merged_credentials:
+                    merged_credentials[alias] = value
+            allow_legacy = bool(
+                self.context.get("adaptation") or self.context.get("composition")
+            )
+            problems = check_credential_values(
+                merged_credentials, allow_legacy_stored=allow_legacy
+            )
+            if problems:
+                raise serializers.ValidationError({"credential_values": problems})
+            attrs["credential_values"] = merged_credentials
+            refs = dict(attrs["agent"].get("secret_refs") or {})
+            for name in sorted(source_environment):
+                if name not in refs:
+                    refs[name] = agent_version_secret_ref(
+                        name, purpose=infer_credential_purpose(name, attrs)
+                    )
+            attrs["agent"] = {**attrs["agent"], "secret_refs": refs}
         self._apply_parallelism_belt(attrs, runtime)
         return attrs
 
@@ -1526,7 +1593,7 @@ def missing_provider_credentials(agent, detected_connectors=()):
     # its version's own, whatever its code reads. Kept out of
     # ``CONNECTOR_ALIASES`` so an empty family cannot satisfy ``complete_provider_families`` for
     # every other connector.
-    if connector in ("phone", HOSTED_AGENT, MCP_CLIENT):
+    if connector in ("phone", "http", "chat_endpoint", HOSTED_AGENT, MCP_CLIENT):
         return []
     if connector != "auto":
         return [alias for alias in CONNECTOR_ALIASES[connector] if alias not in present]
@@ -1593,8 +1660,10 @@ class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
 
 
 class HarnessJobActionSerializer(serializers.Serializer):
+    # Only ``user_canceled`` is accepted on the public cancel endpoint;
+    # ``ttl_exceeded`` is reserved for internal deadline enforcement.
     reason = serializers.ChoiceField(
-        choices=("user_canceled", "ttl_exceeded"), default="user_canceled"
+        choices=("user_canceled",), default="user_canceled"
     )
 
 
@@ -1672,9 +1741,12 @@ class HarnessRunCreateSerializer(serializers.Serializer):
     agent_version_id = serializers.UUIDField(required=False, allow_null=True)
     environment_version_id = serializers.UUIDField(required=False, allow_null=True)
     suite_version_id = serializers.UUIDField(required=False, allow_null=True)
-    max_credits = serializers.IntegerField(
-        min_value=1,
-        max_value=MAX_RUN_CREDITS,
+    max_credits = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        coerce_to_string=False,
+        min_value=Decimal("0.01"),
+        max_value=Decimal(str(MAX_RUN_CREDITS)),
         required=False,
         allow_null=True,
         help_text=(
@@ -1942,11 +2014,186 @@ class HarnessPreflightCredentialsSerializer(serializers.Serializer):
     requirements = serializers.ListField(child=serializers.JSONField())
     credential_choices = serializers.ListField(child=serializers.JSONField())
     probe = serializers.ListField(child=serializers.JSONField())
+    verdict = serializers.ChoiceField(
+        choices=("pass", "warn", "block"),
+        required=False,
+        allow_null=True,
+    )
+
+
+class HarnessPreflightIssueSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    message = serializers.CharField(allow_blank=True)
+    fix_suggestion = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    evidence = serializers.ListField(
+        child=JsonValueField(allow_null=True), required=False, default=list
+    )
+
+
+class HarnessPreflightMissingEnvPromptSerializer(serializers.Serializer):
+    required = serializers.ListField(  # type: ignore[assignment]
+        child=serializers.CharField(), required=False, default=list
+    )
+    either_or_groups = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()),
+        required=False,
+        default=list,
+    )
+    optional = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    missing_required = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    unsatisfied_groups = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()),
+        required=False,
+        default=list,
+    )
+    all_required = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    all_optional = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+
+
+class HarnessPreflightGatePromptSerializer(serializers.Serializer):
+    has_prompt = serializers.BooleanField(required=False)
+    text = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    prompt_text = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    files = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    prompt_files = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    prompt_source = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    evidence = serializers.ListField(
+        child=JsonValueField(allow_null=True), required=False, default=list
+    )
+    confidence = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+
+
+class HarnessPreflightGateEnvVarsSerializer(serializers.Serializer):
+    required = serializers.ListField(  # type: ignore[assignment]
+        child=serializers.CharField(), required=False, default=list
+    )
+    optional = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    either_or_groups = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()),
+        required=False,
+        default=list,
+    )
+    all_names = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    evidence = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False, default=dict
+    )
+    confidence = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+
+
+class HarnessPreflightGateConfidenceSerializer(serializers.Serializer):
+    overall = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    framework = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    tools = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    prompt = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    env_vars = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    run_mode = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+class HarnessPreflightGateSourceStatsSerializer(serializers.Serializer):
+    total_files = serializers.IntegerField(min_value=0, required=False)
+    total_bytes = serializers.IntegerField(min_value=0, required=False)
+    code_or_config_files = serializers.IntegerField(min_value=0, required=False)
+    skipped_oversized_files = serializers.IntegerField(min_value=0, required=False)
+    subfolder = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+class HarnessPreflightGateComputeSavedSerializer(serializers.Serializer):
+    sandbox_skipped = serializers.BooleanField(required=False)
+    sandbox_seconds = serializers.FloatField(min_value=0, required=False)
+    estimated_credits = serializers.FloatField(min_value=0, required=False)
+
+
+class HarnessPreflightPrebuildGateSerializer(serializers.Serializer):
+    verdict = serializers.ChoiceField(choices=("pass", "warn", "block"))
+    should_start_sandbox = serializers.BooleanField(required=False)
+    agent_found = serializers.BooleanField(required=False)
+    entrypoints = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    framework = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    framework_version = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    secondary_frameworks = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    tools = serializers.ListField(
+        child=JsonValueField(allow_null=True), required=False, default=list
+    )
+    tool_names = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    prompt = HarnessPreflightGatePromptSerializer(required=False, allow_null=True)
+    env_vars = HarnessPreflightGateEnvVarsSerializer(required=False, allow_null=True)
+    run_mode = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    install_command = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    install_family = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    start_command = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    confidence = HarnessPreflightGateConfidenceSerializer(
+        required=False, allow_null=True
+    )
+    evidence = JsonValueField(required=False, allow_null=True)
+    suggested_subfolders = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    source_stats = HarnessPreflightGateSourceStatsSerializer(
+        required=False, allow_null=True
+    )
+    estimated_compute_saved = HarnessPreflightGateComputeSavedSerializer(
+        required=False, allow_null=True
+    )
+    elapsed_ms = serializers.FloatField(min_value=0, required=False)
 
 
 class HarnessPreflightResponseSerializer(serializers.Serializer):
     ready_to_submit = serializers.BooleanField()
     state = serializers.ChoiceField(choices=("connected", "failed"))
+    verdict = serializers.ChoiceField(
+        choices=("pass", "warn", "block"),
+        required=False,
+        allow_null=True,
+    )
+    warnings = HarnessPreflightIssueSerializer(many=True, required=False)
+    blocks = HarnessPreflightIssueSerializer(many=True, required=False)
+    info_notes = HarnessPreflightIssueSerializer(many=True, required=False)
+    missing_env_prompt = HarnessPreflightMissingEnvPromptSerializer(
+        required=False, allow_null=True
+    )
+    prebuild_gate = HarnessPreflightPrebuildGateSerializer(
+        required=False, allow_null=True
+    )
     checks = HarnessPreflightCheckSerializer(many=True)
     credentials = HarnessPreflightCredentialsSerializer()
     parallelism_enabled = serializers.BooleanField()
@@ -2226,7 +2473,7 @@ class HarnessPublicFailureSerializer(serializers.Serializer):
     fields = HarnessPublicFailureFieldsSerializer(required=False)  # type: ignore[assignment]
     actions = serializers.ListField(
         child=serializers.ChoiceField(
-            choices=("retry", "answer", "edit_source", "contact_support")
+            choices=("retry", "answer", "edit_source", "contact_support", "continue")
         )
     )
     incident_ref = serializers.CharField(allow_null=True)
@@ -2374,7 +2621,7 @@ class HarnessStageOutputSerializer(serializers.Serializer):
     title = serializers.CharField()
     summary = serializers.CharField(allow_blank=True)
     kind = serializers.CharField()
-    data = serializers.JSONField()
+    data = JsonValueField()  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class HarnessScenarioSerializer(serializers.Serializer):

@@ -272,7 +272,32 @@ def test_buffered_reconcile_cannot_write_after_retirement(
         # Retirement has updated the task, but the outer delete is uncommitted.
         apply.set()
         sql = blocked_query(pid[0])
-        assert EvalTask._meta.db_table in sql and "FOR UPDATE" in sql
+        assert sql.lstrip().upper().startswith("SELECT ")
+        assert EvalTask._meta.db_table in sql
+        # Prove the row lock via pg_stat_activity/pg_locks rather than a
+        # "FOR UPDATE" suffix that pg_stat_activity.query truncates at 1024 B.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT wait_event_type, pg_backend_pid() = ANY(pg_blocking_pids(pid)) "
+                "FROM pg_stat_activity WHERE pid = %s",
+                [pid[0]],
+            )
+            wait_event_type, blocked_by_us = cursor.fetchone()
+            assert wait_event_type == "Lock" and blocked_by_us
+            cursor.execute(
+                "SELECT EXISTS ("
+                "  SELECT 1 FROM pg_locks "
+                "  WHERE pid = %s AND NOT granted "
+                "    AND locktype IN ('transactionid', 'tuple')"
+                "), EXISTS ("
+                "  SELECT 1 FROM pg_locks "
+                "  WHERE pid = %s AND granted AND mode = 'RowShareLock' "
+                "    AND relation = %s::regclass"
+                ")",
+                [pid[0], pid[0], EvalTask._meta.db_table],
+            )
+            waiting_on_row_lock, holds_row_share_on_task = cursor.fetchone()
+            assert waiting_on_row_lock and holds_row_share_on_task
         return sweep(results)
 
     monkeypatch.setattr(reconciler, "resolve_desired_rows", resolve_then_wait)
@@ -545,6 +570,98 @@ def test_version_api_retires_analysis_evals_and_preserves_direct_cascade(
     assert other.analysis_source_generation == 0
     assert InstantEvalRow.objects.filter(task=other_task).exists()
     assert InstantEvalAnswer.objects.filter(task=other_task).exists()
+
+
+def test_mixed_two_project_bulk_delete_fences_and_retires_each_project(
+    source, auth_client
+):
+    """A single bulk delete spanning two projects acquires each project's fence
+    and retires both projects' derived evaluation state without skipping either."""
+    second_project = Project.objects.create(
+        name="Second bulk-deleted project",
+        organization=source.project.organization,
+        workspace=source.project.workspace,
+        model_type=source.project.model_type,
+        trace_type=source.project.trace_type,
+    )
+    second_version = ProjectVersion.objects.create(
+        project=second_project, name="Second project run", version="v1"
+    )
+    second_session = TraceSession.objects.create(project=second_project)
+    second_trace = Trace.objects.create(
+        project=second_project,
+        project_version=second_version,
+        session=second_session,
+    )
+    second_span = ObservationSpan.objects.create(
+        id=uuid.uuid4().hex[:16],
+        project=second_project,
+        trace=second_trace,
+        project_version=second_version,
+        name="second-project span",
+        observation_type="llm",
+        start_time=timezone.now(),
+    )
+    second_task, second_run, second_row = instant(
+        second_project, timezone.now(), row_id=str(second_trace.id)
+    )
+    second_task.filters = {RUN_MARKER: str(second_run.id)}
+    second_task.save(update_fields=["filters"])
+    second_config = source.config.__class__.objects.create(
+        name="Second project eval",
+        project=second_project,
+        eval_template=source.config.eval_template,
+    )
+    second_task.evals.add(second_config)
+    second_eval = _failing_eval(second_config, second_span, str(second_task.id))
+    _, second_insight, second_unit = report(second_project, timezone.now())
+    second_unit.unit_id = str(second_session.id)
+    second_unit.save(update_fields=["unit_id"])
+    second_source = SimpleNamespace(
+        project=second_project,
+        version=second_version,
+        trace=second_trace,
+        span=second_span,
+        task=second_task,
+        run=second_run,
+        row=second_row,
+        insight=second_insight,
+        config=second_config,
+    )
+
+    untouched_project = Project.objects.create(
+        name="Untouched third project",
+        organization=source.project.organization,
+        workspace=source.project.workspace,
+        model_type=source.project.model_type,
+        trace_type=source.project.trace_type,
+    )
+    untouched_trace = Trace.objects.create(project=untouched_project)
+    untouched_task, _, _ = instant(
+        untouched_project, timezone.now(), row_id=str(untouched_trace.id)
+    )
+
+    ids = [str(source.version.id), str(second_version.id)]
+    response = auth_client.post(
+        "/tracer/project-version/delete_runs/", {"ids": ids}, format="json"
+    )
+    assert response.status_code == 200
+    assert set(response.json()["result"]["deleted_ids"]) == set(ids)
+
+    # Both projects fenced and retired.
+    assert_retired(source)
+    assert_retired(second_source)
+    for obj in (source.version, second_version, second_eval):
+        obj.refresh_from_db()
+        assert obj.deleted is True
+
+    # Third unaffected project untouched.
+    untouched_project.refresh_from_db()
+    untouched_task.refresh_from_db()
+    assert untouched_project.analysis_source_generation == 0
+    assert untouched_task.deleted is False
+    assert InstantEvalRow.objects.filter(task=untouched_task).exists()
+    assert InstantEvalAnswer.objects.filter(task=untouched_task).exists()
 
 
 @pytest.mark.parametrize("edge", ["trace", "version"])

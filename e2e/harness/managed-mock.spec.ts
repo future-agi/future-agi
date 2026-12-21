@@ -18,6 +18,15 @@ test('managed mock inspection errors expose bounded process diagnostics, never a
     .toBe('STOP: managed mock read-only Docker inspection failed (code=ETIMEDOUT, status=unknown, signal=SIGTERM)');
   expect(managedMockInspectionError({ code: 'ETIMEDOUT', status: 0, stderr: secret, stdout: '{"passed":true}' }).message)
     .toBe('STOP: managed mock read-only Docker inspection failed (code=ETIMEDOUT, status=0, signal=unknown)');
+  const timedOut = { code: 'ETIMEDOUT', signal: 'SIGKILL', stderr: 'STOP: managed mock background attestation failed' };
+  expect(managedMockInspectionError(timedOut).message)
+    .toBe('STOP: managed mock read-only Docker inspection failed (code=ETIMEDOUT, status=unknown, signal=SIGKILL)');
+  expect(managedMockInspectionError(timedOut, 'Probe in fixture-backend').message).toBe('Probe in fixture-backend timed out after 30000 ms');
+  const probe = managedMockInspectionError({ code: 'ETIMEDOUT', signal: 'SIGKILL', stderr: secret }, 'Probe in fixture-backend');
+  expect(probe.message).toBe('Probe in fixture-backend timed out after 30000 ms');
+  expect(probe.cause).toBeInstanceOf(Error);
+  expect((probe.cause as Error).message).toContain('signal=SIGKILL');
+  expect((probe.cause as Error).message).not.toContain(secret);
   expect(managedMockInspectionError({ code: secret, status: 137, signal: secret, stderr: secret, stdout: secret }).message)
     .toBe('STOP: managed mock read-only Docker inspection failed (code=unknown, status=137, signal=unknown)');
   expect(managedMockInspectionError({ stderr: 'STOP: managed mock background attestation failed\n' }).message)
@@ -233,7 +242,7 @@ for (const evalBackground of [false, true]) {
 }
 
 for (const file of ['e2e.env', 'standalone-e2e.env']) {
-  test(`managed mock stack env pins telemetry including the registration ping (${file})`, () => {
+  test(`managed mock stack env pins the telemetry opt-out and a loopback URL (${file})`, () => {
     const env = readFileSync(new URL(`../stack/${file}`, import.meta.url), 'utf8');
     expect(env.match(/^FUTURE_AGI_TELEMETRY_DISABLED=.*$/gm)).toEqual(['FUTURE_AGI_TELEMETRY_DISABLED=true']);
     expect(env.match(/^FUTURE_AGI_TELEMETRY_URL=.*$/gm)).toEqual(['FUTURE_AGI_TELEMETRY_URL=http://127.0.0.1:9']);
@@ -612,7 +621,7 @@ function fakeStack(stack: 'standalone' | 'distributed') {
     { service: 'clickhouse', ports: { '8123/tcp': port(E2E.chUrl) } }];
   const services: FakeContainer[] = stack === 'standalone' ? [{ service: 'app', env: composedStandaloneEnvironment(),
     ports: { '3000/tcp': port(E2E.appUrl), '8000/tcp': port(E2E.apiUrl), '8080/tcp': port(E2E.gatewayUrl) },
-    extraHosts: ['code-executor:127.0.0.1', 'agentcc-gateway:127.0.0.1'],
+    extraHosts: [],
     volumes: [['/owned/google-tls', '/run/google-fixture-tls', false]],
     mounts: [[gatewayConfig, '/etc/futureagi/secrets/agentcc.yaml'], ['/dev/null', '/etc/futureagi/secrets/vertex.json'],
       [repoFile('stack/backend/settings_e2e.py'), '/app/backend/tfc/settings/e2e.py'],
@@ -625,7 +634,7 @@ function fakeStack(stack: 'standalone' | 'distributed') {
     mounts: [[gatewayConfig, '/app/config.yaml']] }, mock, mockSlack, mockGoogle,
   { service: 'backend', ports: { '80/tcp': port(E2E.apiUrl) }, env: { OPENAI_API_KEY: 'e2e-mock', REQUESTS_CA_BUNDLE: '/run/google-fixture-tls/ca.pem' },
     volumes: [['/owned/google-tls', '/run/google-fixture-tls', false]] },
-  { service: 'worker' }, { service: 'frontend', ports: { '80/tcp': port(E2E.appUrl) } }, ...stores];
+  { service: 'worker' }, { service: 'frontend', ports: { '8080/tcp': port(E2E.appUrl) } }, ...stores];
   const containers = services.map((c, i) => ({
     Id: String(i + 1).repeat(64), Image: `sha256:${String(i + 1).repeat(64)}`,
     State: { Running: true, StartedAt: '2999-01-01T00:00:00Z' },
@@ -640,7 +649,9 @@ function fakeStack(stack: 'standalone' | 'distributed') {
       ...(c.mounts ?? []).map(([Source, Destination]) => ({ Type: 'bind', Source, Destination, RW: false })),
       ...(c.volumes ?? []).map(([Source, Destination, RW]) => ({ Type: 'volume', Source, Destination, RW })),
     ],
-    NetworkSettings: { Networks: { [network]: { NetworkID: 'e2e-network', Aliases: [c.service], IPAddress: '172.18.0.2' },
+    NetworkSettings: { Networks: { [network]: { NetworkID: 'e2e-network',
+      // Standalone's in-app gateway answers the Distributed gateway name on the default network.
+      Aliases: c.service === 'app' ? [c.service, 'agentcc-gateway'] : [c.service], IPAddress: '172.18.0.2' },
       ...(['app', 'backend', 'worker'].includes(c.service) ? {
         [`${project}_link-public`]: { NetworkID: 'e2e-link-network', Aliases: [c.service], IPAddress: '11.23.0.2' },
       } : {}) },
@@ -723,6 +734,29 @@ for (const stack of ['standalone', 'distributed'] as const) {
     test.skip(!offlineEndpoints(), 'attach mode points the harness at another host');
     expect(() => withFakeDocker(testInfo.outputPath('docker'), stack, fakeStack(stack), () => inspectManagedMock(),
       'private-provider-credential')).toThrow(/^STOP: managed mock read-only Docker inspection failed \(code=unknown, status=1, signal=unknown\)$/);
+  });
+}
+
+// Custom model API bases refuse loopback, so the gateway name must reach
+// Standalone's `app` over the default network, not a host-file loopback alias.
+for (const variant of ['loopback-extra-host', 'missing', 'fixture-network', 'other-service'] as const) {
+  test(`managed mock refuses a Standalone agentcc-gateway alias (${variant})`, ({}, testInfo) => {
+    test.skip(!offlineEndpoints(), 'attach mode points the harness at another host');
+    const files = fakeStack('standalone');
+    const find = (service: string) => files['containers.json'].find((c: any) =>
+      c.Config.Labels['com.docker.compose.service'] === service);
+    const app = find('app');
+    const nets = app.NetworkSettings.Networks;
+    const defaultNet = nets['futureagi-e2e-standalone_default'];
+    if (variant === 'loopback-extra-host') {
+      app.HostConfig.ExtraHosts.push('agentcc-gateway:127.0.0.1');
+      defaultNet.Aliases = ['app'];
+    } else if (variant === 'missing') defaultNet.Aliases = ['app'];
+    else if (variant === 'fixture-network') nets['futureagi-e2e-standalone_link-public'].Aliases.push('agentcc-gateway');
+    else find('mock-llm').NetworkSettings.Networks['futureagi-e2e-standalone_default'].Aliases.push('agentcc-gateway');
+    expect(() => withFakeDocker(testInfo.outputPath('docker'), 'standalone', files, () => inspectManagedMock()))
+      .toThrow(variant === 'loopback-extra-host' ? 'STOP: managed mock service app extra_hosts override'
+        : 'STOP: managed mock agentcc-gateway alias mismatch');
   });
 }
 

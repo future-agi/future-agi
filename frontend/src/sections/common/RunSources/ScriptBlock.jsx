@@ -99,7 +99,7 @@ export default function ScriptBlock({
               onClick={() => downloadText(fileName, copyText ?? text)}
               sx={{ bgcolor: "background.neutral", mr: 0.5 }}
             >
-              <Iconify icon="mdi:download" width={16} />
+              <Iconify icon="solar:download-minimalistic-linear" width={16} />
             </IconButton>
           ) : null}
           <CopyButton

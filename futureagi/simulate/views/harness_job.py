@@ -11,6 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from simulate.constants.hosted_harness import EGRESS_BLOCKED
 from simulate.selectors.held_back import (
     coding_agent_failure_message,
     coding_agent_key,
@@ -56,6 +57,7 @@ from simulate.serializers.sandbox_logs import (
     SandboxLogQuerySerializer,
     SandboxLogResponseSerializer,
 )
+from simulate.services.github_app_tenancy import platform_github_app_refused
 from simulate.services.harness_credentials import (
     credential_file_ref,
     request_scope,
@@ -403,7 +405,9 @@ class HarnessJobViewSet(viewsets.ViewSet):
         audience = viewer_audience(request)
         if not (attribution_enabled() and audience != "staff"):
             failure = job_status.get("failure")
-            if isinstance(failure, dict) and failure.get("message"):
+            if isinstance(failure, dict) and (
+                failure.get("message") or failure.get("code") == EGRESS_BLOCKED
+            ):
                 metadata = (response.data.get("job") or {}).get("metadata") or {}
                 message = (
                     coding_agent_failure_message(failure)
@@ -593,4 +597,14 @@ class HarnessJobViewSet(viewsets.ViewSet):
 
     @action(detail=False, methods=["get"])
     def health(self, request):
-        return Response(get_harness_provider().health())
+        """The provider's health, and whether a private GitHub source is offered.
+
+        ``private_github_available`` is false exactly where job creation refuses a
+        private GitHub source, so the source panel can say so before a submit.
+        """
+        return Response(
+            {
+                **get_harness_provider().health(),
+                "private_github_available": not platform_github_app_refused(),
+            }
+        )

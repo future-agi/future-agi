@@ -44,11 +44,12 @@ import {
 } from "../utils/jevMapping";
 
 import { useCreateEval } from "../hooks/useCreateEval";
-import { useUpdateEval } from "../hooks/useEvalDetail";
+import { usePublishEvalById, useUpdateEval } from "../hooks/useEvalDetail";
 import { useCreateCompositeEval } from "../hooks/useCompositeEval";
 import FewShotExamples from "./FewShotExamples";
 import InstructionEditor from "./InstructionEditor";
 import LLMPromptEditor from "./LLMPromptEditor";
+import { deriveLlmInstructions } from "../utils/llmMessageInstructions";
 import OutputTypeConfig from "./OutputTypeConfig";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
@@ -56,6 +57,7 @@ import { buildCompositeChildConfigs } from "../Helpers/compositeRuntimeConfig";
 import { useCompositeChildrenUnionKeys } from "../hooks/useCompositeChildrenKeys";
 import CodeEvalEditor, { PYTHON_CODE_TEMPLATE } from "./CodeEvalEditor";
 import CompositeDetailPanel from "./CompositeDetailPanel";
+import { publishNameError, publishNameErrorOf } from "./createNameError";
 import CustomTagInput from "./CustomTagInput";
 import { getEvalTags } from "./evalTags";
 import { withPendingTag } from "./tagUtils";
@@ -212,6 +214,16 @@ const withoutJevFields = (payload) => {
   );
 };
 
+// Unentitled workspaces clear model to "" so the pill prompts for a provider
+// key; draft/update serializers reject blank model strings, so omit it until picked.
+const omitBlankModel = (payload) => {
+  if (payload.model) return payload;
+  const { model: _unused, ...rest } = payload;
+  return rest;
+};
+const omitBlankNonCodeModel = (payload) =>
+  payload.eval_type === "code" ? payload : omitBlankModel(payload);
+
 const serializeDirtySnapshot = ({
   mode,
   name,
@@ -323,6 +335,17 @@ function EvalCreateForm() {
 
   // --- Single eval state ---
   const [name, setName] = useState("");
+  const nameInputRef = useRef(null);
+  const [nameTouched, setNameTouched] = useState(false);
+  const [rejectedName, setRejectedName] = useState(null);
+  const nameError =
+    rejectedName?.value === name
+      ? rejectedName.message
+      : nameTouched && publishNameError(name);
+  useEffect(() => {
+    // Save can be far from the field. Ignore a refusal for a previous edit.
+    if (rejectedName?.value === name) nameInputRef.current?.focus();
+  }, [name, rejectedName]);
   const [evalType, setEvalType] = useState("agent");
   const [instructions, setInstructions] = useState("");
   const [code, setCode] = useState(PYTHON_CODE_TEMPLATE);
@@ -449,6 +472,7 @@ function EvalCreateForm() {
   // Hooks for updating vs publishing the draft template
   const updateDraft = useUpdateEval(draftId, { isDraft: true });
   const publishDraft = useUpdateEval(draftId, { isDraft: false });
+  const publishNewDraft = usePublishEvalById();
 
   const handleTestResult = useCallback((success, result) => {
     // Stale result from a test that was invalidated by a mode switch — drop it.
@@ -569,31 +593,8 @@ function EvalCreateForm() {
       return;
     }
 
-    // No URL draft — create a new one
-    if (!draftId) {
-      draftCreating.current = true;
-      (async () => {
-        try {
-          const { data } = await axios.post(
-            endpoints.develop.eval.createEvalTemplateV2,
-            {
-              is_draft: true,
-              eval_type: agentEvalLocked ? "llm" : "agent",
-              output_type: "pass_fail",
-              model: "turing_large",
-              pass_threshold: 0.5,
-            },
-          );
-          const id = data?.result?.id;
-          if (id) {
-            setDraftId(id);
-            navigate(`/dashboard/evaluations/create/${id}`, { replace: true });
-          }
-        } catch {
-          // ignore — user can retry
-        }
-      })();
-    }
+    // Do not eagerly POST an empty draft on mount; create one
+    // lazily via ensureDraft() once the user actually edits, tests, or saves.
   }, [capabilitiesLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-save config to draft (debounced, skip initial load)
@@ -655,9 +656,7 @@ function EvalCreateForm() {
         evalType === "code"
           ? undefined
           : evalType === "llm"
-            ? instructions ||
-              messages.find((m) => m.role === "system")?.content ||
-              undefined
+            ? deriveLlmInstructions(messages) || instructions || undefined
             : instructions || undefined,
       code: evalType === "code" ? code : undefined,
       code_language: evalType === "code" ? codeLanguage : undefined,
@@ -675,9 +674,9 @@ function EvalCreateForm() {
       summary: evalType === "agent" ? summary : undefined,
       error_localizer_enabled: errorLocalizerActive,
       messages: evalType === "llm" ? messages : undefined,
-      // Send [] for LLM evals so the BE can persist a user-cleared list.
+      // Send [] for Agent and LLM evals so the BE can persist a user-cleared list.
       few_shot_examples:
-        evalType === "llm"
+        evalType === "agent" || evalType === "llm"
           ? fewShotExamples.map((ds) => ({ id: ds.id, name: ds.name }))
           : undefined,
       template_format: templateFormat,
@@ -713,6 +712,89 @@ function EvalCreateForm() {
     isJevModel,
   ]);
 
+  const draftIdRef = useRef(draftId);
+  useEffect(() => {
+    draftIdRef.current = draftId;
+  }, [draftId]);
+  const draftPromiseRef = useRef(null);
+  const initialSnapshotRef = useRef(null);
+
+  const ensureDraft = useCallback(async () => {
+    if (draftIdRef.current) return draftIdRef.current;
+    if (draftPromiseRef.current) return draftPromiseRef.current;
+    draftCreating.current = true;
+    const payload = buildUpdatePayload();
+    const pending = (async () => {
+      try {
+        const draftPayload = omitBlankModel(
+          jevUnrunnable ? withoutJevFields(payload) : payload,
+        );
+        const { data } = await axios.post(
+          endpoints.develop.eval.createEvalTemplateV2,
+          {
+            is_draft: true,
+            ...draftPayload,
+          },
+        );
+        const id = data?.result?.id || null;
+        if (id) {
+          draftIdRef.current = id;
+          setDraftId(id);
+          navigate(`/dashboard/evaluations/create/${id}`, { replace: true });
+        }
+        return id;
+      } catch {
+        return null;
+      } finally {
+        draftCreating.current = false;
+        draftPromiseRef.current = null;
+      }
+    })();
+    draftPromiseRef.current = pending;
+    return pending;
+  }, [buildUpdatePayload, jevUnrunnable, navigate]);
+
+  // Capture the clean form baseline only AFTER capabilities finish loading AND
+  // capability-driven defaults (evalType fallback for locked agentic evals and
+  // clearing Turing model when TURING_MODELS is denied) have settled.
+  const capabilityDefaultsSettled =
+    !capabilitiesLoading &&
+    evalTypeDefaulted.current &&
+    !(agentEvalLocked && evalType === "agent") &&
+    !(fagiModelsDenied && FAGI_MODEL_VALUES.has(model));
+
+  useEffect(() => {
+    if (urlDraftId || draftId) return;
+    if (!capabilityDefaultsSettled) return;
+    const currentSnapshot = JSON.stringify({
+      name: name.trim(),
+      description,
+      tags,
+      ...buildUpdatePayload(),
+    });
+    if (initialSnapshotRef.current === null) {
+      initialSnapshotRef.current = currentSnapshot;
+      return;
+    }
+    if (currentSnapshot === initialSnapshotRef.current) return;
+    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    autoSaveTimer.current = setTimeout(() => {
+      ensureDraft();
+    }, 800);
+    return () => {
+      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    };
+  }, [
+    urlDraftId,
+    draftId,
+    capabilityDefaultsSettled,
+    name,
+    description,
+    tags,
+    buildUpdatePayload,
+    ensureDraft,
+  ]);
+
   useEffect(() => {
     if (!draftId) return;
     if (autoSaveSkipFirst.current) {
@@ -721,7 +803,7 @@ function EvalCreateForm() {
     }
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
     autoSaveTimer.current = setTimeout(() => {
-      const payload = buildUpdatePayload();
+      const payload = omitBlankNonCodeModel(buildUpdatePayload());
       updateDraft.mutate(jevUnrunnable ? withoutJevFields(payload) : payload, {
         // A refused autosave used to leave later edits silently unsaved.
         // Say why, once per reason.
@@ -770,29 +852,43 @@ function EvalCreateForm() {
       setOpenModelMenuSignal((n) => n + 1);
       return;
     }
-    if (!draftId) {
-      enqueueSnackbar("Draft not ready yet, please try again", {
-        variant: "warning",
-      });
-      return;
-    }
     try {
       const tagsToSave = withPendingTag(tags, customTagInput);
-
-      // Publish the draft: set name, mark visible
-      await publishDraft.mutateAsync({
+      const publishPayload = {
         name: name.trim(),
-        ...buildUpdatePayload(),
+        ...omitBlankNonCodeModel(buildUpdatePayload()),
         description: description || null,
         tags: tagsToSave,
         publish: true,
-      });
+      };
+      let targetId = draftId;
+      if (!targetId) {
+        targetId = await ensureDraft();
+        if (!targetId) {
+          enqueueSnackbar("Draft not ready yet, please try again", {
+            variant: "warning",
+          });
+          return;
+        }
+        await publishNewDraft.mutateAsync({
+          templateId: targetId,
+          payload: publishPayload,
+        });
+      } else {
+        // Publish the draft: set name, mark visible
+        await publishDraft.mutateAsync(publishPayload);
+      }
       setTags(tagsToSave);
       setCustomTagInput("");
       publishedRef.current = true;
       enqueueSnackbar("Evaluation saved successfully", { variant: "success" });
-      navigate(`/dashboard/evaluations/${draftId}`);
+      navigate(`/dashboard/evaluations/${targetId}`);
     } catch (error) {
+      const message = publishNameErrorOf(error);
+      if (message) {
+        setRejectedName({ value: name, message });
+        return;
+      }
       enqueueSnackbar(
         getSafeActionErrorMessage(error, "Failed to save evaluation"),
         { variant: "error" },
@@ -805,7 +901,9 @@ function EvalCreateForm() {
     tags,
     customTagInput,
     buildUpdatePayload,
+    ensureDraft,
     publishDraft,
+    publishNewDraft,
     enqueueSnackbar,
     navigate,
     agentEvalLocked,
@@ -886,12 +984,6 @@ function EvalCreateForm() {
       setOpenModelMenuSignal((n) => n + 1);
       return;
     }
-    if (mode === "single" && !draftId) {
-      enqueueSnackbar("Draft not ready yet, please wait", {
-        variant: "warning",
-      });
-      return;
-    }
     // Arm a fresh epoch for this test. If an older test is still in flight,
     // its late result will compare against this new epoch and be ignored.
     testEpochRef.current += 1;
@@ -902,8 +994,20 @@ function EvalCreateForm() {
 
     try {
       if (mode === "single") {
-        await updateDraft.mutateAsync(buildUpdatePayload());
-        testPlaygroundRef.current?.runTest?.(draftId);
+        let activeId = draftId;
+        if (!activeId) {
+          activeId = await ensureDraft();
+          if (!activeId) {
+            setIsTesting(false);
+            enqueueSnackbar("Draft not ready yet, please wait", {
+              variant: "warning",
+            });
+            return;
+          }
+        } else {
+          await updateDraft.mutateAsync(omitBlankNonCodeModel(buildUpdatePayload()));
+        }
+        testPlaygroundRef.current?.runTest?.(activeId);
       } else {
         testPlaygroundRef.current?.runTest?.();
       }
@@ -924,6 +1028,7 @@ function EvalCreateForm() {
     evalType,
     model,
     buildUpdatePayload,
+    ensureDraft,
     updateDraft,
     handleTestResult,
     enqueueSnackbar,
@@ -933,7 +1038,8 @@ function EvalCreateForm() {
     createEval.isLoading ||
     createComposite.isLoading ||
     updateDraft.isLoading ||
-    publishDraft.isLoading;
+    publishDraft.isLoading ||
+    publishNewDraft.isLoading;
 
   // Block mode switch when a test has run or is running. Save-in-flight is
   // excluded: the save button is already disabled while `isLoading`, so the
@@ -990,6 +1096,7 @@ function EvalCreateForm() {
       : "";
   const canSaveSingle =
     !!name.trim() &&
+    !nameError &&
     !jevBlockedReason &&
     (evalType === "code" ? !!code.trim() : singleHasInstructionVariables);
   const canSaveComposite = compositeName.trim() && selectedChildren.length > 0;
@@ -1111,9 +1218,11 @@ function EvalCreateForm() {
                   {/* Eval Name */}
                   <Box>
                     <Typography
+                      component="label"
+                      htmlFor="eval-create-name"
                       variant="body2"
                       fontWeight={600}
-                      sx={{ mb: 0.5 }}
+                      sx={{ display: "block", mb: 0.5 }}
                     >
                       Eval Name
                       <Box
@@ -1127,15 +1236,23 @@ function EvalCreateForm() {
                       fullWidth
                       size="small"
                       placeholder="Eg: Hallucination detector"
+                      id="eval-create-name"
+                      inputRef={nameInputRef}
+                      required
                       value={name}
-                      onChange={(e) =>
+                      onBlur={() => setNameTouched(true)}
+                      onChange={(e) => {
+                        setNameTouched(true);
+                        setRejectedName(null);
                         setName(
                           e.target.value
                             .toLowerCase()
                             .replace(/[^a-z0-9_-]/g, ""),
-                        )
-                      }
-                      helperText="Enter unique evaluation name"
+                        );
+                      }}
+                      error={!!nameError}
+                      helperText={nameError || "Enter unique evaluation name"}
+                      FormHelperTextProps={{ "aria-live": "polite" }}
                     />
                   </Box>
 
@@ -1241,8 +1358,7 @@ function EvalCreateForm() {
                         messages={messages}
                         onMessagesChange={(msgs) => {
                           setMessages(msgs);
-                          const sysMsg = msgs.find((m) => m.role === "system");
-                          if (sysMsg) setInstructions(sysMsg.content);
+                          setInstructions(deriveLlmInstructions(msgs));
                         }}
                         templateFormat={templateFormat}
                         onTemplateFormatChange={setTemplateFormat}
@@ -1252,14 +1368,17 @@ function EvalCreateForm() {
                         datasetJsonSchemas={datasetJsonSchemas}
                       />
 
-                      {/* Few-shot examples — dataset selector */}
-                      <FewShotExamples
-                        isJevModel={isJevModel}
-                        modelLabel={decisionLabel}
-                        selectedDatasets={fewShotExamples}
-                        onChange={setFewShotExamples}
-                      />
                     </>
+                  )}
+
+                  {/* Few-shot examples — shared dataset selector across Agents and LLM-As-A-Judge */}
+                  {(evalType === "agent" || evalType === "llm") && (
+                    <FewShotExamples
+                      isJevModel={isJevModel}
+                      modelLabel={decisionLabel}
+                      selectedDatasets={fewShotExamples}
+                      onChange={setFewShotExamples}
+                    />
                   )}
 
                   {/* Code tab — Monaco editor with Falcon AI */}
@@ -1749,6 +1868,8 @@ function EvalCreateForm() {
                     }
                   } else if (jevBlockedReason) {
                     saveDisabledReason = jevBlockedReason;
+                  } else if (nameError) {
+                    saveDisabledReason = nameError;
                   } else if (!name.trim()) {
                     saveDisabledReason =
                       "Give this evaluation a name before saving.";

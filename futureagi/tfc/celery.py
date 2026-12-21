@@ -146,6 +146,13 @@ celery_app.conf.beat_schedule = {
         "schedule": 3600,
     },
     # ==========================================================================
+    # AGENTCC RETENTION - OSS-safe Celery Beat fallback (also scheduled in Temporal)
+    # ==========================================================================
+    "agentcc_purge_expired_request_logs": {
+        "task": "agentcc.purge_expired_request_logs",
+        "schedule": 86400,
+    },
+    # ==========================================================================
     # SDK SCHEDULES - Migrated to Temporal (on-demand execution)
     # ==========================================================================
     # "run_async_evals": REMOVED - SDK evaluations now execute on-demand via

@@ -4,18 +4,22 @@ import {
   Button,
   DialogContent,
   Divider,
-  Drawer,
   IconButton,
   Skeleton,
   Stack,
   Typography,
   useTheme,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import { useEditSyntheticDataStore } from "./state";
 import SvgColor from "../../../../components/svg-color";
 import PropTypes from "prop-types";
 import EachColumnSummary from "../CreateSyntheticData/Summary/EachColumnSummary";
-import { transformColumnPayload } from "../CreateSyntheticData/common";
+import {
+  getSyntheticActionErrorMessage,
+  sanitizeSyntheticConfigPayload,
+  transformColumnPayload,
+} from "../CreateSyntheticData/common";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
@@ -26,8 +30,6 @@ import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import { useDatasetOriginStore } from "../../../develop-detail/states";
 import CustomDialog from "../../../develop-detail/Common/CustomDialog/CustomDialog";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const titleProps = {
   variant: "s1",
   fontWeight: "fontWeightMedium",
@@ -248,6 +250,8 @@ export default function SyntheticSummaryDrawer() {
     setOpenEditDrawer,
     setOpenConfirmEdit,
     failedToGenerateData,
+    setFailedToGenerateData,
+    setSyntheticGenerationError,
     openConfirmEdit,
   } = useEditSyntheticDataStore();
   const navigate = useNavigate();
@@ -255,6 +259,14 @@ export default function SyntheticSummaryDrawer() {
 
   const { data: tableData } = useQuery(
     getDatasetQueryOptions(dataset, 0, [], [], "", { enabled: false }),
+  );
+  const tableResult = tableData?.data?.result;
+  const generationFailed = Boolean(
+    failedToGenerateData ||
+      tableResult?.synthetic_dataset_status === "failed" ||
+      tableResult?.dataset_config?.synthetic_generation_status === "failed" ||
+      tableResult?.synthetic_dataset_error ||
+      tableResult?.dataset_config?.synthetic_generation_error,
   );
 
   const { data, isLoading } = useQuery({
@@ -276,6 +288,8 @@ export default function SyntheticSummaryDrawer() {
       return axios.put(endpoints.develop.updateSyntheticDataset(dataset), body);
     },
     onSuccess: (res) => {
+      setFailedToGenerateData(false);
+      setSyntheticGenerationError(null);
       refreshGrid?.();
       setOpenSummaryDrawer(false);
       enqueueSnackbar(res?.data?.result?.message || "Dataset updated", {
@@ -289,11 +303,23 @@ export default function SyntheticSummaryDrawer() {
         });
       }, 0);
     },
+    meta: { errorHandled: true },
+    onError: (error) => {
+      enqueueSnackbar(
+        getSyntheticActionErrorMessage(
+          error,
+          "Could not regenerate synthetic dataset. Please try again.",
+        ),
+        { variant: "error" },
+      );
+    },
   });
 
   const handleRegenerate = useCallback(() => {
     if (!dataset || !data) return;
-    updateSyntheticData({ ...data, regenerate: true });
+    updateSyntheticData(
+      sanitizeSyntheticConfigPayload(data, { regenerate: true }),
+    );
   }, [data, dataset, updateSyntheticData]);
 
   const _onEditSuccessCallback = useCallback(() => {
@@ -318,23 +344,17 @@ export default function SyntheticSummaryDrawer() {
     });
   }, [setOpenConfirmEdit, setOpenEditDrawer, setOpenSummaryDrawer]);
 
-  const covered = useDrawerCovered(openSummaryDrawer);
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="sm"
         open={openSummaryDrawer}
-        sx={coveredDrawerSx(covered)}
         onClose={() => setOpenSummaryDrawer(false)}
         PaperProps={{
           sx: {
             height: "100vh",
             position: "fixed",
             zIndex: 10,
-            borderRadius: "0px !important",
-            backgroundColor: "background.paper",
-            minWidth: "480px",
-            maxWidth: "480px",
           },
         }}
         ModalProps={{
@@ -371,7 +391,7 @@ export default function SyntheticSummaryDrawer() {
             justifyContent={"flex-end"}
             gap={2}
           >
-            <ShowComponent condition={Boolean(failedToGenerateData)}>
+            <ShowComponent condition={generationFailed}>
               <Button
                 disabled={isUpdating || !data}
                 onClick={handleRegenerate}
@@ -414,7 +434,7 @@ export default function SyntheticSummaryDrawer() {
             </Button>
           </Stack>
         </Box>
-      </Drawer>
+      </SideDrawer>
       {/* <EditSyntheticDataDrawer
         open={openEditDrawer}
         onClose={() => setOpenEditDrawer(false)}

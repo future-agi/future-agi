@@ -30,8 +30,9 @@
 schema: "connector-manifest/v1#provider"
 app: gmail
 id: futureagi-rest
-version: 1.1.0
+version: 2.0.0
 kind: rest
+hostKind: "vendor_saas"
 publisher: futureagi
 vendorStatus:
   label: ga
@@ -54,6 +55,7 @@ auth:
       - https://www.googleapis.com/auth/gmail.send
       - https://www.googleapis.com/auth/gmail.modify
       - https://www.googleapis.com/auth/gmail.labels
+      - https://www.googleapis.com/auth/gmail.settings.basic
     pkce: true
     tokenBody: form
     clientAuth: body
@@ -135,3 +137,22 @@ x-gateway:
     schemaVersion: 1
     enabled: true
     operations: [connect, list_tools, invoke]
+triggers:
+  events:
+    - event: new_email
+      description: "A new email message arrived in the connected Gmail mailbox."
+      delivery: poll
+      signature:
+        scheme: none
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: "payload"
+      sources:
+        - { fact: event, url: https://developers.google.com/workspace/gmail/api/guides/push, fetchedAt: 2026-12-18 }
+        - { fact: description, url: https://developers.google.com/workspace/gmail/api/guides/push, fetchedAt: 2026-12-18 }
+        - { fact: delivery, url: https://developers.google.com/workspace/gmail/api/guides/sync, fetchedAt: 2026-12-18 }
+        - { fact: signature.scheme, url: https://developers.google.com/workspace/gmail/api/guides/sync, fetchedAt: 2026-12-18 }
+        - { fact: payload.eventIdPointer, url: https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages, fetchedAt: 2026-12-18 }
+        - { fact: payload.eventTypePointer, url: https://developers.google.com/workspace/gmail/api/guides/push, fetchedAt: 2026-12-18 }
+        - { fact: payload.identitySource, url: https://developers.google.com/workspace/gmail/api/guides/push, fetchedAt: 2026-12-18 }

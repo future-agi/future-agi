@@ -18,10 +18,25 @@ import { SplashScreen } from "src/components/loading-screen";
 // ----------------------------------------------------------------------
 
 // JWT
-const JwtLoginPage = lazyWithRetry(() => import("src/pages/auth/jwt/login"));
-const JwtRegisterPage = lazyWithRetry(
-  () => import("src/pages/auth/jwt/register"),
-);
+const loadJwtLoginPage = () => import("src/pages/auth/jwt/login");
+const loadJwtRegisterPage = () => import("src/pages/auth/jwt/register");
+const loadSetupOrgPage = () => import("src/sections/auth/jwt/setup-org");
+const JwtLoginPage = lazyWithRetry(loadJwtLoginPage);
+const JwtRegisterPage = lazyWithRetry(loadJwtRegisterPage);
+
+// Preload the active auth page chunk in parallel with deployment-info and auth
+// bootstrap so cold loads do not wait serially for the route chunk after boot.
+export const preloadAuthRouteForPath = (pathname) => {
+  if (pathname === "/auth/jwt/login") return loadJwtLoginPage();
+  if (pathname === "/auth/jwt/register") return loadJwtRegisterPage();
+  if (pathname === "/auth/jwt/setup-org" || pathname === "/setup-org")
+    return loadSetupOrgPage();
+  return null;
+};
+
+if (typeof window !== "undefined") {
+  preloadAuthRouteForPath(window.location?.pathname)?.catch(() => {});
+}
 const ForgetPassword = lazyWithRetry(
   () => import("src/pages/auth/jwt/forget-password"),
 );
@@ -29,7 +44,7 @@ const ResetPassword = lazyWithRetry(
   () => import("src/pages/auth/jwt/reset-password"),
 );
 const SSOLogin = lazyWithRetry(() => import("src/sections/auth/jwt/sso-login"));
-const SetupOrg = lazyWithRetry(() => import("src/sections/auth/jwt/setup-org"));
+const SetupOrg = lazyWithRetry(loadSetupOrgPage);
 const Waitlist = lazyWithRetry(
   () => import("src/sections/auth/jwt/waitlist-view"),
 );

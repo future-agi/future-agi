@@ -2,6 +2,8 @@ import uuid
 
 import structlog
 from django.db import models
+from django.db.models.signals import post_delete, post_save
+from django.dispatch import receiver
 
 from tfc.utils.base_model import BaseModel
 
@@ -440,6 +442,17 @@ class MCPConnector(BaseModel):
         return False
 
 
+def _evict_connector_sessions(connector_id) -> None:
+    from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+
+    MCPConnectorProxy.evict_sessions(connector_id)
+
+
+@receiver(post_delete, sender=MCPConnector)
+def _evict_sessions_on_connector_delete(sender, instance, **kwargs) -> None:
+    _evict_connector_sessions(instance.pk)
+
+
 class FalconFile(models.Model):
     """A file uploaded by a user in a Falcon AI conversation."""
 
@@ -493,3 +506,9 @@ class FalconFile(models.Model):
 
     def __str__(self):
         return self.name
+
+
+@receiver(post_save, sender=MCPConnector)
+def _evict_mcp_connector_sessions_on_save(sender, instance, **kwargs):
+    if not instance.is_active or instance.deleted:
+        _evict_connector_sessions(instance.pk)

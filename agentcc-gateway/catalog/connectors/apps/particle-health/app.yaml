@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "particle-health"
-version: "1.0.0"
+version: "1.0.1"
 name: "Particle Health"
 description: "Locate, normalize, and stream nationwide longitudinal medical records via Particle Health."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.particlehealth.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.particlehealth.com/"

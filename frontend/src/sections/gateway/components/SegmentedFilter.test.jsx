@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import SegmentedFilter from "./SegmentedFilter";
@@ -168,5 +168,44 @@ describe("SegmentedFilter on a phone", () => {
     expect(css.borderRadius).toBe("6px");
     expect(css.minWidth).toMatch(/^0(px)?$/);
     expect(css.maxWidth).toBe("100%");
+  });
+});
+
+describe("SegmentedFilter keyboard arrow navigation", () => {
+  it("uses roving tabIndex and navigates enabled segments with ArrowRight, ArrowLeft, Home, and End", () => {
+    const onChange = vi.fn();
+    render(
+      <SegmentedFilter
+        options={OPTIONS}
+        value="active"
+        onChange={onChange}
+        aria-label="Status"
+      />,
+    );
+
+    const allBtn = screen.getByRole("button", { name: "All" });
+    const activeBtn = screen.getByRole("button", { name: "Active" });
+    const revokedBtn = screen.getByRole("button", { name: "Revoked" });
+
+    expect(activeBtn).toHaveAttribute("tabindex", "0");
+    expect(allBtn).toHaveAttribute("tabindex", "-1");
+    expect(revokedBtn).toHaveAttribute("tabindex", "-1");
+
+    activeBtn.focus();
+    fireEvent.keyDown(activeBtn, { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith("revoked");
+    expect(document.activeElement).toBe(revokedBtn);
+
+    fireEvent.keyDown(revokedBtn, { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith("");
+    expect(document.activeElement).toBe(allBtn);
+
+    fireEvent.keyDown(allBtn, { key: "End" });
+    expect(onChange).toHaveBeenLastCalledWith("revoked");
+    expect(document.activeElement).toBe(revokedBtn);
+
+    fireEvent.keyDown(revokedBtn, { key: "Home" });
+    expect(onChange).toHaveBeenLastCalledWith("");
+    expect(document.activeElement).toBe(allBtn);
   });
 });

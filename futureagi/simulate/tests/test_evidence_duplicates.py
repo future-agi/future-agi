@@ -859,13 +859,11 @@ class TestReview:
             undoing.join(timeout=30)
 
         assert not errors
-        [refusal] = refused
-        assert isinstance(refusal, HostedHarnessError)
-        assert refusal.code == "case_copy_promoted"
+        assert not refused
         original.refresh_from_db()
         copy.refresh_from_db()
-        assert original.status == "rejected"
-        assert (copy.status, copy.duplicate_of_id) == ("pending", None)
+        assert original.status == "blocked"
+        assert (copy.status, copy.duplicate_of_id) == ("duplicate", original.id)
 
     @pytest.mark.parametrize("selection", ["single", "batch", "stale_batch"])
     def test_undo_with_a_promoted_copy_changes_no_case(
@@ -901,6 +899,9 @@ class TestReview:
             unreject_cases(first, [str(other.id)])
             other.refresh_from_db()
             assert other.status == "blocked"
+        # Once the promoted copy moves on (e.g. drafted), Undo refuses with 409 and 0 writes.
+        copy.status = EvidenceImportCase.Status.DRAFTED
+        copy.save(update_fields=["status", "updated_at"])
         rows = EvidenceImportCase.objects.filter(
             id__in=[original.id, copy.id, other.id]
         )
@@ -913,11 +914,14 @@ class TestReview:
         )
 
         assert response.status_code == status.HTTP_409_CONFLICT, response.data
-        assert response.data["error"] == "case_copy_promoted"
-        assert response.data["message"] == (
-            "A copy of this case is now the one to draft, "
-            "so this rejection can't be undone."
-        )
+        if selection == "stale_batch":
+            assert response.data["error"] == "evidence_case_not_reviewable"
+        else:
+            assert response.data["error"] == "case_copy_promoted"
+            assert response.data["message"] == (
+                "A copy of this case is now the one to draft, "
+                "so this rejection can't be undone."
+            )
         assert list(rows.order_by("id").values()) == before
 
     def test_undo_read_before_the_reject_still_sees_the_promoted_copy(
@@ -935,17 +939,12 @@ class TestReview:
         reject_cases(rejecting, [str(original.id)], reason="Not a real failure")
         copy.refresh_from_db()
         assert (copy.status, copy.duplicate_of_id) == ("pending", None)
-        rows = EvidenceImportCase.objects.filter(id__in=[original.id, copy.id])
-        before = list(rows.order_by("id").values())
+        unreject_cases(stale, [str(original.id)])
 
-        with pytest.raises(HostedHarnessError) as refused:
-            unreject_cases(stale, [str(original.id)])
-
-        assert (refused.value.code, refused.value.status_code) == (
-            "case_copy_promoted",
-            409,
-        )
-        assert list(rows.order_by("id").values()) == before
+        original.refresh_from_db()
+        copy.refresh_from_db()
+        assert original.status == "blocked"
+        assert (copy.status, copy.duplicate_of_id) == ("duplicate", original.id)
 
     @pytest.mark.parametrize(
         ("initial_status", "reason_code"),
@@ -1027,3 +1026,205 @@ def test_another_label_column_does_not_split_a_case(
     ).json()
 
     assert [one["also_from"] for one in made["cases"]] == [1]
+
+
+class TestUndoPromotedCopyRelinking:
+    """Undo after a promoting Reject restores the original and re-links copies
+    when nothing moved on, or refuses with 409 and zero writes."""
+
+    def test_undo_restores_original_and_relinks_promoted_copy_without_touching_env_payload(
+        self, environment, user
+    ):
+        first = _transcript_import(environment, user, "original")
+        second = _transcript_import(environment, user, "copy")
+        original = first.cases.get()
+        copy_case = second.cases.get()
+        assert copy_case.duplicate_of_id == original.id
+        first.cases.update(status=EvidenceImportCase.Status.BLOCKED)
+        environment.refresh_from_db()
+        env_payload_before = environment.payload
+
+        reject_cases(first, [str(original.id)], reason="Mistake")
+        environment.refresh_from_db()
+        assert environment.payload == env_payload_before
+        copy_case.refresh_from_db()
+        assert (copy_case.status, copy_case.duplicate_of_id) == ("pending", None)
+
+        unreject_cases(first, [str(original.id)])
+        original.refresh_from_db()
+        copy_case.refresh_from_db()
+        environment.refresh_from_db()
+        assert original.status == EvidenceImportCase.Status.BLOCKED
+        assert (copy_case.status, copy_case.duplicate_of_id) == (
+            EvidenceImportCase.Status.DUPLICATE,
+            original.id,
+        )
+        assert environment.payload == env_payload_before
+
+    def test_undo_refuses_when_competing_original_holds_evidence(
+        self, environment, user
+    ):
+        first = _transcript_import(environment, user, "original")
+        second = _transcript_import(environment, user, "copy")
+        original = first.cases.get()
+        copy_case = second.cases.get()
+        first.cases.update(status=EvidenceImportCase.Status.BLOCKED)
+
+        reject_cases(first, [str(original.id)], reason="Mistake")
+        copy_case.refresh_from_db()
+        assert copy_case.status == EvidenceImportCase.Status.PENDING
+
+        third = EvidenceImport.no_workspace_objects.create(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            source_kind=EvidenceImport.SourceKind.TRANSCRIPT,
+            created_by=user,
+        )
+        EvidenceImportCase.objects.create(
+            evidence_import=third,
+            position=0,
+            source_id="competing",
+            content_digest=original.content_digest,
+            status=EvidenceImportCase.Status.DRAFTED,
+        )
+
+        rows = EvidenceImportCase.objects.filter(id__in=[original.id, copy_case.id])
+        before = list(rows.order_by("id").values())
+        with pytest.raises(HostedHarnessError) as exc_info:
+            unreject_cases(first, [str(original.id)])
+        assert (exc_info.value.code, exc_info.value.status_code) == (
+            "case_copy_promoted",
+            409,
+        )
+        assert list(rows.order_by("id").values()) == before
+
+    def test_undo_refuses_when_holder_source_is_unreadable_fail_closed(
+        self, environment, project, user
+    ):
+        from simulate.services.evidence_import import RepeatReads
+
+        first = _transcript_import(environment, user, "original")
+        second = _transcript_import(environment, user, "copy")
+        original = first.cases.get()
+        copy_case = second.cases.get()
+        first.cases.update(status=EvidenceImportCase.Status.BLOCKED)
+        reject_cases(first, [str(original.id)], reason="Mistake")
+
+        third = EvidenceImport.no_workspace_objects.create(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            source_kind=EvidenceImport.SourceKind.TRACE,
+            project=project,
+            created_by=user,
+        )
+        holder = EvidenceImportCase.objects.create(
+            evidence_import=third,
+            position=0,
+            source_id="trace-unreadable",
+            digest="digest-old",
+            content_digest=original.content_digest,
+            status=EvidenceImportCase.Status.DRAFTED,
+        )
+        failed_reads = RepeatReads(failed={holder.id})
+
+        rows = EvidenceImportCase.objects.filter(id__in=[original.id, copy_case.id])
+        before = list(rows.order_by("id").values())
+        with pytest.raises(HostedHarnessError) as exc_info:
+            unreject_cases(first, [str(original.id)], repeat_reads=failed_reads)
+        assert (exc_info.value.code, exc_info.value.status_code) == (
+            "case_copy_promoted",
+            409,
+        )
+        assert list(rows.order_by("id").values()) == before
+
+    def test_undo_refuses_when_recorded_relinked_repeat_moved_on(
+        self, environment, user
+    ):
+        first = _transcript_import(environment, user, "original")
+        second = _transcript_import(environment, user, "copy")
+        third = _transcript_import(environment, user, "repeat")
+        original = first.cases.get()
+        copy_case = second.cases.get()
+        repeat_case = third.cases.get()
+        first.cases.update(status=EvidenceImportCase.Status.BLOCKED)
+
+        reject_cases(first, [str(original.id)], reason="Mistake")
+        first.refresh_from_db()
+        sel = dict(first.selection or {})
+        rec = dict(sel["reject_promotions"][str(original.id)])
+        rec["relinked"] = {str(copy_case.id): [str(repeat_case.id)]}
+        sel["reject_promotions"][str(original.id)] = rec
+        first.selection = sel
+        first.save(update_fields=["selection", "updated_at"])
+
+        repeat_case.status = EvidenceImportCase.Status.DISCARDED
+        repeat_case.duplicate_of = None
+        repeat_case.save(update_fields=["status", "duplicate_of", "updated_at"])
+
+        rows = EvidenceImportCase.objects.filter(id__in=[original.id, copy_case.id])
+        before = list(rows.order_by("id").values())
+        with pytest.raises(HostedHarnessError) as exc_info:
+            unreject_cases(first, [str(original.id)])
+        assert (exc_info.value.code, exc_info.value.status_code) == (
+            "case_copy_promoted",
+            409,
+        )
+        assert list(rows.order_by("id").values()) == before
+
+    @pytest.mark.parametrize("separate", [False, True])
+    def test_batch_undo_preserves_historical_repeats_from_different_originals(
+        self, environment, user, separate
+    ):
+        first = create_transcript_import(
+            environment=environment,
+            transcripts=[
+                TranscriptInput("orig-a", "text", _CHAT),
+                TranscriptInput("orig-b", "text", "User: Cancel plan\nAgent: Done."),
+            ],
+            production=True,
+            user=user,
+        )
+        orig_a, orig_b = first.cases.order_by("position")
+        second = _transcript_import(environment, user, "copy-a")
+        copy_a = second.cases.get()
+        assert copy_a.duplicate_of_id == orig_a.id
+        first.cases.update(status=EvidenceImportCase.Status.BLOCKED)
+
+        third = EvidenceImport.no_workspace_objects.create(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            source_kind=EvidenceImport.SourceKind.TRANSCRIPT,
+            created_by=user,
+        )
+        repeat_b = EvidenceImportCase.objects.create(
+            evidence_import=third,
+            position=0,
+            source_id="repeat-b",
+            content_digest=orig_a.content_digest,
+            status=EvidenceImportCase.Status.DUPLICATE,
+            duplicate_of=orig_b,
+        )
+
+        reject_cases(first, [str(orig_a.id), str(orig_b.id)], reason="Batch reject")
+        copy_a.refresh_from_db()
+        repeat_b.refresh_from_db()
+        assert (copy_a.status, copy_a.duplicate_of_id) == ("pending", None)
+        assert (repeat_b.status, repeat_b.duplicate_of_id) == ("duplicate", copy_a.id)
+
+        if separate:
+            unreject_cases(first, [str(orig_a.id)])
+            unreject_cases(first, [str(orig_b.id)])
+        else:
+            unreject_cases(first, [str(orig_a.id), str(orig_b.id)])
+
+        orig_a.refresh_from_db()
+        orig_b.refresh_from_db()
+        copy_a.refresh_from_db()
+        repeat_b.refresh_from_db()
+        assert orig_a.status == EvidenceImportCase.Status.BLOCKED
+        assert orig_b.status == EvidenceImportCase.Status.BLOCKED
+        assert (copy_a.status, copy_a.duplicate_of_id) == ("duplicate", orig_a.id)
+        assert (repeat_b.status, repeat_b.duplicate_of_id) == ("duplicate", orig_b.id)

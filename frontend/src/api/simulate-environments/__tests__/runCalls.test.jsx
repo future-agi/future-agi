@@ -18,6 +18,7 @@ const {
   buildTraceColumns,
   useRunCalls,
   runCallsQueryOptions,
+  runSummaryKey,
   scenarioEvaluation,
   toScenarioRows,
   scenarioSubGoals,
@@ -652,7 +653,7 @@ describe("useRunCalls", () => {
       .getQueryCache()
       .findAll({ queryKey: ["simulation-run-results-v3", "ex1"] })[0];
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     queryClient.setQueryData(query.queryKey, {
       ...payload(),
       execution: { status: "completed" },
@@ -700,10 +701,108 @@ describe("useRunCalls", () => {
       .getQueryCache()
       .findAll({ queryKey: ["simulation-run-results-v3", "ex2"] })[0];
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     queryClient.setQueryData(query.queryKey, scoring(0));
     expect(query.options.refetchInterval(query)).toBe(false);
     unmount();
+  });
+
+  it("refetches a stale cached unfiltered page when the header knows scoring is pending", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    const completedPage = {
+      ...payload(),
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 0, succeeded: 2 } },
+    };
+    const scoringPage = {
+      ...payload(),
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 1, succeeded: 1 } },
+    };
+
+    // Initial unfiltered load returns completed (cached for 60s staleTime).
+    axios.get.mockResolvedValueOnce({ data: completedPage });
+    const { rerender, unmount } = renderHook(
+      ({ filters }) => useRunCalls("ex-clear-filter", { filters }),
+      {
+        wrapper: Wrapper,
+        initialProps: { filters: {} },
+      },
+    );
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+
+    // User applies a filter; while filtered, a newer header snapshot arrives saying scoring is pending.
+    axios.get.mockResolvedValueOnce({ data: scoringPage });
+    rerender({ filters: { goal: ["Refunds"] } });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+
+    queryClient.setQueryData(runSummaryKey("ex-clear-filter"), {
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 1, succeeded: 1 } },
+      requestedAt: Date.now() + 5000,
+    });
+
+    // Clearing the filter within staleTime restores the older cached unfiltered page,
+    // which must immediately invalidate and refetch instead of stalling.
+    axios.get.mockResolvedValueOnce({ data: scoringPage });
+    rerender({ filters: {} });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+    unmount();
+  });
+
+  it("invalidates active whole-run table queries when a filtered read sees pending scoring", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    const completedPage = {
+      ...payload(),
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 0, succeeded: 2 } },
+    };
+    const scoringPage = {
+      ...payload(),
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 1, succeeded: 1 } },
+    };
+
+    // Table mounts unfiltered and owns the header cache (with header query disabled).
+    axios.get.mockResolvedValueOnce({ data: completedPage });
+    const table = renderHook(() => useRunCalls("ex-drawer-inv"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+
+    // Debug drawer mounts a filtered read that observes scoring.pending > 0.
+    // The unfiltered table query must be invalidated and refetched.
+    axios.get
+      .mockResolvedValueOnce({ data: scoringPage })
+      .mockResolvedValueOnce({ data: scoringPage });
+    const drawer = renderHook(
+      () => useRunCalls("ex-drawer-inv", { filters: { goal: ["Refunds"] } }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData(runSummaryKey("ex-drawer-inv"))?.summary
+          ?.scoring?.pending,
+      ).toBe(1),
+    );
+    drawer.unmount();
+    table.unmount();
   });
 });
 

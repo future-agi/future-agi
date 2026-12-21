@@ -41,7 +41,12 @@ function BuildFromCode({ onOpen }) {
       direction="row"
       alignItems="center"
       spacing={1.5}
-      sx={{ ...ROW_BOX_SX, px: 2, py: 1.5 }}
+      sx={{
+        ...ROW_BOX_SX,
+        px: 2,
+        py: 1.5,
+        flexWrap: { xs: "wrap", sm: "nowrap" },
+      }}
     >
       <Iconify
         icon="solar:code-linear"
@@ -148,7 +153,7 @@ function PrebuiltSection({ onPick, onBrowse }) {
             p: 0,
             display: "grid",
             gap: 1.5,
-            gridTemplateColumns: "repeat(3, 1fr)",
+            gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" },
           }}
         >
           {featured.map((w) => (
@@ -326,7 +331,10 @@ function YourAgentsSection({ resumeAgentId, onAgentDialog }) {
               m: 0,
               p: 1,
               display: "grid",
-              gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+              gridTemplateColumns: {
+                xs: "1fr",
+                sm: "repeat(3, minmax(0, 1fr))",
+              },
               gap: 0.5,
             }}
           >
@@ -362,6 +370,7 @@ const SHOW_MCP_WORLD = false;
 export default function DrawerCatalog({
   items,
   availabilityNote,
+  availabilityHint,
   covered = false,
   onPick,
   onBrowseWorlds,
@@ -387,6 +396,7 @@ export default function DrawerCatalog({
       <ConnectSection
         items={items}
         availabilityNote={availabilityNote}
+        availabilityHint={availabilityHint}
         onPick={onPick}
         onPickMcp={SHOW_MCP_WORLD ? () => onPick(MCP_ITEM) : undefined}
         uploadSlot={(slot) => <DrawerUploadZone {...slot} disabled={covered} />}
@@ -406,6 +416,7 @@ YourAgentsSection.propTypes = {
 DrawerCatalog.propTypes = {
   items: PropTypes.array,
   availabilityNote: PropTypes.string,
+  availabilityHint: PropTypes.string,
   covered: PropTypes.bool,
   onPick: PropTypes.func.isRequired,
   onBrowseWorlds: PropTypes.func.isRequired,

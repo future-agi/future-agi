@@ -1,4 +1,11 @@
-import { Box, Button, IconButton, Popover, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  IconButton,
+  Popover,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { formatDistanceToNow } from "date-fns";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,6 +27,7 @@ import DeleteConfirmation from "./DeleteConfirmation";
 import { QUERY_FAILED_RETRY_MESSAGE } from "src/utils/queryReadState";
 import { readEvalTaskListPage } from "./task_list_read";
 import { isResumableTaskStatus } from "./task_status";
+import { useResumeEvalTask } from "./useResumeEvalTask";
 import { compactSamplingLabel } from "src/sections/tasks/components/simpleSamplingPolicy";
 
 const POLL_INTERVAL_MS = 5000;
@@ -444,10 +452,7 @@ const TaskListView = ({
     onSettled: () => refetch(),
   });
 
-  const { mutate: resumeTask } = useMutation({
-    mutationFn: (taskId) =>
-      axios.post(endpoints.project.resumeEvalTask(taskId), {}),
-    meta: { errorHandled: true },
+  const { mutate: resumeTask } = useResumeEvalTask({
     // pending (not running): resume re-queues, so the badge moves forward only.
     onMutate: (taskId) => optimisticRowStatus(taskId, "pending"),
     onError: (_e, _v, ctx) => {
@@ -471,6 +476,15 @@ const TaskListView = ({
       refetch();
       setDeleteTarget(null);
       setRowSelection({});
+    } catch (error) {
+      const message =
+        error?.response?.data?.message ||
+        error?.response?.data?.result?.message ||
+        error?.response?.data?.detail ||
+        (typeof error === "string" ? error : error?.message) ||
+        "Failed to delete task";
+      enqueueSnackbar(message, { variant: "error" });
+      setDeleteTarget(null);
     } finally {
       setDeleteLoading(false);
     }
@@ -480,6 +494,10 @@ const TaskListView = ({
   const selectedItems = useMemo(() => {
     return items.filter((item) => rowSelection[item.id]);
   }, [rowSelection, items]);
+
+  const canManageTasks = Boolean(
+    RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role],
+  );
 
   // Columns
   const columns = useMemo(() => {
@@ -550,38 +568,76 @@ const TaskListView = ({
           const status = getValue()?.toLowerCase();
           return (
             <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-              <StatusBadge status={status} />
+              {status === "failed" && row.original.failure_reason ? (
+                <Tooltip title={row.original.failure_reason} describeChild>
+                  <span tabIndex={0}>
+                    <StatusBadge status={status} />
+                  </span>
+                </Tooltip>
+              ) : (
+                <StatusBadge status={status} />
+              )}
               {status === "running" && (
-                <IconButton
-                  size="small"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    pauseTask(row.original.id);
-                  }}
-                  sx={{ p: 0.25 }}
+                <Tooltip
+                  title={
+                    canManageTasks
+                      ? "Pause task"
+                      : "Viewers can't pause tasks. Ask a workspace admin for Member access."
+                  }
                 >
-                  <Iconify
-                    icon="solar:pause-circle-linear"
-                    width={16}
-                    sx={{ color: "text.secondary" }}
-                  />
-                </IconButton>
+                  <span>
+                    <IconButton
+                      size="small"
+                      disabled={!canManageTasks}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        pauseTask(row.original.id);
+                      }}
+                      sx={{ p: 0.25 }}
+                    >
+                      <Iconify
+                        icon="solar:pause-circle-linear"
+                        width={16}
+                        sx={{
+                          color: canManageTasks
+                            ? "text.secondary"
+                            : "text.disabled",
+                        }}
+                      />
+                    </IconButton>
+                  </span>
+                </Tooltip>
               )}
               {isResumableTaskStatus(status) && (
-                <IconButton
-                  size="small"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    resumeTask(row.original.id);
-                  }}
-                  sx={{ p: 0.25 }}
+                <Tooltip
+                  title={
+                    canManageTasks
+                      ? "Resume task"
+                      : "Viewers can't resume tasks. Ask a workspace admin for Member access."
+                  }
                 >
-                  <Iconify
-                    icon="solar:play-circle-linear"
-                    width={16}
-                    sx={{ color: "text.secondary" }}
-                  />
-                </IconButton>
+                  <span>
+                    <IconButton
+                      size="small"
+                      disabled={!canManageTasks}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        resumeTask(row.original.id);
+                      }}
+                      sx={{ p: 0.25 }}
+                    >
+                      <Iconify
+                        icon="solar:play-circle-linear"
+                        width={16}
+                        sx={{
+                          color: canManageTasks
+                            ? "text.secondary"
+                            : "text.disabled",
+                        }}
+                      />
+                    </IconButton>
+                  </span>
+                </Tooltip>
               )}
             </Box>
           );
@@ -633,7 +689,7 @@ const TaskListView = ({
     );
 
     return cols;
-  }, [observeId, pauseTask, resumeTask]);
+  }, [canManageTasks, observeId, pauseTask, resumeTask]);
 
   return (
     <Box
@@ -837,17 +893,29 @@ const TaskListView = ({
       )}
 
       {/* Delete confirmation */}
-      {deleteTarget && (
-        <DeleteConfirmation
-          open={Boolean(deleteTarget)}
-          selectedItems={Array.isArray(deleteTarget) ? deleteTarget : [deleteTarget]}
-          title={`Delete ${Array.isArray(deleteTarget) ? deleteTarget.length : 1} task(s)?`}
-          content="This action cannot be undone. The task(s) and their logs will be permanently removed."
-          onClose={() => setDeleteTarget(null)}
-          onConfirm={handleDelete}
-          isLoading={deleteLoading}
-        />
-      )}
+      {deleteTarget && (() => {
+        const selectedForDelete = Array.isArray(deleteTarget)
+          ? deleteTarget
+          : [deleteTarget];
+        const deleteCount = selectedForDelete.length;
+        return (
+          <DeleteConfirmation
+            open={Boolean(deleteTarget)}
+            selectedItems={selectedForDelete}
+            title={
+              deleteCount > 1 ? `Delete ${deleteCount} Tasks` : "Delete Task"
+            }
+            content={
+              deleteCount > 1
+                ? `Are you sure you want to delete the selected ${deleteCount} tasks? All evaluation results for them will also be deleted.`
+                : "Are you sure you want to delete this task? All evaluation results for it will also be deleted."
+            }
+            onClose={() => setDeleteTarget(null)}
+            onConfirm={handleDelete}
+            isLoading={deleteLoading}
+          />
+        );
+      })()}
     </Box>
   );
 };

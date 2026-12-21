@@ -31,7 +31,15 @@ from .processes import ProcessSupervisor
 from .public_status import build_status, restoration_projection, retry_busy, stamp
 from .receipt import StateBusy, StateDir
 from .runner_state import Observation, StaleGeneration, StoreBusy, StoreError, TargetIdentity
-from .schedule import Clock, check_due, next_open, occurrence, start_gate, validate_clock
+from .schedule import (
+    Clock,
+    check_due,
+    cron_tick_start,
+    next_open,
+    occurrence,
+    start_gate,
+    validate_clock,
+)
 from .settings import SettingsError, load_settings
 from .status import observe_status
 from .trust import Verification, Verifier
@@ -59,7 +67,9 @@ class TickResult:
 def selected_release(binding):
     """Local policy input, NOT a running-version observation or apply permission."""
     env = read_env(binding.env_target)
-    layout = topology_profile(binding.topology, binding.profiles)
+    has_code_executor = (binding.topology == 'standalone' and not binding.profiles
+                         and bool(env.get(COMPONENT_VARIABLES['code_executor'], '')))
+    layout = topology_profile(binding.topology, binding.profiles, has_code_executor=has_code_executor)
     values = {env.get(COMPONENT_VARIABLES[name], '') for name in layout.active_components}
     values = {value[:-4] if value.endswith('-gpu') else value for value in values}
     require(len(values) == 1 and all(is_version(v) for v in values), ReasonCode.RUNNING_VERSIONS_UNKNOWN)
@@ -231,9 +241,13 @@ class HostRunner:
             from_version=baseline._head(intent.old_head).release.version, target_version=version,
             finished_at=record['finished_at'], fallback_outcome='none', forward_result='succeeded',
             restore_result='not_needed', effective_version=version, failed_target_version=None)
+        pinned = {pin.name for pin in intent.pins}
+        active_components = (['code_executor', 'standalone']
+                             if COMPONENT_VARIABLES['code_executor'] in pinned else ['standalone'])
         self.observation = StatusObservation(dict(observed_at=record['finished_at'], runtime_state='consistent',
-            selected_release=version, running_release=version, components=[dict(component='standalone',
-            selected_version=version, observed_versions=[version], observation='known')]), False, self.last_run, ())
+            selected_release=version, running_release=version, components=[dict(component=name,
+            selected_version=version, observed_versions=[version], observation='known') for name in active_components]),
+            False, self.last_run, ())
         self.safety = dict(backup_required=True, backup_state='sealed', readiness='passed',
             automatic_rollback='ineligible', operator_action='none', fallback_strategy='restore_backup',
             restore_state='not_needed', guidance_id='none')
@@ -465,9 +479,10 @@ class HostRunner:
         self._capture_publication()  # Fence slow forward checks against later reports.
         if self.publisher is not None and self.ticket is None and not self.reporting_failed:
             return TickResult(disposition='busy')
-        state = self._save(last_tick_at=self._now())
-        due = check_due(self._now(), state.next_check_at, state.retry_not_before)
-        action_due = self._action_due(state, self._now())
+        tick_started_at = self._now()
+        state = self._save(last_tick_at=tick_started_at)
+        due = check_due(tick_started_at, state.next_check_at, state.retry_not_before)
+        action_due = self._action_due(state, tick_started_at)
         if not due and not action_due:
             if state.failed_target_latch is not None and self.policy.mode == 'apply':
                 return TickResult(3, 'blocked', (ReasonCode.FAILED_TARGET_LATCHED,))
@@ -496,7 +511,12 @@ class HostRunner:
             if not due:
                 require(self.target == state.cached_candidate_identity, ReasonCode.IMMUTABLE_RELEASE_CHANGED)
             if due:
-                self.store.record_check_success(self.policy, now, self.target)
+                self.store.record_check_success(
+                    self.policy,
+                    now,
+                    self.target,
+                    scheduled_from=cron_tick_start(tick_started_at),
+                )
             else:
                 self._save(last_successful_check_at=now, retry_count=0, retry_not_before=None,
                            cached_candidate_identity=self.target)

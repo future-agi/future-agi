@@ -7,6 +7,7 @@ import {
   graphqlArgument,
   literalStyle,
 } from "./actionPreview";
+import { GATEWAY_MONO } from "../../utils/fonts";
 
 export default function ActionPreview({ approvalId, tool, fields }) {
   const { headline, notice, lines } = useMemo(
@@ -50,7 +51,7 @@ export default function ActionPreview({ approvalId, tool, fields }) {
                 sx={{
                   m: 0,
                   ...literalStyle,
-                  ...(code && { fontFamily: "monospace" }),
+                  ...(code && { fontFamily: GATEWAY_MONO }),
                 }}
               >
                 {values.map((value, valueIndex) => (
@@ -115,7 +116,7 @@ export function ExactApprovalArguments({ tool, fields, pending, willSend }) {
           </Typography>
         )}
         {fields.length === 0 && (
-          <Typography typography="s2" sx={{ fontFamily: "monospace" }}>
+          <Typography typography="s2" sx={{ fontFamily: GATEWAY_MONO }}>
             {"{}"}
           </Typography>
         )}
@@ -135,7 +136,7 @@ export function ExactApprovalArguments({ tool, fields, pending, willSend }) {
                 color="text.secondary"
                 dir="ltr"
                 style={LITERAL_STYLE}
-                sx={{ fontFamily: "monospace", wordBreak: "break-all" }}
+                sx={{ fontFamily: GATEWAY_MONO, wordBreak: "break-all" }}
               >
                 {escapeHidden(field.name)}
               </Typography>
@@ -145,7 +146,7 @@ export function ExactApprovalArguments({ tool, fields, pending, willSend }) {
                 typography="s2"
                 dir="ltr"
                 style={LITERAL_STYLE}
-                sx={{ fontFamily: "monospace", wordBreak: "break-all" }}
+                sx={{ fontFamily: GATEWAY_MONO, wordBreak: "break-all" }}
               >
                 {escapeHidden(field.value)}
               </Typography>
@@ -157,7 +158,7 @@ export function ExactApprovalArguments({ tool, fields, pending, willSend }) {
                   dir="ltr"
                   style={LITERAL_STYLE}
                   sx={{
-                    fontFamily: "monospace",
+                    fontFamily: GATEWAY_MONO,
                     wordBreak: "break-all",
                     mt: 0.5,
                   }}

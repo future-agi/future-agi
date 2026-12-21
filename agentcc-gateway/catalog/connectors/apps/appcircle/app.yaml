@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "appcircle"
-version: "1.0.0"
+version: "1.0.1"
 name: "Appcircle"
 description: "Manage Appcircle mobile build profiles, signing certs, beta distribution, and store submits."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.appcircle.io/appcircle-api/api-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.appcircle.io/appcircle-api/api-overview"

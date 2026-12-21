@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -22,6 +23,7 @@ import requests
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.core.cache import cache
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -38,6 +40,8 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.services.handoff_exchange import KIND_SAML, KIND_SSO
+from accounts.views.handoff_exchange import _app_origin
 from saml2_auth import views as saml_views
 from saml2_auth.models import SAMLMetadataModel
 from saml2_auth.tests.conftest import bound_attempt, complete, post_acs
@@ -262,15 +266,39 @@ def _oauth_callback_sign_in(
                 reverse(_OAUTH_CALLBACKS[provider]),
                 {"code": _CODE, "state": query["state"]},
             )
+            return _redeem_sso_redirect(api_client, response, kind=KIND_SSO)
     finally:
         cache.clear()
 
+
+def _redeem_sso_redirect(api_client: Any, response: Any, *, kind: str) -> str:
     assert response.status_code == status.HTTP_302_FOUND, response.content
-    redirect_query = parse_qs(urlparse(response["Location"]).query)
+    parsed_redirect = urlparse(response["Location"])
+    redirect_query = parse_qs(parsed_redirect.query)
+    redirect_fragment = parse_qs(parsed_redirect.fragment)
+    assert "sso_code" not in redirect_query, redirect_query
+    assert "sso_token" not in redirect_query, redirect_query
     assert "denied" not in redirect_query, redirect_query
-    tokens = redirect_query.get("sso_token", [])
-    assert len(tokens) == 1, redirect_query
-    return tokens[0]
+    assert "denied" not in redirect_fragment, redirect_fragment
+    assert "sso_token" not in redirect_fragment, redirect_fragment
+    codes = redirect_fragment.get("sso_code", [])
+    assert len(codes) == 1, redirect_fragment
+    origin = _app_origin()
+    ctx = (
+        nullcontext()
+        if origin
+        else override_settings(APP_BASE_URL="http://localhost:3000")
+    )
+    effective_origin = origin or "http://localhost:3000"
+    with ctx:
+        redeem_response = api_client.post(
+            reverse("handoff-redeem"),
+            {"code": codes[0], "kind": kind},
+            format="json",
+            HTTP_ORIGIN=effective_origin,
+        )
+    assert redeem_response.status_code == status.HTTP_200_OK, redeem_response.content
+    return str(redeem_response.data["access"])
 
 
 def _saml_callback_sign_in(
@@ -312,12 +340,7 @@ def _saml_callback_sign_in(
     candidate_key = post_acs(api_client, attempt.relay, payload)
     response = complete(api_client, candidate_key)
 
-    assert response.status_code == status.HTTP_302_FOUND, response.content
-    redirect_query = parse_qs(urlparse(response["Location"]).query)
-    assert "denied" not in redirect_query, redirect_query
-    tokens = redirect_query.get("sso_token", [])
-    assert len(tokens) == 1, redirect_query
-    return tokens[0]
+    return _redeem_sso_redirect(api_client, response, kind=KIND_SAML)
 
 
 def _issued_access(

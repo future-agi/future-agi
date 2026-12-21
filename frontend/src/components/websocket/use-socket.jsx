@@ -18,6 +18,7 @@ import {
   refreshRejectedSocketToken,
 } from "./socket-auth";
 import {
+  resetTransientTicketFailures,
   useSocketResume,
   useSocketSessionToken,
   withSocketTicketRetry,
@@ -292,7 +293,11 @@ export const WebSocketProvider = ({ children }) => {
     } catch (err) {
       if (socketIdRef.current === socketId) {
         if (err?.retryable === false) {
-          refusedCredentialRef.current = { token, organizationId };
+          refusedCredentialRef.current = {
+            token,
+            organizationId,
+            authRefused: Boolean(err?.authRefused),
+          };
           return;
         }
         attemptReconnect();
@@ -394,7 +399,11 @@ export const WebSocketProvider = ({ children }) => {
         AUTHORIZATION_CLOSE_CODES.has(event.code) ||
         event.code === AUTH_REJECTED_CLOSE_CODE
       ) {
-        refusedCredentialRef.current = { token, organizationId };
+        refusedCredentialRef.current = {
+          token,
+          organizationId,
+          authRefused: true,
+        };
         if (reconnectTimeoutRef.current) {
           clearTimeout(reconnectTimeoutRef.current);
           reconnectTimeoutRef.current = null;
@@ -544,8 +553,24 @@ export const WebSocketProvider = ({ children }) => {
       logger.debug("Network reconnected");
       if (
         authenticated &&
-        (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN)
+        !requiresOrgSetup &&
+        accessToken.current &&
+        !pendingRef.current &&
+        socketRef.current?.readyState !== WebSocket.OPEN &&
+        socketRef.current?.readyState !== WebSocket.CONNECTING
       ) {
+        resetTransientTicketFailures();
+        if (
+          refusedCredentialRef.current &&
+          !refusedCredentialRef.current.authRefused
+        ) {
+          refusedCredentialRef.current = null;
+        }
+        if (reconnectTimeoutRef.current) {
+          clearTimeout(reconnectTimeoutRef.current);
+          reconnectTimeoutRef.current = null;
+        }
+        reconnectAttempts.current = 0;
         attemptReconnect();
       }
     };
@@ -568,7 +593,7 @@ export const WebSocketProvider = ({ children }) => {
         reconnectTimeoutRef.current = null;
       }
     };
-  }, [attemptReconnect, closeConnection, authenticated]);
+  }, [attemptReconnect, closeConnection, authenticated, requiresOrgSetup]);
 
   useEffect(() => {
     createWebSocketConnectionRef.current = createWebSocketConnection;

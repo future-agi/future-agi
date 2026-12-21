@@ -614,6 +614,7 @@ class TestDatasetExecute:
             mock_execute_rows.call_args.kwargs["task_queue"] == "agent-playground-test"
         )
         assert mock_execute_rows.call_args.kwargs["row_ids"] is None
+        assert mock_execute_rows.call_args.kwargs["max_concurrent_nodes"] == 10
 
     def test_success_with_row_ids(
         self,
@@ -638,6 +639,108 @@ class TestDatasetExecute:
         assert response.status_code == status.HTTP_201_CREATED
         assert response.data["result"]["execution_ids"] == fake_ids
         assert mock_execute_rows.call_args.kwargs["row_ids"] == [row.id]
+
+    def test_success_uses_graph_stored_concurrency(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+    ):
+        """Uses the agent's stored concurrency when the request omits it."""
+        graph.max_concurrent_nodes = 4
+        graph.save()
+        fake_ids = [str(uuid.uuid4())]
+        with patch(
+            "agent_playground.views.dataset_link.execute_rows",
+            return_value=fake_ids,
+        ) as mock_execute_rows:
+            url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+            response = authenticated_client.post(url, data={}, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert mock_execute_rows.call_args.kwargs["max_concurrent_nodes"] == 4
+
+    def test_success_request_overrides_stored_concurrency(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+    ):
+        """Request body value is the value the run uses."""
+        graph.max_concurrent_nodes = 4
+        graph.save()
+        fake_ids = [str(uuid.uuid4())]
+        with patch(
+            "agent_playground.views.dataset_link.execute_rows",
+            return_value=fake_ids,
+        ) as mock_execute_rows:
+            url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+            response = authenticated_client.post(
+                url, data={"max_concurrent_nodes": 2}, format="json"
+            )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert mock_execute_rows.call_args.kwargs["max_concurrent_nodes"] == 2
+
+    def test_bad_request_zero_concurrency_does_not_dispatch(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+    ):
+        """Zero is refused before the run starts, with an allowed-values message."""
+        with patch(
+            "agent_playground.views.dataset_link.execute_rows",
+        ) as mock_execute_rows:
+            url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+            response = authenticated_client.post(
+                url, data={"max_concurrent_nodes": 0}, format="json"
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "greater than zero" in str(response.data)
+        mock_execute_rows.assert_not_called()
+
+    def test_bad_request_negative_concurrency_does_not_dispatch(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+    ):
+        with patch(
+            "agent_playground.views.dataset_link.execute_rows",
+        ) as mock_execute_rows:
+            url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+            response = authenticated_client.post(
+                url, data={"max_concurrent_nodes": -3}, format="json"
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "greater than zero" in str(response.data)
+        mock_execute_rows.assert_not_called()
+
+    def test_bad_request_too_large_concurrency_does_not_dispatch(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+    ):
+        with patch(
+            "agent_playground.views.dataset_link.execute_rows",
+        ) as mock_execute_rows:
+            url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+            response = authenticated_client.post(
+                url, data={"max_concurrent_nodes": 2_147_483_648}, format="json"
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "at most 2147483647" in str(response.data)
+        mock_execute_rows.assert_not_called()
 
     def test_not_found_no_active_version(
         self,
@@ -740,6 +843,57 @@ class TestDatasetExecute:
         start.assert_called_once()
         run = GraphExecution.no_workspace_objects.get(id=execution_id)
         assert run.graph_version_id == active_graph_version.id
+
+    @pytest.mark.parametrize("in_flight", [False, True])
+    def test_execute_maps_dispatch_deletion_consistently(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+        monkeypatch,
+        in_flight,
+    ):
+        """404 consistently when the graph is deleted before or during Temporal dispatch."""
+        from django.db import transaction
+
+        from agent_playground.utils.cascade_delete import cascade_soft_delete_graph
+        from tfc.temporal.agent_playground import client as execution_client
+
+        running = set()
+        create_execution = execution_client._create_graph_execution
+
+        def delete_graph():
+            with transaction.atomic():
+                cascade_soft_delete_graph(graph)
+
+        def admit(**kwargs):
+            execution_id = create_execution(**kwargs)
+            if not in_flight:
+                delete_graph()
+            return execution_id
+
+        def start(*, workflow_input, **kwargs):
+            if in_flight:
+                delete_graph()
+            running.add(workflow_input.graph_execution_id)
+
+        def cancel(execution_id):
+            running.discard(execution_id)
+            return True
+
+        monkeypatch.setattr(execution_client, "_create_graph_execution", admit)
+        monkeypatch.setattr(execution_client, "start_workflow_sync", start)
+        monkeypatch.setattr(execution_client, "cancel_graph_execution", cancel)
+        monkeypatch.setattr(
+            "agent_playground.utils.cascade_delete.cancel_graph_execution", cancel
+        )
+
+        url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+        response = authenticated_client.post(url, data={}, format="json")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not running
 
     def test_bad_request_empty_row_ids_does_not_dispatch(
         self,

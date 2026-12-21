@@ -64,7 +64,7 @@ class EvalListItem(BaseModel):
     name: str
     display_name: str | None = None
     template_type: Literal["single", "composite"]
-    eval_type: Literal["llm", "code", "agent"]
+    eval_type: Literal["llm", "code", "agent", "dag", "remote"]
     output_type: Literal["pass_fail", "percentage", "deterministic"]
     owner: Literal["system", "user"]
     created_by_name: str
@@ -172,7 +172,7 @@ class EvalDetailResponse(BaseModel):
     name: str
     description: str | None = None
     template_type: Literal["single", "composite"] = "single"
-    eval_type: Literal["llm", "code", "agent"] = "llm"
+    eval_type: Literal["llm", "code", "agent", "dag", "remote"] = "llm"
     instructions: str | None = None
     model: str | None = None
     output_type: Literal["pass_fail", "percentage", "deterministic"] = "percentage"
@@ -304,10 +304,11 @@ class EvalVersionItem(BaseModel):
     choice_scores: dict | None = None
     error_localizer_enabled: bool | None = None
     multi_choice: bool | None = None
+    choices: list | dict | None = None
     eval_tags: list = Field(default_factory=list)
-    # Derived from config_snapshot for FE label rendering.
-    choices: list = Field(default_factory=list)
     choices_map: dict = Field(default_factory=dict)
+    # Test panel inputs saved with the version (display state only).
+    test_mapping: dict | None = None
 
 
 class EvalVersionListResponse(BaseModel):
@@ -326,6 +327,9 @@ class CreateVersionRequest(BaseModel):
     criteria: str | None = None
     model: str | None = None
     config_snapshot: dict | None = None
+    # Test panel inputs to save with the version; see
+    # model_hub/services/eval_test_mapping.py for the shape.
+    test_mapping: dict | None = None
 
 
 class CreateVersionResponse(BaseModel):
@@ -334,6 +338,7 @@ class CreateVersionResponse(BaseModel):
     id: str
     version_number: int
     is_default: bool
+    test_mapping: dict | None = None
 
 
 # =============================================================================
@@ -643,30 +648,6 @@ class EvalFeedbackResponse(BaseModel):
     template_id: str
     items: list[FeedbackItem]
     total: int
-
-
-# =============================================================================
-# Trace/Session Eval Types (Phase 11)
-# =============================================================================
-
-
-class TraceEvalRequest(BaseModel):
-    """Request for POST /model-hub/eval-templates/{id}/run-on-trace/"""
-
-    trace_id: str
-    model: str = "turing_large"
-    pass_context: bool = False
-
-
-class TraceEvalResponse(BaseModel):
-    """Response for POST /model-hub/eval-templates/{id}/run-on-trace/"""
-
-    template_id: str
-    trace_id: str
-    score: float | None = None
-    passed: bool | None = None
-    reason: str | None = None
-    status: str = "completed"
 
 
 # =============================================================================

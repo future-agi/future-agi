@@ -75,6 +75,8 @@ export default function useShareLink({
   }, []);
   const lifecycleMutation = useUpdateSharedLink();
 
+  // Only the caller's own links: a member can't change a colleague's link, so
+  // the dialog uses (or creates) the caller's own.
   const {
     data: links,
     isLoading: linksLoading,
@@ -83,7 +85,9 @@ export default function useShareLink({
     dataUpdatedAt: linksUpdatedAt,
     isFetching: linksFetching,
     refetch: refetchLinks,
-  } = useGetSharedLinks(open ? resourceType : null, open ? resourceId : null);
+  } = useGetSharedLinks(open ? resourceType : null, open ? resourceId : null, {
+    mine: true,
+  });
   const createMutation = useCreateSharedLink();
   // Explicit creation uses the lifecycle ticket below, not the auto-create
   // observer's data: a late response must never expose a bearer on reopen.

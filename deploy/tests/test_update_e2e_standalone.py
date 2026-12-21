@@ -2049,6 +2049,47 @@ class StandaloneRoundFiveE2E(StandaloneE2EHelpers, unittest.TestCase):
         self.assertRuns(co, V52)
         self.assertEqual(co.receipts()[-1]["status"], "succeeded")
 
+    def test_34_staged_legacy_install_without_mcp_state_keys_retries_without_fingerprint_drift(self):
+        assert H is not None
+        registry = self.own_registry("legacy-stage", V51, V52)
+        r52 = release(V52, registry=registry.host)
+        image52 = H.image_ref(V52, registry=registry.host)
+        co = self.checkout("legacy-stage", registry=registry.host)
+        legacy_env = re.sub(
+            r"(?m)^AGENTCC_MCP_STATE_KEYS=.*\n",
+            "",
+            co.env_text(),
+        )
+        self.assertNotIn("AGENTCC_MCP_STATE_KEYS", legacy_env)
+        co.env_path.write_text(legacy_env, encoding="utf-8")
+        co.install()
+
+        result = co.bin_update("apply", "--stage", *self.manifest_args(r52), "--allow-no-backup")
+        self.assertExit(result, 0, f"Staged {V52}")
+
+        registry.stop()
+        keep = H.image_ref(f"keep-{os.urandom(4).hex()}", registry=registry.host)
+        H.track_tag(keep)
+        e2e.run(["docker", "tag", image52, keep])
+        self.addCleanup(e2e.run, ["docker", "rmi", keep], check=False)
+        e2e.run(["docker", "tag", e2e.BASE_IMAGE, image52])
+        try:
+            failed = co.bin_update(
+                "apply", *self.manifest_args(r52), "--allow-no-backup", "--acknowledge-stale-stage"
+            )
+        finally:
+            e2e.run(["docker", "tag", keep, image52])
+        self.assertExit(failed, 4, "apply stopped before restarting anything: ")
+
+        retried = co.bin_update(
+            "apply", *self.manifest_args(r52), "--allow-no-backup", "--acknowledge-stale-stage"
+        )
+        self.assertNotIn("configuration changed since this update was staged", retried.stderr)
+        self.assertExit(retried, 0, f"Updated to {V52}. Receipt: ")
+        self.assertRuns(co, V52)
+        self.assertRegex((co.env_value("AGENTCC_MCP_STATE_KEYS") or "").strip("'\""), r"^[0-9a-f]{64}$")
+
+
 class StandaloneRecoveryOwnershipE2E(StandaloneE2EHelpers, unittest.TestCase):
     """Real Docker provenance and a genuinely SIGKILLed transaction; no application mocks."""
 
@@ -2279,6 +2320,41 @@ class StandaloneRecoveryOwnershipE2E(StandaloneE2EHelpers, unittest.TestCase):
                 inst.check_ownership()
         self.assertEqual(co.env_bytes(), custom.read_bytes())
 
+
+    def test_legacy_install_without_pepper_skips_failed_backup_and_stage_then_rotates_on_apply(self):
+        r52 = release(V52)
+        failing = self.recording_hook("pepper-backup-fails", exit_code=7, message="backup failed")
+        co = self.checkout("legacy-pepper-e2e")
+        # Simulate a legacy pre-pepper .env with no FI_API_SECRET_PEPPER line.
+        legacy_env = re.sub(r"(?m)^FI_API_SECRET_PEPPER=.*\n", "", co.env_text())
+        self.assertNotIn("FI_API_SECRET_PEPPER", legacy_env)
+        co.env_path.write_text(legacy_env, encoding="utf-8")
+        co.install()
+        original = co.env_text()
+
+        # 1. Failing backup leaves .env byte-identical (no pepper written).
+        res_fail = co.bin_update("apply", *self.manifest_args(r52), "--backup-command", str(failing["hook"]))
+        self.assertNotEqual(res_fail.code, 0)
+        self.assertEqual(co.env_text(), original)
+
+        # 2. --stage writes only FUTURE_AGI_VERSION and does not write the pepper.
+        res_stage = co.bin_update("apply", "--stage", *self.manifest_args(r52), "--allow-no-backup")
+        self.assertExit(res_stage, 0, f"Staged {V52}")
+        self.assertEqual(co.env_text(), with_version(original, V52))
+        self.assertNotIn("FI_API_SECRET_PEPPER", co.env_text())
+
+        # 3. Finishing apply writes the new 64-hex pepper and retires the published default.
+        res_apply = co.bin_update("apply", *self.manifest_args(r52), "--acknowledge-stale-stage")
+        self.assertExit(res_apply, 0, f"Updated to {V52}")
+        from deploy.update.envfile import read_env
+
+        env_after = read_env(co.env_path)
+        self.assertRegex(env_after.get("FI_API_SECRET_PEPPER") or "", r"^[0-9a-f]{64}$")
+        self.assertEqual(
+            env_after.get("FI_API_SECRET_PEPPERS_RETIRED"),
+            "local-dev-only-api-secret-pepper-replace-me",
+        )
+        self.assertEqual(co.running_version(), V52)
 
 class StandaloneBuildContextE2E(StandaloneE2EHelpers, unittest.TestCase):
     def test_retained_env_secrets_never_enter_root_or_backend_image_layers(self):

@@ -10,7 +10,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -27,6 +26,7 @@ import {
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ClosableDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
 import { notify } from "src/sections/common/ux/toast";
 import { fmtCount } from "src/sections/common/format/fmt";
@@ -128,7 +128,7 @@ function Shell({
   testId,
 }) {
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       fullWidth
@@ -159,7 +159,7 @@ function Shell({
           Download
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,7 +45,7 @@ type APIKey struct {
 	Owner               string            `json:"owner"`
 	Status              string            `json:"status"`   // active, revoked, expired
 	KeyType             string            `json:"key_type"` // "byok" or "managed"
-	Source              string            `json:"source"`   // "config", "sync" (control plane), or "delegated" (in-process only)
+	Source              string            `json:"source"`   // "config", "sync" (control plane), "ephemeral", or "delegated" (in-process only)
 	AllowedModels       []string          `json:"allowed_models,omitempty"`
 	AllowedProviders    []string          `json:"allowed_providers,omitempty"`
 	AllowedIPs          []string          `json:"allowed_ips,omitempty"`
@@ -58,6 +59,14 @@ type APIKey struct {
 	CreatedAt           time.Time         `json:"created_at"`
 	UpdatedAt           time.Time         `json:"updated_at"`
 	ExpiresAt           *time.Time        `json:"expires_at,omitempty"`
+
+	// PrevKeyHash is the hash of the secret a rotation replaced, which keeps
+	// authenticating this key until PrevExpiresAt (TH-14033; see
+	// keystore_rotation.go). Never serialized. Guarded by KeyStore.mu.
+	PrevKeyHash string `json:"-"`
+	// PrevExpiresAt is when the previous secret stops working. Guarded by
+	// KeyStore.mu.
+	PrevExpiresAt *time.Time `json:"previous_key_expires_at,omitempty"`
 
 	// addedSeq and addedAt mark a key this process added with Create or
 	// LoadFromHashes: the store's add sequence and its monotonic clock at the
@@ -180,12 +189,19 @@ func (k *APIKey) GetLastUsedAt() *time.Time {
 
 // KeyStore manages API keys.
 type KeyStore struct {
-	mu         sync.RWMutex
-	byHash     map[string]*APIKey // SHA-256 hash → key
-	byID       map[string]*APIKey // key ID → key
-	counter    int
-	delegation delegatedEligibility
-	revocation *keyRevocationCheck // guarded by mu; nil only in single-instance mode
+	mu     sync.RWMutex
+	byHash map[string]*APIKey // SHA-256 hash → key
+	byID   map[string]*APIKey // key ID → key
+	// byPrevHash indexes the previous secret of rotated keys (previous hash
+	// → key); see keystore_rotation.go. Guarded by mu.
+	byPrevHash map[string]*APIKey
+	// retiredHashes records, per key ID, every hash a rotation replaced on
+	// this process (hash → key ID). A secret is never issued twice, so a
+	// push naming one is older than what the store holds. Guarded by mu.
+	retiredHashes map[string]string
+	counter       int
+	delegation    delegatedEligibility
+	revocation    *keyRevocationCheck // guarded by mu; nil only in single-instance mode
 
 	// syncGrace is how long a key Create made survives key syncs whose list
 	// lacks it (see SetSyncGrace). Guarded by mu.
@@ -252,6 +268,16 @@ type KeyStore struct {
 	// through that pull's complete, empty response.
 	newKeyGrace time.Duration
 
+	// versions keeps, by key ID, the control plane's version of each synced
+	// key the store holds: the highest version a versioned update applied
+	// or a key list row loaded. The control plane raises a key's version
+	// with every change to what the gateway is sent of it, so an update at
+	// or below the version held, or a list row below it, is older than what
+	// the store has and changes nothing (see UpdateVersioned and
+	// syncFromListLocked). A key no versioned change has reached has none.
+	// Guarded by mu.
+	versions map[string]int64
+
 	// monoNow reads the store's monotonic clock. Tests replace it.
 	monoNow func() time.Duration
 	// legacyConfigIDs holds the key_N id each managed config key had before
@@ -281,6 +307,7 @@ func NewKeyStore(cfg config.AuthConfig, controlPlane ...bool) *KeyStore {
 	start := time.Now()
 	ks := &KeyStore{
 		byHash:        make(map[string]*APIKey),
+		byPrevHash:    make(map[string]*APIKey),
 		byID:          make(map[string]*APIKey),
 		syncGrace:     config.DefaultKeySyncGrace,
 		now:           time.Now,
@@ -290,6 +317,7 @@ func NewKeyStore(cfg config.AuthConfig, controlPlane ...bool) *KeyStore {
 		blockedHashes: make(map[string]bool),
 		configRefused: make(map[string]int),
 		newKeyGrace:   keySyncNewKeyGrace(cfg.KeySyncNewKeyGraceSeconds),
+		versions:      make(map[string]int64),
 		monoNow:       func() time.Duration { return time.Since(start) },
 	}
 
@@ -420,7 +448,7 @@ func (ks *KeyStore) Identity(key *APIKey) Identity {
 	// write authority metadata. Config seeds (including standalone ones) and
 	// keys of unknown provenance never identify a person. The same canonical
 	// UUID syntax as fe1 is exactly str(Django User.pk); do not normalize input.
-	if key.Source == "sync" || key.Source == "delegated" {
+	if key.Source == "sync" || key.Source == "delegated" || key.Source == "ephemeral" {
 		if user := key.Metadata["user_id"]; uuidRE.MatchString(user) {
 			id.UserID = user
 		}
@@ -514,7 +542,7 @@ func (ks *KeyStore) Lookup(rawKey string) *APIKey {
 	hash := HashKey(rawKey)
 
 	ks.mu.RLock()
-	key := ks.byHash[hash]
+	key := ks.lookupLocked(hash)
 	ks.mu.RUnlock()
 
 	return key
@@ -572,6 +600,27 @@ func (ks *KeyStore) CreateExpiring(name, owner string, models, providers []strin
 	return ks.create(name, owner, models, providers, metadata, enforcement, expiresAt)
 }
 
+// metadataExpiry is the expiry an ephemeral key's metadata asks for:
+// expires_at (RFC 3339, with or without fractional seconds), else a positive
+// ttl_seconds from now. nil when neither is set or parses.
+func metadataExpiry(metadata map[string]string, now time.Time) *time.Time {
+	if rawExp := strings.TrimSpace(metadata["expires_at"]); rawExp != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, rawExp); err == nil {
+			return &parsed
+		}
+		if parsed, err := time.Parse(time.RFC3339, rawExp); err == nil {
+			return &parsed
+		}
+	}
+	if rawTTL := strings.TrimSpace(metadata["ttl_seconds"]); rawTTL != "" {
+		if ttlSec, err := strconv.Atoi(rawTTL); err == nil && ttlSec > 0 {
+			t := now.Add(time.Duration(ttlSec) * time.Second)
+			return &t
+		}
+	}
+	return nil
+}
+
 func (ks *KeyStore) create(name, owner string, models, providers []string, metadata map[string]string, enforcementMode string, expiresAt *time.Time) (*APIKey, string) {
 	// Own the authority map: the caller cannot mutate it after Create.
 	ownedMetadata := make(map[string]string, len(metadata))
@@ -599,6 +648,20 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 	}
 
 	now := ks.now()
+	// A platform-minted ephemeral key (a sandbox run's key) may carry its
+	// expiry in metadata instead of the admin API's expires_at: honour
+	// metadata expires_at (RFC 3339) or ttl_seconds when none was passed.
+	if expiresAt == nil {
+		expiresAt = metadataExpiry(metadata, now)
+	}
+	source := "sync"
+	if expiresAt != nil && strings.EqualFold(strings.TrimSpace(metadata["ephemeral"]), "true") {
+		// Kept through key syncs until it expires (the control plane never
+		// lists it); an ephemeral key always has an expiry, so it cannot
+		// outlive a sync forever.
+		source = "ephemeral"
+	}
+
 	key := &APIKey{
 		ID:               id,
 		KeyHash:          hash,
@@ -606,7 +669,7 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 		Name:             name,
 		Owner:            owner,
 		Status:           "active",
-		Source:           "sync", // mark as sync-sourced so periodic SyncFromHashes can manage lifecycle
+		Source:           source,
 		AllowedModels:    models,
 		AllowedProviders: providers,
 		Metadata:         metadata,
@@ -626,6 +689,27 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 	ks.byID[id] = key
 
 	return key, rawKey
+}
+
+// maxHeldEphemeralKeyLife is the longest life a key sync holds an unlisted
+// ephemeral key for: the platform's longest sandbox key life, plus room for
+// the minting host's clock running ahead of the gateway's.
+const maxHeldEphemeralKeyLife = 24*time.Hour + 5*time.Minute
+
+// heldUntilExpiry reports whether a key sync at fetchedAt keeps this key,
+// created here and not listed, past the new-key grace: an ephemeral key
+// (metadata ephemeral=true) the admin API created with an expiry at most
+// maxHeldEphemeralKeyLife after its mint, until that expiry. The control
+// plane never lists such a key (a sandbox run's has no row there). Revoke
+// clears mintedAt, so a revoked key is never held. The caller holds ks.mu.
+func (k *APIKey) heldUntilExpiry(fetchedAt time.Time) bool {
+	if k.mintedAt.IsZero() || k.createdExpiresAt == nil || k.Metadata["ephemeral"] != "true" || k.Status == "revoked" {
+		return false
+	}
+	if k.createdExpiresAt.Sub(k.mintedAt) > maxHeldEphemeralKeyLife {
+		return false
+	}
+	return fetchedAt.Before(*k.createdExpiresAt)
 }
 
 // markAddedLocked gives a key being added with Create or LoadFromHashes the
@@ -748,11 +832,16 @@ func AuthorityMetadataKeys() []string {
 // guardrail playground key. A platform-minted key may also carry its scope
 // and spend budget (scopes, budget_limit_usd, budget_period; see
 // internal/keyscope) and, on a key the platform pays for itself, its billing
-// (billing: platform_funded; see models.PlatformFunded). No platform mint in
-// this build sets them, so Django sends none of them; a mint that does must
-// take them from records no tenant can write and send them on the create and
-// on every sync, since they only narrow a key and the sync rebuilds each key
-// from its payload.
+// (billing: platform_funded; see models.PlatformFunded). A mint that sets them
+// must take them from records no tenant can write and send them on the create
+// and on every sync, since they only narrow a key and the sync rebuilds each
+// key from its payload. The only such mint in this build is Simulate's sandbox
+// key (simulate/services/sandbox_ephemeral_key.py): it sets budget_limit_usd
+// and budget_period from settings no tenant can write, org_id and, on a
+// platform-org key, billing from the platform's own records, never scopes.
+// The sync clause does not apply to it: the control plane never lists a
+// sandbox key, so the sync never rebuilds it; it is held as minted until it
+// expires or is revoked (APIKey.heldUntilExpiry).
 // The other reserved names never come from the platform (Django drops them
 // before it calls the gateway): access_groups, role and team are authority a
 // config-file key may hold, type, key_type, id, name and owner would stand in
@@ -840,6 +929,40 @@ func (ks *KeyStore) Update(id string, name, owner *string, models, providers []s
 	if !ok {
 		return nil, ErrKeyNotFound
 	}
+	return ks.updateLocked(key, name, owner, models, providers, metadata, enforcement...)
+}
+
+// UpdateVersioned is Update at version, the control plane's version of the
+// key; 0, from a control plane that predates versions, is Update. A versioned
+// update of a synced key applies only when version is above the version the
+// store holds for it (see KeyStore.versions): at or below it, the store
+// already has this change or a newer one, and the key is returned as it is.
+// An applied one records version. A config.yaml key is updated as Update
+// does, and keeps no version.
+func (ks *KeyStore) UpdateVersioned(id string, version int64, name, owner *string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, error) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+
+	key, ok := ks.byID[id]
+	if !ok {
+		return nil, ErrKeyNotFound
+	}
+	versioned := version > 0 && key.Source != "config"
+	if versioned && version <= ks.versions[id] {
+		return key, nil
+	}
+	next, err := ks.updateLocked(key, name, owner, models, providers, metadata, enforcement...)
+	if err != nil {
+		return nil, err
+	}
+	if versioned {
+		ks.versions[id] = version
+	}
+	return next, nil
+}
+
+// updateLocked applies an update to key; see Update. The caller holds ks.mu.
+func (ks *KeyStore) updateLocked(key *APIKey, name, owner *string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, error) {
 	if changed := reservedChanges(key, metadata); len(changed) > 0 {
 		return nil, &ReservedMetadataError{Keys: changed}
 	}
@@ -915,6 +1038,17 @@ type SyncedKey struct {
 	Metadata            map[string]string
 	CreatedAt           *time.Time
 	ExpiresAt           *time.Time
+	// Version is the control plane's version of the key, from the key list's
+	// versions map; 0 from a control plane that predates versions and for a
+	// pushed key.
+	Version int64
+	KeyType string
+	// PrevKeyHash and PrevExpiresAt describe a secret rotation (TH-14033):
+	// PrevExpiresAt marks a key whose hash was replaced in place, and
+	// PrevKeyHash, when set, is the replaced secret that keeps working until
+	// PrevExpiresAt.
+	PrevKeyHash   string
+	PrevExpiresAt *time.Time
 }
 
 // SyncedKeyFromContract checks and converts a key as the control plane sends
@@ -963,6 +1097,30 @@ func SyncedKeyFromContract(k *gatewayadmin.SyncedKey) (SyncedKey, error) {
 		}
 		key.ExpiresAt = &t
 	}
+	if k.KeyType != nil {
+		key.KeyType = *k.KeyType
+	}
+	if key.KeyType != "" && key.KeyType != "byok" && key.KeyType != "internal" {
+		return SyncedKey{}, errors.New("unsupported key type")
+	}
+	if key.KeyType == "internal" && (!strings.HasPrefix(key.ID, "harness_authoring_") || key.ExpiresAt == nil || len(key.Models) == 0) {
+		return SyncedKey{}, errors.New("internal imports require an expiring, model-scoped authoring key")
+	}
+	if k.PreviousKeyHash != nil && *k.PreviousKeyHash != "" {
+		if !isSHA256Hex(*k.PreviousKeyHash) {
+			return SyncedKey{}, errors.New("previous_key_hash must be a hex SHA-256")
+		}
+		key.PrevKeyHash = strings.ToLower(*k.PreviousKeyHash)
+	}
+	if k.PreviousKeyExpiresAt != nil && strings.TrimSpace(*k.PreviousKeyExpiresAt) != "" {
+		t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*k.PreviousKeyExpiresAt))
+		if err != nil {
+			return SyncedKey{}, fmt.Errorf("previous_key_expires_at: %w", err)
+		}
+		key.PrevExpiresAt = &t
+	} else if key.PrevKeyHash != "" {
+		return SyncedKey{}, errors.New("previous_key_hash requires previous_key_expires_at")
+	}
 	return key, nil
 }
 
@@ -982,6 +1140,16 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 	if sk.CreatedAt != nil && !sk.CreatedAt.IsZero() {
 		createdAt = *sk.CreatedAt
 	}
+	key := newSyncedAPIKey(sk, id, createdAt, now)
+	applyPreviousSecret(key, sk)
+	return key
+}
+
+func newSyncedAPIKey(sk SyncedKey, id string, createdAt, now time.Time) *APIKey {
+	keyType := "byok"
+	if sk.KeyType == "internal" {
+		keyType = "internal"
+	}
 	return &APIKey{
 		ID:                  id,
 		KeyHash:             sk.KeyHash,
@@ -989,7 +1157,7 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 		Name:                sk.Name,
 		Owner:               sk.Owner,
 		Status:              "active",
-		KeyType:             "byok",
+		KeyType:             keyType,
 		Source:              "sync",
 		AllowedModels:       sk.Models,
 		AllowedProviders:    sk.Providers,
@@ -1019,13 +1187,23 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		if ks.refuseSyncedHash(sk, ks.latched733) || ks.blockedHashes[sk.KeyHash] {
 			continue
 		}
-		if _, exists := ks.byHash[sk.KeyHash]; exists {
+		if existing, exists := ks.byHash[sk.KeyHash]; exists {
+			// The key already holds this secret: a push may still end its
+			// previous secret early (TH-14033).
+			ks.shortenPreviousLocked(existing, sk)
 			continue
 		}
 
 		id := sk.ID
 		if id == "" {
 			id = newKeyID()
+		}
+		// A secret rotation: the same key under a new hash (TH-14033).
+		if existing := ks.byID[id]; existing != nil && sk.PrevExpiresAt != nil {
+			if ks.rotateLocked(existing, sk) {
+				added++
+			}
+			continue
 		}
 		if idTaken(ks.byID, id, sk) {
 			continue
@@ -1040,6 +1218,7 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
+		ks.indexPrevLocked(key)
 		added++
 	}
 	ks.mu.Unlock()
@@ -1160,6 +1339,27 @@ func (ks *KeyStore) applyPulledList(p KeySyncPull, keys []SyncedKey, fetchedAt t
 	return loaded, true
 }
 
+// pruneExpiredEphemeralLocked removes ephemeral keys (platform-minted
+// sandbox keys, Source "ephemeral") a key sync no longer holds: expired,
+// revoked, or past the new-key grace with an expiry beyond
+// maxHeldEphemeralKeyLife (heldUntilExpiry). A key sync keeps the others: the
+// control plane never lists them. The caller holds ks.mu.
+func (ks *KeyStore) pruneExpiredEphemeralLocked(now time.Time) {
+	for hash, key := range ks.byHash {
+		if key.Source != "ephemeral" {
+			continue
+		}
+		inGrace := !key.mintedAt.IsZero() && now.Sub(key.mintedAt) < ks.syncGrace
+		if key.ExpiresAt != nil && !now.After(*key.ExpiresAt) && (key.heldUntilExpiry(now) || inGrace) {
+			continue
+		}
+		delete(ks.byHash, hash)
+		if byIDKey, ok := ks.byID[key.ID]; ok && byIDKey == key {
+			delete(ks.byID, key.ID)
+		}
+	}
+}
+
 // syncFromHashesLocked replaces synced keys, preserving keys added after the
 // pull started or within the new-key grace window when pull is non-nil.
 // The caller holds ks.mu.
@@ -1176,6 +1376,8 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 	// Remove all previously synced keys (not from config), preserving keys
 	// added after the pull started or within the new-key grace window so a
 	// newly minted key is not dropped before the control plane persists it.
+	// Active ephemeral sandbox keys stay; expired ones are pruned.
+	ks.pruneExpiredEphemeralLocked(ks.now())
 	for hash, key := range ks.byHash {
 		if key.Source != "sync" {
 			continue
@@ -1212,8 +1414,10 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		key := syncedKeyToAPIKey(sk, id)
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
+		ks.indexPrevLocked(key)
 		loaded++
 	}
+	ks.prunePrevLocked()
 	return loaded, true, false
 }
 
@@ -1280,10 +1484,15 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 	// and their original CreatedAt so re-syncs never reset creation time.
 	// Revoke ends a key's grace window, so a kept key is never a revoked one.
 	revoked := make(map[string]bool)
+	// The synced keys removed below, by ID: a row older than the version the
+	// store holds for its key puts the key back instead of loading.
+	removedByID := make(map[string]*APIKey)
 	prevCreatedAt := make(map[string]time.Time)
 	// The expiry the admin API set on a key it created: the reloaded key keeps
 	// it whatever the list says (see APIKey.createdExpiresAt).
 	createdExpiry := make(map[string]time.Time)
+	// Ephemeral keys made here are never listed: they stay until they expire.
+	ks.pruneExpiredEphemeralLocked(fetchedAt)
 	for hash, key := range ks.byHash {
 		if key.Source != "sync" {
 			continue
@@ -1309,6 +1518,7 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 		if key.Status == "revoked" {
 			revoked[hash] = true
 		}
+		removedByID[key.ID] = key
 		delete(ks.byHash, hash)
 		delete(ks.byID, key.ID)
 	}
@@ -1336,6 +1546,18 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 		if idTaken(ks.byID, id, sk) {
 			continue
 		}
+		// A row older than the version the store holds for its key was read
+		// before a change the store already has: the key the store held stays
+		// as it was.
+		if held := removedByID[id]; held != nil && sk.Version > 0 && sk.Version < ks.versions[id] {
+			if _, taken := ks.byHash[held.KeyHash]; !taken {
+				ks.byHash[held.KeyHash] = held
+				ks.byID[id] = held
+				ks.indexPrevLocked(held)
+				loaded++
+			}
+			continue
+		}
 
 		// If a preserved newly added key is now present in the control-plane
 		// snapshot under a different ID, remove the stale local ID entry.
@@ -1346,6 +1568,11 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 		}
 
 		key := syncedKeyToAPIKey(sk, id)
+		if sk.Version > 0 {
+			ks.versions[id] = sk.Version
+		} else {
+			delete(ks.versions, id)
+		}
 		if (sk.CreatedAt == nil || sk.CreatedAt.IsZero()) && !prevCreatedAt[sk.KeyHash].IsZero() {
 			key.CreatedAt = prevCreatedAt[sk.KeyHash]
 		}
@@ -1361,7 +1588,16 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
+		ks.indexPrevLocked(key)
 		loaded++
+	}
+	ks.prunePrevLocked()
+
+	// A key the store no longer holds keeps no version.
+	for id := range ks.versions {
+		if ks.byID[id] == nil {
+			delete(ks.versions, id)
+		}
 	}
 
 	return loaded, true
@@ -1402,7 +1638,7 @@ func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok
 		return 0, 0, false
 	}
 	ks.appliedPullSeq = p.seq
-	removed, kept = ks.clearCompleteEmptyLocked(p)
+	removed, kept = ks.clearCompleteEmptyLocked(p, ks.now())
 	return removed, kept, true
 }
 
@@ -1427,11 +1663,12 @@ func (ks *KeyStore) applyCompleteEmptyPull(p KeySyncPull, fetchedAt time.Time, s
 	if ks.controlPlane && ks.latched733 {
 		ks.dropUnownedSyncedLocked()
 	}
-	removed, kept = ks.clearCompleteEmptyLocked(p)
+	removed, kept = ks.clearCompleteEmptyLocked(p, fetchedAt)
 	return removed, kept, true
 }
 
-func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull) (removed, kept int) {
+func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull, fetchedAt time.Time) (removed, kept int) {
+	ks.pruneExpiredEphemeralLocked(fetchedAt)
 	for hash, key := range ks.byHash {
 		if key.Source == "sync" && !ks.keptThroughPullLocked(key, p) {
 			delete(ks.byHash, hash)

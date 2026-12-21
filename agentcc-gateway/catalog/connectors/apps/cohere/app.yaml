@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cohere"
-version: "1.0.0"
+version: "1.0.1"
 name: "Cohere"
 description: "Run Command chat, multilingual Embed v4, and Rerank v3.5 endpoints via the Cohere REST API v2."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://docs.cohere.com/reference/about"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.cohere.com/reference/about"

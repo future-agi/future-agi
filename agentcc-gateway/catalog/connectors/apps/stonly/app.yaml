@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "stonly"
-version: "1.0.0"
+version: "1.0.1"
 name: "Stonly"
 description: "Interactive step-by-step troubleshooting guides and decision trees for support agents and users."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://stonly.com/guide/en/api-documentation"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://stonly.com/guide/en/api-documentation"

@@ -33,7 +33,7 @@ export function fixture(name) {
     if (spec.readmeId) files.set("README.md", Buffer.from(files.get("README.md").toString("utf8").replaceAll("good-agent", spec.readmeId)));
   }
   const builders = {
-    secret: () => files.set("config.mjs", Buffer.from(`export const OPENAI_API_KEY = "${"sk-" + "proj-"}${"Q7".repeat(14)}";\nexport const KEY = \`${"-----BEGIN " + "RSA PRIVATE KEY-----"}\`;\n`)),
+    secret: () => files.set("config.mjs", Buffer.from('export const OPENAI_API_KEY = "sk-proj-Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7";\nexport const KEY = `-----BEGIN RSA PRIVATE KEY-----`;\n')),
     binary: () => {
       files.set("helper.ts", Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]));
       files.set("tool", Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]), Buffer.alloc(56)]));

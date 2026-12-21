@@ -20,7 +20,11 @@ import { importWithRecovery } from "src/utils/chunkRecovery";
 import useFalconStore from "../store/useFalconStore";
 import { captureFalconRequest } from "../store/falconRequestGuard";
 import { useFalconContext } from "../hooks/useFalconContext";
-import { fetchConversations, getConversation } from "../hooks/useFalconAPI";
+import {
+  checkStreamStatus,
+  fetchConversations,
+  getConversation,
+} from "../hooks/useFalconAPI";
 import SkillEditorDialog from "./SkillEditorDialog";
 
 const CONTEXT_ICONS = {
@@ -148,6 +152,18 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
     const isSelectionCurrent = setCurrentConversation(conv.id);
     const isRequestCurrent = captureFalconRequest({ conversation: true });
     const isCurrent = () => isSelectionCurrent() && isRequestCurrent();
+    // Returning to a chat whose reply is still being written locks its
+    // message box behind Stop again, the same as the chat list does. Applied
+    // on its own so a slow or failed history lookup cannot hide it.
+    checkStreamStatus(conv.id)
+      .then((s) => {
+        if (!isCurrent()) return;
+        // Only "running" locks the box; any other status leaves it usable.
+        setStreaming(s.result?.stream_status === "running", null);
+      })
+      .catch(() => {
+        // Non-critical: the chat stays usable.
+      });
     try {
       const data = await getConversation(conv.id);
       if (!isCurrent()) return;

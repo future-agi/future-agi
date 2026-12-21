@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "forethought"
-version: "1.0.0"
+version: "1.0.1"
 name: "Forethought"
 description: "Generative AI customer support suite powering Solve deflection, Triage routing, and Assist."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.forethought.ai/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.forethought.ai/"

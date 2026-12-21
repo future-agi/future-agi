@@ -24,6 +24,7 @@ import {
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import SoonTag from "../../components/SoonTag";
+import { uiOnlyText } from "../../uiOnlyText";
 import {
   MAX_SCENARIOS,
   isValidScenarioCount,
@@ -623,6 +624,14 @@ function checksOf(result, probeOutcomes) {
   const checkRows = serverChecks
     .filter((check) => {
       if (
+        hasRequirementDetail &&
+        CREDENTIAL_REQUIREMENT_CHECK_IDS.has(check?.id) &&
+        check?.status !== "block" &&
+        !(Array.isArray(check?.evidence) && check.evidence.length > 0)
+      ) {
+        return false;
+      }
+      if (
         check?.status === "block" ||
         check?.reason_code ||
         (Array.isArray(check?.evidence) && check.evidence.length > 0)
@@ -637,12 +646,6 @@ function checksOf(result, probeOutcomes) {
       ) {
         return false;
       }
-      if (
-        hasRequirementDetail &&
-        CREDENTIAL_REQUIREMENT_CHECK_IDS.has(check?.id)
-      ) {
-        return false;
-      }
       if (hasProbeDetail && CREDENTIAL_PROBE_CHECK_IDS.has(check?.id)) {
         return false;
       }
@@ -650,8 +653,15 @@ function checksOf(result, probeOutcomes) {
     })
     .map((check, index) => ({
       ...normalizePreflightCheck(check, index),
-      serverCheck: Boolean(credentials) && check?.status === "failed",
-      fields: check?.status === "failed" ? fieldsOfCheck(check) : [],
+      serverCheck:
+        Boolean(credentials) &&
+        (check?.status === "failed" || check?.status === "block"),
+      fields:
+        check?.status === "failed" ||
+        check?.status === "block" ||
+        check?.status === "warn"
+          ? fieldsOfCheck(check)
+          : [],
     }));
 
   if (!credentials && !checkRows.length) {
@@ -868,7 +878,7 @@ export function PreflightRow({
               </Typography>
             )}
           </Box>
-          <Button
+          <Button variant="outlined"
             size="small"
             onClick={onRun}
             startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
@@ -1161,7 +1171,10 @@ export function useUiOnlyBuild(sampleChecks = []) {
     resetPreflight,
     commitBuild: () =>
       enqueueSnackbar(
-        "UI only: building from this flow isn't wired to the API yet.",
+        uiOnlyText(
+          "UI only: building from this flow isn't wired to the API yet.",
+          "Building from this flow isn't available yet.",
+        ),
         { variant: "info" },
       ),
     creditExhaustion: { error: null, onUpgrade: () => {}, onDismiss: () => {} },

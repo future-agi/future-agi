@@ -3,6 +3,8 @@ import logging
 from rest_framework import serializers
 
 from agentcc.models.email_alert import AgentccEmailAlert
+from agentcc.serializers.notification_filters import NotificationFiltersSerializer
+from agentcc.services.notification_filters import FilterError, normalize_filters
 from agentcc.services.url_safety import (
     SMTP_PRIVATE_HOST_ERROR,
     ensure_public_smtp_host_port,
@@ -13,10 +15,17 @@ logger = logging.getLogger(__name__)
 
 VALID_EVENTS = [e[0] for e in AgentccEmailAlert.EVENT_CHOICES]
 VALID_PROVIDERS = [p[0] for p in AgentccEmailAlert.PROVIDER_CHOICES]
+CREDENTIAL_KEYS = ("api_key", "password")
+MASKED_CREDENTIAL = "****"
+SENSITIVE_CONFIG_KEYS = frozenset({"api_key", "password"})
 
 
 class AgentccEmailAlertSerializer(serializers.ModelSerializer):
     provider_config = serializers.SerializerMethodField()
+    # Whether a Temporal worker is sending event emails, set by the list view
+    # (None elsewhere): with none, events are not emailed.
+    delivery_worker_available = serializers.SerializerMethodField()
+    filters = NotificationFiltersSerializer(read_only=True)
 
     class Meta:
         model = AgentccEmailAlert
@@ -31,7 +40,11 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
             "provider_config",
             "is_active",
             "cooldown_minutes",
+            "filters",
             "last_triggered_at",
+            "last_error",
+            "last_error_at",
+            "delivery_worker_available",
             "created_at",
             "updated_at",
         ]
@@ -39,9 +52,14 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
             "id",
             "organization",
             "last_triggered_at",
+            "last_error",
+            "last_error_at",
             "created_at",
             "updated_at",
         ]
+
+    def get_delivery_worker_available(self, obj):
+        return self.context.get("delivery_worker_available")
 
     def get_provider_config(self, obj):
         """Return masked config (hide sensitive values)."""
@@ -51,10 +69,12 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
             config = CredentialManager.decrypt(bytes(obj.encrypted_config))
             masked = {}
             for key, value in config.items():
-                if key in ("api_key", "password") and value:
-                    masked[key] = (
-                        value[:4] + "..." + value[-4:] if len(value) > 8 else "****"
-                    )
+                if (
+                    isinstance(key, str)
+                    and key.lower() in SENSITIVE_CONFIG_KEYS
+                    and value
+                ):
+                    masked[key] = MASKED_CREDENTIAL
                 else:
                     masked[key] = value
             return masked
@@ -67,6 +87,7 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
 
 class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
     provider_config = serializers.JSONField(required=False, default=dict)
+    filters = NotificationFiltersSerializer(required=False)
 
     class Meta:
         model = AgentccEmailAlert
@@ -79,7 +100,14 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
             "provider_config",
             "is_active",
             "cooldown_minutes",
+            "filters",
         ]
+
+    def validate_filters(self, value):
+        try:
+            return normalize_filters(value)
+        except FilterError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate_recipients(self, value):
         if not isinstance(value, list):
@@ -109,6 +137,9 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
     def validate_provider_config(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("provider_config must be a JSON object")
+        for key in CREDENTIAL_KEYS:
+            if key in value and not isinstance(value[key], str):
+                raise serializers.ValidationError(f"{key} must be a string")
         return value
 
     def validate(self, attrs):

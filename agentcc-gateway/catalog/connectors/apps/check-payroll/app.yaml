@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "check-payroll"
-version: "1.0.0"
+version: "1.0.1"
 name: "Check"
 description: "Embedded payroll infrastructure API for companies, paydays, taxes, and filings."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.checkhq.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.checkhq.com"

@@ -202,8 +202,14 @@ function EnabledToolCallsTab({ gatewayId, download }) {
   const [searchParams] = useSearchParams();
   // Below 640px the rows are stacked cards and the filters fold away.
   const cards = useCardLayout();
+  const urlRangeRaw = searchParams.get("range") || "";
+  const urlRange = RANGES.some((r) => r.value === urlRangeRaw) ? urlRangeRaw : "";
+  const urlScopeRaw = searchParams.get("scope") || "";
+  const urlScope = urlScopeRaw === "personal" || urlScopeRaw === "workspace" ? urlScopeRaw : "";
   const [filters, setFilters] = useState(() => ({
     ...EMPTY_FILTERS,
+    ...(urlRange ? { range: urlRange } : {}),
+    scope: urlScope,
     serverId: searchParams.get("server") || "",
     runId: searchParams.get("run") || "",
     connectorId: searchParams.get("connector_id") || "",
@@ -215,21 +221,26 @@ function EnabledToolCallsTab({ gatewayId, download }) {
   const urlApiKeyId = searchParams.get("api_key_id") || "";
   useEffect(() => {
     setFilters((prev) => {
+      const nextRange = urlRange || prev.range;
       if (
         prev.connectorId === urlConnectorId &&
         prev.userId === urlUserId &&
-        prev.apiKeyId === urlApiKeyId
+        prev.apiKeyId === urlApiKeyId &&
+        prev.range === nextRange &&
+        prev.scope === urlScope
       ) {
         return prev;
       }
       return {
         ...prev,
+        range: nextRange,
+        scope: urlScope,
         connectorId: urlConnectorId,
         userId: urlUserId,
         apiKeyId: urlApiKeyId,
       };
     });
-  }, [urlConnectorId, urlUserId, urlApiKeyId]);
+  }, [urlConnectorId, urlUserId, urlApiKeyId, urlRange, urlScope]);
   // One anchor for the displayed query and its export; pagination keeps it.
   const [timeAnchor, setTimeAnchor] = useState(() => new Date());
   // A link may open one stored call (?call=<id>, from an approval card).

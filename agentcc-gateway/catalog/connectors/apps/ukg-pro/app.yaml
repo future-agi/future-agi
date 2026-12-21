@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ukg-pro"
-version: "1.0.0"
+version: "1.0.1"
 name: "UKG Pro"
 description: "Global HCM for personnel records, payroll earnings, shift rosters, and PTO."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.ukg.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.ukg.com"

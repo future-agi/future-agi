@@ -32,7 +32,8 @@ function _buildBlocksFromLegacy(msg) {
   return blocks;
 }
 
-const useFalconStore = create((set, get) => ({
+export function createFalconStore() {
+  return create((set, get) => ({
   // Sidebar state
   isSidebarOpen: false,
   openSidebar: () => set({ isSidebarOpen: true }),
@@ -104,6 +105,11 @@ const useFalconStore = create((set, get) => ({
       currentConversationId: id,
       selectionToken,
       messages: [],
+      // A reply still being written belongs to the chat being left: its frames
+      // are dropped here, and Stop would point at its message. The picker
+      // restores this from the opened chat's own stream status.
+      isStreaming: false,
+      streamingMessageId: null,
       conversationGeneration: s.conversationGeneration + 1,
     }));
     return () => get().selectionToken === selectionToken;
@@ -256,7 +262,10 @@ const useFalconStore = create((set, get) => ({
       showCustomize: false,
       pendingPrompt: draft?.text || null,
     })),
-}));
+  }));
+}
+
+const useFalconStore = createFalconStore();
 
 export default useFalconStore;
 export const useShallowFalcon = (fn) => useFalconStore(useShallow(fn));

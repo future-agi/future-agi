@@ -52,7 +52,13 @@ function requestInput(messages) {
   if (typeof user?.content !== 'string') throw new Error('missing user content');
   // runner.py: the fixed wrapper precedes JSON {request, fixtures}.
   const begin = user.content.indexOf('{');
-  return JSON.parse(user.content.slice(begin)).request;
+  const input = JSON.parse(user.content.slice(begin));
+  // assist.py: the whole message is the canonical assistance payload {name, files, ...} with no
+  // request; a rule names the skill by its immutable name and tells kinds apart by system_text.
+  if (begin === 0 && !('request' in input) && typeof input.name === 'string' && Array.isArray(input.files)) {
+    return input.name;
+  }
+  return input.request;
 }
 
 function expandResponse(response, messages) {

@@ -1,6 +1,6 @@
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { Box } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, { useCallback, useMemo, forwardRef, useRef, useEffect } from "react";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
@@ -110,6 +110,7 @@ const SheetTableView = forwardRef((props, ref) => {
         field: "name",
         flex: 1,
         cellRenderer: TitleCell,
+        cellRendererParams: { knowledgeId },
         columnId: "name",
       },
       {
