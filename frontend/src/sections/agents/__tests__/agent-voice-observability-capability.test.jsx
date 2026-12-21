@@ -282,4 +282,46 @@ describe("AgentVoiceForm observability capability gate", () => {
     expect(toggle).toBeDisabled();
     expect(toggle).not.toBeChecked();
   });
+
+  it("keeps observabilityEnabled true while capabilities are loading, then flips false if unavailable", async () => {
+    mockCapabilities.value = {
+      data: undefined,
+      isLoading: true,
+      isError: false,
+    };
+
+    const { rerender } = render(
+      <Providers>
+        <VoiceAgentFormHarness
+          apiKey="synthetic-vapi-key"
+          assistantId="asst_123"
+          observabilityEnabled={true}
+        />
+      </Providers>,
+    );
+
+    expect(screen.getByTestId("observability-value")).toHaveTextContent("true");
+
+    mockCapabilities.value = {
+      data: { voice_provider_import_enabled: false },
+      isLoading: false,
+      isError: false,
+    };
+
+    rerender(
+      <Providers>
+        <VoiceAgentFormHarness
+          apiKey="synthetic-vapi-key"
+          assistantId="asst_123"
+          observabilityEnabled={true}
+        />
+      </Providers>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("observability-value")).toHaveTextContent(
+        "false",
+      );
+    });
+  });
 });

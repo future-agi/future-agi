@@ -74,6 +74,14 @@ def _note_missing_admin_token(token):
 _note_missing_admin_token(AGENTCC_ADMIN_TOKEN)
 
 
+_GATEWAY_PUBLIC_MESSAGES = {
+    "decisions_not_supported": (
+        "This gateway version doesn't list decision models. "
+        "Update the gateway to use them."
+    ),
+}
+
+
 class GatewayClientError(Exception):
     def __init__(
         self, message, status_code=None, error_code=None, plain_error_code=None
@@ -89,7 +97,9 @@ class GatewayClientError(Exception):
 
     @property
     def public_message(self):
-        return "The gateway service is temporarily unavailable."
+        return _GATEWAY_PUBLIC_MESSAGES.get(
+            self.error_code, "The gateway service is temporarily unavailable."
+        )
 
 
 class GatewayClient:
@@ -206,8 +216,15 @@ class GatewayClient:
     def get_key(self, key_id):
         return self._request("GET", f"/-/keys/{key_id}")
 
-    def revoke_key(self, key_id):
-        return self._request("DELETE", f"/-/keys/{key_id}")
+    def revoke_key(self, key_id, sync_version=None, timeout=None):
+        """Disable a key. ``sync_version`` is the key's version as disabled
+        (see _key_notice_options); ``timeout`` is in seconds, DEFAULT_TIMEOUT
+        when not given."""
+        return self._request(
+            "DELETE",
+            f"/-/keys/{key_id}",
+            **_key_notice_options(sync_version, timeout),
+        )
 
     def import_committed_key(self, payload):
         """Import one committed key hash and return True when the gateway accepted it."""
@@ -229,7 +246,11 @@ class GatewayClient:
         body = ImportKeysRequest(keys=keys).model_dump(exclude_none=True)
         return self._request("POST", "/-/keys/sync", json_body=body)
 
-    def update_key(self, key_id, **kwargs):
+    def update_key(self, key_id, sync_version=None, timeout=None, **kwargs):
+        """Send the update-contract fields given in ``kwargs``.
+        ``sync_version`` is the key's version as updated (see
+        _key_notice_options); ``timeout`` is in seconds, DEFAULT_TIMEOUT when
+        not given."""
         body = {}
         for field in (
             "name",
@@ -246,7 +267,12 @@ class GatewayClient:
                     else kwargs[field]
                 )
         body = UpdateKeyRequest.model_validate(body).model_dump(exclude_none=True)
-        return self._request("PUT", f"/-/keys/{key_id}", json_body=body)
+        return self._request(
+            "PUT",
+            f"/-/keys/{key_id}",
+            json_body=body,
+            **_key_notice_options(sync_version, timeout),
+        )
 
     # --- Config Management ---
 
@@ -614,6 +640,34 @@ class GatewayClient:
         encoded_org = quote(str(org_id), safe="")
         return self._request("GET", f"/-/orgs/{encoded_org}/models")
 
+    def get_decision_models(self, org_id):
+        """The org's BYOK decision catalog, using the gateway's public projection.
+
+        An internal key cannot list /v1/decisions/models: that route needs a
+        customer key. The admin sibling reads the same catalog for this org
+        without creating a key or falling back to node-wide providers.
+        """
+        encoded_org = quote(str(org_id), safe="")
+        try:
+            listing = self._request("GET", f"/-/orgs/{encoded_org}/decisions/models")
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise GatewayClientError("Invalid gateway response.", 502) from error
+        except GatewayClientError as error:
+            if error.status_code == 404 and error.error_code == "not_found":
+                raise GatewayClientError(
+                    "Gateway has no decision-model listing.",
+                    501,
+                    "decisions_not_supported",
+                ) from error
+            raise
+        if (
+            not isinstance(listing, dict)
+            or listing.get("object") != "list"
+            or not isinstance(listing.get("data"), list)
+        ):
+            raise GatewayClientError("Invalid gateway response.", 502)
+        return listing
+
     def get_catalog(self):
         return self._request("GET", "/-/catalog")
 
@@ -654,6 +708,23 @@ def get_gateway_client():
         admin_token=AGENTCC_ADMIN_TOKEN,
         admin_base_url=admin_url,
     )
+
+
+def _key_notice_options(sync_version, timeout):
+    """The extra request options of a key notice: the key's version as the
+    ``sync_version`` query parameter, and a timeout. Empty when neither is
+    given, so an unversioned notice is sent exactly as before.
+
+    The version travels as a query parameter, not in the body: a gateway that
+    predates versions refuses a body field it does not know, but ignores a
+    parameter and applies the notice as before.
+    """
+    options = {}
+    if sync_version is not None:
+        options["params"] = {"sync_version": str(int(sync_version))}
+    if timeout is not None:
+        options["timeout"] = timeout
+    return options
 
 
 def _stringify_metadata(metadata):

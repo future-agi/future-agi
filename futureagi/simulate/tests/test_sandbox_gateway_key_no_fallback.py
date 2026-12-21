@@ -125,6 +125,53 @@ def _assert_no_shared_key(sandbox: _RecordingSandbox, specs: list[Any]) -> None:
         assert _SHARED_HARNESS_KEY not in repr(spec)
 
 
+class _AuthoringMeterGatewayClient:
+    """In-memory gateway admin stub for the Cloud authoring usage meter.
+
+    Reflects the real gateway admin key-sync contract used by
+    ``harness_authoring_meter.bind_authoring_key`` when the authoring meter is
+    configured: ``import_keys`` validates and stores active keys by id,
+    ``get_key`` returns the installed record (or raises 404), and
+    ``revoke_key`` removes it.
+    """
+
+    def __init__(self) -> None:
+        self.keys: dict[str, dict[str, Any]] = {}
+
+    def import_keys(self, keys: list[dict[str, Any]]) -> dict[str, Any]:
+        from agentcc.services.gateway_client import GatewayClientError
+
+        for payload in keys:
+            key_id = str(payload.get("id") or "").strip()
+            key_hash = str(payload.get("key_hash") or "").strip()
+            key_type = str(payload.get("key_type") or "").strip()
+            if not key_id or not key_hash or not key_type:
+                raise GatewayClientError(
+                    "invalid key payload", status_code=400, error_code="invalid_key"
+                )
+            self.keys[key_id] = {**payload, "status": "active"}
+        return {"imported": len(keys)}
+
+    def get_key(self, key_id: str) -> dict[str, Any]:
+        from agentcc.services.gateway_client import GatewayClientError
+
+        record = self.keys.get(key_id)
+        if record is None:
+            raise GatewayClientError(
+                "key not found", status_code=404, error_code="not_found"
+            )
+        return dict(record)
+
+    def revoke_key(self, key_id: str) -> None:
+        from agentcc.services.gateway_client import GatewayClientError
+
+        if key_id not in self.keys:
+            raise GatewayClientError(
+                "key not found", status_code=404, error_code="not_found"
+            )
+        del self.keys[key_id]
+
+
 @pytest.fixture(autouse=True)
 def _platform_env(monkeypatch, settings):
     settings.CLOUD_DEPLOYMENT = "US"
@@ -140,6 +187,11 @@ def _platform_env(monkeypatch, settings):
     monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
     monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    meter_client = _AuthoringMeterGatewayClient()
+    monkeypatch.setattr(
+        "simulate.services.harness_authoring_meter.get_gateway_client",
+        lambda: meter_client,
+    )
     monkeypatch.setattr(
         "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime",
         lambda _conversation_id, _base_url: None,

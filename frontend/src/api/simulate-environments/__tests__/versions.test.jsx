@@ -1008,14 +1008,20 @@ describe("agent version checks", () => {
       ...overrides,
     });
   const intervalFor = async (agent) => {
+    client.clear();
     axios.get.mockResolvedValue({
       data: { ...RESPONSE, agent: [...agent, ...RESPONSE.agent] },
     });
-    const { result } = renderHook(() => useEnvironmentVersions("env-1"), {
-      wrapper,
-    });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    return intervalOf();
+    const { result, unmount } = renderHook(
+      () => useEnvironmentVersions("env-1"),
+      { wrapper },
+    );
+    try {
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      return intervalOf();
+    } finally {
+      unmount();
+    }
   };
 
   it("polls the versions while a check this environment asked for runs", async () => {

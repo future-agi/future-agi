@@ -30,6 +30,10 @@ import type {
 } from "src/generated/api-contracts/api.schemas";
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
 import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
+import {
   EVIDENCE_REQUEST_TIMEOUT_MS,
   REVIEW_POLL_MS,
   evidenceImportKey,
@@ -157,16 +161,34 @@ export function useEvidenceReview(
   importId?: string | null,
   { enabled = true }: { enabled?: boolean } = {},
 ) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(enabled && envId && importId);
+  const queryKey = evidenceReviewKey(envId, importId);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.EVIDENCE_IMPORT &&
+        (event.import_id === String(importId) ||
+          event.environment_id === String(envId))) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.environment_id === String(envId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
   return useQuery({
-    queryKey: evidenceReviewKey(envId, importId),
+    queryKey,
     queryFn: ({ signal }) =>
       getEvidenceReview(envId, importId as string, { signal }),
-    enabled: Boolean(enabled && envId && importId),
+    enabled: isEnabled,
     refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
-      reviewMoving(query.state.data as EvidenceReview | undefined)
-        ? REVIEW_POLL_MS
-        : false,
+      fallbackRefetchInterval(query, {
+        active: reviewMoving(query.state.data as EvidenceReview | undefined),
+        baseMs: REVIEW_POLL_MS,
+      }),
     retry: false,
     meta: { errorHandled: true },
   });
