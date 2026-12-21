@@ -262,6 +262,64 @@ describe("TrialAnswersView", () => {
     expect(onOpenCall).toHaveBeenLastCalledWith("c4");
   });
 
+  it("shows an inline notice when clicking a Not read row whose call cannot be opened", async () => {
+    const user = userEvent.setup();
+    const ask = {
+      ...ASK,
+      results: [
+        {
+          call_execution_id: "gone-1",
+          test_execution_id: "ex1",
+          call_name: "Refund · Trial 1",
+          question_key: "q1",
+          state: "unmeasured",
+          cause: "calls_gone",
+          answer: null,
+          score: null,
+          confidence: null,
+          reason: null,
+          finished_at: "2026-11-30T14:50:28Z",
+        },
+      ],
+    };
+    const { onOpenCall } = renderView({ ask });
+
+    const goneRow = screen.getByText("This call was deleted.").closest("tr");
+    expect(goneRow).toBeTruthy();
+    await user.click(goneRow);
+
+    expect(onOpenCall).not.toHaveBeenCalled();
+    expect(screen.getByTestId("not-read-trial-notice")).toHaveTextContent(
+      /This call was deleted\./,
+    );
+  });
+
+  it("shows an unavailable-call notice when clicking an answered row missing from a complete call index", async () => {
+    const user = userEvent.setup();
+    const { onOpenCall } = renderView({
+      calls: {
+        byId: new Map(),
+        complete: true,
+        isLoading: false,
+        error: null,
+      },
+    });
+
+    const answeredRow = screen
+      .getAllByText("Because Resolved")[0]
+      .closest("tr");
+    expect(answeredRow).toBeTruthy();
+    await user.click(answeredRow);
+
+    expect(onOpenCall).not.toHaveBeenCalled();
+    const notice = screen.getByTestId("not-read-trial-notice");
+    expect(notice).toHaveTextContent(
+      /This call is no longer available to open\./,
+    );
+    expect(notice).not.toHaveTextContent(/Because Resolved/);
+    expect(notice).not.toHaveTextContent(/This trial could not be read\./);
+  });
+
   it("explains every unread state and cause and blocks opening only when the call cannot be opened", async () => {
     const user = userEvent.setup();
     const makeRow = (id, name, state, cause) => ({
@@ -398,7 +456,11 @@ describe("TrialAnswersView", () => {
         error: new Error("network error"),
       },
     });
-    await user.click(screen.getByText("Asked for the order number first.").closest("tr"));
+    // c1 and c3 both answered "Resolved" to the first question.
+    for (const why of screen.getAllByText("Because Resolved")) {
+      await user.click(why.closest("tr"));
+    }
     expect(onOpenCall).toHaveBeenCalledWith("c1");
+    expect(onOpenCall).toHaveBeenCalledWith("c3");
   });
 });
