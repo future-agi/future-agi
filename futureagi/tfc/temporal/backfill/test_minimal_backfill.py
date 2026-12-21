@@ -1315,3 +1315,107 @@ def test_observability_activity_builds_mapping_and_mutation(monkeypatch):
     assert new in rows[0]["extra"]
     assert any("INSERT INTO spans" in q for q, _, _ in queries)
     assert any("mapUpdate(s.attrs_string, m.patch_map)" in q for q, _, _ in queries)
+
+
+class _FakeWorkflowRuntime:
+    """Stands in for the Temporal workflow APIs that VapiMinimalBackfillWorkflow.run calls.
+
+    ``batch`` is what the batch activity does: an exception to raise or a result to
+    return. Every activity call is recorded by its Temporal name.
+    """
+
+    def __init__(self, batch, continue_as_new_suggested=False):
+        import datetime as dt
+
+        from tfc.temporal.backfill import minimal_backfill as mb
+
+        self.mb = mb
+        self.batch = batch
+        self.calls: list[str] = []
+        self.now = dt.datetime(2026, 12, 21, tzinfo=dt.timezone.utc)
+        self.continue_as_new_suggested = continue_as_new_suggested
+
+    def install(self, monkeypatch):
+        wf = self.mb.workflow
+
+        async def execute_activity(fn, *args, **kwargs):
+            name = getattr(fn, "__temporal_activity_definition", None)
+            self.calls.append(name.name if name else fn.__name__)
+            if fn is self.mb.drop_observability_mapping:
+                return None
+            if isinstance(self.batch, BaseException):
+                raise self.batch
+            return self.batch
+
+        async def wait_condition(fn, **kwargs):
+            return None
+
+        def continue_as_new(*args, **kwargs):
+            raise wf.ContinueAsNewError()
+
+        info = SimpleNamespace(
+            is_continue_as_new_suggested=lambda: self.continue_as_new_suggested
+        )
+        monkeypatch.setattr(wf, "execute_activity", execute_activity)
+        monkeypatch.setattr(wf, "wait_condition", wait_condition)
+        monkeypatch.setattr(wf, "now", lambda: self.now)
+        monkeypatch.setattr(wf, "info", lambda: info)
+        monkeypatch.setattr(wf, "continue_as_new", continue_as_new)
+        monkeypatch.setattr(wf, "logger", SimpleNamespace(warning=lambda *a, **k: None))
+        return self
+
+
+def _observability_input():
+    return VapiBackfillInput(source="observability", run_id="run1", shard=2)
+
+
+@pytest.mark.asyncio
+async def test_failed_batch_still_drops_the_staging_table(monkeypatch):
+    from temporalio.exceptions import ApplicationError
+
+    runtime = _FakeWorkflowRuntime(ApplicationError("batch failed")).install(
+        monkeypatch
+    )
+    with pytest.raises(ApplicationError):
+        await VapiMinimalBackfillWorkflow().run(_observability_input())
+    assert runtime.calls == [
+        "vapi-observability-backfill-batch",
+        "vapi-drop-observability-mapping",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_workflow_still_drops_the_staging_table(monkeypatch):
+    import asyncio
+
+    runtime = _FakeWorkflowRuntime(asyncio.CancelledError()).install(monkeypatch)
+    with pytest.raises(asyncio.CancelledError):
+        await VapiMinimalBackfillWorkflow().run(_observability_input())
+    assert runtime.calls[-1] == "vapi-drop-observability-mapping"
+    assert runtime.calls.count("vapi-drop-observability-mapping") == 1
+
+
+@pytest.mark.asyncio
+async def test_continue_as_new_keeps_the_staging_table(monkeypatch):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    not_done = mb.VapiBackfillResult(processed=1, done=False)
+    runtime = _FakeWorkflowRuntime(not_done, continue_as_new_suggested=True).install(
+        monkeypatch
+    )
+    with pytest.raises(mb.workflow.ContinueAsNewError):
+        await VapiMinimalBackfillWorkflow().run(_observability_input())
+    assert runtime.calls == ["vapi-observability-backfill-batch"]
+
+
+@pytest.mark.asyncio
+async def test_proof_gate_failure_drops_the_staging_table_once(monkeypatch):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    done = mb.VapiBackfillResult(processed=3, done=True)
+    runtime = _FakeWorkflowRuntime(done).install(monkeypatch)
+    inp = _observability_input()
+    inp.proof_gate = 10
+    with pytest.raises(RuntimeError, match="Proof gate failed"):
+        await VapiMinimalBackfillWorkflow().run(inp)
+    assert runtime.calls.count("vapi-drop-observability-mapping") == 1

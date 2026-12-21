@@ -1692,6 +1692,7 @@ class VapiMinimalBackfillWorkflow:
     def __init__(self) -> None:
         self.paused = False
         self.cancelled = False
+        self.mapping_dropped = False
         self.progress: dict[str, Any] = {"state": "starting"}
 
     @workflow.signal
@@ -1727,11 +1728,33 @@ class VapiMinimalBackfillWorkflow:
                 task_queue="backfill",
                 start_to_close_timeout=timedelta(minutes=2),
             )
+        self.mapping_dropped = True
 
     @workflow.run
     async def run(self, inp: VapiBackfillInput) -> VapiBackfillResult:
         if inp.source not in {"simulation", "observability"}:
             raise ValueError("invalid source")
+        try:
+            return await self._run_batches(inp)
+        except workflow.ContinueAsNewError:
+            # The next run carries on with the same staging table.
+            raise
+        except BaseException:
+            # A batch that failed after its retries, a cancel through Temporal
+            # (CancelledError) or any other exit still drops this run's staging
+            # table; nothing else removes it. run_id and shard never change
+            # across the run, so the input names the table.
+            if not self.mapping_dropped:
+                try:
+                    await self._cleanup(inp)
+                except Exception:  # noqa: BLE001 - keep the original failure
+                    workflow.logger.warning(
+                        "vapi backfill: could not drop the staging table",
+                        extra={"run_id": inp.run_id, "shard": inp.shard},
+                    )
+            raise
+
+    async def _run_batches(self, inp: VapiBackfillInput) -> VapiBackfillResult:
         state = inp
         batches_in_history = 0
         self.progress = {
