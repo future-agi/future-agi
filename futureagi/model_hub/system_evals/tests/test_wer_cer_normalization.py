@@ -268,9 +268,9 @@ def test_seeder_exposes_asr_normalization_config_and_bumped_version():
 
     for name, _sdk_fn, default_tok in ASR_EVALS:
         definition = evals[name]
-        config = definition["config"]
-        assert config["normalize"] is False
-        assert config["tokenize"] == default_tok
-        params_desc = definition["config_params_desc"]
+        inner_config = definition["config"]["config"]
+        assert inner_config["normalize"] is False
+        assert inner_config["tokenize"] == default_tok
+        params_desc = definition["config"]["config_params_desc"]
         assert "normalize" in params_desc
         assert "tokenize" in params_desc

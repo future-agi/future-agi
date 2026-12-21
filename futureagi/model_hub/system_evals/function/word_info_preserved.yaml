@@ -35,7 +35,7 @@ config:
         if mode not in ("auto", "word", "char"):
             raise ValueError(f"Unsupported tokenize mode: {tokenize!r}")
 
-        def _tokenize(text):
+        def split_tokens(text):
             s = str(text if text is not None else "")
             if normalize:
                 trans = str.maketrans(
@@ -89,8 +89,8 @@ config:
 
         reference_value = kwargs.get("reference", expected)
         hypothesis_value = kwargs.get("hypothesis", output)
-        ref = _tokenize(reference_value)
-        hyp = _tokenize(hypothesis_value)
+        ref = split_tokens(reference_value)
+        hyp = split_tokens(hypothesis_value)
         if not ref and not hyp: return {"score": 1.0, "reason": "WIP: 1.0 (both empty)"}
         if not ref or not hyp: return {"score": 0.0, "reason": "WIP: 0.0 (one empty)"}
         n = len(ref)

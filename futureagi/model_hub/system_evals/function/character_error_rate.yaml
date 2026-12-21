@@ -39,7 +39,7 @@ config:
         if mode not in ("auto", "word", "char"):
             raise ValueError(f"Unsupported tokenize mode: {tokenize!r}")
 
-        def _tokenize(text):
+        def split_tokens(text):
             s = str(text if text is not None else "")
             if normalize:
                 trans = str.maketrans(
@@ -69,8 +69,8 @@ config:
                 s,
             )
 
-        reference = _tokenize(kwargs.get("reference", expected or ""))
-        hypothesis = _tokenize(kwargs.get("hypothesis", output or ""))
+        reference = split_tokens(kwargs.get("reference", expected or ""))
+        hypothesis = split_tokens(kwargs.get("hypothesis", output or ""))
         if not reference and not hypothesis:
             return {"score": 1.0, "reason": "CER: 0.0% (both empty)"}
         if not reference:
