@@ -6833,37 +6833,54 @@ class RunTestExecutionsView(APIView):
             if search_query:
                 pattern = rf"(?i){re.escape(search_query)}"
 
-                # Search in status
-                status_filtered_ids = test_executions.filter(
+                direct_q = (
                     models.Q(status__regex=pattern)
-                ).values_list("id", flat=True)
+                    | models.Q(agent_definition__agent_name__regex=pattern)
+                    | models.Q(run_test__name__regex=pattern)
+                    | models.Q(calls__deleted=False, calls__scenario__name__regex=pattern)
+                )
+                version_match = re.fullmatch(r"v?(\d+)", search_query, re.IGNORECASE)
+                if version_match:
+                    direct_q |= models.Q(
+                        agent_version__version_number=int(version_match.group(1))
+                    )
+
+                direct_filtered_ids = list(
+                    test_executions.filter(direct_q)
+                    .values_list("id", flat=True)
+                    .distinct()
+                )
 
                 # Search in scenario names by getting scenario IDs and filtering
                 matching_scenario_ids = {
                     str(sid)
                     for sid in Scenarios.objects.filter(
-                        name__regex=pattern, deleted=False
+                        organization=user_organization,
+                        name__regex=pattern,
+                        deleted=False,
                     ).values_list("id", flat=True)
                 }
 
-                # Get test executions that have any of the matching scenarios in their scenario_ids
-                # Use a more efficient approach - filter in DB where possible
+                # Also support matching execution IDs and scenario_ids JSON list
                 scenario_filtered_ids = []
-                if matching_scenario_ids:
-                    # Only iterate over executions if we have matching scenarios
-                    for execution_id, scenario_ids in test_executions.values_list(
-                        "id", "scenario_ids"
-                    ):
-                        if scenario_ids and any(
+                search_lower = search_query.lower()
+                for execution_id, scenario_ids in test_executions.values_list(
+                    "id", "scenario_ids"
+                ):
+                    if search_lower in str(execution_id).lower():
+                        scenario_filtered_ids.append(execution_id)
+                        continue
+                    if (
+                        matching_scenario_ids
+                        and scenario_ids
+                        and any(
                             str(scenario_id) in matching_scenario_ids
                             for scenario_id in scenario_ids
-                        ):
-                            scenario_filtered_ids.append(execution_id)
+                        )
+                    ):
+                        scenario_filtered_ids.append(execution_id)
 
-                # Combine both filter results
-                combined_ids = list(
-                    set(list(status_filtered_ids) + scenario_filtered_ids)
-                )
+                combined_ids = list(set(direct_filtered_ids + scenario_filtered_ids))
                 test_executions = test_executions.filter(id__in=combined_ids)
 
             # Apply status filter if provided
