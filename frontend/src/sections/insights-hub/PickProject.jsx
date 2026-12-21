@@ -457,10 +457,12 @@ function PickFrame({ tab, topics }) {
   const onTopics = topics && tab === HUB_TABS.TOPICS && !preview;
   const org = useOrgOverview(range, onTopics && insightsOn, undefined, filters);
   // Under filters the counts are asked for beside the full read: each
-  // project's numbers paint as soon as they are in, its topics after.
+  // project's numbers paint as soon as they are in, its topics after. A
+  // full read already in (filters applied again) needs no counts.
+  const fullIn = Boolean(org.data) && !org.isPlaceholderData;
   const counts = useOrgOverview(
     range,
-    onTopics && insightsOn && filters.length > 0,
+    onTopics && insightsOn && filters.length > 0 && !fullIn,
     undefined,
     filters,
     "counts",
