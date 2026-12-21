@@ -230,15 +230,14 @@ function DefinitionRowSkeletonBase({ value }) {
         py: 0.75,
         borderTop: "1px solid",
         borderColor: "divider",
-        "&:first-of-type": { borderTop: "none" },
       }}
     >
       <Typography
-        sx={{ typography: "s1", lineHeight: "22px", width: 150, flexShrink: 0 }}
+        sx={{ typography: "s1", lineHeight: "24px", width: 150, flexShrink: 0 }}
       >
         <LineSkeleton width={80} />
       </Typography>
-      <Typography sx={{ typography: "s1", lineHeight: "22px", flex: 1 }}>
+      <Typography sx={{ typography: "s1", lineHeight: "24px", flex: 1 }}>
         <LineSkeleton width={value} />
       </Typography>
     </Stack>
@@ -479,7 +478,7 @@ export default function AgentDefinitionTab() {
       label: "Environments",
       node: environments.isLoading ? (
         <StockDensity>
-          <Typography sx={{ typography: "s2", lineHeight: "22px" }}>
+          <Typography sx={{ typography: "s2", lineHeight: "24px" }}>
             <LineSkeleton width={120} />
           </Typography>
         </StockDensity>

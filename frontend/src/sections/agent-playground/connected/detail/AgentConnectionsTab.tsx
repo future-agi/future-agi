@@ -614,11 +614,9 @@ export default function AgentConnectionsTab() {
           {category === "github" &&
             (versionQuery.isLoading ||
               (!version && versionsList.isLoading)) && (
-              <StockDensity>
-                <KvRow label="Repository">
-                  <LineSkeleton width={200} />
-                </KvRow>
-              </StockDensity>
+              <KvRow label="Repository">
+                <LineSkeleton width={200} />
+              </KvRow>
             )}
           {category === "github" && (
             <>
