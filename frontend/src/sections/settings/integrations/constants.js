@@ -198,12 +198,7 @@ export const PLATFORMS = [
 
 // Destinations withheld from the Add Integration flow. All native observability,
 // archival, queue, and alerting integrations above are active and configurable.
-export const UNLISTED_DESTINATIONS = [
-  "pagerduty",
-  "message_queue",
-  "cloud_storage/azure_blob",
-  "cloud_storage/gcs",
-];
+export const UNLISTED_DESTINATIONS = [];
 
 export const LANGFUSE_IMPORT_CAPABILITY = "langfuse_import";
 
