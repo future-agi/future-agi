@@ -116,6 +116,11 @@ REVIEWED_UPLOAD_BUCKET_CALLS: dict[tuple[str, str, str], str] = {
         "_existing_rehosted_audio",
         "stat_object",
     ): _RECORDINGS,
+    (
+        "tfc/temporal/backfill/minimal_backfill.py",
+        "_stored",
+        "stat_object",
+    ): _RECORDINGS,
     ("tfc/utils/storage.py", "delete_compare_folder", "list_objects"): _COMPARE,
     ("tfc/utils/storage.py", "delete_compare_folder", "remove_object"): _COMPARE,
     ("tfc/utils/storage.py", "download_json_from_s3", "get_object"): _COMPARE,
