@@ -146,7 +146,6 @@ export default function GatewayPageFrame({
           titleProps={{
             tabIndex: -1,
             "data-gateway-page-path": navigationPath || undefined,
-            sx: { fontSize: "0.9375rem" },
           }}
           sx={{ mb: 0 }}
         />

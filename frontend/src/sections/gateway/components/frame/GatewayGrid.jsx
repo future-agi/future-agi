@@ -1,12 +1,12 @@
 import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import { alpha } from "@mui/material/styles";
 import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 import GatewayEmptyState from "../GatewayEmptyState";
 import { loadColumnState, saveColumnState } from "./column-state";
@@ -81,7 +81,7 @@ const MORE_RIGHT_SX = {
   zIndex: 2,
   pointerEvents: "none",
   background: (theme) =>
-    `linear-gradient(to right, transparent, ${alpha(theme.palette.grey[500], 0.28)})`,
+    `linear-gradient(to right, transparent, ${theme.palette.border?.strong || theme.palette.divider})`,
 };
 
 // A gateway table: AG Grid on the Future AGI theme (theme/ag-theme.js, grey
@@ -208,8 +208,8 @@ export default function GatewayGrid({
         columnDefs={columnDefs}
         defaultColDef={colDef}
         loading={loading}
-        headerHeight={40}
-        rowHeight={40}
+        headerHeight={TABLE_HEADER_HEIGHT.default}
+        rowHeight={ROW_HEIGHT.default}
         tooltipShowDelay={400}
         suppressCellFocus={!onRowClicked}
         onGridReady={handleGridReady}

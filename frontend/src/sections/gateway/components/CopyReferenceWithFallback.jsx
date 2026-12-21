@@ -32,7 +32,7 @@ function ManualReference({ value, onHide, sx }) {
         id={descriptionId}
         role="alert"
         typography="s2"
-        color="error.icon"
+        color="status.danger.fg"
       >
         Couldn&apos;t copy. Select the reference below and copy it.
       </Typography>
