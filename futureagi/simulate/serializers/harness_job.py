@@ -2654,7 +2654,7 @@ class HarnessDiagnosticsSerializer(serializers.Serializer):
     size = serializers.IntegerField()
     captured_at = serializers.CharField(required=False)
     final = serializers.BooleanField()
-    error = serializers.CharField(allow_blank=True)
+    error = serializers.CharField(allow_blank=True, required=False)
 
 
 class HarnessRuntimeReadSerializer(serializers.Serializer):

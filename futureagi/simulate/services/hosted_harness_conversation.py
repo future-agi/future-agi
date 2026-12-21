@@ -729,10 +729,10 @@ def recover_stalled_conversations(
         if not candidate.outstanding and not building:
             counts["settled"] += _settle_idle(candidate.id)
             continue
-        if building and _fail_out_of_touch_build(candidate, lease, now):
+        oldest = _unacked_commands(candidate).order_by("sequence").first()
+        if building and _fail_out_of_touch_build(candidate, lease, now, oldest=oldest):
             counts["lost"] += 1
             continue
-        oldest = _unacked_commands(candidate).order_by("sequence").first()
         if (
             oldest is not None
             and _past_give_up(candidate, oldest, lease, now)
@@ -764,14 +764,11 @@ def recover_stalled_conversations(
 BUILD_LOST_SECONDS = 15 * 60
 
 
-def _fail_out_of_touch_build(conversation, lease, now) -> bool:
-    """Fail the attempt of a build whose harness has not reached the platform for the bound: its
-    last event, or its last poll on a lease it made active. A restart's new lease is not contact."""
-    from simulate.services.hosted_harness import build_lost, fail_lost_build
+def _build_out_of_touch_since(conversation, lease, now, *, oldest, bound: int):
+    """Return the timestamp from which a build has been out of touch or stuck on an
+    unacked command, or ``None`` if it is still within both bounds."""
+    from simulate.services.harness_versioning.rebuild import waiting_since
 
-    if lease is None or lease.attempt_id is None:
-        return False
-    bound = int(getattr(settings, "ALK_HOSTED_BUILD_LOST_SECONDS", BUILD_LOST_SECONDS))
     contact = conversation.last_activity_at
     if (
         lease.state == HostedHarnessConversationLease.State.ACTIVE
@@ -779,13 +776,72 @@ def _fail_out_of_touch_build(conversation, lease, now) -> bool:
         and (contact is None or lease.heartbeat_at > contact)
     ):
         contact = lease.heartbeat_at
-    if contact is None or now - contact < timedelta(seconds=bound):
+    if contact is not None and now - contact >= timedelta(seconds=bound):
+        return contact
+    if oldest is not None:
+        stuck_since = waiting_since(conversation, oldest)
+        if now - stuck_since >= timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS):
+            return stuck_since
+    return None
+
+
+def _fail_out_of_touch_build(conversation, lease, now, *, oldest=None) -> bool:
+    """Fail the attempt of a build whose harness has not reached the platform for the bound: its
+    last event, or its last poll on a lease it made active. A restart's new lease is not contact.
+    Even if restarted runtimes keep polling once and stopping before acknowledging a user command,
+    no unacked command on a build may wait past ``RUNTIME_GIVE_UP_CAP_SECONDS``."""
+    from simulate.services.hosted_harness import build_lost, fail_lost_build
+
+    if lease is None or lease.attempt_id is None:
+        return False
+    bound = int(getattr(settings, "ALK_HOSTED_BUILD_LOST_SECONDS", BUILD_LOST_SECONDS))
+    if (
+        _build_out_of_touch_since(conversation, lease, now, oldest=oldest, bound=bound)
+        is None
+    ):
         return False
     with transaction.atomic():
+        # Re-check conversation, job, lease, and unacked commands under the conversation lock
+        # used by event ingestion so a build that just recovered is never failed from a stale
+        # pre-lock snapshot.
+        locked_conversation = (
+            HostedHarnessConversation.no_workspace_objects.select_for_update()
+            .select_related("job")
+            .filter(id=conversation.id)
+            .first()
+        )
+        if (
+            locked_conversation is None
+            or locked_conversation.job.environment_id is not None
+            or locked_conversation.job.state in _TERMINAL_JOB_STATES
+        ):
+            return False
+        locked_lease = HostedHarnessConversationLease.no_workspace_objects.filter(
+            conversation=locked_conversation
+        ).first()
+        if (
+            locked_lease is None
+            or locked_lease.attempt_id is None
+            or runtime_is_live(locked_lease, now=now)
+            or runtime_start_pending(locked_lease, now=now)
+        ):
+            return False
+        locked_oldest = (
+            _unacked_commands(locked_conversation).order_by("sequence").first()
+        )
+        quiet_since = _build_out_of_touch_since(
+            locked_conversation,
+            locked_lease,
+            now,
+            oldest=locked_oldest,
+            bound=bound,
+        )
+        if quiet_since is None:
+            return False
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
-            .filter(id=lease.attempt_id)
+            .filter(id=locked_lease.attempt_id)
             .first()
         )
         if attempt is not None and build_lost(attempt):
@@ -794,8 +850,8 @@ def _fail_out_of_touch_build(conversation, lease, now) -> bool:
             return False
         fail_lost_build(
             attempt,
-            lease_expired=lease.expires_at <= now,
-            quiet_seconds=int((now - contact).total_seconds()),
+            lease_expired=locked_lease.expires_at <= now,
+            quiet_seconds=int((now - quiet_since).total_seconds()),
         )
     logger.warning(
         "build lost the platform conversation=%s attempt=%s",

@@ -5229,3 +5229,206 @@ def test_recovery_brings_back_a_build_but_never_a_provided_bundle(
 
     assert scheduled == ([] if provided_bundle else [str(conversation.id)])
     assert counts["restarted"] == (0 if provided_bundle else 1)
+
+
+@pytest.mark.django_db
+def test_recovery_fails_crash_looping_build_after_activity_cap(organization, settings):
+    """A build whose chat runtime repeatedly restarts, polls /commands once (bumping
+    lease.heartbeat_at), and crashes before acknowledging a user command must still
+    fail once the oldest unacked command exceeds RUNTIME_GIVE_UP_CAP_SECONDS, even if
+    conversation.last_activity_at is fresh."""
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_GIVE_UP_CAP_SECONDS,
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="crash-loop-build-cap"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-loop"
+    ).attempt
+    conversation = ensure_conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sb-loop",
+        attempt=attempt,
+        ttl_seconds=3600,
+    )
+    now = timezone.now()
+    # Queue an unacked user command over an hour ago while the runtime keeps polling
+    # once per crash-loop restart (bumping lease.heartbeat_at to 2 min ago, past stale
+    # but under the 15-min quiet bound) without ever acknowledging the command.
+    stuck_at = now - timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS + 60)
+    stuck_msg = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation,
+        sequence=1,
+        role=HostedHarnessConversationMessage.Role.USER,
+        state=HostedHarnessConversationMessage.State.QUEUED,
+        content="Design a customer support environment.",
+        client_request_id="crash-loop-msg-1",
+    )
+    HostedHarnessConversationMessage.no_workspace_objects.filter(
+        id=stuck_msg.id
+    ).update(created_at=stuck_at)
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        heartbeat_at=now - timedelta(minutes=2),
+        expires_at=now + timedelta(minutes=50),
+    )
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        last_activity_at=now - timedelta(minutes=2),
+        updated_at=now - timedelta(minutes=2),
+    )
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    attempt.refresh_from_db()
+    assert counts["lost"] == 1
+    assert counts["abandoned"] == 0
+    assert scheduled == []
+    assert attempt.terminal_stage == "failed"
+    assert attempt.terminal_failure is not None
+    assert attempt.terminal_failure["code"] == "platform_unreachable"
+
+
+@pytest.mark.django_db
+def test_recovery_restarts_long_idle_build_without_stuck_command(
+    organization, settings
+):
+    """A long-running build with no unacked user command must still restart on a
+    transient chat disconnect even if last_activity_at is over an hour old."""
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_GIVE_UP_CAP_SECONDS,
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="long-idle-build-restart"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-idle"
+    ).attempt
+    conversation = ensure_conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sb-idle",
+        attempt=attempt,
+        ttl_seconds=3600,
+    )
+    now = timezone.now()
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        heartbeat_at=now - timedelta(minutes=2),
+        expires_at=now + timedelta(minutes=50),
+    )
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        last_activity_at=now - timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS + 60),
+        updated_at=now - timedelta(minutes=2),
+    )
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    attempt.refresh_from_db()
+    assert counts["lost"] == 0
+    assert counts["restarted"] == 1
+    assert scheduled == [str(conversation.id)]
+    assert attempt.terminal_stage is None
+
+
+@pytest.mark.django_db
+def test_fail_out_of_touch_build_spares_build_that_recovered_before_lock(
+    organization, settings
+):
+    """If event ingestion acknowledges the stuck command and refreshes the lease
+    after the pre-lock snapshot is read, _fail_out_of_touch_build must re-check
+    under the conversation lock and spare the recovered build."""
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_GIVE_UP_CAP_SECONDS,
+        _fail_out_of_touch_build,
+        ensure_conversation,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="recovered-before-lock"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-rec"
+    ).attempt
+    conversation = ensure_conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sb-rec",
+        attempt=attempt,
+        ttl_seconds=3600,
+    )
+    now = timezone.now()
+    stuck_at = now - timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS + 60)
+    stuck_msg = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation,
+        sequence=1,
+        role=HostedHarnessConversationMessage.Role.USER,
+        state=HostedHarnessConversationMessage.State.QUEUED,
+        content="Design an environment.",
+        client_request_id="recovered-before-lock-msg-1",
+    )
+    HostedHarnessConversationMessage.no_workspace_objects.filter(
+        id=stuck_msg.id
+    ).update(created_at=stuck_at)
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        heartbeat_at=now - timedelta(minutes=2),
+        expires_at=now + timedelta(minutes=50),
+    )
+    # Capture stale pre-lock snapshots before concurrent recovery updates DB.
+    stale_conversation = HostedHarnessConversation.no_workspace_objects.select_related(
+        "job"
+    ).get(id=conversation.id)
+    stale_lease = HostedHarnessConversationLease.no_workspace_objects.get(
+        id=capability.lease.id
+    )
+    stale_oldest = HostedHarnessConversationMessage.no_workspace_objects.get(
+        id=stuck_msg.id
+    )
+
+    # Simulate event ingestion acknowledging the command and heartbeating the lease.
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        command_acked_through=1,
+        last_activity_at=now,
+    )
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(heartbeat_at=now)
+
+    failed = _fail_out_of_touch_build(
+        stale_conversation, stale_lease, now, oldest=stale_oldest
+    )
+
+    attempt.refresh_from_db()
+    assert failed is False
+    assert attempt.terminal_stage is None

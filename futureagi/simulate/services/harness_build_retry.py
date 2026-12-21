@@ -183,6 +183,7 @@ def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
             "build_still_stopping",
             "This build is still stopping; try again in a moment",
             status_code=409,
+            retryable=True,
         )
 
 
@@ -269,6 +270,7 @@ def _require_retryable_job(
             "build_still_stopping",
             "The previous build attempt is still stopping. Try again in a moment.",
             status_code=409,
+            retryable=True,
         )
     if _read_for_good(job):
         raise HostedHarnessError(
