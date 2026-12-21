@@ -30,7 +30,7 @@ def test_non_prompt_columns_do_not_query_run_prompter_or_cells(monkeypatch):
     monkeypatch.setattr(user_evaluation.RunPrompter.objects, "filter", rp_filter)
     monkeypatch.setattr(user_evaluation.Cell.objects, "filter", cell_filter)
 
-    cols = [_column("c1", source=SourceChoices.USER.value, source_id=None)]
+    cols = [_column("c1", source=SourceChoices.OTHERS.value, source_id=None)]
     assert user_evaluation._has_in_progress_run_prompt_dependency("ds-1", cols) is False
     rp_filter.assert_not_called()
     cell_filter.assert_not_called()
