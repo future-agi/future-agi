@@ -10936,7 +10936,9 @@ def _build_http_target(monkeypatch, creds):
     """Build the chat target as if a chat-endpoint source returned ``creds``."""
     from simulate.services import hosted_runner
 
-    monkeypatch.setattr(hosted_runner, "_chat_target_credentials", lambda _a: creds)
+    monkeypatch.setattr(
+        hosted_runner, "_chat_target_credentials", lambda _a, **_kw: creds
+    )
     return hosted_runner._build_target(SimpleNamespace())
 
 

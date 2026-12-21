@@ -42,6 +42,18 @@ function uploadForm(files) {
   return form;
 }
 
+// Show lock metadata next to the skill identity, including for duplicate names.
+function previewRow(bundle) {
+  const { checks } = bundle;
+  const lock = checks.items.find((item) => item.code === "langfuse_lock");
+  if (!lock) return bundle;
+  return {
+    ...bundle,
+    lockNote: lock.message,
+    checks: { ...checks, items: checks.items.filter((item) => item !== lock) },
+  };
+}
+
 function ImportReleaseReview({ bundle, label, snapshot, onReview }) {
   const detail = useSkill(bundle.skillId);
   useEffect(() => {
@@ -166,7 +178,7 @@ function ImportSkillsDialogContent({
       if (!preview) {
         if (!files.length) return;
         const next = await previewMutation.mutateAsync(uploadForm(files));
-        setPreview(next);
+        setPreview({ ...next, bundles: next.bundles.map(previewRow) });
         setSelected(
           next.bundles
             .filter(
@@ -333,6 +345,12 @@ function ImportSkillsDialogContent({
                     : "Folder paths are preserved."}
                 </Typography>
               </Stack>
+              {!preview && (
+                <Typography variant="s3" color="text.secondary">
+                  For Langfuse, include langfuse-skills.lock at the install
+                  root.
+                </Typography>
+              )}
               {previewMutation.isPending && (
                 <ContentSkeleton
                   variant="rows"

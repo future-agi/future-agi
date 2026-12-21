@@ -18,6 +18,7 @@ from simulate.models import (
     HarnessSuiteMember,
     HarnessSuiteValidation,
     HarnessSuiteVersion,
+    HostedHarnessExecution,
     HostedHarnessJob,
     SimulateEvalConfig,
 )
@@ -46,8 +47,12 @@ from simulate.services.harness_environment import (
     environment_run_counts,
 )
 from simulate.services.harness_verify import (
+    _behind,
+    _pair_lock,
+    _permanent_test_keys,
     ensure_held_back,
     pick_held_back,
+    read_held_back,
     start_verify,
 )
 from simulate.services.harness_versioning.versions import (
@@ -66,6 +71,7 @@ from simulate.services.hosted_harness_gateway import (
     FailureCause,
 )
 from simulate.services.run_compare import wilson_interval
+from simulate.services.run_reliability_v3 import MIN_INTERVAL_SCENARIOS
 from simulate.services.run_results_v3_scoring import LiveEval, LiveEvals
 from simulate.tests.test_agent_fix_services import (
     KEYS,
@@ -515,13 +521,15 @@ class TestOnALockedPair:
         assert chosen.scenario_keys == (KEYS[0],)
         assert chosen.locked_version_id == second.id
 
-    def test_an_unlocked_pair_keeps_the_hash_pick(self, environment):
+    def test_an_unlocked_pair_keeps_the_hash_pick_and_permanent_test_split(
+        self, environment
+    ):
         _hold(environment, [KEYS[1]])
         _lock(environment, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
 
         chosen = ensure_held_back(environment)
 
-        assert chosen.scenario_keys == (KEYS[1],)
+        assert chosen.scenario_keys == tuple(sorted((KEYS[0], KEYS[1])))
         assert chosen.locked_version_id is None
 
     def test_an_unlock_keeps_the_test_split_held_back(self, environment):
@@ -536,6 +544,54 @@ class TestOnALockedPair:
 
         assert chosen.scenario_keys == (KEYS[0],)
         assert chosen.locked_version_id is None
+
+    def test_live_relock_leaving_out_prior_test_case_keeps_it_held_back(
+        self, environment
+    ):
+        first = _lock(environment, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+        lock_b = HarnessLockedVersion.no_workspace_objects.create(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+            label="2026.11.2",
+            locked_at=timezone.now(),
+            train_count=1,
+            test_count=0,
+        )
+        for member in HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=first, split="train"
+        ):
+            HarnessLockedVersionMember.no_workspace_objects.create(
+                locked_version=lock_b,
+                scenario_id=member.scenario_id,
+                split=member.split,
+            )
+
+        chosen = ensure_held_back(environment)
+
+        assert KEYS[0] in chosen.scenario_keys
+        assert chosen.locked_version_id == lock_b.id
+
+        after_read = read_held_back(environment)
+        assert KEYS[0] in after_read.scenario_keys
+        assert KEYS[0] not in after_read.seen_keys
+        assert KEYS[0] not in after_read.read_keys
+
+        environment.refresh_from_db()
+        stored_payload = dict(environment.payload)
+        assert (
+            _behind(
+                held_back(environment),
+                environment.suite_version_id,
+                _pair_lock(environment),
+                _permanent_test_keys(environment),
+            )
+            is False
+        )
+        second = ensure_held_back(environment)
+        assert second == after_read
+        environment.refresh_from_db()
+        assert environment.payload == stored_payload
 
     def test_a_coding_agent_reads_and_runs_without_the_test_split(
         self, api_client, environment, keys
@@ -794,14 +850,13 @@ class TestVerifyApi:
         assert read.status_code == 200, read.content
         body = read.json()
         assert set(body) == VERIFY_FIELDS
-        low, high = wilson_interval(1, 2)
         assert body == {
             "state": "completed",
             "passed": 1,
             "failed": 1,
             "total": 2,
             "trials": 2,
-            "held_back_pass_rate": [round(low, 4), round(high, 4)],
+            "held_back_pass_rate": None,
             "limited_validation": True,
             "held_back_by": "sample",
             "locked_version": None,
@@ -811,6 +866,73 @@ class TestVerifyApi:
         names = executions[0].source_scenario.scenario.name
         for hidden in (key, names, "refunded"):
             assert hidden not in text
+
+    def test_held_back_range_treats_case_as_sampling_unit_and_hides_below_min(self):
+        def _exec(case_id, passed_verdict):
+            if passed_verdict is None:
+                meta = {}
+            else:
+                meta = {
+                    "hosted_harness_receipt": {
+                        "status": "passed" if passed_verdict else "failed",
+                        "sub_goals": [{"name": "ok", "held": passed_verdict}],
+                    }
+                }
+            return SimpleNamespace(
+                source_scenario_id=case_id,
+                call_execution=SimpleNamespace(call_metadata=meta),
+            )
+
+        def _run_with(execs, case_count, trials):
+            run = SimpleNamespace(
+                state=HostedHarnessJob.State.COMPLETED,
+                run_test_id=None,
+                payload={
+                    "metadata": {
+                        "selected_scenario_keys": [f"c-{i}" for i in range(case_count)],
+                        "trials": trials,
+                    }
+                },
+            )
+            qs = SimpleNamespace(
+                select_related=lambda *_a, **_kw: SimpleNamespace(
+                    only=lambda *_oa, **_okw: execs
+                )
+            )
+            with patch.object(
+                HostedHarnessExecution.no_workspace_objects,
+                "filter",
+                return_value=qs,
+            ):
+                return verify_result(run)
+
+        # Two cases × 5 trials = 10 decided trials, still below MIN_INTERVAL_SCENARIOS.
+        small_execs = [_exec(f"case-{c}", True) for c in range(2) for _ in range(5)]
+        small = _run_with(small_execs, 2, 5)
+        assert (small["passed"], small["failed"], small["total"]) == (10, 0, 10)
+        assert small["held_back_pass_rate"] is None
+
+        # MIN_INTERVAL_SCENARIOS (10) decided cases with unequal trial counts
+        # (8 × 1/1, 1 × 3/4, 1 × 0/4) + 1 undecided case:
+        # per-case mean = 8.75 / 10 (0.875) vs pooled trials = 11 / 16 (0.6875).
+        assert MIN_INTERVAL_SCENARIOS == 10
+        large_execs = []
+        for idx in range(8):
+            large_execs.append(_exec(f"case-{idx}", True))
+        for outcome in (True, True, True, False):
+            large_execs.append(_exec("case-8", outcome))
+        for _ in range(4):
+            large_execs.append(_exec("case-9", False))
+        large_execs.append(_exec("case-undecided", None))
+
+        large = _run_with(large_execs, MIN_INTERVAL_SCENARIOS + 1, 4)
+        assert (large["passed"], large["failed"]) == (11, 5)
+        assert large["held_back_pass_rate"] == [0.568, 0.9739]
+        decided = large["passed"] + large["failed"]
+        trial_rate = [
+            round(bound, 4) for bound in wilson_interval(large["passed"], decided)
+        ]
+        assert large["held_back_pass_rate"] != trial_rate
 
     def test_a_trial_the_run_results_fail_on_a_required_eval_counts_as_failed(
         self, settings, environment
@@ -2379,3 +2501,103 @@ class TestPerCaseReadsOfAVerifyRun:
 
         env_job_read = _as(api_client, keys.coder, "get", f"{JOBS}/{environment.id}/")
         assert env_job_read.status_code == 404, env_job_read.content
+
+
+def test_held_back_includes_permanent_test_splits_after_lock_unlocked():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from uuid import uuid4
+
+    from simulate.selectors.held_back import HeldBack
+    from simulate.services.harness_verify import _behind, _carried
+
+    suite_v1 = uuid4()
+    env = SimpleNamespace(id=uuid4(), suite_version_id=suite_v1)
+    prior = HeldBack(
+        suite_version_id=suite_v1,
+        scenario_keys=("case-1",),
+        seen_keys=("case-2", "case-3"),
+        read_keys=(),
+        locked_version_id=None,
+    )
+    permanent_test = frozenset({"case-2"})
+
+    assert _behind(prior, suite_v1, None, permanent_test) is True
+
+    with patch(
+        "simulate.services.harness_verify._suite_keys",
+        return_value=["case-1", "case-2", "case-3"],
+    ):
+        updated = _carried(env, prior, frozenset(), permanent_test)
+
+    assert "case-2" in updated.scenario_keys
+    assert "case-2" not in updated.seen_keys
+    assert _behind(updated, suite_v1, None, permanent_test) is False
+
+
+def test_relock_dropping_permanent_test_case_keeps_it_held_back_without_looping():
+    from simulate.selectors.held_back import HeldBack
+    from simulate.services.harness_verify import _behind, _test_split
+
+    suite_v2 = uuid4()
+    lock_b = SimpleNamespace(
+        id=uuid4(),
+        suite_version_id=suite_v2,
+        train_keys=frozenset({"case-1"}),
+        test_keys=frozenset({"case-2"}),
+    )
+    prior = HeldBack(
+        suite_version_id=uuid4(),
+        scenario_keys=(),
+        seen_keys=("case-1",),
+        read_keys=(),
+        locked_version_id=None,
+    )
+    permanent_test = frozenset({"case-0"})
+
+    with patch(
+        "simulate.services.harness_verify._suite_keys",
+        return_value=["case-0", "case-1", "case-2"],
+    ):
+        updated = _test_split(prior, lock_b, frozenset(), permanent_test)
+
+    assert set(updated.scenario_keys) == {"case-0", "case-2"}
+    assert "case-0" not in updated.seen_keys
+    assert _behind(updated, suite_v2, lock_b, permanent_test) is False
+
+
+def test_permanent_test_split_does_not_hide_case_already_read_by_coding_agent():
+    from simulate.selectors.held_back import HeldBack
+    from simulate.services.harness_verify import _behind, _carried, _test_split
+
+    suite_v1 = uuid4()
+    env = SimpleNamespace(id=uuid4(), suite_version_id=suite_v1)
+    prior = HeldBack(
+        suite_version_id=suite_v1,
+        scenario_keys=("case-1",),
+        seen_keys=("case-read", "case-3"),
+        read_keys=("case-read",),
+        locked_version_id=None,
+    )
+    permanent_test = frozenset({"case-read"})
+
+    assert _behind(prior, suite_v1, None, permanent_test) is False
+
+    with patch(
+        "simulate.services.harness_verify._suite_keys",
+        return_value=["case-1", "case-read", "case-3"],
+    ):
+        carried = _carried(env, prior, frozenset(), permanent_test)
+        lock = SimpleNamespace(
+            id=uuid4(),
+            suite_version_id=suite_v1,
+            train_keys=frozenset({"case-3"}),
+            test_keys=frozenset({"case-1"}),
+        )
+        locked = _test_split(prior, lock, frozenset(), permanent_test)
+
+    assert "case-read" not in carried.scenario_keys
+    assert "case-read" in carried.seen_keys
+    assert "case-read" not in locked.scenario_keys
+    assert "case-read" in locked.seen_keys
+    assert _behind(locked, suite_v1, lock, permanent_test) is False
