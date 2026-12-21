@@ -1,0 +1,278 @@
+"""The shared LLM class prices each call's usage once, when the call happens.
+
+The running usage is never priced again: a call keeps the rate in force when
+it happened, and the model it ran on.
+"""
+
+import threading
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from agentic_eval.core.llm import llm as llm_module
+from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from agentic_eval.core_evals.run_prompt import model_pricing
+
+MODEL = "gemini/gemini-3.7-flash"
+OTHER_MODEL = "gpt-4o-mini"
+DECEMBER = datetime(2026, 12, 31, 23, 59, tzinfo=UTC)
+JANUARY = datetime(2027, 1, 1, 0, 1, tzinfo=UTC)
+FIRST = {"prompt_tokens": 1_000_000, "completion_tokens": 200_000}
+SECOND = {"prompt_tokens": 300_000, "completion_tokens": 400_000}
+
+
+def _llm():
+    llm = llm_module.LLM.__new__(llm_module.LLM)
+    llm.model_name = MODEL
+    llm.is_judge = False
+    llm.cost = {"total_cost": 0, "prompt_cost": 0, "completion_cost": 0}
+    llm.token_usage = {"total_tokens": 0, "prompt_tokens": 0, "completion_tokens": 0}
+    return llm
+
+
+def _response(tokens):
+    usage = SimpleNamespace(
+        total_tokens=tokens["prompt_tokens"] + tokens["completion_tokens"], **tokens
+    )
+    return SimpleNamespace(usage=usage, _hidden_params={})
+
+
+def _price(model, tokens, at):
+    return calculate_total_cost(model, dict(tokens), at=at)["total_cost"]
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = {"at": DECEMBER}
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: now["at"])
+    return now
+
+
+def _call(llm, tokens, *, stream=False, model_name=None):
+    response = _response(tokens)
+    llm._update_token_usage(response)
+    if stream:
+        llm._update_cost()
+    else:
+        llm._update_cost(response, model_name=model_name)
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["response", "stream"])
+def test_calls_either_side_of_a_price_change_keep_their_own_rates(clock, stream):
+    llm = _llm()
+    _call(llm, FIRST, stream=stream)
+    clock["at"] = JANUARY
+    _call(llm, SECOND, stream=stream)
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, JANUARY)
+    )
+    assert _price(MODEL, FIRST, DECEMBER) != _price(MODEL, FIRST, JANUARY)
+
+
+def test_a_judge_sharing_the_counters_prices_only_its_own_call(clock):
+    llm = _llm()
+    _call(llm, FIRST)
+    clock["at"] = JANUARY
+    _call(llm.as_judge(), SECOND)
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, JANUARY)
+    )
+
+
+def test_each_call_is_priced_at_the_model_it_ran_on(clock):
+    llm = _llm()
+    _call(llm, FIRST, model_name=OTHER_MODEL)
+    _call(llm, SECOND)
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(OTHER_MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, DECEMBER)
+    )
+    assert _price(OTHER_MODEL, FIRST, DECEMBER) != _price(MODEL, FIRST, DECEMBER)
+    assert llm.cost["prompt_cost"] + llm.cost["completion_cost"] == pytest.approx(
+        llm.cost["total_cost"]
+    )
+
+
+def test_a_judge_made_before_the_first_call_prices_only_its_own_call(clock):
+    llm = _llm()
+    judge = llm.as_judge()
+    _call(llm, FIRST)
+    _call(judge, SECOND)
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, DECEMBER)
+    )
+
+
+def test_a_managed_route_llm_and_its_judge_price_each_call_once(clock, monkeypatch):
+    from model_hub.services import model_route
+
+    monkeypatch.setattr(model_route, "is_managed_route_binding", lambda route: True)
+    route = SimpleNamespace(mode="managed", organization_id="org", workspace_id="ws")
+    llm = llm_module.LLM(provider="gemini", model_name=MODEL, model_route=route)
+    assert llm._managed_route_active()
+
+    judge = llm.as_judge()
+    _call(llm, FIRST)
+    clock["at"] = JANUARY
+    _call(judge, SECOND)
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, JANUARY)
+    )
+
+
+class _PauseOnce(dict):
+    """A dict that, read or written at ``method`` by the armed thread, stops
+    there until the other call finishes (or a second passes, if a lock holds
+    the other call back)."""
+
+    def __init__(self, data, method):
+        super().__init__(data)
+        self.method = method
+        self.armed = None
+        self.paused = threading.Event()
+        self.other_done = threading.Event()
+
+    def _maybe_pause(self, name):
+        if name == self.method and threading.get_ident() == self.armed:
+            self.armed = None
+            self.paused.set()
+            self.other_done.wait(timeout=1)
+
+    def items(self):
+        snapshot = list(super().items())
+        self._maybe_pause("items")
+        return snapshot
+
+    def __setitem__(self, key, value):
+        if key == "total_cost":
+            self._maybe_pause("setitem")
+        super().__setitem__(key, value)
+
+
+def _race(llm, watched):
+    """The first call is counted, then stopped inside its pricing at the
+    watched dict; a judge sharing the counters makes the second call there."""
+    llm._priced_usage = {}  # shared by the judge whatever as_judge does
+    judge = llm.as_judge()
+    first = _response(FIRST)
+    llm._update_token_usage(first)
+
+    def first_pricing():
+        watched.armed = threading.get_ident()
+        llm._update_cost(first)
+
+    def second_call():
+        _call(judge, SECOND)
+        watched.other_done.set()
+
+    a = threading.Thread(target=first_pricing)
+    a.start()
+    assert watched.paused.wait(timeout=5)
+    b = threading.Thread(target=second_call)
+    b.start()
+    a.join(timeout=10)
+    b.join(timeout=10)
+    assert not a.is_alive() and not b.is_alive()
+
+
+def test_a_call_counted_while_another_is_being_priced_is_billed_once(clock):
+    llm = _llm()
+    llm.token_usage = _PauseOnce(llm.token_usage, "items")
+    _race(llm, llm.token_usage)
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, DECEMBER)
+    )
+
+
+def test_a_cost_added_while_another_is_being_added_is_kept(clock):
+    llm = _llm()
+    llm.cost = _PauseOnce(llm.cost, "setitem")
+    _race(llm, llm.cost)
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, DECEMBER)
+    )
+
+
+# Once a call's price is unknown, the object's cost stays unknown whatever
+# comes after it, so billing flags it instead of charging part of it.
+
+UNKNOWN_MODEL = "unknown-vendor/custom-unlisted-model-999"
+NONE = {"prompt_tokens": 0, "completion_tokens": 0}
+
+
+def _priced_by_its_response(llm, tokens, cost):
+    response = _response(tokens)
+    response._hidden_params = {"response_cost": cost}
+    llm._update_token_usage(response)
+    llm._update_cost(response, model_name=UNKNOWN_MODEL)
+
+
+def _assert_unknown(cost):
+    assert cost["total_cost"] is None
+    assert cost["prompt_cost"] is None
+    assert cost["completion_cost"] is None
+    assert cost["pricing_source"] == "unknown"
+
+
+def test_a_priced_call_after_an_unknown_one_keeps_the_cost_unknown(clock):
+    llm = _llm()
+    _call(llm, FIRST, model_name=UNKNOWN_MODEL)
+    _call(llm, SECOND)
+
+    _assert_unknown(llm.cost)
+    assert llm.token_usage["prompt_tokens"] == (
+        FIRST["prompt_tokens"] + SECOND["prompt_tokens"]
+    )
+
+
+def test_a_response_priced_call_after_an_unknown_one_keeps_the_cost_unknown(clock):
+    llm = _llm()
+    _call(llm, FIRST, model_name=UNKNOWN_MODEL)
+    _priced_by_its_response(llm, SECOND, 0.0125)
+
+    _assert_unknown(llm.cost)
+
+
+def test_a_priced_call_with_no_usage_after_an_unknown_one_keeps_it_unknown(clock):
+    llm = _llm()
+    _call(llm, FIRST, model_name=UNKNOWN_MODEL)
+    _call(llm, NONE)
+
+    _assert_unknown(llm.cost)
+
+
+@pytest.mark.parametrize("unknown_on", ["parent", "judge"])
+def test_an_unknown_call_on_a_judge_or_its_parent_marks_both(clock, unknown_on):
+    llm = _llm()
+    judge = llm.as_judge()
+    first, second = (llm, judge) if unknown_on == "parent" else (judge, llm)
+    _call(first, FIRST, model_name=UNKNOWN_MODEL)
+    _call(second, SECOND)
+
+    _assert_unknown(llm.cost)
+    _assert_unknown(judge.cost)
+
+
+# Pins, green before the rule: they hold as they did.
+
+
+def test_an_unknown_call_after_a_priced_one_makes_the_cost_unknown(clock):
+    llm = _llm()
+    _call(llm, FIRST)
+    _call(llm, SECOND, model_name=UNKNOWN_MODEL)
+
+    _assert_unknown(llm.cost)
+
+
+def test_a_lone_unknown_call_with_no_usage_is_unknown(clock):
+    llm = _llm()
+    _call(llm, NONE, model_name=UNKNOWN_MODEL)
+
+    _assert_unknown(llm.cost)
