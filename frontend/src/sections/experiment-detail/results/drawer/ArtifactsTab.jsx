@@ -97,7 +97,7 @@ const CollectedFiles = ({ art }) => {
               maxHeight: 240,
               overflow: "auto",
               fontFamily: MONO,
-              fontSize: 12,
+              fontSize: 11,
               whiteSpace: "pre-wrap",
               wordBreak: "break-word",
             }}
@@ -177,7 +177,7 @@ const ArtifactsTab = ({
               size="small"
               variant="outlined"
               startIcon={
-                <Iconify icon="solar:route-linear" width={16} />
+                <Iconify icon="solar:route-linear" width={14} />
               }
               onClick={() => onOpenTab("trajectory")}
             >
@@ -248,7 +248,7 @@ const ArtifactsTab = ({
                 rowGap: 0.75,
                 alignItems: "baseline",
                 fontFamily: MONO,
-                fontSize: 12,
+                fontSize: 11,
               }}
             >
               {art.end_state_diff.map((d, i) => {
@@ -257,7 +257,7 @@ const ArtifactsTab = ({
                   <React.Fragment key={`${r.path}-${i}`}>
                     <Iconify
                       icon={r.ok ? "solar:check-linear" : "solar:close-linear"}
-                      width={14}
+                      width={13}
                       sx={{
                         color: r.ok ? "status.success.fg" : "status.danger.fg",
                         alignSelf: "center",
@@ -429,7 +429,7 @@ const ArtifactsTab = ({
                   border: "1px solid",
                   borderColor: "divider",
                   fontFamily: MONO,
-                  fontSize: 12,
+                  fontSize: 11,
                   whiteSpace: "pre-wrap",
                 }}
               >

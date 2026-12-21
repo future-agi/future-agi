@@ -131,7 +131,7 @@ function EpochRowMenuPopover({
       {dispositionItems.map((it) => (
         <MenuItem key={it.label} onClick={it.onClick} disabled={it.disabled}>
           <ListItemIcon sx={{ minWidth: 28 }}>
-            <Iconify icon={it.icon} width={16} />
+            <Iconify icon={it.icon} width={14} />
           </ListItemIcon>
           <ListItemText primary={it.label} secondary={it.hint} />
         </MenuItem>
@@ -162,7 +162,7 @@ export function EpochRowMenu({ fix }: { fix: AgentFixRunApi }) {
         data-testid={`epoch-row-menu-${fix.id}`}
         onClick={openMenu}
       >
-        <Iconify icon="solar:menu-dots-bold" width={16} />
+        <Iconify icon="solar:menu-dots-bold" width={14} />
       </IconButton>
       {mounted && (
         <EpochRowMenuPopover fix={fix} anchor={anchor} onClose={close} />
@@ -285,7 +285,7 @@ export default function EpochMoreMenu({
         aria-label="More actions"
         onClick={(e) => setAnchor(e.currentTarget)}
       >
-        <Iconify icon="solar:menu-dots-bold" width={16} />
+        <Iconify icon="solar:menu-dots-bold" width={14} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -297,7 +297,7 @@ export default function EpochMoreMenu({
         {items.map((it) => (
           <MenuItem key={it.label} onClick={it.onClick} disabled={it.disabled}>
             <ListItemIcon sx={{ minWidth: 28 }}>
-              <Iconify icon={it.icon} width={16} />
+              <Iconify icon={it.icon} width={14} />
             </ListItemIcon>
             <ListItemText primary={it.label} secondary={it.hint} />
           </MenuItem>
@@ -306,7 +306,7 @@ export default function EpochMoreMenu({
         {dispositionItems.map((it) => (
           <MenuItem key={it.label} onClick={it.onClick} disabled={it.disabled}>
             <ListItemIcon sx={{ minWidth: 28 }}>
-              <Iconify icon={it.icon} width={16} />
+              <Iconify icon={it.icon} width={14} />
             </ListItemIcon>
             <ListItemText primary={it.label} secondary={it.hint} />
           </MenuItem>

@@ -33,7 +33,7 @@ export default function WidgetLineChart({ config }) {
       show: series.length > 1,
       position: "top",
       horizontalAlign: "left",
-      fontSize: "12px",
+      fontSize: "11px",
     },
     markers: { size: config.showMarkers ? 4 : 0 },
   };

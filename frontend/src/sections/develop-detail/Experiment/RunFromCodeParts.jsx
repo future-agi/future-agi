@@ -109,7 +109,7 @@ export const CodeBlock = ({
       >
         <Iconify
           icon="basil:copy-outline"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
       </IconButton>
@@ -119,7 +119,7 @@ export const CodeBlock = ({
         useInlineStyles={false}
         language={language}
         customStyle={{
-          fontSize: "12px",
+          fontSize: "11px",
           lineHeight: 1.55,
           borderRadius: "8px",
           textAlign: "left",
@@ -167,7 +167,7 @@ export const InfoTip = ({ title }) => (
       aria-label={title}
       sx={{ display: "inline-flex", color: "text.disabled", cursor: "help" }}
     >
-      <Iconify icon="solar:info-circle-linear" width={14} />
+      <Iconify icon="solar:info-circle-linear" width={13} />
     </Box>
   </CustomTooltip>
 );

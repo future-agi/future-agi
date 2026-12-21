@@ -102,7 +102,7 @@ export default function EnvVersionPin({ env, onHistory, onReview }) {
           "&:hover": { borderColor: "text.disabled" },
         }}
       >
-        <Iconify icon="solar:code-linear" width={11} sx={{ opacity: 0.75 }} />
+        <Iconify icon="solar:code-linear" width={10} sx={{ opacity: 0.75 }} />
         <OverflowTooltip title={`${pin.prefix} ${currentLabel}`}>
           <Typography
             noWrap
@@ -114,7 +114,7 @@ export default function EnvVersionPin({ env, onHistory, onReview }) {
         <Iconify
           data-testid="env-version-chevron"
           icon="solar:alt-arrow-down-linear"
-          width={10}
+          width={9}
           sx={{ opacity: 0.65 }}
         />
       </Stack>

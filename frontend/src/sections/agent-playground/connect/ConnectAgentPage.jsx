@@ -133,7 +133,7 @@ export default function ConnectAgentPage() {
               disabled={uploading}
               onClick={() => navigate(CONNECTED_AGENTS_PATH)}
             >
-              <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={18} />
             </IconButton>
           }
           title="New agent"

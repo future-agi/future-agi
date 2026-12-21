@@ -81,7 +81,10 @@ from simulate.services.run_results_v3_scoring import (
 )
 from simulate.services.scoring_status import SCORING_ROW_FIELDS, scoring_sql
 from simulate.types import WORKER_SUBJECT_PREFIX
-from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
+from simulate.utils.processing_outcomes import (
+    REASON_INPUT_MISSING,
+    is_concurrency_limit_failure,
+)
 
 # The orderings the scan reproduces, as ``apply_run_call_query`` writes them.
 ORDERINGS = {
@@ -520,6 +523,7 @@ def _outcome(
     agent_failed: bool = False,
     by_required: bool = False,
     withheld: bool = False,
+    concurrency_limit_error: bool = False,
 ) -> str:
     """The ``result_outcome`` CASE, in its order."""
     if status in QUEUED_CALL_STATUSES:
@@ -532,6 +536,8 @@ def _outcome(
         # The trial ended on the agent's own failure (it stalled, it hung up): the agent failed it.
         return "failed"
     if harness_status in _HARNESS_ERROR or status in ERRORED_CALL_STATUSES:
+        return "error"
+    if concurrency_limit_error:
         return "error"
     if status != "completed":
         return "inconclusive"
@@ -853,6 +859,8 @@ SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
     -- A worker's own check is shown beside the task's verdict, never part of the call's outcome.
     WHERE left(COALESCE(e.value ->> 'subject', ''), {worker_prefix_length}) <> '{worker_prefix}'), '')
   ELSE ce.eval_outputs::text END,
+  ce.ended_reason, ce.error_message,
+  (ce.eval_outputs IS NULL OR ce.eval_outputs = '{{}}'::jsonb),
   NULLIF(s.metadata ->> 'use_case', ''), NULLIF(s.metadata ->> 'goal', ''), s.name,
   {scoring}
 FROM (
@@ -860,6 +868,7 @@ FROM (
     avg_stop_time_after_interruption_ms, ai_interruption_count, row_id,
     scenario_id, started_at, conversation_metrics_data,
     created_at, completed_at, ended_at, overall_score,
+    ended_reason, error_message,
     -- Decompress each large JSON column once per row, not once per reference.
     jsonb_path_query_first(call_metadata, '$') AS call_metadata,
     jsonb_path_query_first(eval_outputs, '$') AS eval_outputs
@@ -1049,6 +1058,9 @@ def scan_call_values(
                     metric_tokens,
                     metric_csat,
                     eval_text,
+                    ended_reason,
+                    error_message,
+                    has_no_eval_outputs,
                     scenario_use_case,
                     scenario_goal,
                     scenario_name,
@@ -1084,6 +1096,10 @@ def scan_call_values(
                     agent_failed=failure_domain == "agent",
                     by_required=by_required,
                     withheld=bool(withheld),
+                    concurrency_limit_error=bool(
+                        has_no_eval_outputs
+                        and is_concurrency_limit_failure(ended_reason, error_message)
+                    ),
                 )
                 row = {
                     "id": str(call_id),
@@ -1337,9 +1353,12 @@ SELECT ce.test_execution_id, ce.id, ce.status, ce.row_id, ce.scenario_id,
     FROM jsonb_each(ce.eval_outputs) e
     -- A worker's own check is shown beside the task's verdict, never part of the call's outcome.
     WHERE left(COALESCE(e.value ->> 'subject', ''), {worker_prefix_length}) <> '{worker_prefix}'), '')
-  ELSE ce.eval_outputs::text END
+  ELSE ce.eval_outputs::text END,
+  ce.ended_reason, ce.error_message, ce.has_no_eval_outputs
 FROM (
   SELECT id, test_execution_id, status, row_id, scenario_id,
+    ended_reason, error_message,
+    (eval_outputs IS NULL OR eval_outputs = '{{}}'::jsonb) AS has_no_eval_outputs,
     -- Decompress each large JSON column once per row, not once per reference.
     jsonb_path_query_first(call_metadata, '$') AS call_metadata,
     CASE WHEN status = 'completed'
@@ -1454,6 +1473,9 @@ def scan_run_verdicts(
                 start_state,
                 hosted,
                 eval_text,
+                ended_reason,
+                error_message,
+                has_no_eval_outputs,
             ) in batch:
                 exec_uuid = (
                     exec_id
@@ -1494,6 +1516,10 @@ def scan_run_verdicts(
                     agent_failed=failure_domain == "agent",
                     by_required=by_required,
                     withheld=bool(withheld),
+                    concurrency_limit_error=bool(
+                        has_no_eval_outputs
+                        and is_concurrency_limit_failure(ended_reason, error_message)
+                    ),
                 )
                 all_outcomes[exec_uuid][outcome] += 1
                 is_env_error = (

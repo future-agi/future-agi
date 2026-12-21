@@ -420,7 +420,7 @@ function RowActions({ data, context }) {
         onClick={() => onClick(data)}
         disabled={!canEdit}
       >
-        <SvgColor src={icon} sx={{ width: 16, height: 16 }} />
+        <SvgColor src={icon} sx={{ width: 14, height: 14 }} />
       </IconButton>
     );
     return canEdit ? (

@@ -2487,7 +2487,7 @@ const EvalPickerConfigFull = ({
       >
         <Iconify
           icon="solar:danger-circle-linear"
-          width={40}
+          width={36}
           sx={{ color: "text.disabled" }}
         />
         <Typography role="alert" variant="body2" color="text.secondary">
@@ -2515,7 +2515,7 @@ const EvalPickerConfigFull = ({
           size="small"
           variant="outlined"
           onClick={onBack}
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
         >
           Back to list
         </Button>
@@ -2610,7 +2610,7 @@ const EvalPickerConfigFull = ({
           })}
         >
           <IconButton size="small" onClick={onBack} sx={{ p: 0.5 }}>
-            <Iconify icon="solar:arrow-left-linear" width={20} />
+            <Iconify icon="solar:arrow-left-linear" width={18} />
           </IconButton>
           <Typography variant="subtitle1" fontWeight={600} noWrap>
             {fullEval?.name || evalData?.name}
@@ -2666,7 +2666,7 @@ const EvalPickerConfigFull = ({
                 Boolean(decision.blockedReason)
               }
               onClick={handleSaveVersion}
-              startIcon={<Iconify icon="solar:diskette-bold" width={14} />}
+              startIcon={<Iconify icon="solar:diskette-bold" width={13} />}
             >
               Save version
             </LoadingButton>
@@ -2708,7 +2708,7 @@ const EvalPickerConfigFull = ({
                     "aria-label": "Saved eval version",
                     "data-testid": "eval-picker-version-select",
                   }}
-                  sx={{ fontSize: "12px", minWidth: 130, height: 30 }}
+                  sx={{ fontSize: "11px", minWidth: 130, height: 30 }}
                 >
                   <MenuItem value="">Default version</MenuItem>
                   {/* A stored latest pin is shown as it is; it is not offered. */}
@@ -2751,7 +2751,7 @@ const EvalPickerConfigFull = ({
                 value=""
                 disabled
                 displayEmpty
-                sx={{ fontSize: "12px", minWidth: 130, height: 30 }}
+                sx={{ fontSize: "11px", minWidth: 130, height: 30 }}
               >
                 <MenuItem value="">Current settings</MenuItem>
               </Select>
@@ -2762,7 +2762,7 @@ const EvalPickerConfigFull = ({
           )}
           {showClose && (
             <IconButton onClick={onClose} size="small" sx={{ p: 0.5 }}>
-              <Iconify icon="solar:close-linear" width={16} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           )}
         </Box>
@@ -2797,8 +2797,8 @@ const EvalPickerConfigFull = ({
                 ? "Name can't be longer than 50 characters"
                 : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
           }
-          FormHelperTextProps={{ sx: { fontSize: "12px", mt: 0.25, mx: 0 } }}
-          sx={{ "& .MuiInputBase-root": { fontSize: "12px", height: 32 } }}
+          FormHelperTextProps={{ sx: { fontSize: "11px", mt: 0.25, mx: 0 } }}
+          sx={{ "& .MuiInputBase-root": { fontSize: "11px", height: 32 } }}
         />
       </Box>
 
@@ -2901,7 +2901,7 @@ const EvalPickerConfigFull = ({
                     >
                       Aggregation
                     </Typography>
-                    <Typography variant="body2" sx={{ fontSize: "12px" }}>
+                    <Typography variant="body2" sx={{ fontSize: "11px" }}>
                       {(
                         compositeDetail?.aggregation_function ||
                         fullEval?.aggregation_function ||
@@ -2952,7 +2952,7 @@ const EvalPickerConfigFull = ({
                                 variant="body2"
                                 fontWeight={600}
                                 noWrap
-                                sx={{ fontSize: "12px" }}
+                                sx={{ fontSize: "11px" }}
                               >
                                 #{i + 1} {child.child_name}
                               </Typography>
@@ -2981,7 +2981,7 @@ const EvalPickerConfigFull = ({
                                   <Typography
                                     variant="caption"
                                     color="text.secondary"
-                                    sx={{ fontSize: "12px" }}
+                                    sx={{ fontSize: "11px" }}
                                   >
                                     Weight
                                   </Typography>
@@ -3022,7 +3022,7 @@ const EvalPickerConfigFull = ({
                                     style={{
                                       width: 50,
                                       padding: "2px 6px",
-                                      fontSize: "12px",
+                                      fontSize: "11px",
                                       borderRadius: 4,
                                       border: "1px solid var(--border-default)",
                                       background: "transparent",
@@ -3059,12 +3059,12 @@ const EvalPickerConfigFull = ({
                   >
                     <Iconify
                       icon="solar:info-circle-linear"
-                      width={14}
+                      width={13}
                       sx={{ flexShrink: 0 }}
                     />
                     <Typography
                       variant="caption"
-                      sx={{ fontSize: "12px", lineHeight: 1.4 }}
+                      sx={{ fontSize: "11px", lineHeight: 1.4 }}
                     >
                       Built-in evaluation: prompt is pre-configured and shown
                       for reference only.
@@ -3419,7 +3419,7 @@ const EvalPickerConfigFull = ({
                 <Typography
                   variant="body2"
                   fontWeight={600}
-                  sx={{ fontSize: "12px" }}
+                  sx={{ fontSize: "11px" }}
                 >
                   {source === "composite"
                     ? "Test Playground"
@@ -3459,7 +3459,7 @@ const EvalPickerConfigFull = ({
                   <Typography
                     variant="caption"
                     color="text.secondary"
-                    sx={{ fontSize: "12px", display: "block", mb: 0.75 }}
+                    sx={{ fontSize: "11px", display: "block", mb: 0.75 }}
                   >
                     Narrow down which{" "}
                     {(ROW_TYPE_LABELS[sourceRowType] || "rows").toLowerCase()}{" "}
@@ -3703,7 +3703,7 @@ const EvalPickerConfigFull = ({
           <Typography
             variant="caption"
             color="error.main"
-            sx={{ mr: "auto", fontSize: "12px", maxWidth: 300 }}
+            sx={{ mr: "auto", fontSize: "11px", maxWidth: 300 }}
             noWrap
           >
             {testError}
@@ -3715,13 +3715,13 @@ const EvalPickerConfigFull = ({
           >
             <Iconify
               icon="solar:check-circle-bold"
-              width={16}
+              width={14}
               sx={{ color: "success.main" }}
             />
             <Typography
               variant="caption"
               color="success.main"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Test completed
             </Typography>
@@ -3739,7 +3739,7 @@ const EvalPickerConfigFull = ({
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ mr: "auto", fontSize: "12px" }}
+              sx={{ mr: "auto", fontSize: "11px" }}
             >
               {source === "task" && sourceBlocker
                 ? sourceBlocker
@@ -3751,7 +3751,7 @@ const EvalPickerConfigFull = ({
             variant="caption"
             role="status"
             color="text.secondary"
-            sx={{ fontSize: "12px" }}
+            sx={{ fontSize: "11px" }}
           >
             {schemaBlocker}
             {childInputsFailed && (
@@ -3766,7 +3766,7 @@ const EvalPickerConfigFull = ({
             <Typography
               variant="caption"
               color="warning.main"
-              sx={{ mr: "auto", fontSize: "12px" }}
+              sx={{ mr: "auto", fontSize: "11px" }}
             >
               Unsaved changes
             </Typography>
@@ -3861,7 +3861,7 @@ const EvalPickerConfigFull = ({
                         isTesting ? (
                           <CircularProgress size={14} />
                         ) : (
-                          <Iconify icon="solar:play-circle-linear" width={16} />
+                          <Iconify icon="solar:play-circle-linear" width={14} />
                         )
                       }
                     >

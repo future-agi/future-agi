@@ -20,7 +20,7 @@ export function JsonValueTree({ value, expanded, onToggle }) {
         component="pre"
         sx={{
           fontFamily: "monospace",
-          fontSize: "12px",
+          fontSize: "11px",
           color: "primary.main",
           whiteSpace: "pre-wrap",
           wordBreak: "break-all",
@@ -45,7 +45,7 @@ export function JsonValueTree({ value, expanded, onToggle }) {
       <Typography
         variant="caption"
         color="primary.main"
-        sx={{ fontSize: "12px" }}
+        sx={{ fontSize: "11px" }}
       >
         {String(parsed)}
       </Typography>
@@ -71,13 +71,13 @@ export function JsonValueTree({ value, expanded, onToggle }) {
               ? "solar:alt-arrow-down-linear"
               : "solar:alt-arrow-right-linear"
           }
-          width={14}
+          width={13}
           sx={{ color: "text.disabled" }}
         />
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
         >
           {Array.isArray(parsed)
             ? `Array (${parsed.length} items)`
@@ -107,7 +107,7 @@ export function JsonEntries({ data, depth = 0 }) {
       <Typography
         variant="caption"
         color="text.disabled"
-        sx={{ fontSize: "12px" }}
+        sx={{ fontSize: "11px" }}
       >
         ...
       </Typography>
@@ -156,7 +156,7 @@ function JsonEntryRow({ entryKey, entryValue, isObject, depth }) {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={12}
+            width={11}
             sx={{ color: "text.disabled", mt: 0.25, flexShrink: 0 }}
           />
         ) : (
@@ -166,7 +166,7 @@ function JsonEntryRow({ entryKey, entryValue, isObject, depth }) {
           variant="caption"
           fontWeight={600}
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             minWidth: 60,
             flexShrink: 0,
             color: "text.secondary",
@@ -178,7 +178,7 @@ function JsonEntryRow({ entryKey, entryValue, isObject, depth }) {
           <Typography
             variant="caption"
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               color: "primary.main",
               wordBreak: "break-all",
               overflow: "hidden",
@@ -201,7 +201,7 @@ function JsonEntryRow({ entryKey, entryValue, isObject, depth }) {
           <Typography
             variant="caption"
             color="text.disabled"
-            sx={{ fontSize: "12px" }}
+            sx={{ fontSize: "11px" }}
           >
             {Array.isArray(entryValue)
               ? `[${entryValue.length}]`
