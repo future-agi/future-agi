@@ -3441,6 +3441,11 @@ export const endpoints = {
         "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test/",
         { id: graphId, version_id: versionId, node_id: nodeId },
       ),
+    testRunCodeNode: (graphId, versionId, nodeId) =>
+      apiPath(
+        "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test-run/",
+        { id: graphId, version_id: versionId, node_id: nodeId },
+      ),
   },
   mcp: {
     config: apiPath("/mcp/config/"),
