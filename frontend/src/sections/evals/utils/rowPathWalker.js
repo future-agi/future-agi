@@ -123,6 +123,30 @@ function tryParseJsonContainer(value) {
   }
 }
 
+// Mirror BE _walk_dotted_path on a JSON-parsed span attribute value:
+// one own property key or non-negative integer array index per segment,
+// no dotted-key joining, no span_attributes descent, and null/undefined
+// counts as a miss so _resolve_attr tries the next candidate.
+function walkParsedDottedPath(root, segments) {
+  let current = root;
+  for (const part of segments) {
+    if (!isObjectLike(current)) return NOT_FOUND;
+    if (Array.isArray(current)) {
+      if (!/^\d+$/.test(part)) return NOT_FOUND;
+      const idx = Number(part);
+      if (idx >= current.length) return NOT_FOUND;
+      current = current[idx];
+    } else {
+      if (!Object.prototype.hasOwnProperty.call(current, part)) {
+        return NOT_FOUND;
+      }
+      current = current[part];
+    }
+  }
+  if (current === null || current === undefined) return NOT_FOUND;
+  return { found: true, value: current, unknown: false, side: null };
+}
+
 function descendSegments(node, segments, ownerSides = [], inSpanAttrs = false) {
   if (!segments.length) {
     return { found: true, value: node, unknown: false, side: null };
@@ -165,23 +189,24 @@ function descendSegments(node, segments, ownerSides = [], inSpanAttrs = false) {
   }
   // Mirror BE _resolve_attr: only inside a span_attributes bag, after literal
   // and dotted walks miss, fall back to JSON-parsing `${prefix}.value` then
-  // `prefix` and walking the remaining segments without re-parsing nested strings.
+  // `prefix` and walking the remaining segments with a plain per-segment walk
+  // matching BE _walk_dotted_path (no dotted-key joining, no span_attributes
+  // descent, and null treated as a miss so the next candidate is tried).
   if (inSpanAttrs) {
     for (let k = segments.length - 1; k >= 1; k -= 1) {
       const prefix = segments.slice(0, k).join(".");
       const rest = segments.slice(k);
       for (const key of [`${prefix}.value`, prefix]) {
-        if (!(key in entries)) continue;
+        if (!Object.prototype.hasOwnProperty.call(entries, key)) continue;
         const parsed = tryParseJsonContainer(entries[key]);
         if (!parsed) continue;
-        const res = descendSegments(parsed, rest, [], false);
+        const res = walkParsedDottedPath(parsed, rest);
         if (res.found) {
           return {
             ...res,
-            side: res.side ?? unavailableSideForKey(sides, key),
+            side: unavailableSideForKey(sides, key),
           };
         }
-        if (res.unknown) return res;
       }
     }
   }

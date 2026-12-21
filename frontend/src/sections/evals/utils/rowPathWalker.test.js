@@ -411,4 +411,111 @@ describe("JSON-stringified span attributes (_resolve_attr parity)", () => {
       "input",
     );
   });
+
+  describe("_walk_dotted_path exact parity across Span, Trace, and Session rows", () => {
+    const rowShapes = [
+      {
+        kind: "Span",
+        wrap: (spanAttributes) => ({ span_attributes: spanAttributes }),
+        prefix: "",
+      },
+      {
+        kind: "Trace",
+        wrap: (spanAttributes) => ({
+          spans: [{ span_attributes: spanAttributes }],
+        }),
+        prefix: "spans.0.",
+      },
+      {
+        kind: "Session",
+        wrap: (spanAttributes) => ({
+          traces: [{ spans: [{ span_attributes: spanAttributes }] }],
+        }),
+        prefix: "traces.0.spans.0.",
+      },
+    ];
+
+    const parityCases = [
+      {
+        name: "does not join dotted keys inside parsed JSON",
+        spanAttributes: {
+          "input.value": JSON.stringify({ "user.tier": "gold" }),
+        },
+        path: "input.user.tier",
+        expected: { status: "missing" },
+      },
+      {
+        name: "does not descend into nested span_attributes inside parsed JSON",
+        spanAttributes: {
+          "input.value": JSON.stringify({
+            span_attributes: { q: "nested-bag" },
+          }),
+        },
+        path: "input.q",
+        expected: { status: "missing" },
+      },
+      {
+        name: "treats null leaf in .value as a miss and falls through to plain prefix",
+        spanAttributes: {
+          "input.value": JSON.stringify({ x: null }),
+          input: JSON.stringify({ x: "from-plain" }),
+        },
+        path: "input.x",
+        expected: { status: "resolved", value: "from-plain" },
+      },
+      {
+        name: "returns missing when parsed JSON leaf is null with no fallback",
+        spanAttributes: {
+          "input.value": JSON.stringify({ x: null }),
+        },
+        path: "input.x",
+        expected: { status: "missing" },
+      },
+      {
+        name: "preserves falsy non-null JSON leaves (0, false, empty string)",
+        spanAttributes: {
+          "input.value": JSON.stringify({ zero: 0, flag: false, empty: "" }),
+          input: JSON.stringify({ zero: 99, flag: true, empty: "fallback" }),
+        },
+        path: "input.zero",
+        expected: { status: "resolved", value: 0 },
+      },
+      {
+        name: "preserves false boolean leaf without falling through",
+        spanAttributes: {
+          "input.value": JSON.stringify({ flag: false }),
+          input: JSON.stringify({ flag: true }),
+        },
+        path: "input.flag",
+        expected: { status: "resolved", value: false },
+      },
+      {
+        name: "preserves empty string leaf without falling through",
+        spanAttributes: {
+          "input.value": JSON.stringify({ empty: "" }),
+          input: JSON.stringify({ empty: "fallback" }),
+        },
+        path: "input.empty",
+        expected: { status: "resolved", value: "" },
+      },
+      {
+        name: "ignores prototype properties on parsed JSON objects",
+        spanAttributes: {
+          "input.value": JSON.stringify({}),
+        },
+        path: "input.toString",
+        expected: { status: "missing" },
+      },
+    ];
+
+    rowShapes.forEach(({ kind, wrap, prefix }) => {
+      parityCases.forEach(({ name, spanAttributes, path, expected }) => {
+        it(`${kind}: ${name}`, () => {
+          expect(resolvePath(wrap(spanAttributes), `${prefix}${path}`)).toEqual(
+            expected,
+          );
+        });
+      });
+    });
+  });
 });
