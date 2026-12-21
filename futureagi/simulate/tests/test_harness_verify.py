@@ -627,6 +627,9 @@ class TestVerify:
                 "cancel_subscription",
             ],
         )
+        _proved_on(
+            environment, environment.environment_version, environment.suite_version
+        )
         all_held_back = _suite_keys(environment)[:4]
         _hold(environment, all_held_back)
         settings.HARNESS_MAX_EXECUTIONS_PER_RUN = 2
