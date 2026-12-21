@@ -1371,3 +1371,102 @@ def test_the_last_bulk_record_names_only_the_orgs_left_out():
 
     remember_last_bulk_unbuilt([])
     assert org_left_out_of_last_bulk(left_out) is False
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://api.cohere.com/compatibility/v1",
+        "https://api.cohere.ai/compatibility/v1/",
+    ],
+)
+def test_cohere_compatibility_blank_format_infers_openai_for_prefix_moves(base_url):
+    row = _row(provider_name="cohere", base_url=base_url, api_format="")
+
+    assert changes_destination(row, {"extra_config": {"api_path_prefix": "/x"}}) is True
+    assert (
+        changes_destination(row, {"extra_config": {"api_path_prefix": "/v1"}}) is False
+    )
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://api.cohere.com/compatibility/v1",
+        "https://api.cohere.ai/compatibility/v1/",
+    ],
+)
+def test_create_serializer_refuses_cohere_format_on_compatibility_url(base_url):
+    serializer = AgentccProviderCredentialCreateSerializer(
+        data={
+            "provider_name": "cohere",
+            "credentials": {"api_key": "cohere-test-key"},
+            "base_url": base_url,
+            "api_format": "cohere",
+        }
+    )
+
+    assert not serializer.is_valid()
+    assert "api_format" in serializer.errors
+
+
+def test_create_serializer_allows_openai_on_compatibility_and_cohere_on_native():
+    compat = AgentccProviderCredentialCreateSerializer(
+        data={
+            "provider_name": "cohere",
+            "credentials": {"api_key": "cohere-test-key"},
+            "base_url": "https://api.cohere.com/compatibility/v1",
+            "api_format": "openai",
+        }
+    )
+    native = AgentccProviderCredentialCreateSerializer(
+        data={
+            "provider_name": "cohere",
+            "credentials": {"api_key": "cohere-test-key"},
+            "base_url": "https://api.cohere.com",
+            "api_format": "cohere",
+        }
+    )
+
+    assert compat.is_valid(), compat.errors
+    assert native.is_valid(), native.errors
+
+
+def test_update_serializer_refuses_cohere_format_mismatch_but_allows_unrelated_patch():
+    compat_row = _row(
+        provider_name="cohere",
+        base_url="https://api.cohere.com/compatibility/v1",
+        api_format="openai",
+    )
+    bad_format = AgentccProviderCredentialUpdateSerializer(
+        instance=compat_row,
+        data={"api_format": "cohere"},
+        partial=True,
+    )
+    assert not bad_format.is_valid()
+    assert "api_format" in bad_format.errors
+
+    native_row = _row(
+        provider_name="cohere",
+        base_url="https://api.cohere.com",
+        api_format="cohere",
+    )
+    bad_url = AgentccProviderCredentialUpdateSerializer(
+        instance=native_row,
+        data={"base_url": "https://api.cohere.com/compatibility/v1"},
+        partial=True,
+    )
+    assert not bad_url.is_valid()
+    assert "api_format" in bad_url.errors
+
+    legacy_row = _row(
+        provider_name="cohere",
+        base_url="https://api.cohere.com/compatibility/v1",
+        api_format="cohere",
+    )
+    unrelated = AgentccProviderCredentialUpdateSerializer(
+        instance=legacy_row,
+        data={"is_active": False},
+        partial=True,
+    )
+    assert unrelated.is_valid(), unrelated.errors
