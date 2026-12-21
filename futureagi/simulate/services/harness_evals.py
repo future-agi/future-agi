@@ -7,6 +7,7 @@ deterministic checkpoints do not come through here.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import copy
 import uuid
 from typing import Any
