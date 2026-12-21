@@ -1228,8 +1228,19 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
 
     for source, dest in sink_bindings:
         value = worker_env.get(source)
-        if value:
-            env[dest] = value
+        if not value:
+            continue
+        if source == "INTERNAL_API_SECRET" and dest == "FI_INTERNAL_SUBMIT_SECRET":
+            exec_id = sink.get("test_execution_id")
+            org_id = job.get("organization_id") or (job.get("metadata") or {}).get(
+                "organization_id"
+            )
+            if not exec_id or not org_id:
+                continue
+            from simulate.authentication import mint_execution_submit_token
+
+            value = mint_execution_submit_token(exec_id, org_id, secret=value)
+        env[dest] = value
 
     # Target refs are checked here, before any child is spawned, but resolved
     # only by _resolve_target_secret_env (it reads the database, so it runs off

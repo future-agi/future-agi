@@ -577,7 +577,7 @@ def _seal(
         or metadata.get("reviewed_source") != pin
         or split.sealed.get("environment-bundle/reviewed-source.json")
         != sources._canonical(pin)
-        or metadata.get("sealed_from") != drafts.sealed_from(output)
+        or not drafts.stamp_matches(metadata.get("sealed_from"), output)
     ):
         raise _unsealed()
     return archives.pack_archive(output), digest

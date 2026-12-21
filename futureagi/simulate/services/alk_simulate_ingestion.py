@@ -1746,13 +1746,17 @@ def create_alk_sim_call_execution_batch(
 
 def precreate_alk_sim_call_executions(
     test_execution: TestExecution,
+    *,
+    execution_manifest: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     """Create the hosted execution's visible PENDING rows before dispatch."""
     with transaction.atomic():
         locked_execution = TestExecution.objects.select_for_update().get(
             id=test_execution.id
         )
-        expected_calls = _build_expected_call_executions(locked_execution)
+        expected_calls = _build_expected_call_executions(
+            locked_execution, execution_manifest=execution_manifest
+        )
         existing_calls = list(
             locked_execution.calls.filter(deleted=False).order_by("created_at", "id")
         )
@@ -2147,12 +2151,18 @@ def _roll_up_external_execution(test_execution_id) -> bool:
 
 def _build_expected_call_executions(
     test_execution: TestExecution,
+    *,
+    execution_manifest: list[dict[str, Any]] | None = None,
 ) -> list[CallExecution]:
-    execution_manifest = list(
-        (test_execution.execution_metadata or {}).get("harness_executions") or []
+    manifest = (
+        list(execution_manifest)
+        if execution_manifest is not None
+        else list(
+            (test_execution.execution_metadata or {}).get("harness_executions") or []
+        )
     )
-    if execution_manifest:
-        return _build_manifest_call_executions(test_execution, execution_manifest)
+    if manifest:
+        return _build_manifest_call_executions(test_execution, manifest)
     run_test = test_execution.run_test
     agent_definition = run_test.agent_definition
     selected_version = test_execution.agent_version or agent_definition.latest_version
@@ -3801,11 +3811,44 @@ def _dispatch_evaluations_once(
     if call_metadata is None:
         return False
     call_execution.call_metadata = call_metadata
+    run_test = getattr(
+        getattr(call_execution, "test_execution", None), "run_test", None
+    )
+    org_id = getattr(run_test, "organization_id", None)
+    if not org_id:
+        try:
+            org_id = (
+                CallExecution.objects.filter(id=call_execution.id)
+                .values_list("test_execution__run_test__organization_id", flat=True)
+                .first()
+            )
+        except Exception:  # noqa: BLE001 - best-effort lookup for synthetic test objects
+            org_id = None
     try:
-        _run_simulate_evaluations_task.apply_async(
-            args=(str(call_execution.id), eval_config_ids),
-            kwargs={"expected_reset": claimed_reset},
+        from simulate.services.eval_grading_fairness import (
+            dispatch_eval_grading_with_fairness,
         )
+
+        outcome = dispatch_eval_grading_with_fairness(
+            str(call_execution.id),
+            org_id=str(org_id) if org_id else None,
+            eval_config_ids=eval_config_ids,
+            skip_existing=False,
+            expected_reset=claimed_reset,
+            dispatch_fn=lambda cid, eval_config_ids=None, skip_existing=False, expected_reset=None: (
+                _run_simulate_evaluations_task.apply_async(
+                    args=(str(cid), eval_config_ids),
+                    kwargs={"expected_reset": expected_reset},
+                )
+            ),
+        )
+        if not outcome["admitted"]:
+            logger.info(
+                "livekit_eval_dispatch_deferred",
+                call_execution_id=str(call_execution.id),
+                organization_id=str(org_id) if org_id else None,
+                reason=outcome["reason"],
+            )
         return True
     except Exception as dispatch_error:
         logger.exception(
