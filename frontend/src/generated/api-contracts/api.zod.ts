@@ -19966,6 +19966,8 @@ export const falconAiSkillsCreateBodyIconDefault = `mdi:star`;
 export const falconAiSkillsCreateBodyIconMax = 50;
 
 export const falconAiSkillsCreateBodyToolNamesDefault = [];
+export const falconAiSkillsCreateBodyToolNamesMax = 40;
+
 export const falconAiSkillsCreateBodyExampleTrajectoriesDefault = [];
 
 export const FalconAiSkillsCreateBody = zod.object({
@@ -19979,6 +19981,7 @@ export const FalconAiSkillsCreateBody = zod.object({
   instructions: zod.string().min(1),
   tool_names: zod
     .array(zod.string().min(1))
+    .max(falconAiSkillsCreateBodyToolNamesMax)
     .default(falconAiSkillsCreateBodyToolNamesDefault),
   example_trajectories: zod
     .array(zod.record(zod.string(), zod.string()))
@@ -20041,6 +20044,8 @@ export const falconAiSkillsPartialUpdateBodyNameMax = 100;
 
 export const falconAiSkillsPartialUpdateBodyIconMax = 50;
 
+export const falconAiSkillsPartialUpdateBodyToolNamesMax = 40;
+
 export const FalconAiSkillsPartialUpdateBody = zod.object({
   name: zod
     .string()
@@ -20054,7 +20059,10 @@ export const FalconAiSkillsPartialUpdateBody = zod.object({
     .max(falconAiSkillsPartialUpdateBodyIconMax)
     .optional(),
   instructions: zod.string().min(1).optional(),
-  tool_names: zod.array(zod.string().min(1)).optional(),
+  tool_names: zod
+    .array(zod.string().min(1))
+    .max(falconAiSkillsPartialUpdateBodyToolNamesMax)
+    .optional(),
   trigger_phrases: zod.array(zod.string().min(1)).optional(),
   is_active: zod.boolean().optional(),
 });
@@ -96802,6 +96810,8 @@ export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyNameMax = 255;
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyModalityDefault = `text`;
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemNameMax = 255;
 
+export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioKeyMax = 255;
+
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioNameMax = 255;
 
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemRoleMax = 255;
@@ -96827,6 +96837,12 @@ export const SimulateApiAlkSimulateRunTestsProvisionRunTestBody = zod.object({
           .string()
           .max(
             simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemNameMax,
+          )
+          .optional(),
+        scenario_key: zod
+          .string()
+          .max(
+            simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioKeyMax,
           )
           .optional(),
         scenario_name: zod

@@ -11409,6 +11409,7 @@ export interface SkillCreateApi {
   icon?: string;
   /** @minLength 1 */
   instructions: string;
+  /** @maxItems 40 */
   tool_names?: string[];
   example_trajectories?: SkillCreateApiExampleTrajectoriesItem[];
   /** @minItems 1 */
@@ -11472,6 +11473,7 @@ export interface SkillUpdateRequestApi {
   icon?: string;
   /** @minLength 1 */
   instructions?: string;
+  /** @maxItems 40 */
   tool_names?: string[];
   trigger_phrases?: string[];
   is_active?: boolean;
@@ -46514,6 +46516,8 @@ export type ALKSimulateProvisionPersonaApiPersona = { [key: string]: unknown };
 export interface ALKSimulateProvisionPersonaApi {
   /** @maxLength 255 */
   name?: string;
+  /** @maxLength 255 */
+  scenario_key?: string;
   /** @maxLength 255 */
   scenario_name?: string;
   /** @maxLength 255 */
