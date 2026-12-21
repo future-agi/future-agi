@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from simulate.models.persona import Persona
 from simulate.serializers.persona import PersonaCreateSerializer
 
 
@@ -13,9 +14,9 @@ def _payload(custom_properties):
         "description": "Persona with custom properties",
         "simulation_type": "text",
         "language": ["en"],
-        "location": ["US"],
-        "personality": ["Friendly"],
-        "communication_style": ["Direct"],
+        "location": [Persona.LocationChoices.choices[0][0]],
+        "personality": [Persona.PersonalityChoices.choices[0][0]],
+        "communication_style": [Persona.CommunicationStyleChoices.choices[0][0]],
         "custom_properties": custom_properties,
     }
 
