@@ -147,7 +147,9 @@ describe("PostHog replay masking", () => {
     // No maskTextSelector or blockSelector: a project-level setting still applies.
     expect(config.session_recording).toEqual({
       maskAllInputs: false,
+      recordHeaders: false,
       recordBody: false,
+      maskNetworkRequestFn: expect.any(Function),
       maskInputOptions: policy.REPLAY_MASK_INPUT_TYPES,
       maskInputFn: policy.maskReplayInput,
       maskTextClass: policy.AUTH_REPLAY_MASK_CLASS,
@@ -163,7 +165,10 @@ describe("PostHog replay masking", () => {
       autocapture: true,
       capture_pageview: "history_change",
       capture_pageleave: true,
-      capture_performance: true,
+      capture_performance: {
+        network_timing: false,
+        web_vitals: true,
+      },
     });
   });
 });
