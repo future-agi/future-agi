@@ -242,20 +242,30 @@ export default function WaitlistView() {
     }
   }, [logout]);
 
+  const [retrying, setRetrying] = useState(false);
+  const handleRetry = useCallback(async () => {
+    setRetrying(true);
+    try {
+      await refetch();
+    } finally {
+      setRetrying(false);
+    }
+  }, [refetch]);
+
   const renderBody = () => {
-    if (!user || !onWaitlistStep || (isPending && !statusError)) {
+    if (!user || !onWaitlistStep || (isPending && !statusError && !retrying)) {
       return <Wait title="Loading" />;
     }
-    if (statusError && !notFound) {
+    if ((statusError || retrying) && !notFound) {
       return (
         <>
           <SgAlert>We couldn&apos;t load your spot on the list.</SgAlert>
           <SgButton
             variant="secondary"
             className="sg-touch"
-            busy={isFetching}
+            busy={retrying || isFetching}
             busyLabel="Retrying…"
-            onClick={() => refetch()}
+            onClick={handleRetry}
           >
             Retry
           </SgButton>
