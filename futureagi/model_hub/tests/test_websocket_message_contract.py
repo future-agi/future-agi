@@ -169,9 +169,9 @@ async def connect_socket(org_id):
         },
     )
     await socket.send_input({"type": "websocket.connect"})
-    assert (
-        await socket.receive_output(timeout=_SOCKET_EVENT_TIMEOUT)
-    )["type"] == "websocket.accept"
+    assert (await socket.receive_output(timeout=_SOCKET_EVENT_TIMEOUT))[
+        "type"
+    ] == "websocket.accept"
     return socket
 
 
