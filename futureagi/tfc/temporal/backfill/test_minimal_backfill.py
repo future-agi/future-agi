@@ -1332,7 +1332,7 @@ class _FakeWorkflowRuntime:
         self.mb = mb
         self.batch = batch
         self.calls: list[str] = []
-        self.now = dt.datetime(2026, 12, 21, tzinfo=dt.timezone.utc)
+        self.now = dt.datetime(2026, 12, 21, tzinfo=dt.UTC)
         self.continue_as_new_suggested = continue_as_new_suggested
 
     def install(self, monkeypatch):
