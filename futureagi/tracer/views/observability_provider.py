@@ -62,9 +62,7 @@ def _linked_agent(provider, *, lock: bool = False) -> AgentDefinition | None:
     return queryset.first()
 
 
-def _project_environment_managed_refusal(
-    project, organization_id
-) -> Response | None:
+def _project_environment_managed_refusal(project, organization_id) -> Response | None:
     if project is None or organization_id is None:
         return None
     provider_ids = ObservabilityProvider.no_workspace_objects.filter(
