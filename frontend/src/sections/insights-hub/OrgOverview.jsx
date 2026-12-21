@@ -113,32 +113,147 @@ Spark.propTypes = {
   tone: PropTypes.string,
 };
 
-// A cell whose words are still being read: a line of text's place, so the
-// row keeps its height and nothing moves when they land.
-function PendingText({ width }) {
+// A cell whose words are still being read: a line of text's place, in the
+// type (`variant`) the words take, so the row keeps its height and nothing
+// moves when they land.
+function PendingText({
+  width,
+  variant = "s1",
+  block = false,
+  testId = "org-topics-pending",
+}) {
   return (
     <Skeleton
       variant="text"
       width={width}
-      sx={{ typography: "s1", display: "inline-block" }}
-      data-testid="org-topics-pending"
+      sx={{ typography: variant, display: block ? "block" : "inline-block" }}
+      data-testid={testId}
     />
   );
 }
-PendingText.propTypes = { width: PropTypes.number.isRequired };
+PendingText.propTypes = {
+  width: PropTypes.oneOfType([PropTypes.number, PropTypes.string]).isRequired,
+  variant: PropTypes.string,
+  block: PropTypes.bool,
+  testId: PropTypes.string,
+};
 
-// At most this many shared topics and movers come with the full read.
-const SHARED_GROUPS = 6;
-const MOVERS = 5;
+// A row's numbers while the filters' counts are read: none of the last
+// read's numbers stay on screen under the new filters' chips.
+const pendingNumber = (width, variant = "m3") => (
+  <PendingText
+    width={width}
+    variant={variant}
+    block
+    testId="org-numbers-pending"
+  />
+);
 
-// A section the full read fills in (Shared across agents, Biggest movers),
-// held in place while only the counts are in: its heading and as many rows
-// as the last read showed, so the page below the table does not jump.
-function HeldSection({ id, label, rows, rowHeight }) {
+// Shared across agents' layout, the same for its groups and for the
+// outline that holds their places.
+const SHARED_GRID = {
+  display: "grid",
+  gridTemplateColumns: { xs: "1fr", md: "repeat(2,minmax(0,1fr))" },
+  columnGap: 4,
+};
+const SHARED_GROUP = { py: 1.5, borderTop: 1, borderColor: "divider" };
+const SHARED_PART = {
+  display: "grid",
+  gridTemplateColumns: "150px minmax(0,1fr) 90px",
+  alignItems: "center",
+  gap: 1.5,
+};
+const SHARED_TITLE = { fontWeight: 600, mb: 1 };
+
+// A line's place inside the very element its words take, so the outline
+// keeps that element's height.
+const heldLine = (width) => (
+  <Skeleton variant="text" width={width} sx={{ display: "inline-block" }} />
+);
+
+// Shared across agents' heading with its outcome key (`legend`), and the
+// line under it.
+function SharedHeading({ legend }) {
   return (
-    <Box component="section" aria-labelledby={id} aria-busy="true">
-      <Typography id={id} component="h2" sx={{ ...title, mb: 1.5 }}>
-        {label}
+    <>
+      <Stack direction="row" alignItems="center" sx={{ mb: 1.5 }}>
+        <Typography id="org-shared" component="h2" sx={title}>
+          Shared across agents
+        </Typography>
+        <Box sx={{ flex: 1 }} />
+        {legend}
+      </Stack>
+      <Typography variant="s1" color="text.secondary" sx={{ mb: 1.5 }}>
+        Topics that show up in more than one agent
+      </Typography>
+    </>
+  );
+}
+SharedHeading.propTypes = { legend: PropTypes.node };
+
+// Shared across agents while its topics are read: the last read's groups
+// as outlines in the section's own grid, each part a line (two where it
+// named its own topic), so nothing below moves when the groups land.
+function HeldShared({ groups }) {
+  return (
+    <Box component="section" aria-labelledby="org-shared" aria-busy="true">
+      <SharedHeading
+        legend={
+          <Skeleton
+            variant="text"
+            width={220}
+            sx={{ typography: "caption", my: 0.25 }}
+          />
+        }
+      />
+      <Box sx={SHARED_GRID} data-testid="org-shared-held">
+        {groups.map((parts, g) => (
+          <Box key={g} sx={SHARED_GROUP} data-testid="org-shared-held-group">
+            <Typography variant="s1" sx={SHARED_TITLE}>
+              {heldLine(180)}
+            </Typography>
+            <Stack gap={0.75}>
+              {parts.map((named, i) => (
+                <Box
+                  key={i}
+                  sx={SHARED_PART}
+                  data-testid="org-shared-held-part"
+                >
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography variant="s1" noWrap>
+                      {heldLine(110)}
+                    </Typography>
+                    {named && (
+                      <Typography variant="s3" noWrap component="div">
+                        {heldLine(90)}
+                      </Typography>
+                    )}
+                  </Box>
+                  <Skeleton variant="rounded" height={10} />
+                  <Typography variant="s1" sx={{ textAlign: "right" }}>
+                    {heldLine(60)}
+                  </Typography>
+                </Box>
+              ))}
+            </Stack>
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+HeldShared.propTypes = {
+  groups: PropTypes.arrayOf(PropTypes.arrayOf(PropTypes.bool)).isRequired,
+};
+
+// Biggest movers while they are read: the section's heading and bordered
+// list, a row's place (the 30px sparkline sets a row's height) for each
+// mover the last read showed.
+function HeldMovers({ rows }) {
+  return (
+    <Box component="section" aria-labelledby="org-movers" aria-busy="true">
+      <Typography id="org-movers" component="h2" sx={{ ...title, mb: 1.5 }}>
+        Biggest movers
       </Typography>
       <Stack
         sx={{ border: 1, borderColor: "divider", borderRadius: "8px" }}
@@ -154,19 +269,14 @@ function HeldSection({ id, label, rows, rowHeight }) {
               borderColor: "divider",
             }}
           >
-            <Skeleton variant="rounded" height={rowHeight} />
+            <Skeleton variant="rounded" height={30} />
           </Box>
         ))}
       </Stack>
     </Box>
   );
 }
-HeldSection.propTypes = {
-  id: PropTypes.string.isRequired,
-  label: PropTypes.string.isRequired,
-  rows: PropTypes.number.isRequired,
-  rowHeight: PropTypes.number.isRequired,
-};
+HeldMovers.propTypes = { rows: PropTypes.number.isRequired };
 
 // The one thing worth a look in a project, "No match" when the filters
 // match nothing in it, else "Nothing new".
@@ -218,6 +328,95 @@ NewTopics.propTypes = {
   pending: PropTypes.bool,
 };
 
+// A project's numbers: this week (and its change and bars), how its
+// conversations ended and its main measure. `filtered`: the change is the
+// filters' share of the week before.
+function RowNumbers({ row, filtered }) {
+  const ended = outcomeTopic(row.name, row.outcomes);
+  return (
+    <>
+      <TableCell>
+        <Stack direction="row" alignItems="center" gap={1.25}>
+          <Box>
+            <Tooltip arrow describeChild title={weekTip(row)}>
+              <Typography variant="m3" component="div" sx={{ fontWeight: 600 }}>
+                {row.sessions == null ? "–" : compactCount(row.sessions)}
+              </Typography>
+            </Tooltip>
+            <Typography variant="s3" component="div" color="text.tertiary">
+              {changeText(row.sessions, row.previous_sessions, { filtered })}
+            </Typography>
+          </Box>
+          {(row.daily ?? []).length > 0 && (
+            <Box sx={{ width: 70 }}>
+              <DailyBars
+                values={row.daily}
+                height={26}
+                highlightFrom={row.daily.length - 1}
+                label={`${row.unit_label?.many ?? "sessions"} a day this week`}
+              />
+            </Box>
+          )}
+        </Stack>
+      </TableCell>
+      <TableCell sx={{ minWidth: 180 }}>
+        {ended ? (
+          <OutcomeBar
+            topic={ended}
+            max={ended.sessions}
+            soft
+            units={row.unit_label}
+          />
+        ) : (
+          "–"
+        )}
+      </TableCell>
+      <TableCell>
+        <Stack direction="row" alignItems="center" gap={0.75}>
+          <Tooltip arrow title={row.measure?.label ?? ""}>
+            <Typography variant="m3" sx={{ fontWeight: 600 }}>
+              {measureText(row.measure?.value)}
+            </Typography>
+          </Tooltip>
+          {row.measure && (
+            <DeltaChip
+              delta={row.measure.delta}
+              good={row.measure.delta > 0}
+              muted={!row.measure.significant}
+            />
+          )}
+        </Stack>
+      </TableCell>
+    </>
+  );
+}
+RowNumbers.propTypes = {
+  row: PropTypes.object.isRequired,
+  filtered: PropTypes.bool,
+};
+
+// The same cells while the filters' counts are read: each number's place,
+// in the type it takes.
+function PendingNumbers() {
+  return (
+    <>
+      <TableCell>
+        <Stack direction="row" alignItems="center" gap={1.25}>
+          <Box>
+            {pendingNumber(48)}
+            {pendingNumber(96, "s3")}
+          </Box>
+          <Skeleton variant="rounded" width={70} height={26} />
+        </Stack>
+      </TableCell>
+      <TableCell sx={{ minWidth: 180 }}>
+        <Skeleton variant="rounded" height={10} />
+      </TableCell>
+      <TableCell>{pendingNumber(40)}</TableCell>
+    </>
+  );
+}
+
 export default function OrgOverview({
   data,
   range,
@@ -239,13 +438,20 @@ export default function OrgOverview({
   // With filters, what they keep of every project's week, added up.
   const matched = filtered ? data?.total?.matched_sessions : null;
   // While the filtered read is on its way, the rows shown are the last
-  // read's: their match count is not the filters', so none is printed.
+  // read's: none of their numbers is the filters', so none is printed,
+  // only each project's place.
+  const waiting = filtered && counting;
   let counted = `${compactCount(total)} this week`;
-  if (filtered && counting) counted = "Counting…";
+  if (waiting) counted = "Counting…";
   else if (Number.isFinite(matched))
     counted = `${compactCount(matched)} of ${compactCount(total)} this week`;
+  // Until the full read is in, the shared topics and the movers are the
+  // last read's (or none, in the counts): their places are held instead.
+  const holding = waiting || partial;
+  const sharedTopics = holding ? [] : (data?.shared_topics ?? []);
+  const movers = holding ? [] : (data?.movers ?? []);
   // Every shared topic's part, for the outcome key beside the section.
-  const sharedParts = (data?.shared_topics ?? [])
+  const sharedParts = sharedTopics
     .flatMap((shared) => shared.per_project ?? [])
     .map((part) => outcomeTopic(part.name, part.outcomes))
     .filter(Boolean);
@@ -333,10 +539,10 @@ export default function OrgOverview({
             </TableHead>
             <TableBody>
               {projects.map((row) => {
-                const ended = outcomeTopic(row.name, row.outcomes);
                 // Its numbers came with the counts; its topics are on the
-                // way and take their place when the full read lands.
-                const pending = topicsPending(row, partial);
+                // way and take their place when the full read lands. While
+                // counting, the numbers are on their way too.
+                const pending = waiting || topicsPending(row, partial);
                 return (
                   <TableRow
                     key={row.project_id}
@@ -368,70 +574,11 @@ export default function OrgOverview({
                         </Typography>
                       )}
                     </TableCell>
-                    <TableCell>
-                      <Stack direction="row" alignItems="center" gap={1.25}>
-                        <Box>
-                          <Tooltip arrow describeChild title={weekTip(row)}>
-                            <Typography
-                              variant="m3"
-                              component="div"
-                              sx={{ fontWeight: 600 }}
-                            >
-                              {row.sessions == null
-                                ? "–"
-                                : compactCount(row.sessions)}
-                            </Typography>
-                          </Tooltip>
-                          <Typography
-                            variant="s3"
-                            component="div"
-                            color="text.tertiary"
-                          >
-                            {changeText(row.sessions, row.previous_sessions, {
-                              filtered: filters?.length > 0,
-                            })}
-                          </Typography>
-                        </Box>
-                        {(row.daily ?? []).length > 0 && (
-                          <Box sx={{ width: 70 }}>
-                            <DailyBars
-                              values={row.daily}
-                              height={26}
-                              highlightFrom={row.daily.length - 1}
-                              label={`${row.unit_label?.many ?? "sessions"} a day this week`}
-                            />
-                          </Box>
-                        )}
-                      </Stack>
-                    </TableCell>
-                    <TableCell sx={{ minWidth: 180 }}>
-                      {ended ? (
-                        <OutcomeBar
-                          topic={ended}
-                          max={ended.sessions}
-                          soft
-                          units={row.unit_label}
-                        />
-                      ) : (
-                        "–"
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Stack direction="row" alignItems="center" gap={0.75}>
-                        <Tooltip arrow title={row.measure?.label ?? ""}>
-                          <Typography variant="m3" sx={{ fontWeight: 600 }}>
-                            {measureText(row.measure?.value)}
-                          </Typography>
-                        </Tooltip>
-                        {row.measure && (
-                          <DeltaChip
-                            delta={row.measure.delta}
-                            good={row.measure.delta > 0}
-                            muted={!row.measure.significant}
-                          />
-                        )}
-                      </Stack>
-                    </TableCell>
+                    {waiting ? (
+                      <PendingNumbers />
+                    ) : (
+                      <RowNumbers row={row} filtered={filters?.length > 0} />
+                    )}
                     <TableCell sx={{ maxWidth: 320 }}>
                       <WorthALook row={row} pending={pending} />
                     </TableCell>
@@ -446,43 +593,19 @@ export default function OrgOverview({
         </Box>
       </Box>
 
-      {partial && held?.shared > 0 && !data?.shared_topics?.length && (
-        <HeldSection
-          id="org-shared"
-          label="Shared across agents"
-          rows={Math.min(held.shared, SHARED_GROUPS)}
-          rowHeight={88}
-        />
+      {holding && held?.shared?.length > 0 && (
+        <HeldShared groups={held.shared} />
       )}
-      {(data?.shared_topics ?? []).length > 0 && (
+      {sharedTopics.length > 0 && (
         <Box component="section" aria-labelledby="org-shared">
-          <Stack direction="row" alignItems="center" sx={{ mb: 1.5 }}>
-            <Typography id="org-shared" component="h2" sx={title}>
-              Shared across agents
-            </Typography>
-            <Box sx={{ flex: 1 }} />
-            <OutcomeLegend topics={sharedParts} soft live />
-          </Stack>
-          <Typography variant="s1" color="text.secondary" sx={{ mb: 1.5 }}>
-            Topics that show up in more than one agent
-          </Typography>
-          <Box
-            sx={{
-              display: "grid",
-              gridTemplateColumns: {
-                xs: "1fr",
-                md: "repeat(2,minmax(0,1fr))",
-              },
-              columnGap: 4,
-            }}
-          >
-            {data.shared_topics.map((shared) => (
-              <Box
-                key={shared.name}
-                sx={{ py: 1.5, borderTop: 1, borderColor: "divider" }}
-              >
+          <SharedHeading
+            legend={<OutcomeLegend topics={sharedParts} soft live />}
+          />
+          <Box sx={SHARED_GRID}>
+            {sharedTopics.map((shared) => (
+              <Box key={shared.name} sx={SHARED_GROUP}>
                 <Tooltip arrow title={shared.description || ""}>
-                  <Typography variant="s1" sx={{ fontWeight: 600, mb: 1 }}>
+                  <Typography variant="s1" sx={SHARED_TITLE}>
                     {shared.name}
                   </Typography>
                 </Tooltip>
@@ -495,10 +618,7 @@ export default function OrgOverview({
                         aria-label={`Open “${part.name}” in ${part.project_name}`}
                         onClick={() => openTopic(part)}
                         sx={{
-                          display: "grid",
-                          gridTemplateColumns: "150px minmax(0,1fr) 90px",
-                          alignItems: "center",
-                          gap: 1.5,
+                          ...SHARED_PART,
                           textAlign: "left",
                           borderRadius: "4px",
                           "&:hover": { bgcolor: "action.hover" },
@@ -548,15 +668,8 @@ export default function OrgOverview({
         </Box>
       )}
 
-      {partial && held?.movers > 0 && !data?.movers?.length && (
-        <HeldSection
-          id="org-movers"
-          label="Biggest movers"
-          rows={Math.min(held.movers, MOVERS)}
-          rowHeight={30}
-        />
-      )}
-      {(data?.movers ?? []).length > 0 && (
+      {holding && held?.movers > 0 && <HeldMovers rows={held.movers} />}
+      {movers.length > 0 && (
         <Box component="section" aria-labelledby="org-movers">
           {/* describeChild: the heading keeps its own name, Biggest
               movers; the sentence describes it. */}
@@ -577,7 +690,7 @@ export default function OrgOverview({
           <Stack
             sx={{ border: 1, borderColor: "divider", borderRadius: "8px" }}
           >
-            {data.movers.map((mover, i) => (
+            {movers.map((mover, i) => (
               <ButtonBase
                 key={`${mover.project_id}-${mover.topic_id}`}
                 aria-label={`Open “${mover.name}” in ${mover.project_name}`}
@@ -664,16 +777,17 @@ OrgOverview.propTypes = {
   kinds: PropTypes.instanceOf(Map),
   // Whether All projects' filters narrow the read.
   filtered: PropTypes.bool,
-  // Whether the filtered read is still on its way (the last read's rows
-  // are shown meanwhile).
+  // Whether the filtered read is still on its way (the last read's
+  // projects are shown meanwhile, none of their numbers).
   counting: PropTypes.bool,
   // Whether `data` is the counts read: every row's numbers, its topics
   // (Worth a look, New topics) still on their way.
   partial: PropTypes.bool,
-  // While partial, how many shared topics and movers the last read showed:
-  // their places are held until the full read lands.
+  // While counting or partial, the places the last read's shared topics
+  // (each group's parts: whether each has a second line) and movers (how
+  // many) took: held until the full read lands (`heldPlaces`).
   held: PropTypes.shape({
-    shared: PropTypes.number,
+    shared: PropTypes.arrayOf(PropTypes.arrayOf(PropTypes.bool)),
     movers: PropTypes.number,
   }),
   // Those filters as the read sends them; a dashboard widget keeps them.

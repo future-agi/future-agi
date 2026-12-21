@@ -22,7 +22,7 @@ import pytest
 from django.core.cache import cache
 
 from tracer.services import instant_eval_rows as rows_service
-from tracer.services.topics import scope
+from tracer.services.topics import analytics, scope
 from tracer.tests import test_topics_filters_org_filtered_read as filtered_tests
 from tracer.tests import test_topics_filters_split_2_scope as scope_tests
 from tracer.tests import test_topics_org_admin_1_org_overview as org_tests
@@ -133,6 +133,41 @@ def test_a_project_the_filters_match_nothing_in_says_no_match_in_the_counts(
 
     assert row["matched"] is False
     assert (row["sessions"], row["sessions_all"]) == (0, 1)
+
+
+class SharedStamped(filtered_tests.StampedOverview):
+    """The stamped analytics with the real shared reads, kept in the cache
+    as the page's reads keep them."""
+
+    shared_read = staticmethod(analytics.shared_read)
+
+
+def test_a_session_landing_between_the_counts_and_the_full_read_moves_no_number(
+    auth_client, observe_project, fake, monkeypatch
+):
+    overview = filtered_tests._stand_in(monkeypatch, SharedStamped())
+    live(observe_project)
+    for index in range(3):
+        _fact(observe_project, f"s-{index}", END - timedelta(hours=1 + index))
+    overview.totals = {
+        START_END: filtered_tests._totals(2, 1),
+        PREVIOUS: filtered_tests._totals(1, 1),
+    }
+    monkeypatch.setattr(scope, "matching_unit_ids", _keeping({"s-0", "s-1"}))
+
+    counts = _result(auth_client.get(URL, _filtered(part="counts")))
+    # Live ingest: a session lands before the full read.
+    _fact(observe_project, "s-late", END - timedelta(minutes=30))
+    full = _result(auth_client.get(URL, _filtered()))
+
+    # The week's units before any filter are counted once, under the lens's
+    # stamp, as the matched units are: the header says the same "2 of 3".
+    [painted], [row] = counts["projects"], full["projects"]
+    assert (painted["sessions"], painted["sessions_all"]) == (2, 3)
+    assert {name: row[name] for name in NUMBERS} == {
+        name: painted[name] for name in NUMBERS
+    }
+    assert full["total"] == counts["total"] == {"sessions": 3, "matched_sessions": 2}
 
 
 def test_a_full_answer_kept_answers_the_counts_and_never_the_reverse(

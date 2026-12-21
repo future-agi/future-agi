@@ -27,6 +27,7 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
 import OrgOverview from "../OrgOverview";
 import {
   changeText,
+  heldPlaces,
   measureText,
   outcomeTopic,
   pointsText,
@@ -277,7 +278,9 @@ describe("All projects", () => {
 
   // QA: while the filtered read was on its way, the last read's rows said
   // "55.2k of 55.2k this week": no match count is printed until it lands.
-  it("says Counting… while the filtered read is on its way", () => {
+  // Nor any other of the last read's numbers under the new filters' chips:
+  // each row keeps its project and its place, each section its outline.
+  it("says Counting… and shows none of the last read's numbers while the filtered read is on its way", () => {
     render(
       <MemoryRouter>
         <ThemeProvider theme={theme}>
@@ -289,12 +292,100 @@ describe("All projects", () => {
             range={RANGE}
             filtered
             counting
+            held={heldPlaces(DATA)}
           />
         </ThemeProvider>
       </MemoryRouter>,
     );
     expect(screen.getByTestId("org-total")).toHaveTextContent("Counting…");
     expect(screen.getByTestId("org-total")).not.toHaveTextContent(" of ");
+    const row = screen.getByRole("row", {
+      name: "Open Topics for support-agent",
+    });
+    expect(within(row).getByText("support-agent")).toBeVisible();
+    expect(row).toHaveAttribute("aria-busy", "true");
+    for (const stale of ["1.2k", "vs last week", "75%", "3 pts", "Refund"]) {
+      expect(row).not.toHaveTextContent(stale);
+    }
+    expect(within(row).getAllByTestId("org-numbers-pending")).toHaveLength(3);
+    expect(within(row).getAllByTestId("org-topics-pending")).toHaveLength(2);
+    const quiet = screen.getByRole("row", {
+      name: "Open Topics for voice-clinic",
+    });
+    expect(quiet).not.toHaveTextContent("Same as last week");
+    expect(quiet).not.toHaveTextContent("Nothing new");
+    // The last read's shared topic and mover are not shown: their places
+    // are.
+    expect(screen.queryByText("Talk to a human")).toBeNull();
+    expect(screen.queryByText("Refund status")).toBeNull();
+    expect(screen.getAllByTestId("org-shared-held-group")).toHaveLength(1);
+    expect(screen.getByTestId("org-section-held").children).toHaveLength(1);
+  });
+
+  // Shared across agents' outline is the section itself, its groups not
+  // yet read: the same heading, line and grid, a group's cell for each
+  // group the last read showed and a line for each part, so the page
+  // below it stays where it is when the groups land.
+  it("holds Shared across agents in its own grid, group for group", () => {
+    const counts = { ...DATA, shared_topics: [], movers: [] };
+    const page = (data, partial) => (
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview
+            data={data}
+            range={RANGE}
+            filtered
+            partial={partial}
+            held={partial ? heldPlaces(DATA) : null}
+          />
+        </ThemeProvider>
+      </MemoryRouter>
+    );
+    const { rerender } = render(page(counts, true));
+    const outline = screen
+      .getByRole("heading", { name: "Shared across agents" })
+      .closest("section");
+    expect(outline).toHaveAttribute("aria-busy", "true");
+    expect(
+      within(outline).getByText("Topics that show up in more than one agent"),
+    ).toBeVisible();
+    const heldGrid = screen.getByTestId("org-shared-held");
+    const [heldGroup] = within(heldGrid).getAllByTestId(
+      "org-shared-held-group",
+    );
+    const parts = within(heldGroup).getAllByTestId("org-shared-held-part");
+    expect(parts).toHaveLength(2);
+    // "Speak to a nurse" names its own topic under its project: two lines.
+    expect(parts[0].firstChild.children).toHaveLength(1);
+    expect(parts[1].firstChild.children).toHaveLength(2);
+    // Not a bordered list: the section's own cells.
+    expect(heldGrid.closest("[data-testid='org-section-held']")).toBeNull();
+    const heldShape = {
+      grid: heldGrid.className,
+      group: heldGroup.className,
+      title: heldGroup.firstChild.className,
+      children: outline.children.length,
+    };
+
+    rerender(page(DATA, false));
+    const section = screen
+      .getByRole("heading", { name: "Shared across agents" })
+      .closest("section");
+    expect(section).not.toHaveAttribute("aria-busy");
+    expect(screen.queryByTestId("org-shared-held")).toBeNull();
+    const grid = section.lastChild;
+    const [group] = grid.children;
+    // The same layout, cell for cell: the same styles, the same count.
+    expect({
+      grid: grid.className,
+      group: group.className,
+      title: group.firstChild.className,
+      children: section.children.length,
+    }).toEqual(heldShape);
+    expect(grid.children).toHaveLength(heldGrid.children.length);
+    expect(
+      within(group).getAllByRole("button", { name: /^Open “/ }),
+    ).toHaveLength(parts.length);
   });
 
   // The counts paint first: each row's numbers and "No match" at once, its
@@ -322,7 +413,7 @@ describe("All projects", () => {
       projects: [DATA.projects[0], { ...counts.projects[1], new_topics: 0 }],
     };
     // The last read showed two movers: their places are held.
-    const held = { shared: 0, movers: 2 };
+    const held = { shared: [], movers: 2 };
     const page = (data, partial) => (
       <MemoryRouter>
         <ThemeProvider theme={theme}>

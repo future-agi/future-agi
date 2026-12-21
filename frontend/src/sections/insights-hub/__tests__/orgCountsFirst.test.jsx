@@ -7,7 +7,7 @@ vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
 
 import axios from "src/utils/axios";
 import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
-import { orgPage } from "../orgOverviewModel";
+import { heldPlaces, orgPage } from "../orgOverviewModel";
 import { useOrgPage } from "../useOrgPage";
 
 // All projects under a filter: the counts read is sent beside the full
@@ -112,16 +112,18 @@ describe("All projects' counts first", () => {
     // Both reads go out at once: the full one, and the counts beside it.
     await waitFor(() => expect(parts()).toHaveLength(3));
     expect(parts().filter((part) => part === "counts")).toHaveLength(1);
-    // Neither is in: the last read's rows, counting.
+    // Neither is in: the last read's rows, counting, its two movers'
+    // places held.
     expect(result.current.data).toEqual(UNFILTERED);
     expect(result.current.counting).toBe(true);
+    expect(result.current.held).toEqual({ shared: [], movers: 2 });
 
     await act(async () => reads.counts.resolve({ data: { result: COUNTS } }));
     await waitFor(() => expect(result.current.partial).toBe(true));
     expect(result.current.data).toEqual(COUNTS);
     expect(result.current.counting).toBe(false);
     // The last read's two movers keep their places.
-    expect(result.current.held).toEqual({ shared: 0, movers: 2 });
+    expect(result.current.held).toEqual({ shared: [], movers: 2 });
 
     await act(async () => reads.all.resolve({ data: { result: FULL } }));
     await waitFor(() => expect(result.current.partial).toBe(false));
@@ -187,13 +189,33 @@ describe("orgPage", () => {
   it("shows the counts while the full read is out, the full read after", () => {
     const partial = orgPage(true, before, { data: COUNTS });
     expect(partial).toMatchObject({ data: COUNTS, partial: true });
-    expect(partial.held).toEqual({ shared: 0, movers: 2 });
+    expect(partial.held).toEqual({ shared: [], movers: 2 });
     const full = orgPage(true, { data: FULL }, { data: COUNTS });
     expect(full).toMatchObject({ data: FULL, partial: false });
     // Without a last read, no place is held.
     expect(orgPage(true, none, { data: COUNTS }).held).toEqual({
-      shared: 0,
+      shared: [],
       movers: 0,
     });
+  });
+
+  it("holds each shared group's parts, a second line where a part names its own topic", () => {
+    const shared = [
+      {
+        name: "Talk to a human",
+        per_project: [
+          { name: "Talk to a human" },
+          { name: "Speak to a nurse" },
+        ],
+      },
+      { name: "Refunds", per_project: [{ name: "Refunds" }] },
+    ];
+    const last = { ...UNFILTERED, shared_topics: shared };
+    const held = { shared: [[false, true], [false]], movers: 2 };
+    expect(heldPlaces(last)).toEqual(held);
+    // Held while counting and while only the counts are in, alike.
+    const prior = { data: last, isPlaceholderData: true };
+    expect(orgPage(true, prior, none).held).toEqual(held);
+    expect(orgPage(true, prior, { data: COUNTS }).held).toEqual(held);
   });
 });

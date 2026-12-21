@@ -700,6 +700,26 @@ def _totals_of(mods, project, unit: str, window, matching, stamp) -> Callable | 
     )
 
 
+def _all_units_of(mods, project, unit: str, window, stamp, store) -> Callable[[], int]:
+    """The window's units before any filter (a filtered row's
+    ``sessions_all``), kept under the lens's stamp as its window totals are
+    (``analytics.shared_read``): the counts (``COUNTS``) and the full read
+    sent beside them count them once and print the same number, as they
+    print the same matched units. Without a stamp or the analytics they
+    are counted here, in each read."""
+
+    def count() -> int:
+        return store.facts(project, unit=unit, window=window).count()
+
+    shared = getattr(getattr(mods, "analytics", None), "shared_read", None)
+    if stamp is None or shared is None:
+        return count
+    payload = {"unit": unit, "window": list(window)}
+    return lambda: int(
+        shared("org_units_all", project, WANT, payload, count, stamp=stamp)
+    )
+
+
 # The 14 days' ids, left to be joined from the two weeks' (``_scopes``).
 _JOIN = object()
 
@@ -993,6 +1013,7 @@ def _live_row(
     )
     stamp = (want_context or {}).get("stamp")
     totals_of = _totals_of(mods, project, unit, window, matching, stamp)
+    all_units = _all_units_of(mods, project, unit, window, stamp, store)
     # Under filters, the compare window's units, outcomes and rate: one read
     # of its totals (kept as the window's are), not three passes over the
     # filtered units. Without filters the three counts read the window
@@ -1012,11 +1033,7 @@ def _live_row(
         days = _totals_days(totals)
         found = {
             "sessions": sessions,
-            "sessions_all": (
-                sessions
-                if matching is None
-                else store.facts(project, unit=unit, window=window).count()
-            ),
+            "sessions_all": sessions if matching is None else all_units(),
             "outcomes": outcomes if outcomes is not None else _outcomes(facts),
             "daily": days if days is not None else _daily(facts, window[1]),
             "value": None,
@@ -1587,9 +1604,11 @@ def overview(
     movers. The page asks for it beside the full answer (ALL) and paints
     it first. Both read the filters' units once between them
     (``scope.matching_unit_ids`` waits for a read under way), and the
-    counts' window totals are the ones the full rows read (kept under the
-    lens's stamp, ``analytics.shared_read``), so each number is the same in
-    both. A full answer kept already answers the counts too."""
+    counts' window totals and units before any filter are the ones the full
+    rows read (kept under the lens's stamp, ``analytics.shared_read``), so
+    each number is the same in both, though sessions land between them. A
+    project with no stamp (its topics never read) counts each in each read.
+    A full answer kept already answers the counts too."""
     projects = list(projects)
     filters = list(filters or [])
     if not projects:
