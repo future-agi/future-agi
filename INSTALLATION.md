@@ -1928,8 +1928,13 @@ it off. If you change no setting, the upgrade does the following:
   The production Compose overlay only inspects: its
   `clickhouse-native-bootstrap` job reports `native:040_trajectory_store` as
   pending and boot waits until you apply it once by hand with
-  `--phase native --apply`. See "Upgrading an existing install: the trajectory
-  store columns" in
+  `--phase native --apply`. Its `clickhouse-cdc-bootstrap` job also only
+  inspects, and this release adds two CDC upgrades (new `model_hub_dataset`
+  and `model_hub_score` columns, `cdc_006` and `cdc_007`), so after the native
+  apply also run `clickhouse-cdc-bootstrap --phase cdc --apply
+  --wait-for-mirrors --timeout 900` once; until then that job reports
+  `"derived_upgrade_required": true` and boot waits. See "Upgrading an
+  existing install: the trajectory store columns" in
   [`deploy/README.md`](deploy/README.md#upgrading-an-existing-install-the-trajectory-store-columns).
 - **Your own ClickHouse.** With an external ClickHouse, the bootstrap
   connects as the application's ClickHouse user (`CH_USERNAME`). That user
