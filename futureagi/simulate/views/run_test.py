@@ -404,9 +404,7 @@ def _filter_run_test_list(
     if query_data.get("environment_runs"):
         queryset = queryset.filter(
             Exists(
-                HostedHarnessJob.no_workspace_objects.filter(
-                    run_test_id=OuterRef("pk")
-                )
+                HostedHarnessJob.no_workspace_objects.filter(run_test_id=OuterRef("pk"))
             )
         )
 
