@@ -615,7 +615,7 @@ def _candidate_upload(fix_run: AgentFixRun, attempt: int, tree: bytes) -> Archiv
     )
 
 
-def _refuse_locked_changes(
+def refuse_locked_changes(
     locked: list[str], base: dict[str, bytes], files: dict[str, bytes]
 ) -> None:
     """Refuse a candidate whose files differ from the base on any locked path."""
@@ -631,6 +631,9 @@ def _refuse_locked_changes(
             f"the candidate changes locked files: {', '.join(hits)}",
             status_code=422,
         )
+
+
+_refuse_locked_changes = refuse_locked_changes
 
 
 def _patch(base: dict[str, bytes], files: dict[str, bytes]) -> bytes:
