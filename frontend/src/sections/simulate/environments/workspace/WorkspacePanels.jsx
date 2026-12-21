@@ -572,7 +572,7 @@ export default function WorkspacePanels({
             bgcolor: settingsOpen ? "action.selected" : "transparent",
           }}
         >
-          <Iconify icon="solar:settings-linear" width={16} />
+          <Iconify icon="solar:settings-linear" width={14} />
         </IconButton>
       </Stack>
 

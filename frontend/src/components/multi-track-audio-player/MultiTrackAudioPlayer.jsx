@@ -19,7 +19,7 @@ import { ShowComponent } from "../show";
 import Iconify from "../iconify";
 
 export const MemoizedBarsIcon = memo(() => (
-  <Iconify icon="svg-spinners:bars-scale" width={20} height={20} />
+  <Iconify icon="svg-spinners:bars-scale" width={18} height={18} />
 ));
 
 MemoizedBarsIcon.displayName = "MemoizedBarsIcon";
@@ -379,8 +379,8 @@ const MultiTrackAudioPlayer = ({
           >
             <Icon
               icon={isPlaying ? "solar:pause-linear" : "solar:play-linear"}
-              width={20}
-              height={20}
+              width={18}
+              height={18}
               color="text.primary"
               style={{ pointerEvents: "none" }}
             />

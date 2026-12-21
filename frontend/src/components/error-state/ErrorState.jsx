@@ -47,7 +47,7 @@ export default function ErrorState({
               retrying ? (
                 <CircularProgress size={14} color="inherit" />
               ) : (
-                <Iconify icon="solar:refresh-linear" width={16} />
+                <Iconify icon="solar:refresh-linear" width={14} />
               )
             }
             onClick={onRetry}

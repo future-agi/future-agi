@@ -143,7 +143,7 @@ const ExpressionFilterDialog = ({
     >
       <DialogTitle sx={{ pb: 1 }}>
         <Stack direction="row" alignItems="center" gap={1}>
-          <Iconify icon="solar:code-linear" width={20} />
+          <Iconify icon="solar:code-linear" width={18} />
           <Typography
             typography="m3"
             fontWeight="fontWeightSemiBold"
@@ -260,7 +260,7 @@ const ExpressionFilterDialog = ({
                     sx={{
                       fontFamily:
                         "ui-monospace, SFMono-Regular, Menlo, monospace",
-                      fontSize: 12,
+                      fontSize: 11,
                     }}
                   >
                     {ex.expr}

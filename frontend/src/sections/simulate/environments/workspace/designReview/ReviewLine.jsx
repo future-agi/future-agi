@@ -28,7 +28,7 @@ function LineAction({ icon, label, onClick, disabled = false, hint = null }) {
             "&:hover": { color: "text.primary" },
           }}
         >
-          <Iconify icon={icon} width={12} />
+          <Iconify icon={icon} width={11} />
         </IconButton>
       </span>
     </Tooltip>

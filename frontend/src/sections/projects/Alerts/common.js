@@ -1211,14 +1211,14 @@ export function getSimpleLineChartConfig(
       type: "datetime",
       convertedCatToNumeric: false, // include this explicitly
       labels: {
-        style: { fontSize: "12px", colors: axisLabelColor },
+        style: { fontSize: "11px", colors: axisLabelColor },
       },
     },
     yaxis: {
       min: yAxisMin,
       max: yAxisMax,
       labels: {
-        style: { fontSize: "12px", colors: axisLabelColor },
+        style: { fontSize: "11px", colors: axisLabelColor },
         formatter: (value) =>
           formatYAxisValue(value, alertChartUnit(customOptions) === "$"),
       },

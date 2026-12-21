@@ -105,7 +105,7 @@ const EvalsChartsGenerator = ({ id, series, subLabel, label, onZoom }) => {
           w.config.series[seriesIndex]?.name || "Label: Not Available";
 
         return `
-        <div style="padding: 8px; border-radius: 8px; border-left: 4px solid #007bff; font-size: 14px; min-width: 180px;">
+        <div style="padding: 8px; border-radius: 8px; border-left: 4px solid #007bff; font-size: 13px; min-width: 180px;">
         <div style="margin-bottom: 6px;">
           ${formattedDate}
         </div>
@@ -123,7 +123,7 @@ const EvalsChartsGenerator = ({ id, series, subLabel, label, onZoom }) => {
       show: true,
       position: "top",
       horizontalAlign: "left",
-      fontSize: "12px",
+      fontSize: "11px",
       labels: {
         colors: "var(--text-primary)",
       },

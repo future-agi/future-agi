@@ -150,7 +150,7 @@ const ChooseWinnerDrawerChild = ({
             </Typography>
           )}
         </Stack>
-        <Typography fontWeight={600} fontSize="12px" color="text.primary">
+        <Typography fontWeight={600} fontSize="11px" color="text.primary">
           Variables
         </Typography>
         <Box

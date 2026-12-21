@@ -78,7 +78,7 @@ export default function CandidateSelect({
           aria-haspopup="menu"
           aria-label={`Candidate ${current.label}. Change candidate`}
           data-testid="candidate-select"
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           sx={{
             typography: "s2",
             borderColor: "divider",
@@ -160,7 +160,7 @@ export default function CandidateSelect({
             data-testid="candidate-match-other-dataset"
           >
             <ListItemIcon>
-              <Iconify icon="solar:key-linear" width={18} />
+              <Iconify icon="solar:key-linear" width={16} />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s2" }}>
               {matchLabel}

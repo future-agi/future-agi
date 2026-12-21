@@ -37,7 +37,7 @@ export default function MarkExpectedButton({
         variant="contained"
         color="primary"
         disabled
-        startIcon={<Iconify icon="solar:check-circle-linear" width={16} />}
+        startIcon={<Iconify icon="solar:check-circle-linear" width={14} />}
       >
         Marked
       </Button>

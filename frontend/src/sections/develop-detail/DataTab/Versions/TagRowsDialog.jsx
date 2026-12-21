@@ -101,7 +101,7 @@ export default function TagRowsDialog({
             <Button
               size="small"
               variant="outlined"
-              startIcon={<Iconify icon="solar:tag-linear" width={16} />}
+              startIcon={<Iconify icon="solar:tag-linear" width={14} />}
               onClick={(e) => setAnchor(e.currentTarget)}
               sx={{ mt: pickedTags.length ? 1 : 0 }}
               data-testid="tag-rows-choose"
