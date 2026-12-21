@@ -2,10 +2,10 @@
 test split on a locked default pair, and verify an agent version on them in a run the
 user's reads never show."""
 
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from hashlib import sha256
-import time
 from typing import TypeVar
 from uuid import UUID, uuid4
 

@@ -274,6 +274,7 @@ def read_then_mark(
     served = read(readable)
     if readable is None:
         return served
+
     def _mark() -> _Served:
         with transaction.atomic():
             marked = cases_readable(request, environment)
@@ -313,6 +314,7 @@ def import_readable(
         traces = SessionTraces(environment.id)
     seen = frozenset(preview_required_held_back(environment).seen_keys)
     keys = _shown_keys(environment, evidence_import, seen, traces)
+
     # Marked only now, as before: first every case it may read, then the cases the
     # read shows.
     def _mark() -> Readable:
