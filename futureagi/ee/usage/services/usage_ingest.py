@@ -101,6 +101,44 @@ def derive_event_id(name: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, name))
 
 
+def derive_org_event_id(
+    org_id: str | uuid.UUID,
+    *,
+    source_system: str,
+    source_ref: str,
+    event_type: str,
+    dimension: str,
+    client_event_id: str | uuid.UUID,
+) -> uuid.UUID:
+    """Derive the deterministic org-bound storage UUIDv5 from event identity.
+
+    Binds persisted ``UsageEventLog.event_id`` and
+    ``UsageEventRecord.event_uuid`` to ``org_id`` and event identity so one
+    organization cannot squat on or collide with another organization's
+    ``event_id``.
+    """
+    return uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        (
+            f"usage-ingest:v1:{str(org_id).lower()}:"
+            f"{source_system}:{source_ref}:{event_type}:{dimension}:"
+            f"{str(client_event_id).lower()}"
+        ),
+    )
+
+
+def storage_event_id_for_event(item: dict[str, Any]) -> uuid.UUID:
+    """Derive the org-bound storage UUIDv5 for a schema-valid event dict."""
+    return derive_org_event_id(
+        item["org_id"],
+        source_system=item["source"]["system"],
+        source_ref=item["source"]["ref"],
+        event_type=item["event_type"],
+        dimension=item["dimension"],
+        client_event_id=item["event_id"],
+    )
+
+
 def canonical_bytes(event: dict[str, Any]) -> bytes:
     """The RFC 8785 form of an event (it holds no JSON numbers)."""
     return json.dumps(
@@ -346,8 +384,17 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
         raise _Refused("occurred_at_in_future", "more than 5 minutes ahead")
     if received_at - occurred > LATENESS_WINDOW:
         raise _Refused("beyond_lateness_window", "older than 35 days")
+    storage_event_id = derive_org_event_id(
+        org.pk,
+        source_system=system,
+        source_ref=item["source"]["ref"],
+        event_type=item["event_type"],
+        dimension=item["dimension"],
+        client_event_id=event_id,
+    )
     return {
         "event_id": event_id,
+        "storage_event_id": storage_event_id,
         "org": org,
         "occurred": occurred,
         "quantity": quantity,
@@ -364,10 +411,11 @@ def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> s
     attribution, source = item["attribution"], item["source"]
     attributes = dict(item["attributes"])
     period = ok["occurred"].strftime("%Y-%m")
+    storage_event_id = ok.get("storage_event_id", ok["event_id"])
     try:
         with transaction.atomic():
             log = UsageEventLog.objects.create(
-                event_id=ok["event_id"],
+                event_id=storage_event_id,
                 organization=ok["org"],
                 workspace_id=item["workspace_id"],
                 event_type=item["event_type"],
@@ -380,12 +428,13 @@ def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> s
                     **attributes,
                     "source": source["system"],
                     "source_id": source["ref"],
+                    "client_event_id": str(ok["event_id"]),
                 },
             )
             UsageEventRecord.objects.create(
                 event=log,
                 organization=ok["org"],
-                event_uuid=ok["event_id"],
+                event_uuid=storage_event_id,
                 product=item["product"],
                 unit=item["unit"],
                 source_system=source["system"],
@@ -404,8 +453,12 @@ def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> s
         return "accepted"
     except IntegrityError:
         pass
-    existing = UsageEventLog.objects.filter(event_id=ok["event_id"]).first()
-    record = UsageEventRecord.objects.filter(event_uuid=ok["event_id"]).first()
+    existing = UsageEventLog.objects.filter(
+        event_id=storage_event_id, organization=ok["org"]
+    ).first()
+    record = UsageEventRecord.objects.filter(
+        event_uuid=storage_event_id, organization=ok["org"]
+    ).first()
     if existing is None:
         raise _Refused("idempotency_conflict", "the event id is held by another record")
     if record is not None and record.payload_sha256:

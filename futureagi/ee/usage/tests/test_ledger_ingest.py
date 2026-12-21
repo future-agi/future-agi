@@ -73,9 +73,13 @@ def test_accept_then_duplicate_then_conflict(organization):
 
     assert (first.status, again.status) == ("accepted", "duplicate")
     assert (conflict.status, conflict.reason) == ("refused", "idempotency_conflict")
-    log = UsageEventLog.objects.get(event_id=event["event_id"])
+    stored_id = usage_ingest.storage_event_id_for_event(event)
+    assert stored_id != uuid.UUID(event["event_id"])
+    log = UsageEventLog.objects.get(event_id=stored_id)
     assert log.amount_raw == Decimal("5")  # never overwritten
+    assert log.properties["client_event_id"] == event["event_id"]
     record = UsageEventRecord.objects.get(event=log)
+    assert record.event_uuid == stored_id
     assert record.payload_sha256 == usage_ingest.payload_sha256(event)
     assert (record.product, record.source_system, record.schema_version) == (
         "evals",
@@ -88,7 +92,9 @@ def test_accept_then_duplicate_then_conflict(organization):
 def test_no_per_call_multiplication_and_utc_period(organization):
     event = _eval(organization, quantity="5", occurred_at="2026-11-30T23:59:59Z")
     (result,) = _ingest([event], received_at=NOW + timedelta(hours=12))
-    log = UsageEventLog.objects.get(event_id=event["event_id"])
+    log = UsageEventLog.objects.get(
+        event_id=usage_ingest.storage_event_id_for_event(event)
+    )
     assert result.status == "accepted"
     assert (log.amount_raw, log.period) == (Decimal("5"), "2026-11")
     (offset,) = _ingest(
@@ -244,3 +250,25 @@ class TestHttpRoute:
         credential, token = self._credential(organization, workspace.pk)
         assert token.startswith("fa_ledger_")
         assert credential.token_sha256 == usage_ingest.token_sha256(token) != token
+
+
+def test_event_id_is_org_bound_and_cross_org_cannot_squat(organization):
+    other = Organization.objects.create(name="Second Org")
+    shared_event_id = usage_ingest.derive_event_id("shared:external:v1:event-42")
+    org_a_event = {**_eval(organization, "a"), "event_id": shared_event_id}
+    org_b_event = {**_eval(other, "b"), "event_id": shared_event_id}
+
+    (res_a,) = _ingest([org_a_event])
+    (res_b,) = _ingest([org_b_event])
+    (dup_b,) = _ingest([dict(org_b_event)])
+
+    assert (res_a.status, res_b.status, dup_b.status) == (
+        "accepted",
+        "accepted",
+        "duplicate",
+    )
+    id_a = usage_ingest.storage_event_id_for_event(org_a_event)
+    id_b = usage_ingest.storage_event_id_for_event(org_b_event)
+    assert id_a != id_b
+    assert UsageEventLog.objects.get(event_id=id_a).organization_id == organization.pk
+    assert UsageEventLog.objects.get(event_id=id_b).organization_id == other.pk
