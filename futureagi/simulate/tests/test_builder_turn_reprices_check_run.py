@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -24,6 +25,7 @@ def _create_check_run_job(organization, workspace) -> HostedHarnessJob:
     environment = HostedHarnessJob.no_workspace_objects.create(
         organization=organization,
         workspace=workspace,
+        run_id=uuid.uuid4(),
         idempotency_key="env-reprice-check-run",
         payload={"source": {"kind": "github", "repository": "acme/agent"}},
     )
@@ -31,6 +33,7 @@ def _create_check_run_job(organization, workspace) -> HostedHarnessJob:
         organization=organization,
         workspace=workspace,
         environment=environment,
+        run_id=uuid.uuid4(),
         idempotency_key="source-reprice-check-run",
         payload={"metadata": {"simulation_only": True}},
     )
@@ -48,6 +51,7 @@ def _create_check_run_job(organization, workspace) -> HostedHarnessJob:
         workspace=workspace,
         environment=environment,
         fix_run=fix_run,
+        run_id=uuid.uuid4(),
         idempotency_key="check-run-reprice-turn",
         payload={"metadata": {"simulation_only": True}},
         fix_cost_usd=Decimal("0.0920"),
@@ -138,6 +142,7 @@ def test_bill_builder_turn_does_not_reprice_non_check_run_job(
     job = HostedHarnessJob.no_workspace_objects.create(
         organization=organization,
         workspace=workspace,
+        run_id=uuid.uuid4(),
         idempotency_key="plain-job-builder-turn",
         payload={"source": {"kind": "github", "repository": "acme/agent"}},
     )
