@@ -284,17 +284,17 @@ async def http_router(scope, receive, send):
 
 
 async def _startup_async_clients() -> None:
-    from tfc.utils.litellm_session import start_litellm_async_session
+    from tfc.utils.litellm_session import register_litellm_asgi_loop
 
-    await start_litellm_async_session()
+    register_litellm_asgi_loop()
 
 
 async def _shutdown_async_clients() -> None:
     from simulate.services.agent_fix_models import close_async_clients
-    from tfc.utils.litellm_session import close_litellm_async_session
+    from tfc.utils.litellm_session import close_litellm_async_clients
 
     await close_async_clients()
-    await close_litellm_async_session()
+    await close_litellm_async_clients()
 
 
 async def lifespan_handler(scope, receive, send):

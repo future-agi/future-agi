@@ -2751,9 +2751,6 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 with contextlib.suppress(Exception):
                     if cache.get(pending_key) == pending_run_id:
                         cache.delete(pending_key)
-            from tfc.utils.litellm_session import close_litellm_sync_thread_sessions
-
-            close_litellm_sync_thread_sessions()
             close_old_connections()
 
     @action(detail=True, methods=["get"], url_path="evaluation-configs")
