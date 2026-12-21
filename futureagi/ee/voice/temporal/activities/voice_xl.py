@@ -26,6 +26,7 @@ from simulate.temporal.types.activities import (
     FetchClientCallInput,
     FetchClientCallOutput,
 )
+from simulate.utils.ended_reason import EndedReasonSource, set_ended_reason
 
 logger = structlog.get_logger(__name__)
 
@@ -54,6 +55,33 @@ def _should_override_ended_reason(
         existing_clean in _GENERIC_HANGUP_REASONS
         and client_clean not in _GENERIC_HANGUP_REASONS
     )
+
+
+def _apply_client_ended_reason(
+    locked_call: CallExecution,
+    client_reason: str | None,
+    update_fields: list[str],
+    *,
+    allow_fill_empty: bool = True,
+) -> bool:
+    """Apply ``client_reason`` to ``locked_call`` through ``set_ended_reason`` when it
+    should supersede the stored end reason.
+
+    When ``allow_fill_empty`` is False (a time-window-matched customer leg on the
+    verified path), an empty primary ``ended_reason`` stays empty, while a generic
+    hangup (``assistant-ended-call`` / ``customer-ended-call``) is still superseded
+    by a specific provider reason such as ``exceeded-max-duration``.
+    """
+    if not allow_fill_empty and not (locked_call.ended_reason or "").strip():
+        return False
+    if not _should_override_ended_reason(locked_call.ended_reason, client_reason):
+        return False
+    for field in set_ended_reason(
+        locked_call, client_reason, EndedReasonSource.PROVIDER
+    ):
+        if field not in update_fields:
+            update_fields.append(field)
+    return True
 
 
 @activity.defn(name="fetch_client_call_data")
@@ -355,11 +383,12 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
                     locked_call.stereo_recording_url = stereo_url
                     update_fields.append("stereo_recording_url")
 
-                if _should_override_ended_reason(
-                    locked_call.ended_reason, client_call_data.ended_reason
-                ):
-                    locked_call.ended_reason = client_call_data.ended_reason
-                    update_fields.append("ended_reason")
+                _apply_client_ended_reason(
+                    locked_call,
+                    client_call_data.ended_reason,
+                    update_fields,
+                    allow_fill_empty=True,
+                )
 
                 if (
                     client_call_data.recording_available
@@ -759,9 +788,6 @@ async def fetch_verified_client_call_data(
                     if stereo_url and not locked_call.stereo_recording_url:
                         locked_call.stereo_recording_url = stereo_url
                         update_fields.append("stereo_recording_url")
-                    if client_call_data.ended_reason and not locked_call.ended_reason:
-                        locked_call.ended_reason = client_call_data.ended_reason
-                        update_fields.append("ended_reason")
                     if (
                         client_call_data.recording_available
                         and not locked_call.recording_available
@@ -778,6 +804,13 @@ async def fetch_verified_client_call_data(
                             client_call_data.transcript_available
                         )
                         update_fields.append("transcript_available")
+
+                _apply_client_ended_reason(
+                    locked_call,
+                    client_call_data.ended_reason,
+                    update_fields,
+                    allow_fill_empty=not customer_leg_only,
+                )
 
                 if client_log_url and not locked_call.customer_log_url:
                     locked_call.customer_log_url = client_log_url
