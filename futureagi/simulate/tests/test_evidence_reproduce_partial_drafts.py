@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -339,6 +340,7 @@ def test_second_reproduce_round_rebuilds_private_suite_for_newly_drafted_cases(
                 status_code=400,
             )
         run = HostedHarnessJob.no_workspace_objects.create(
+            run_id=uuid.uuid4(),
             organization=environment.organization,
             workspace=environment.workspace,
             environment=environment,
