@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -42,13 +45,21 @@ from simulate.models.env_hub import (
 )
 from simulate.serializers.env_hub import (
     CATALOG_SCHEMA_ID,
+    CatalogDataSource,
+    CatalogGroup,
     validate_catalog_document,
     validate_catalog_entry,
 )
 from simulate.services.env_hub.preview import PreviewSplit, WithheldKind
 from simulate.services.env_hub.publishing import (
+    OFFICIAL_MANIFEST_PATH,
     OFFICIAL_PUBLISHER_HANDLE,
+    UnpublishedReason,
     seed_official,
+)
+from simulate.services.public_benchmark_runtime import (
+    SOURCE_MODE_BUNDLED_SUITE,
+    SOURCE_MODE_PINNED_ARCHIVE,
 )
 from simulate.views.env_hub import (
     PUBLIC_CACHE_CONTROL,
@@ -265,6 +276,68 @@ def _create_replay(
         published_at=now if published else None,
         withdrawn_at=now if withdrawn else None,
     )
+
+
+def _digest(seed_text: str) -> str:
+    return "sha256:" + hashlib.sha256(seed_text.encode("utf-8")).hexdigest()
+
+
+def _write_confirmed_official_manifest(tmp_path: Path) -> Path:
+    document = json.loads(OFFICIAL_MANIFEST_PATH.read_text(encoding="utf-8"))
+    for entry in document["entries"]:
+        if entry["name"] not in XE21_UNCONFIRMED_NAMES:
+            entry["confirmed_by"] = "Jane Doe"
+            entry["confirmed_on"] = "2026-12-20"
+    manifest_path = tmp_path / "env_hub_official_confirmed.json"
+    manifest_path.write_text(json.dumps(document, indent=2), encoding="utf-8")
+    return manifest_path
+
+
+def _create_system_release_pair(
+    *,
+    env_name: str,
+    suite_name: str,
+    env_manifest: dict[str, Any] | None = None,
+    suite_manifest: dict[str, Any] | None = None,
+) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
+    environment_release = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=None,
+        workspace=None,
+        digest=_digest(f"env:{env_name}"),
+        name=env_name,
+        object_key=f"harness-releases/test/env/{env_name}.tar.gz",
+        manifest=env_manifest if env_manifest is not None else {"name": env_name},
+    )
+    suite_release = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=None,
+        workspace=None,
+        digest=_digest(f"suite:{suite_name}"),
+        name=suite_name,
+        environment=environment_release,
+        object_key=f"harness-releases/test/suite/{suite_name}.tar.gz",
+        manifest=(
+            suite_manifest
+            if suite_manifest is not None
+            else {
+                "name": suite_name,
+                "scenarios": [
+                    {
+                        "key": "task-1",
+                        "path": "scenarios/task-1",
+                        "origin": "base",
+                        "split": "train",
+                    },
+                    {
+                        "key": "task-2",
+                        "path": "scenarios/task-2",
+                        "origin": "base",
+                        "split": "test",
+                    },
+                ],
+            }
+        ),
+    )
+    return environment_release, suite_release
 
 
 # --- 1. Feature flag ENV_HUB_PUBLIC_API (default OFF -> 404 everywhere) ---------------------
@@ -864,6 +937,197 @@ def test_detail_versions_fork_graph_and_eval_cards(
 
 
 @override_settings(ENV_HUB_PUBLIC_API=True)
+def test_public_forks_hide_non_public_parents_in_list_and_detail_without_extra_queries(
+    anon_client: APIClient, org: Organization
+):
+    now = timezone.now()
+    fork_publisher = _create_publisher(
+        org,
+        handle="fork-author",
+        tier=Publisher.Tier.COMMUNITY,
+        display_name="Fork Author",
+    )
+    visible_parent_publisher = _create_publisher(
+        org,
+        handle="visible-parent-pub",
+        tier=Publisher.Tier.OFFICIAL,
+        display_name="Visible Parent Publisher",
+    )
+    visible_parent = _create_version(
+        _create_entry(
+            visible_parent_publisher,
+            name="visible-parent",
+            title="Visible Parent",
+        ),
+        version="1.2.0",
+        package_digest=PARENT_PACKAGE_DIGEST,
+    )
+    _create_version(
+        _create_entry(
+            fork_publisher,
+            name="fork-of-visible",
+            title="Fork Of Visible",
+        ),
+        parent_version=visible_parent,
+    )
+
+    hidden_parent_specs = [
+        (
+            "unlisted",
+            "hidden-unlisted-pub",
+            "hidden-unlisted-parent",
+            {},
+            {"status": EnvHubEntryStatus.UNLISTED},
+            {},
+        ),
+        (
+            "unpublished",
+            "hidden-unpublished-pub",
+            "hidden-unpublished-parent",
+            {},
+            {},
+            {"published": False, "set_latest": False},
+        ),
+        (
+            "quarantined",
+            "hidden-quarantined-pub",
+            "hidden-quarantined-parent",
+            {},
+            {"status": EnvHubEntryStatus.QUARANTINED},
+            {},
+        ),
+        (
+            "removed",
+            "hidden-removed-pub",
+            "hidden-removed-parent",
+            {},
+            {"status": EnvHubEntryStatus.REMOVED},
+            {},
+        ),
+        (
+            "suspended-publisher",
+            "hidden-suspended-pub",
+            "hidden-suspended-parent",
+            {"suspended_at": now},
+            {},
+            {},
+        ),
+        (
+            "erased-publisher",
+            "hidden-erased-pub",
+            "hidden-erased-parent",
+            {"erased_at": now},
+            {},
+            {},
+        ),
+        (
+            "private",
+            "hidden-private-pub",
+            "hidden-private-parent",
+            {},
+            {"visibility": EnvHubVisibility.PRIVATE, "owner_org": org},
+            {},
+        ),
+    ]
+
+    hidden_cases: list[tuple[str, str, str, str]] = []
+    for (
+        label,
+        secret_handle,
+        secret_name,
+        publisher_kwargs,
+        entry_kwargs,
+        version_kwargs,
+    ) in hidden_parent_specs:
+        secret_digest = _digest(f"hidden-parent:{label}")
+        parent_publisher = _create_publisher(
+            org,
+            handle=secret_handle,
+            tier=Publisher.Tier.COMMUNITY,
+            display_name=f"Hidden {label}",
+            **publisher_kwargs,
+        )
+        parent_entry = _create_entry(
+            parent_publisher,
+            name=secret_name,
+            title=f"Hidden Parent {label}",
+            **entry_kwargs,
+        )
+        parent_version = _create_version(
+            parent_entry,
+            package_digest=secret_digest,
+            **version_kwargs,
+        )
+        fork_entry = _create_entry(
+            fork_publisher,
+            name=f"fork-of-{label}",
+            title=f"Public Fork {label}",
+        )
+        _create_version(fork_entry, parent_version=parent_version)
+        hidden_cases.append((label, secret_handle, secret_name, secret_digest))
+
+    expected_visible_parent = {
+        "ref": "@visible-parent-pub/visible-parent",
+        "version": "1.2.0",
+        "package_digest": PARENT_PACKAGE_DIGEST,
+    }
+
+    with assert_no_sql_writes() as captured:
+        list_resp = anon_client.get(BASE_URL)
+
+    assert list_resp.status_code == 200
+    assert len(captured.captured_queries) == 2
+    for query in captured.captured_queries:
+        sql = query["sql"].lower()
+        assert "preview" not in sql
+        assert "certification_report" not in sql
+
+    list_body = list_resp.json()
+    assert list_body["total"] == len(hidden_cases) + 2
+    validate_catalog_document(
+        {
+            "schema": list_body["schema"],
+            "generated_at": list_body["generated_at"],
+            "entries": list_body["entries"],
+        }
+    )
+
+    raw_list = list_resp.content.decode("utf-8")
+    entries_by_name = {entry["name"]: entry for entry in list_body["entries"]}
+    assert entries_by_name["fork-of-visible"]["forked_from"] == expected_visible_parent
+
+    for label, secret_handle, secret_name, secret_digest in hidden_cases:
+        assert entries_by_name[f"fork-of-{label}"]["forked_from"] is None, label
+        assert secret_handle not in raw_list, label
+        assert secret_name not in raw_list, label
+        assert secret_digest not in raw_list, label
+
+    with assert_no_sql_writes():
+        visible_detail_resp = anon_client.get(
+            f"{BASE_URL}fork-author/fork-of-visible/"
+        )
+    assert visible_detail_resp.status_code == 200
+    visible_detail = visible_detail_resp.json()
+    assert visible_detail["entry"]["forked_from"] == expected_visible_parent
+    assert visible_detail["fork_graph"]["parent"] == expected_visible_parent
+
+    for label, secret_handle, secret_name, secret_digest in hidden_cases:
+        with assert_no_sql_writes():
+            detail_resp = anon_client.get(
+                f"{BASE_URL}fork-author/fork-of-{label}/"
+            )
+        assert detail_resp.status_code == 200, label
+        detail_body = detail_resp.json()
+        validate_catalog_entry(detail_body["entry"])
+        assert detail_body["entry"]["forked_from"] is None, label
+        assert detail_body["fork_graph"]["parent"] is None, label
+        raw_detail = detail_resp.content.decode("utf-8")
+        assert secret_handle not in raw_detail, label
+        assert secret_name not in raw_detail, label
+        assert secret_digest not in raw_detail, label
+
+
+@override_settings(ENV_HUB_PUBLIC_API=True)
 def test_tasks_endpoint_returns_train_cards_and_withheld_summary_only(
     anon_client: APIClient, org: Organization
 ):
@@ -1363,12 +1627,100 @@ def test_adversarial_no_held_out_or_internal_secret_leaks_across_all_endpoints(
 # --- 8. Flow B6 (API lane): seeded official catalog behind ENV_HUB_PUBLIC_API ---------------
 
 
-def test_flow_b6_flag_off_404_and_flag_on_lists_27_seeded_official_entries(
-    anon_client: APIClient,
+def test_flow_b6_flag_off_404_and_flag_on_lists_confirmed_sealed_entries(
+    anon_client: APIClient, tmp_path: Path
 ):
-    seed_result = seed_official()
-    assert len(seed_result.published) == 27
-    assert set(seed_result.unpublished) == XE21_UNCONFIRMED_NAMES
+    fixture_manifest = _write_confirmed_official_manifest(tmp_path)
+
+    for ready_env_name in ("retail", "hr", "clinic_scheduling"):
+        _create_system_release_pair(
+            env_name=ready_env_name,
+            suite_name=f"{ready_env_name}_base",
+        )
+
+    _create_system_release_pair(
+        env_name="tau-bench-retail",
+        suite_name="tau-bench-retail-suite",
+        env_manifest={
+            "source": "public_benchmark",
+            "benchmark_id": "tau-bench-retail",
+            "source_mode": SOURCE_MODE_PINNED_ARCHIVE,
+        },
+        suite_manifest={
+            "name": "tau-bench-retail-suite",
+            "source": "public_benchmark",
+            "benchmark_id": "tau-bench-retail",
+            "source_mode": SOURCE_MODE_PINNED_ARCHIVE,
+            "scenarios": [
+                {
+                    "key": "tau-1",
+                    "path": "scenarios/tau-1",
+                    "origin": "base",
+                    "split": "train",
+                },
+                {
+                    "key": "tau-2",
+                    "path": "scenarios/tau-2",
+                    "origin": "base",
+                    "split": "test",
+                },
+            ],
+        },
+    )
+
+    _create_system_release_pair(
+        env_name="bfcl-v3-simple",
+        suite_name="bfcl-v3-simple-suite",
+        env_manifest={
+            "source": "public_benchmark",
+            "benchmark_id": "bfcl-v3-simple",
+            "source_mode": SOURCE_MODE_BUNDLED_SUITE,
+        },
+        suite_manifest={
+            "name": "bfcl-v3-simple-suite",
+            "source": "public_benchmark",
+            "benchmark_id": "bfcl-v3-simple",
+            "source_mode": SOURCE_MODE_BUNDLED_SUITE,
+            "scenarios": [
+                {
+                    "key": "bfcl-1",
+                    "path": "scenarios/bfcl-1",
+                    "origin": "base",
+                    "split": "test",
+                },
+            ],
+        },
+    )
+
+    expected_published = {
+        "retail",
+        "hr-operations",
+        "clinic-scheduling",
+        "tau-bench-retail",
+        "bfcl-v3-simple",
+    }
+    seed_result = seed_official(manifest_path=fixture_manifest)
+    assert set(seed_result.published) == expected_published
+    assert len(seed_result.published) == 5
+    assert (
+        seed_result.unpublished["gsm8k"]
+        == UnpublishedReason.MISSING_SEALED_SUITE.value
+    )
+    for unconfirmed_name in XE21_UNCONFIRMED_NAMES:
+        assert (
+            seed_result.unpublished[unconfirmed_name]
+            == UnpublishedReason.MISSING_DATA_LICENSES.value
+        )
+    remaining_unpublished = {
+        name: reason
+        for name, reason in seed_result.unpublished.items()
+        if name not in XE21_UNCONFIRMED_NAMES
+    }
+    assert remaining_unpublished
+    assert all(
+        reason == UnpublishedReason.MISSING_SEALED_SUITE.value
+        for reason in remaining_unpublished.values()
+    )
 
     # Flag OFF -> 404 everywhere
     with override_settings(ENV_HUB_PUBLIC_API=False):
@@ -1377,18 +1729,19 @@ def test_flow_b6_flag_off_404_and_flag_on_lists_27_seeded_official_entries(
             f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/retail/",
             f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/hr-operations/tasks/",
             f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/retail/replays/",
+            f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/tau-bench-retail/",
+            f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/bfcl-v3-simple/",
         ):
             assert anon_client.get(url).status_code == 404
         assert anon_client.post(BASE_URL, {}, format="json").status_code == 404
 
-    # Flag ON -> lists all 27 confirmed seeded entries, excludes the 4 XE-21 rows
+    # Flag ON -> lists ONLY the 5 confirmed sealed entries in 2 SQL queries
     with override_settings(ENV_HUB_PUBLIC_API=True):
         with assert_no_sql_writes() as captured:
             list_resp = anon_client.get(BASE_URL)
         assert list_resp.status_code == 200
         assert list_resp["Cache-Control"] == EXPECTED_CACHE_CONTROL
         assert list_resp["ETag"]
-        # Constant O(1) query count (facet/total + paginated slice): no N+1 across 27 entries.
         assert len(captured.captured_queries) == 2
         for query in captured.captured_queries:
             assert "preview" not in query["sql"].lower()
@@ -1396,9 +1749,8 @@ def test_flow_b6_flag_off_404_and_flag_on_lists_27_seeded_official_entries(
 
         body = list_resp.json()
         assert body["schema"] == CATALOG_SCHEMA_ID
-        assert body["total"] == 27
-        assert len(body["entries"]) == 27
-        # Snake-case contract keys emitted verbatim (never mangled by camelCase renderers).
+        assert body["total"] == 5
+        assert len(body["entries"]) == 5
         first_entry = body["entries"][0]
         assert {
             "ors_name",
@@ -1422,12 +1774,40 @@ def test_flow_b6_flag_off_404_and_flag_on_lists_27_seeded_official_entries(
             }
         )
 
-        names = {entry["name"] for entry in body["entries"]}
-        assert names.isdisjoint(XE21_UNCONFIRMED_NAMES)
-        assert {"retail", "hr-operations", "clinic-scheduling"}.issubset(names)
+        entries_by_name = {entry["name"]: entry for entry in body["entries"]}
+        assert set(entries_by_name) == expected_published
 
-        # Spot-check detail, tasks, and replays on seeded entries with zero SQL writes
-        for name in ("retail", "hr-operations"):
+        for full_name in (
+            "retail",
+            "hr-operations",
+            "clinic-scheduling",
+            "tau-bench-retail",
+        ):
+            assert (
+                entries_by_name[full_name]["data_source"]
+                == CatalogDataSource.FULL.value
+            )
+            assert (
+                entries_by_name[full_name]["group"]
+                == CatalogGroup.ENVIRONMENTS.value
+            )
+
+        bfcl_entry = entries_by_name["bfcl-v3-simple"]
+        assert bfcl_entry["data_source"] == CatalogDataSource.REFERENCE_TASKS.value
+        assert bfcl_entry["group"] == CatalogGroup.BENCHMARK_PREVIEW.value
+        assert bfcl_entry["ors_name"] is None
+
+        # Unsealed gsm8k is absent from list and returns 404 on every public endpoint
+        assert "gsm8k" not in entries_by_name
+        for suffix in ("", "tasks/", "replays/"):
+            with assert_no_sql_writes():
+                unsealed_resp = anon_client.get(
+                    f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/gsm8k/{suffix}"
+                )
+            assert unsealed_resp.status_code == 404
+
+        # Spot-check detail, tasks, and replays on published entries with zero SQL writes
+        for name in ("retail", "hr-operations", "tau-bench-retail", "bfcl-v3-simple"):
             with assert_no_sql_writes():
                 detail_resp = anon_client.get(
                     f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/{name}/"
@@ -1450,9 +1830,46 @@ def test_flow_b6_flag_off_404_and_flag_on_lists_27_seeded_official_entries(
             assert replays_resp.json()["replays"] == []
 
         # Unconfirmed XE-21 entries return 404 on every public endpoint
+        assert set(entries_by_name).isdisjoint(XE21_UNCONFIRMED_NAMES)
         for unconfirmed_name in XE21_UNCONFIRMED_NAMES:
             for suffix in ("", "tasks/", "replays/"):
-                resp = anon_client.get(
-                    f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/{unconfirmed_name}/{suffix}"
-                )
+                with assert_no_sql_writes():
+                    resp = anon_client.get(
+                        f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/{unconfirmed_name}/{suffix}"
+                    )
                 assert resp.status_code == 404
+
+
+def test_flow_b6_shipped_manifest_publishes_zero_rows_and_public_list_returns_zero(
+    anon_client: APIClient,
+):
+    seed_result = seed_official()
+    assert seed_result.published == []
+    assert len(seed_result.unpublished) == 31
+
+    with override_settings(ENV_HUB_PUBLIC_API=True):
+        with assert_no_sql_writes():
+            list_resp = anon_client.get(BASE_URL)
+        assert list_resp.status_code == 200
+        body = list_resp.json()
+        assert body["total"] == 0
+        assert body["entries"] == []
+        validate_catalog_document(
+            {
+                "schema": body["schema"],
+                "generated_at": body["generated_at"],
+                "entries": body["entries"],
+            }
+        )
+        assert (
+            anon_client.get(
+                f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/retail/"
+            ).status_code
+            == 404
+        )
+        assert (
+            anon_client.get(
+                f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/gsm8k/"
+            ).status_code
+            == 404
+        )
