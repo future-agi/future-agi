@@ -13,14 +13,16 @@ import tempfile
 import unittest
 import warnings
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest import mock
 
 from deploy.tests import reference_inventory_sources as sources
 from scripts import update_rehearsal_call_snapshot_reference as call_snapshot
 from scripts import update_rehearsal_inventory as inventory
+from scripts import update_rehearsal_investigation_reference as investigation
 from scripts import update_rehearsal_shipping as shipping
 from scripts import update_rehearsal_test_execution_reference as test_execution
+from scripts import update_rehearsal_trace_reference as trace
 
 ROOT = Path(__file__).resolve().parents[2]
 # The scripts a test runs with runpy from futureagi/, where `scripts` is futureagi/scripts.
@@ -85,18 +87,8 @@ def shape_check(family):
     return env["inventory_shape"]
 
 
-NOT_PROVIDED = object()
-DJANGO_FIELDS = {"django.db.models.fields": SimpleNamespace(NOT_PROVIDED=NOT_PROVIDED)}
-
-
-def field(name, null=False, default=False, db_default=NOT_PROVIDED, **flags):
-    return SimpleNamespace(
-        name=name,
-        null=null,
-        has_default=lambda: default,
-        db_default=db_default,
-        **flags,
-    )
+def field(name, null=False, default=False, **flags):
+    return SimpleNamespace(name=name, null=null, has_default=lambda: default, **flags)
 
 
 def model(name, fields):
@@ -115,76 +107,179 @@ class InventoryShapeTests(unittest.TestCase):
     """The program-side check, on every shape of the four families named in review."""
 
     def test_each_reviewed_shape_is_accepted_and_anything_else_refused(self):
-        with mock.patch.dict("sys.modules", DJANGO_FIELDS):
-            for family, models in FAMILIES:
-                for name, shapes in models.items():
-                    common = inventory.common_fields(shapes)
-                    check = shape_check(family)
-                    for label, names in shapes.items():
-                        with self.subTest(family=family, model=name, shape=label):
-                            # Fields outside the common set are nullable, as reviewed.
-                            fields = [field(n, null=n not in common) for n in names]
-                            self.assertEqual(check(model(name, fields), shapes), label)
-                            drift = (
+        for family, models in FAMILIES:
+            for name, shapes in models.items():
+                common = inventory.common_fields(shapes)
+                check = shape_check(family)
+                for label, names in shapes.items():
+                    with self.subTest(family=family, model=name, shape=label):
+                        # Fields outside the common set are nullable, as reviewed.
+                        fields = [field(n, null=n not in common) for n in names]
+                        self.assertEqual(check(model(name, fields), shapes), label)
+                        drift = (
+                            "^"
+                            + family
+                            + "_reference: field inventory drift "
+                            + name
+                            + "$"
+                        )
+                        with self.assertRaisesRegex(AssertionError, drift):
+                            check(
+                                model(name, fields + [field("unreviewed", null=True)]),
+                                shapes,
+                            )
+                        kept = min(
+                            common
+                        )  # in every shape, so dropping it matches none
+                        with self.assertRaisesRegex(AssertionError, drift):
+                            check(
+                                model(name, [f for f in fields if f.name != kept]),
+                                shapes,
+                            )
+                        uncommon = [n for n in names if n not in common]
+                        if uncommon:
+                            required = [
+                                field(n, null=n not in common and n != uncommon[0])
+                                for n in names
+                            ]
+                            with self.assertRaisesRegex(
+                                AssertionError,
                                 "^"
                                 + family
-                                + "_reference: field inventory drift "
+                                + "_reference: unwritten field without default "
                                 + name
-                                + "$"
-                            )
-                            with self.assertRaisesRegex(AssertionError, drift):
-                                check(
-                                    model(
-                                        name, fields + [field("unreviewed", null=True)]
-                                    ),
-                                    shapes,
-                                )
-                            kept = min(
-                                common
-                            )  # in every shape, so dropping it matches none
-                            with self.assertRaisesRegex(AssertionError, drift):
-                                check(
-                                    model(name, [f for f in fields if f.name != kept]),
-                                    shapes,
-                                )
-                            uncommon = [n for n in names if n not in common]
-                            if uncommon:
-                                required = [
-                                    field(n, null=n not in common and n != uncommon[0])
-                                    for n in names
-                                ]
-                                with self.assertRaisesRegex(
-                                    AssertionError,
-                                    "^"
-                                    + family
-                                    + "_reference: unwritten field without default "
-                                    + name
-                                    + "."
-                                    + uncommon[0]
-                                    + "$",
-                                ):
-                                    check(model(name, required), shapes)
+                                + "."
+                                + uncommon[0]
+                                + "$",
+                            ):
+                                check(model(name, required), shapes)
 
     def test_an_unwritten_field_needs_a_python_side_default(self):
         # The seed's comparators read the model's own values back, so a field
         # filled only by the database (db_default) would never compare equal.
         check = shape_check("f")
         shapes = {"v1": ("id",), "dev": ("id", "extra")}
-        with mock.patch.dict("sys.modules", DJANGO_FIELDS):
-            for ok in (
-                field("extra", null=True),
-                field("extra", default=True),
-                field("extra", auto_now=True),
-                field("extra", auto_now_add=True),
-            ):
-                with self.subTest(ok=ok):
-                    self.assertEqual(
-                        check(model("M", [field("id"), ok]), shapes), "dev"
-                    )
-            with self.assertRaisesRegex(
-                AssertionError, "unwritten field without default M.extra$"
-            ):
-                check(model("M", [field("id"), field("extra", db_default=0)]), shapes)
+        for ok in (
+            field("extra", null=True),
+            field("extra", default=True),
+            field("extra", auto_now=True),
+            field("extra", auto_now_add=True),
+        ):
+            with self.subTest(ok=ok):
+                self.assertEqual(check(model("M", [field("id"), ok]), shapes), "dev")
+        with self.assertRaisesRegex(
+            AssertionError, "unwritten field without default M.extra$"
+        ):
+            check(model("M", [field("id"), field("extra", db_default=0)]), shapes)
+
+
+# Each family's written fields, the inventory they are checked against and
+# the program that runs the shape check before any write.
+def written_families():
+    return (
+        (
+            "error_feed",
+            shipping.ERROR_FEED_REFERENCE_INVENTORY,
+            shipping.ERROR_FEED_REFERENCE_WRITTEN,
+            shipping.ERROR_FEED_REFERENCE_PREPARE,
+        ),
+        (
+            "call_snapshot",
+            call_snapshot.SNAPSHOT_INVENTORY,
+            call_snapshot.SNAPSHOT_WRITTEN,
+            call_snapshot.PREPARE,
+        ),
+        (
+            "test_execution",
+            test_execution.TEST_EXECUTION_INVENTORY,
+            test_execution.TEST_EXECUTION_WRITTEN,
+            test_execution.PREPARE,
+        ),
+        (
+            "call_execution",
+            test_execution.CALL_EXECUTION_INVENTORY,
+            test_execution.CALL_EXECUTION_WRITTEN,
+            test_execution.CALL_PREPARE,
+        ),
+        (
+            "trace",
+            trace.TRACE_REFERENCE_INVENTORY,
+            trace.TRACE_REFERENCE_WRITTEN,
+            trace.SCHEMA_CHECK,
+        ),
+        (
+            "investigation",
+            investigation.INVESTIGATION_REFERENCE_INVENTORY,
+            investigation.INVESTIGATION_REFERENCE_WRITTEN,
+            investigation.PLAIN_SCHEMA_CHECK,
+        ),
+    )
+
+
+class WrittenFieldTests(unittest.TestCase):
+    """Fields in every shape that a seed leaves unwritten need a default too."""
+
+    SHAPES = MappingProxyType({"v1": ("id", "a", "b"), "dev": ("id", "a", "b", "c")})
+
+    def test_check_written_refuses_a_list_a_seed_cannot_meet_on_every_shape(self):
+        shapes = {"M": self.SHAPES}
+        self.assertEqual(
+            inventory.check_written(shapes, {"M": ("id", "a")}), {"M": ("id", "a")}
+        )
+        for bad, message in (
+            ({}, "^written fields must name every inventory model$"),
+            (
+                {"M": ("id",), "N": ("id",)},
+                "^written fields must name every inventory model$",
+            ),
+            ({"M": ()}, "^malformed written fields for M$"),
+            ({"M": ["id"]}, "^malformed written fields for M$"),
+            ({"M": ("id", "id")}, "^malformed written fields for M$"),
+            (
+                {"M": ("id", "c")},
+                (
+                    "^M writes c, which shape v1 lacks; delete that shape if it is "
+                    "retired, else leave the field unwritten$"
+                ),
+            ),
+        ):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, message):
+                inventory.check_written(shapes, bad)
+
+    def test_an_unwritten_field_every_shape_has_needs_a_default(self):
+        check = shape_check("f")
+        fields = [field("id"), field("a"), field("b"), field("c", null=True)]
+        self.assertEqual(
+            check(model("M", fields), self.SHAPES, ("id", "a", "b")), "dev"
+        )
+        with self.assertRaisesRegex(
+            AssertionError, "^f_reference: unwritten field without default M.a$"
+        ):
+            check(model("M", fields), self.SHAPES, ("id", "b"))
+        # Without a written list the shared fields stay unchecked, as before.
+        self.assertEqual(check(model("M", fields), self.SHAPES), "dev")
+
+    def test_a_written_field_outside_the_shared_set_is_refused(self):
+        check = shape_check("f")
+        fields = [field("id"), field("a"), field("b"), field("c", null=True)]
+        with self.assertRaisesRegex(
+            AssertionError, "^f_reference: written field outside the shared set M.c$"
+        ):
+            check(model("M", fields), self.SHAPES, ("id", "a", "b", "c"))
+
+    def test_every_family_writes_only_shared_fields_and_checks_the_rest(self):
+        for family, shapes, written, program in written_families():
+            with self.subTest(family=family):
+                self.assertIs(inventory.check_written(shapes, written), written)
+                self.assertIn("\nWRITTEN = " + repr(written) + "\n", program)
+                calls = [
+                    line
+                    for line in program.splitlines()
+                    if "inventory_shape(" in line and "def inventory_shape(" not in line
+                ]
+                self.assertTrue(calls)
+                for line in calls:
+                    self.assertRegex(line, r"inventory_shape\(model,.*,WRITTEN\[")
 
 
 class StandaloneScriptTests(unittest.TestCase):

@@ -57,15 +57,41 @@ def check_shapes(inventory):
     return inventory
 
 
-# Program text (runs inside the source app). `shapes` maps label -> field names.
+def check_written(inventory, written):
+    """Refuse a seed's written fields unless every shape of each model has them.
+
+    `written` maps each inventory model to the fields every row the seed
+    inserts carries; every other field must be nullable or defaulted.
+    """
+    if set(written) != set(inventory):
+        raise ValueError("written fields must name every inventory model")
+    for model, names in written.items():
+        if not isinstance(names, tuple) or not names or len(set(names)) != len(names):
+            raise ValueError("malformed written fields for " + model)
+        for name in names:
+            lacking = [
+                label for label, shape in inventory[model].items() if name not in shape
+            ]
+            if lacking:
+                raise ValueError(
+                    f"{model} writes {name}, which shape {', '.join(lacking)} lacks; "
+                    "delete that shape if it is retired, else leave the field unwritten"
+                )
+    return written
+
+
+# Program text (runs inside the source app). `shapes` maps label -> field names;
+# `written`, the fields every inserted row carries (default: the shared ones).
 _SHAPE_CHECK = """
-def inventory_shape(model,shapes):
+def inventory_shape(model,shapes,written=None):
     actual={f.name for f in model._meta.concrete_fields}
     labels=[label for label,names in shapes.items() if actual==set(names)]
     assert labels, 'FAMILY_reference: field inventory drift '+model.__name__
     common=set.intersection(*(set(names) for names in shapes.values()))
+    outside=sorted(set(written or ())-common)
+    assert not outside, 'FAMILY_reference: written field outside the shared set '+model.__name__+'.'+''.join(outside[:1])
     for field in model._meta.concrete_fields:
-        if field.name in common: continue
+        if field.name in (common if written is None else written): continue
         defaulted=(field.null or field.has_default()
             or getattr(field,'auto_now',False) or getattr(field,'auto_now_add',False))
         assert defaulted, 'FAMILY_reference: unwritten field without default '+model.__name__+'.'+field.name

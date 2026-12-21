@@ -157,13 +157,8 @@ def execute(env, source):
     return json.loads(output.getvalue()) if output.getvalue() else None
 
 
-NOT_PROVIDED = object()
-
-
 def run_schema(env):
-    # inventory_shape imports Django's NOT_PROVIDED marker; the host has no Django.
-    with mock.patch.dict('sys.modules', {'django.db.models.fields': SimpleNamespace(NOT_PROVIDED=NOT_PROVIDED)}):
-        exec(t.SCHEMA_CHECK, env)
+    exec(t.SCHEMA_CHECK, env)
 
 
 def schema_env(index=-1):

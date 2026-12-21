@@ -35,7 +35,7 @@ from scripts.update_rehearsal_eval_task_reference import (
 from scripts.update_rehearsal_usage_reference import (
     USAGE_REFERENCE_MODELS, seed_usage_reference, verify_usage_reference,
 )
-from scripts.update_rehearsal_inventory import check_shapes, shape_check
+from scripts.update_rehearsal_inventory import check_shapes, check_written, shape_check
 from scripts.update_rehearsal_investigation_reference import (
     INVESTIGATION_REFERENCE_MODELS, INVESTIGATION_REFERENCE_SHARED_TABLES, seed_investigation_reference_family,
 )
@@ -532,9 +532,31 @@ ERROR_FEED_REFERENCE_INVENTORY = check_shapes({
     },
 })
 
+# The fields every row the seed inserts carries (measured from the seed's own
+# inserts); every other field of the model must be nullable or defaulted.
+ERROR_FEED_REFERENCE_WRITTEN = check_written(ERROR_FEED_REFERENCE_INVENTORY, {
+    'TraceErrorGroup': (
+        'id', 'deleted', 'deleted_at', 'project', 'source', 'eval_target_type', 'target_type',
+        'test_execution', 'issue_group', 'title', 'severity_reason', 'status', 'eval_config', 'cluster_id',
+        'error_type', 'total_events', 'unique_traces', 'first_seen', 'last_seen',
+        'combined_impact', 'combined_description', 'error_count', 'status_origin',
+    ),
+    'ErrorClusterTraces': (
+        'id', 'deleted', 'deleted_at', 'trace', 'span', 'trace_session', 'cluster',
+        'eval_logger',
+    ),
+    'EvalLogger': (
+        'id', 'deleted', 'deleted_at', 'trace', 'observation_span', 'trace_session',
+        'target_type', 'output_metadata', 'results_tags', 'results_explanation', 'eval_tags',
+        'eval_explanation', 'output_bool', 'output_float', 'output_str_list', 'eval_task_id',
+        'custom_eval_config', 'error', 'status', 'config_hash', 'attempts',
+    ),
+})
+
 
 _ERROR_FEED_REFERENCE_COMMON = DJANGO_PREFIX + shape_check('error_feed') + (
-    '\nINVENTORY = ' + repr(ERROR_FEED_REFERENCE_INVENTORY) + '\n') + """
+    '\nINVENTORY = ' + repr(ERROR_FEED_REFERENCE_INVENTORY)
+    + '\nWRITTEN = ' + repr(ERROR_FEED_REFERENCE_WRITTEN) + '\n') + """
 import uuid, hashlib
 from datetime import datetime, timedelta
 from django.apps import apps
@@ -579,7 +601,7 @@ assert connection.vendor=='postgresql', 'error_feed_reference: PostgreSQL requir
 expected_tables={Group:'tracer_trace_error_group',Member:'tracer_error_cluster_traces',Log:'tracer_eval_logger'}
 for model in (Group,Member,Log):
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'error_feed_reference: table/managed drift'
-    inventory_shape(model,INVENTORY[model.__name__])
+    inventory_shape(model,INVENTORY[model.__name__],WRITTEN[model.__name__])
     assert model._meta.pk.get_internal_type()=='UUIDField', 'error_feed_reference: UUID pk required'
     assert not any(f.unique and not f.primary_key for f in model._meta.concrete_fields), 'error_feed_reference: unexpected unique field'
     for name,kind in [('deleted','BooleanField'),('deleted_at','DateTimeField'),('created_at','DateTimeField'),('updated_at','DateTimeField')]:
@@ -774,6 +796,8 @@ with transaction.atomic():
                 eval_target_type=None if scanner else target,eval_config_id=None if scanner else context['configs'][target],
                 issue_group=eval_name,error_type=eval_name,
                 title='Historical reference issue '+code(ordinal),
+                # A TextField with no default: write the '' Django would fill in.
+                severity_reason='',
                 combined_description='Synthetic qualification history: '+name+' cohort, missing supporting evidence.',
                 status=('acknowledged' if ordinal%2==0 else 'resolved') if owned else 'escalating',
                 error_count=1 if correct else count+7,total_events=1 if correct else count+11,

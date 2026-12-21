@@ -634,7 +634,7 @@ class CallExecutionReferenceTests(unittest.TestCase):
         self.assertNotIn("surface_measurement_status", shapes["v1.66.0"])
         self.assertIn("surface_measurement_status", shapes["v1.68.0"])
         self.assertIn(
-            "inventory_shape(model,INVENTORY['CallExecution'])",
+            "inventory_shape(model,INVENTORY['CallExecution'],WRITTEN['CallExecution'])",
             reference.CALL_PREPARE,
         )
 
