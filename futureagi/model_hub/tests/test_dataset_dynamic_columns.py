@@ -922,6 +922,55 @@ class TestConditionalColumnView(DynamicColumnsBaseTestCase):
         assert "alpha == 'alpha'" in captured_prompts[0]
         assert " == ''" in captured_prompts[0]
 
+    def test_develop_dataset_evaluate_condition_resolves_json_dot_and_array_notation(
+        self,
+    ):
+        """develop_dataset.ConditionalColumnView (used by its conditional_column_async
+        Temporal activity) also resolves nested JSON dot and array paths."""
+        from model_hub.views.develop_dataset import (
+            ConditionalColumnView as DevelopConditionalColumnView,
+        )
+
+        _, columns, rows = self.create_test_dataset(num_columns=1, num_rows=1)
+        column = columns[0]
+        row = rows[0]
+        cell = Cell.objects.get(row=row, column=column)
+        cell.value = json.dumps(
+            {
+                "user": {"tier": "pro"},
+                "items": [{"name": "alpha"}],
+            }
+        )
+        cell.save()
+
+        captured_prompts = []
+
+        class _FakeRunPrompt:
+            def __init__(self, **kwargs):
+                captured_prompts.append(kwargs["messages"][0]["content"])
+
+            def litellm_response(self):
+                return "True", {}
+
+        view = DevelopConditionalColumnView()
+        with patch(
+            "model_hub.views.develop_dataset.RunPrompt", side_effect=_FakeRunPrompt
+        ):
+            assert (
+                view._evaluate_condition(
+                    f"{{{{{column.id}.user.tier}}}} == 'pro' and "
+                    f"{{{{ {column.id}.items[0].name }}}} == 'alpha' and "
+                    f"{{{{{column.id}.missing}}}} == ''",
+                    row,
+                )
+                is True
+            )
+
+        assert len(captured_prompts) == 1
+        assert "pro == 'pro'" in captured_prompts[0]
+        assert "alpha == 'alpha'" in captured_prompts[0]
+        assert " == ''" in captured_prompts[0]
+
     def test_conditional_missing_config(self):
         """Test that missing config returns bad request."""
         dataset, _, _ = self.create_test_dataset()
