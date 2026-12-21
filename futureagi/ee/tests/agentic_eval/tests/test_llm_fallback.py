@@ -128,7 +128,7 @@ def test_sync_final_fallback_vertex_then_openai_by_modality(
     else:
         messages = _build_sonnet_messages(modality)
 
-    monkeypatch.setattr(LLM, "_update_cost", lambda self: None)
+    monkeypatch.setattr(LLM, "_record_call", lambda self, *args, **kwargs: None)
 
     calls = {"n": 0}
 
@@ -189,7 +189,7 @@ def test_async_final_fallback_vertex_then_openai_by_modality(
     else:
         messages = _build_sonnet_messages(modality)
 
-    monkeypatch.setattr(LLM, "_update_cost", lambda self: None)
+    monkeypatch.setattr(LLM, "_record_call", lambda self, *args, **kwargs: None)
 
     calls = {"n": 0}
 

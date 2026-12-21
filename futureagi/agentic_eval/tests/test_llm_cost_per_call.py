@@ -51,11 +51,10 @@ def clock(monkeypatch):
 
 def _call(llm, tokens, *, stream=False, model_name=None):
     response = _response(tokens)
-    llm._update_token_usage(response)
     if stream:
-        llm._update_cost()
+        llm._record_call(response, cost_response=None)
     else:
-        llm._update_cost(response, model_name=model_name)
+        llm._record_call(response, model_name=model_name)
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["response", "stream"])
@@ -155,16 +154,15 @@ class _PauseOnce(dict):
 
 
 def _race(llm, watched):
-    """The first call is counted, then stopped inside its pricing at the
-    watched dict; a judge sharing the counters makes the second call there."""
+    """The first call is stopped inside its pricing at the watched dict; a
+    judge sharing the counters makes the second call there."""
     llm._priced_usage = {}  # shared by the judge whatever as_judge does
     judge = llm.as_judge()
     first = _response(FIRST)
-    llm._update_token_usage(first)
 
     def first_pricing():
         watched.armed = threading.get_ident()
-        llm._update_cost(first)
+        llm._record_call(first)
 
     def second_call():
         _call(judge, SECOND)
@@ -200,6 +198,63 @@ def test_a_cost_added_while_another_is_being_added_is_kept(clock):
     )
 
 
+class _RunOnFirstRelease:
+    """The accounting lock, running ``between`` once, right after its first
+    release: where another thread can get the lock between two sections."""
+
+    def __init__(self, between):
+        self.lock = threading.Lock()
+        self.between = between
+
+    def __enter__(self):
+        return self.lock.__enter__()
+
+    def __exit__(self, *exc):
+        self.lock.__exit__(*exc)
+        between, self.between = self.between, None
+        if between:
+            between()
+        return False
+
+
+def _answer(tokens):
+    response = _response(tokens)
+    response.choices = [
+        SimpleNamespace(message=SimpleNamespace(content="ok"), finish_reason="stop")
+    ]
+    return response
+
+
+def test_a_call_recorded_between_another_calls_count_and_price_keeps_each_rate(clock):
+    # The second call runs, on a judge sharing the counters and after the
+    # price change, the first time the first call lets go of the lock. If
+    # counting and pricing were two sections, it would price the first call's
+    # tokens too, at January's rate.
+    llm = _llm()
+    llm._usage_lock = _RunOnFirstRelease(lambda: second_call())
+    judge = llm.as_judge()  # shares the lock above
+
+    def second_call():
+        clock["at"] = JANUARY
+        judge._managed_route_content(_answer(SECOND))
+
+    llm._managed_route_content(_answer(FIRST))
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, JANUARY)
+    )
+
+
+def test_no_call_site_counts_and_prices_in_two_steps():
+    from pathlib import Path
+
+    root = Path(llm_module.__file__).parent
+    for name in ("llm.py", "platform_model.py"):
+        source = (root / name).read_text()
+        assert "_update_token_usage(" not in source, name
+        assert "_update_cost(" not in source, name
+
+
 # Once a call's price is unknown, the object's cost stays unknown whatever
 # comes after it, so billing flags it instead of charging part of it.
 
@@ -210,8 +265,7 @@ NONE = {"prompt_tokens": 0, "completion_tokens": 0}
 def _priced_by_its_response(llm, tokens, cost):
     response = _response(tokens)
     response._hidden_params = {"response_cost": cost}
-    llm._update_token_usage(response)
-    llm._update_cost(response, model_name=UNKNOWN_MODEL)
+    llm._record_call(response, model_name=UNKNOWN_MODEL)
 
 
 def _assert_unknown(cost):
