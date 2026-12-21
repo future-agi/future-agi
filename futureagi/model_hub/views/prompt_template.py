@@ -3383,8 +3383,27 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 scope_org_id = organization_id or getattr(
                     scope_template, "organization_id", None
                 )
+                scope_q = visible_eval_template_q(scope_org_id, scope_workspace)
+                prompt_org_id = getattr(scope_template, "organization_id", None)
+                if (
+                    scope_workspace is None
+                    and prompt_org_id is not None
+                    and str(prompt_org_id) == str(scope_org_id)
+                ):
+                    # A prompt with no workspace can bind its org's evals with
+                    # no workspace or in an active default workspace
+                    # (visible_prompt_evaluators); let those bindings run.
+                    default_ws_q = Q(
+                        workspace__is_default=True,
+                        workspace__is_active=True,
+                        workspace__organization_id=prompt_org_id,
+                    )
+                    scope_q |= Q(
+                        Q(workspace__isnull=True) | default_ws_q,
+                        organization_id=prompt_org_id,
+                    )
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    visible_eval_template_q(scope_org_id, scope_workspace),
+                    scope_q,
                     id=evaluation.eval_template.id,
                     deleted=False,
                 )
