@@ -44,6 +44,15 @@ SEEN_PREFIX = "topics-org-seen:v1"
 SEEN_DAYS = 7
 SEEN_MAX = 20
 WARM_NEXT_HOUR = timedelta(minutes=10)
+# Filters applied on All projects lately are read ahead too, after the
+# unfiltered pages (``warm``): at most FILTERED_MAX per organization, applied
+# in the last FILTERED_HOURS over the page's own window, and only while the
+# warm has read for less than FILTERED_BUDGET_S (each is a cold read of
+# several seconds).
+FILTERED_PREFIX = "topics-org-filtered:v1"
+FILTERED_MAX = 3
+FILTERED_HOURS = 1
+FILTERED_BUDGET_S = 60
 SHARED_GROUPS = 6
 # Two projects' topics are one need when their centroids (one embedding
 # model) are at least this alike; each project's largest topics per lens
@@ -301,19 +310,42 @@ def _cache_set(key, value, timeout: int = CACHE_SECONDS) -> None:
 # so one read serves a whole hour. The sweep's warm reads it ahead for each
 # set of projects All projects was read for in the last 7 days, every few
 # minutes, and keeps it past the next warm: the page never reads it cold.
+# A filter applied on it is read ahead the same way for the next hour, so
+# only its first apply is read cold.
 def _seen_key(organization_id) -> str:
     return f"{SEEN_PREFIX}:{organization_id}"
 
 
-def note_read(projects, compare: str, filters) -> None:
-    """Remembers which projects All projects was read for (without
-    filters), so the sweep can read their next hour ahead."""
-    if filters or not projects:
+def _filtered_key(organization_id) -> str:
+    return f"{FILTERED_PREFIX}:{organization_id}"
+
+
+def _page_window(window) -> bool:
+    """Whether ``window`` is the page's own: DAYS days to a whole hour (the
+    hub's headlineWindow), the window ``hour_windows`` reads ahead."""
+    try:
+        start, end = window
+        hour = end.replace(minute=0, second=0, microsecond=0)
+        whole: bool = end - start == timedelta(days=DAYS) and end == hour
+        return whole
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def note_read(projects, compare: str, filters, window=None) -> None:
+    """Remembers which projects All projects was read for, so the sweep can
+    read their next hour ahead: without filters (``seen``), and with the
+    filters applied over the page's window (``seen_filtered``)."""
+    if not projects:
         return
     organization_id = getattr(projects[0], "organization_id", None)
     if organization_id is None:
         return
     ids = sorted(str(project.id) for project in projects)
+    if filters:
+        if _page_window(window):
+            _note_filtered(organization_id, ids, compare, list(filters))
+        return
     digest = hashlib.sha1("\n".join(ids).encode(), usedforsecurity=False).hexdigest()
     now = datetime.now(UTC)
     try:
@@ -329,6 +361,78 @@ def note_read(projects, compare: str, filters) -> None:
         cache.set(_seen_key(organization_id), dict(newest), SEEN_DAYS * 86400)
     except Exception:  # noqa: BLE001 - a cache outage only skips the warm
         logger.warning("topics_org_seen_unwritable", exc_info=True)
+
+
+def _filters_digest(ids: list[str], compare: str, filters: list) -> str:
+    raw = json.dumps(
+        [
+            ids,
+            compare,
+            sorted(json.dumps(item, sort_keys=True, default=str) for item in filters),
+        ]
+    )
+    return hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
+def _note_filtered(organization_id, ids: list[str], compare: str, filters) -> None:
+    """Remembers filters applied on All projects, newest FILTERED_MAX of the
+    last FILTERED_HOURS, so the sweep reads them ahead (``warm``)."""
+    now = datetime.now(UTC)
+    key = _filtered_key(organization_id)
+    try:
+        found = cache.get(key) or {}
+        kept = {
+            name: entry
+            for name, entry in found.items()
+            if isinstance(entry, dict)
+            and now - _parsed(entry.get("at")) < timedelta(hours=FILTERED_HOURS)
+        }
+        kept[_filters_digest(ids, compare, filters)] = {
+            "ids": ids,
+            "compare": compare,
+            "filters": filters,
+            "at": now.isoformat(),
+        }
+        newest = sorted(kept.items(), key=lambda item: item[1]["at"])[-FILTERED_MAX:]
+        cache.set(key, dict(newest), FILTERED_HOURS * 3600)
+    except Exception:  # noqa: BLE001 - a cache outage only skips the warm
+        logger.warning("topics_org_filtered_unwritable", exc_info=True)
+
+
+def _forget_filtered(organization_id, entry: dict) -> None:
+    """Drops filters the server can't read from the read ahead."""
+    key = _filtered_key(organization_id)
+    name = _filters_digest(
+        list(entry.get("ids") or []),
+        str(entry.get("compare") or ""),
+        list(entry.get("filters") or []),
+    )
+    try:
+        found = cache.get(key) or {}
+        if found.pop(name, None) is not None:
+            cache.set(key, found, FILTERED_HOURS * 3600)
+    except Exception:  # noqa: BLE001 - it ages out within the hour
+        logger.warning("topics_org_filtered_unwritable", exc_info=True)
+
+
+def seen_filtered(organization_id) -> list[dict]:
+    """The filters applied on All projects in the last FILTERED_HOURS (at
+    most FILTERED_MAX), newest first."""
+    now = datetime.now(UTC)
+    try:
+        found = cache.get(_filtered_key(organization_id)) or {}
+    except Exception:  # noqa: BLE001 - a cache outage only skips the warm
+        logger.warning("topics_org_filtered_unreadable", exc_info=True)
+        return []
+    entries = [
+        entry
+        for entry in found.values()
+        if isinstance(entry, dict)
+        and entry.get("filters")
+        and now - _parsed(entry.get("at")) < timedelta(hours=FILTERED_HOURS)
+    ]
+    entries.sort(key=lambda entry: str(entry.get("at")), reverse=True)
+    return entries[:FILTERED_MAX]
 
 
 def _parsed(value) -> datetime:
@@ -361,23 +465,34 @@ def hour_windows(now: datetime) -> list[tuple[datetime, datetime]]:
     return windows
 
 
+def _seen_projects(organization_id, entry: dict) -> list | None:
+    """The projects ``entry`` was read for, by name; None when one was
+    deleted or moved since (that page reads on request)."""
+    from tracer.models.project import Project
+
+    ids = [str(pk) for pk in entry.get("ids") or []]
+    projects = list(
+        Project.no_workspace_objects.filter(
+            id__in=ids, organization_id=organization_id, deleted=False
+        ).order_by("name")
+    )
+    return projects if len(projects) == len(ids) else None
+
+
 @pg_memory.parallel_fallback()
 def warm(organization_id, now: datetime) -> int:
     """Reads All projects ahead for every project set it was read for
     lately, over the hour's window (``hour_windows``), and keeps each read
-    past the next warm. Returns how many were kept."""
-    from tracer.models.project import Project
+    past the next warm; then the filters applied on it lately
+    (``seen_filtered``), newest first, while the warm has read for less than
+    FILTERED_BUDGET_S. Returns how many were kept."""
+    import time
 
+    started = time.monotonic()
     kept = 0
     for entry in seen(organization_id):
-        ids = [str(pk) for pk in entry.get("ids") or []]
-        projects = list(
-            Project.no_workspace_objects.filter(
-                id__in=ids, organization_id=organization_id, deleted=False
-            ).order_by("name")
-        )
-        # A project deleted or moved since: that page reads on request.
-        if len(projects) != len(ids):
+        projects = _seen_projects(organization_id, entry)
+        if projects is None:
             continue
         compare = str(entry.get("compare") or "prev7")
         for window in hour_windows(now):
@@ -391,6 +506,34 @@ def warm(organization_id, now: datetime) -> int:
                 )
                 continue
             _cache_set(_cache_key(projects, window, compare, []), result, WARM_TTL_S)
+            kept += 1
+    for entry in seen_filtered(organization_id):
+        projects = _seen_projects(organization_id, entry)
+        if projects is None:
+            continue
+        compare = str(entry.get("compare") or "prev7")
+        filters = list(entry.get("filters") or [])
+        for window in hour_windows(now):
+            if time.monotonic() - started >= FILTERED_BUDGET_S:
+                return kept
+            try:
+                result = _compute(
+                    projects, window=window, compare=compare, filters=filters
+                )
+            except scope.ScopeUnavailable:
+                # The server can't read them: the page answers on request.
+                _forget_filtered(organization_id, entry)
+                break
+            except Exception:  # noqa: BLE001 - that page reads on request
+                logger.warning(
+                    "topics_org_filtered_warm_failed",
+                    organization_id=str(organization_id),
+                    exc_info=True,
+                )
+                continue
+            _cache_set(
+                _cache_key(projects, window, compare, filters), result, WARM_TTL_S
+            )
             kept += 1
     return kept
 
@@ -1407,7 +1550,7 @@ def overview(projects, *, window, compare: str = "prev7", filters=None) -> dict:
     filters = list(filters or [])
     if not projects:
         return empty()
-    note_read(projects, compare, filters)
+    note_read(projects, compare, filters, window)
     key = _cache_key(projects, window, compare, filters)
     hit: dict | None = _cache_get(key)
     if hit is not None:

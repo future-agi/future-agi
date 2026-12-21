@@ -6,7 +6,8 @@
   7 days;
 - All projects for the hour (``org_overview.warm``), and its Filter
   panel's fields (``org_overview.warm_filter_fields``), for every set of
-  projects it was read for in the last 7 days;
+  projects it was read for in the last 7 days, then the filters applied on
+  it in the last hour (a few, within a time budget);
 - the topic pages read lately without filters (``detail_warm.warm``), so
   a topic opened again after the hour turns is not read cold.
 
@@ -81,7 +82,10 @@ def org_due(project) -> bool:
     from tracer.services.topics import org_overview
 
     organization_id = project.organization_id
-    return _free(_org_key(organization_id)) and bool(org_overview.seen(organization_id))
+    return _free(_org_key(organization_id)) and bool(
+        org_overview.seen(organization_id)
+        or org_overview.seen_filtered(organization_id)
+    )
 
 
 def details_due(project) -> bool:

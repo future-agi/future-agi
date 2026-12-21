@@ -111,6 +111,109 @@ def test_a_project_set_that_changed_is_read_on_request(live_project):
     assert org_overview.warm(live_project.organization_id, now) == 0
 
 
+def model_is(value: str) -> list[dict]:
+    return [
+        {
+            "column_id": "model",
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": value,
+            },
+        }
+    ]
+
+
+def fake_compute(monkeypatch, fails=None):
+    """``_compute`` answering at once, with the filters each read was for."""
+    read = []
+
+    def compute(projects, *, window, compare, filters):
+        if fails is not None:
+            raise fails
+        read.append((window, list(filters)))
+        return {**org_overview.empty(), "read_for": list(filters)}
+
+    monkeypatch.setattr(org_overview, "_compute", compute)
+    return read
+
+
+def test_a_filter_applied_lately_is_read_ahead_for_the_hour(live_project, monkeypatch):
+    now = datetime(2026, 12, 19, 10, 20, tzinfo=UTC)
+    (window,) = org_overview.hour_windows(now)
+    organization_id = live_project.organization_id
+    read = fake_compute(monkeypatch)
+    haiku = model_is("claude-haiku-5-5")
+
+    org_overview.overview([live_project], window=window, compare="prev7", filters=haiku)
+    assert read == [(window, haiku)]
+    # Remembered apart from the project sets read without filters.
+    assert org_overview.seen(organization_id) == []
+    (entry,) = org_overview.seen_filtered(organization_id)
+    assert entry["ids"] == [str(live_project.id)]
+    assert entry["filters"] == haiku
+    assert warm.org_due(live_project)
+
+    # Read ahead under the key the page reads: its next apply is not cold.
+    cache.delete(org_overview._cache_key([live_project], window, "prev7", haiku))
+    assert org_overview.warm(organization_id, now) == 1
+    assert read == [(window, haiku), (window, haiku)]
+    found = org_overview.overview(
+        [live_project], window=window, compare="prev7", filters=haiku
+    )
+    assert len(read) == 2
+    assert found["read_for"] == haiku
+
+
+def test_a_filter_read_over_another_window_is_not_read_ahead(live_project, monkeypatch):
+    fake_compute(monkeypatch)
+    end = datetime(2026, 12, 19, 10, 20, tzinfo=UTC)
+    for window in [(end - timedelta(days=7), end), (end - timedelta(days=30), end)]:
+        org_overview.overview(
+            [live_project],
+            window=window,
+            compare="prev7",
+            filters=model_is("claude-haiku-5-5"),
+        )
+    assert org_overview.seen_filtered(live_project.organization_id) == []
+
+
+def test_only_the_newest_filters_are_read_ahead_within_the_budget(
+    live_project, monkeypatch
+):
+    now = datetime(2026, 12, 19, 10, 20, tzinfo=UTC)
+    (window,) = org_overview.hour_windows(now)
+    organization_id = live_project.organization_id
+    read = fake_compute(monkeypatch)
+    models = ["m1", "m2", "m3", "m4"]
+    for model in models:
+        org_overview.note_read([live_project], "prev7", model_is(model), window)
+    found = org_overview.seen_filtered(organization_id)
+    assert [entry["filters"] for entry in found] == [
+        model_is(model) for model in reversed(models[1:])
+    ]
+
+    # Past the budget nothing filtered is read; the unfiltered pages first.
+    monkeypatch.setattr(org_overview, "FILTERED_BUDGET_S", 0)
+    org_overview.note_read([live_project], "prev7", [], window)
+    assert org_overview.warm(organization_id, now) == 1
+    assert read == [(window, [])]
+
+
+def test_filters_the_server_cannot_read_are_not_read_ahead_again(
+    live_project, monkeypatch
+):
+    from tracer.services.topics import scope
+
+    now = datetime(2026, 12, 19, 10, 20, tzinfo=UTC)
+    (window,) = org_overview.hour_windows(now)
+    organization_id = live_project.organization_id
+    fake_compute(monkeypatch, fails=scope.ScopeUnavailable("unreadable"))
+    org_overview.note_read([live_project], "prev7", model_is("m1"), window)
+    assert org_overview.warm(organization_id, now) == 0
+    assert org_overview.seen_filtered(organization_id) == []
+
+
 # ── Maps ────────────────────────────────────────────────────────────────────
 def test_every_grouping_with_a_layout_is_built_ahead(
     live_project, no_map_lobes, monkeypatch
