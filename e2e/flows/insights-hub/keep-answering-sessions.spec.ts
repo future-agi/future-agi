@@ -17,6 +17,18 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // README's browser first-paint ceiling, not the default 10-second expect budget.
 const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
+// tracer/views/eval_task.py pause_eval_task: stops a continuous task's workflow.
+const PAUSE_TASK = '/tracer/eval-task/pause_eval_task/';
+
+// The live task this flow saves keeps answering every new session until
+// paused; left running, each run of the flow adds one more to the stack.
+let liveTask: string | undefined;
+test.afterEach(async ({ actor }) => {
+  if (!liveTask) return;
+  const id = liveTask;
+  liveTask = undefined;
+  await actor.api.post(`${PAUSE_TASK}?eval_task_id=${encodeURIComponent(id)}`);
+});
 
 // useInstantEval.js startAskRun and page/useAskRun.js (tracer/views/instant_eval_scale.py).
 const START = '/tracer/instant-eval/start/';
@@ -291,6 +303,7 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     const tasks = await liveSessionTasks(projectId);
     await testInfo.attach('live-tasks', { contentType: 'application/json', body: JSON.stringify(tasks) });
     expect(tasks).toHaveLength(1);
+    liveTask = tasks[0].id;
     expect(tasks[0]).toMatchObject({ run_type: 'continuous', row_type: 'sessions' });
     expect(tasks[0].evals_applied).toHaveLength(1);
     return tasks[0].id;

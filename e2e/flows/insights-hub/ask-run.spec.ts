@@ -15,6 +15,18 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // README's browser first-paint ceiling, not the default 10-second expect budget.
 const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
+// tracer/views/eval_task.py pause_eval_task: stops a continuous task's workflow.
+const PAUSE_TASK = '/tracer/eval-task/pause_eval_task/';
+
+// The live task this flow saves keeps answering every new trace until paused;
+// left running, each run of the flow adds one more to the stack.
+let liveTask: string | undefined;
+test.afterEach(async ({ actor }) => {
+  if (!liveTask) return;
+  const id = liveTask;
+  liveTask = undefined;
+  await actor.api.post(`${PAUSE_TASK}?eval_task_id=${encodeURIComponent(id)}`);
+});
 
 // frontend/src/routes/paths.js insightsHub: the hub, and one project's Ask tab.
 const HUB = '/dashboard/insights';
@@ -270,6 +282,7 @@ test('INSIGHTSHUB-E2E-019: ask a question in the hub, see the run say its answer
       .getByRole('button', { name: KEEP_ITEM, exact: true }).click();
     const response = await created;
     const body = await response.json() as { status: boolean; result: { id: string } };
+    liveTask = body.result?.id;
     await testInfo.attach('live-task', { contentType: 'application/json',
       body: JSON.stringify({ request: response.request().postDataJSON(), status: response.status(), body }) });
     expect(response.ok()).toBe(true);
