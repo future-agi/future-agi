@@ -212,7 +212,7 @@ class TestEvalStuckCellsRecovery:
             ),
             patch("model_hub.tasks.user_evaluation.close_old_connections"),
         ):
-            process_eval_batch_async_task(
+            process_eval_batch_async_task.__wrapped__(
                 str(eval_col.id),
                 [str(rows[0].id), str(rows[1].id)],
                 {"user_eval_metric_id": str(uem.id)},
