@@ -38,6 +38,8 @@ class FakeCH:
         free=10**15,
         disks=("default",),
         engine="MergeTree",
+        span_traces=None,
+        live_traces=None,
     ):
         self.partitions = partitions or {}
         self.projects = projects or {}
@@ -46,6 +48,8 @@ class FakeCH:
         self.free = free
         self.disks = disks
         self.engine = engine
+        self.span_traces = {} if span_traces is None else span_traces
+        self.live_traces = set() if live_traces is None else live_traces
         self.calls: list[tuple[str, dict, dict | None]] = []
         self.disconnected = False
 
@@ -75,6 +79,34 @@ class FakeCH:
             return [(disk,) for disk in self.disks]
         if "FROM system.parts" in query:
             return list(self.partitions.get(params["table"], []))
+        if "DISTINCT toString(project_id), trace_id" in query:
+            if callable(self.span_traces):
+                return list(self.span_traces(params))
+            rows = list(self.span_traces.get(params["pid"], []))
+            allowed_projects: set[str] = set()
+            index = 0
+            while f"p{index}" in params:
+                allowed_projects.update(
+                    str(project_id) for project_id in params[f"p{index}"]
+                )
+                index += 1
+            if index > 0:
+                return [
+                    (project_id, trace_id)
+                    for project_id, trace_id in rows
+                    if str(project_id) in allowed_projects
+                ]
+            return rows
+        if "HAVING argMax(is_deleted, _version) = 0" in query:
+            project_id = str(params["project_id"])
+            trace_ids = [str(trace_id) for trace_id in params["trace_ids"]]
+            if callable(self.live_traces):
+                return [(trace_id,) for trace_id in self.live_traces(project_id, trace_ids)]
+            return [
+                (trace_id,)
+                for trace_id in trace_ids
+                if (project_id, trace_id) in self.live_traces
+            ]
         if "DISTINCT project_id" in query:
             table = query.split("FROM ")[1].split()[0]
             return [(p,) for p in self.projects.get((table, params["pid"]), [])]
@@ -413,6 +445,8 @@ def test_execute_rejects_a_bad_partition_id():
 
 
 def _run(ch, **kwargs):
+    kwargs.setdefault("pg_stager", lambda _client, _action: 0)
+    kwargs.setdefault("pg_drainer", lambda _client, **_kw: 0)
     return run(
         client=ch,
         now=NOW,
@@ -451,6 +485,8 @@ def test_budget_stops_the_run_before_an_oversized_delete():
         max_bytes=12 * GIB,
         tables=[TRACES],
         executor=executor,
+        pg_stager=lambda _client, _action: 0,
+        pg_drainer=lambda _client, **_kw: 0,
     )
     # Both month partitions are fully past 30 + 90 days, so both are drops.
     assert summary["applied"] == 2
@@ -468,6 +504,8 @@ def test_budget_stops_the_run_before_an_oversized_delete():
         max_bytes=10 * GIB,
         tables=[TRACES],
         executor=executor,
+        pg_stager=lambda _client, _action: 0,
+        pg_drainer=lambda _client, **_kw: 0,
     )
     assert summary["stopped"] == "budget" and summary["applied"] == 1
     assert executor.call_count == 1
@@ -833,6 +871,8 @@ def test_a_window_changed_since_planning_skips_the_action():
         max_bytes=GIB,
         tables=[SPANS],
         executor=executor,
+        pg_stager=lambda _client, _action: 0,
+        pg_drainer=lambda _client, **_kw: 0,
     )
     assert summary["skipped"] == 1 and summary["applied"] == 1
     (((_, action), _),) = executor.call_args_list

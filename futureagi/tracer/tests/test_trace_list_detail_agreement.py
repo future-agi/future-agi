@@ -7,13 +7,15 @@ Covers both ClickHouse-only delete/expiry paths fixed in this repository:
    traces linked to the session only via ClickHouse spans.
 2. ClickHouse trace retention (``tracer.services.clickhouse.v2.retention``),
    across policy partition drops, partial deletes, fixed-window drops,
-   partition scoping, refusals, batching, and dropped legacy span tables.
+   imported old-start/recent-created traces, traces spanning kept partitions,
+   ``traces``-only actions, Postgres failure recovery on rerun, refusals,
+   batching, and dropped legacy span tables.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from unittest import mock
 
 import pytest
@@ -30,7 +32,7 @@ from model_hub.models.develop_annotations import AnnotationsLabels
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
-from tracer.models.trace import Trace
+from tracer.models.trace import RetentionPendingTrace, Trace
 from tracer.models.trace_annotation import TraceAnnotation
 from tracer.services import trace_delete
 from tracer.services.clickhouse.v2 import (
@@ -43,7 +45,8 @@ from tracer.services.clickhouse.v2.retention import (
     TABLES_BY_NAME,
     PartitionAction,
     RetentionRefused,
-    soft_delete_expired_pg_traces,
+    drain_pending_pg_traces,
+    stage_pending_pg_traces,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import (
     TraceDetailNotFound,
@@ -110,9 +113,17 @@ class _LiveClickHouseStore:
         )
         monkeypatch.setattr(trace_detail_reads, "read_trace_detail", read_detail)
 
-    def add_trace(self, project, trace, *, session_id: str | None = None):
+    def add_trace(
+        self,
+        project,
+        trace,
+        *,
+        session_id: str | None = None,
+        partition_id: str | None = None,
+    ):
         row = span_row(project, {}, trace_id=str(trace.id))
         row["trace_session_id"] = session_id
+        row["_partition_id"] = partition_id
         self.live_spans.setdefault((str(project.id), str(trace.id)), []).append(row)
 
     def remove_trace(self, project_id, trace_id) -> int:
@@ -121,6 +132,54 @@ class _LiveClickHouseStore:
         if removed:
             self.tombstoned_traces.append(key)
         return len(removed)
+
+    def remove_partition(
+        self,
+        partition_id: str,
+        *,
+        project_ids: set[str] | None = None,
+    ) -> int:
+        removed = 0
+        for key in list(self.live_spans):
+            project_key, _trace_key = key
+            if project_ids is not None and project_key not in project_ids:
+                continue
+            kept = [
+                span
+                for span in self.live_spans[key]
+                if span.get("_partition_id") != partition_id
+            ]
+            removed += len(self.live_spans[key]) - len(kept)
+            if kept:
+                self.live_spans[key] = kept
+            else:
+                self.live_spans.pop(key, None)
+        return removed
+
+    def span_traces_for_params(self, params: dict) -> list[tuple[str, str]]:
+        partition_id = str(params["pid"])
+        allowed_projects: set[str] = set()
+        index = 0
+        while f"p{index}" in params:
+            allowed_projects.update(
+                str(project_id) for project_id in params[f"p{index}"]
+            )
+            index += 1
+        pairs: list[tuple[str, str]] = []
+        for (project_key, trace_key), spans in sorted(self.live_spans.items()):
+            if index > 0 and project_key not in allowed_projects:
+                continue
+            if any(span.get("_partition_id") == partition_id for span in spans):
+                pairs.append((project_key, trace_key))
+        return pairs
+
+    def live_trace_ids(self, project_id: str, trace_ids: list[str]) -> list[str]:
+        project_key = str(project_id)
+        return [
+            trace_id
+            for trace_id in trace_ids
+            if self.live_spans.get((project_key, str(trace_id)))
+        ]
 
     def trace_ids_for_session(self, project_id, session_id: str, limit: int) -> list[str]:
         project_key = str(project_id)
@@ -470,6 +529,46 @@ def test_tombstone_session_spans_pg_failure_aborts_before_ch_tombstone(
     assert event["error_type"] == "OperationalError"
 
 
+def _execute_and_evict_spans(live_ch_store: _LiveClickHouseStore):
+    def _executor(client: FakeCH, action: PartitionAction, **kwargs):
+        retention.execute(client, action, sleep=lambda _: None, **kwargs)
+        if action.table.name != "spans":
+            if action.kind == "drop":
+                client.partitions[action.table.name] = [
+                    entry
+                    for entry in client.partitions.get(action.table.name, [])
+                    if entry[0] != action.partition_id
+                ]
+            return
+        if action.kind == "drop":
+            live_ch_store.remove_partition(action.partition_id)
+            client.partitions["spans"] = [
+                entry
+                for entry in client.partitions.get("spans", [])
+                if entry[0] != action.partition_id
+            ]
+            client.projects.pop(("spans", action.partition_id), None)
+            return
+        removed_projects: set[str] = set()
+        index = 0
+        while f"p{index}" in action.params:
+            removed_projects.update(
+                str(project_id) for project_id in action.params[f"p{index}"]
+            )
+            index += 1
+        live_ch_store.remove_partition(
+            action.partition_id, project_ids=removed_projects
+        )
+        remaining_projects = [
+            project_id
+            for project_id in client.projects.get(("spans", action.partition_id), [])
+            if str(project_id) not in removed_projects
+        ]
+        client.projects[("spans", action.partition_id)] = remaining_projects
+
+    return _executor
+
+
 def test_ch_trace_retention_policy_apply_removes_expired_traces_from_list_and_detail(
     auth_client,
     observe_project,
@@ -498,18 +597,10 @@ def test_ch_trace_retention_policy_apply_removes_expired_traces_from_list_and_de
     dropped_span = _create_pg_span(observe_project, dropped_trace)
     deleted_span = _create_pg_span(observe_project, deleted_trace)
 
-    _set_created_at(dropped_trace, datetime(2026, 11, 1, 1, tzinfo=UTC))
-    _set_created_at(deleted_trace, datetime(2026, 11, 2, 1, tzinfo=UTC))
-    _set_created_at(fresh_trace, datetime(2026, 12, 10, 1, tzinfo=UTC))
-    _set_created_at(long_org_trace, datetime(2026, 11, 2, 3, tzinfo=UTC))
-
-    for project_obj, trace_obj in (
-        (observe_project, dropped_trace),
-        (observe_project, deleted_trace),
-        (observe_project, fresh_trace),
-        (long_project, long_org_trace),
-    ):
-        live_ch_store.add_trace(project_obj, trace_obj)
+    live_ch_store.add_trace(observe_project, dropped_trace, partition_id="20261101")
+    live_ch_store.add_trace(observe_project, deleted_trace, partition_id="20261102")
+    live_ch_store.add_trace(observe_project, fresh_trace, partition_id="20261210")
+    live_ch_store.add_trace(long_project, long_org_trace, partition_id="20261102")
 
     fake_ch = FakeCH(
         partitions={
@@ -520,19 +611,14 @@ def test_ch_trace_retention_policy_apply_removes_expired_traces_from_list_and_de
             ("spans", "20261102"): [str(observe_project.id), str(long_project.id)],
             ("spans", "20261210"): [str(observe_project.id)],
         },
+        span_traces=live_ch_store.span_traces_for_params,
+        live_traces=live_ch_store.live_trace_ids,
     )
     windows = {str(organization.id): 30, str(long_org.id): 365}
     orgs = {
         str(observe_project.id): str(organization.id),
         str(long_project.id): str(long_org.id),
     }
-
-    def execute_and_evict(client, action: PartitionAction, **kwargs):
-        retention.execute(client, action, sleep=lambda _: None, **kwargs)
-        if action.partition_id == "20261101":
-            live_ch_store.remove_trace(observe_project.id, dropped_trace.id)
-        elif action.partition_id == "20261102":
-            live_ch_store.remove_trace(observe_project.id, deleted_trace.id)
 
     before_list = _list_traces(auth_client, observe_project)
     assert before_list["count"] == 3
@@ -550,6 +636,7 @@ def test_ch_trace_retention_policy_apply_removes_expired_traces_from_list_and_de
     )
     assert dry_run["pg_traces_deleted"] == 0
     assert _list_traces(auth_client, observe_project)["count"] == 3
+    assert RetentionPendingTrace.objects.count() == 0
 
     applied = retention.run(
         apply=True,
@@ -561,10 +648,11 @@ def test_ch_trace_retention_policy_apply_removes_expired_traces_from_list_and_de
         resolver=windows.__getitem__,
         project_orgs=lambda ids: {pid: orgs[pid] for pid in ids if pid in orgs},
         cluster="",
-        executor=execute_and_evict,
+        executor=_execute_and_evict_spans(live_ch_store),
     )
     assert applied["applied"] == 2
     assert applied["pg_traces_deleted"] == 2
+    assert RetentionPendingTrace.objects.count() == 0
 
     after_list = _list_traces(auth_client, observe_project)
     assert after_list["count"] == 1
@@ -581,6 +669,233 @@ def test_ch_trace_retention_policy_apply_removes_expired_traces_from_list_and_de
     assert Trace.all_objects.get(pk=long_org_trace.pk).deleted is False
     assert (
         auth_client.get(f"/tracer/trace/{fresh_trace.id}/").status_code
+        == status.HTTP_200_OK
+    )
+
+
+def test_ch_trace_retention_retires_imported_trace_with_old_start_time_and_recent_created_at(
+    auth_client,
+    observe_project,
+    organization,
+    live_ch_store,
+    settings,
+):
+    settings.TRACE_RETENTION_GRACE_DAYS = 0
+    imported_trace = Trace.no_workspace_objects.create(
+        project=observe_project, name="imported-backfill"
+    )
+    kept_trace = Trace.no_workspace_objects.create(
+        project=observe_project, name="fresh"
+    )
+    # Arrival time (created_at) is recent, while span start_time is in an expired partition.
+    _set_created_at(imported_trace, datetime(2026, 12, 14, 18, tzinfo=UTC))
+    _set_created_at(kept_trace, datetime(2026, 12, 14, 18, tzinfo=UTC))
+
+    live_ch_store.add_trace(observe_project, imported_trace, partition_id="20261101")
+    live_ch_store.add_trace(observe_project, kept_trace, partition_id="20261214")
+
+    fake_ch = FakeCH(
+        partitions={"spans": [("20261101", 100), ("20261214", 100)]},
+        projects={
+            ("spans", "20261101"): [str(observe_project.id)],
+            ("spans", "20261214"): [str(observe_project.id)],
+        },
+        span_traces=live_ch_store.span_traces_for_params,
+        live_traces=live_ch_store.live_trace_ids,
+    )
+
+    summary = retention.run(
+        apply=True,
+        max_bytes=1024**3,
+        tables=[SPANS],
+        client=fake_ch,
+        now=RETENTION_NOW,
+        mode="policy",
+        resolver=lambda _org: 30,
+        project_orgs=lambda ids: dict.fromkeys(ids, str(organization.id)),
+        cluster="",
+        executor=_execute_and_evict_spans(live_ch_store),
+    )
+    assert summary["applied"] == 1
+    assert summary["pg_traces_deleted"] == 1
+
+    after_list = _list_traces(auth_client, observe_project)
+    assert after_list["count"] == 1
+    assert [row["id"] for row in after_list["results"]] == [str(kept_trace.id)]
+    assert (
+        auth_client.get(f"/tracer/trace/{imported_trace.id}/").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+    assert (
+        auth_client.get(f"/tracer/trace/{kept_trace.id}/").status_code
+        == status.HTTP_200_OK
+    )
+
+
+def test_ch_trace_retention_keeps_trace_with_span_in_kept_partition_and_ignores_traces_table(
+    auth_client,
+    observe_project,
+    organization,
+    live_ch_store,
+    settings,
+):
+    settings.TRACE_RETENTION_GRACE_DAYS = 0
+    spanning_trace = Trace.no_workspace_objects.create(
+        project=observe_project, name="spans-two-partitions"
+    )
+    dropped_only_trace = Trace.no_workspace_objects.create(
+        project=observe_project, name="dropped-only"
+    )
+    _set_created_at(spanning_trace, datetime(2026, 11, 1, 23, 59, tzinfo=UTC))
+    _set_created_at(dropped_only_trace, datetime(2026, 11, 1, 10, tzinfo=UTC))
+
+    # spanning_trace has one span in the dropped partition and one in a kept partition.
+    live_ch_store.add_trace(observe_project, spanning_trace, partition_id="20261101")
+    live_ch_store.add_trace(observe_project, spanning_trace, partition_id="20261210")
+    live_ch_store.add_trace(
+        observe_project, dropped_only_trace, partition_id="20261101"
+    )
+
+    fake_ch = FakeCH(
+        partitions={
+            "spans": [("20261101", 100), ("20261210", 100)],
+            "traces": [("202610", 100)],
+        },
+        projects={
+            ("spans", "20261101"): [str(observe_project.id)],
+            ("spans", "20261210"): [str(observe_project.id)],
+            ("traces", "202610"): [str(observe_project.id)],
+        },
+        span_traces=live_ch_store.span_traces_for_params,
+        live_traces=live_ch_store.live_trace_ids,
+    )
+    common = {
+        "max_bytes": 1024**3,
+        "client": fake_ch,
+        "now": RETENTION_NOW,
+        "mode": "policy",
+        "resolver": lambda _org: 30,
+        "project_orgs": lambda ids: dict.fromkeys(ids, str(organization.id)),
+        "cluster": "",
+        "executor": _execute_and_evict_spans(live_ch_store),
+    }
+
+    # Dropping from the traces table alone leaves Postgres traces untouched.
+    traces_only = retention.run(apply=True, tables=[TRACES], **common)
+    assert traces_only["applied"] == 1
+    assert traces_only["pg_traces_deleted"] == 0
+    assert _list_traces(auth_client, observe_project)["count"] == 2
+
+    # Dropping the expired spans partition retires dropped_only_trace but keeps spanning_trace.
+    spans_run = retention.run(apply=True, tables=[SPANS], **common)
+    assert spans_run["applied"] == 1
+    assert spans_run["pg_traces_deleted"] == 1
+    assert RetentionPendingTrace.objects.count() == 0
+
+    after_list = _list_traces(auth_client, observe_project)
+    assert after_list["count"] == 1
+    assert [row["id"] for row in after_list["results"]] == [str(spanning_trace.id)]
+    assert Trace.all_objects.get(pk=spanning_trace.pk).deleted is False
+    assert (
+        auth_client.get(f"/tracer/trace/{spanning_trace.id}/").status_code
+        == status.HTTP_200_OK
+    )
+    assert Trace.all_objects.get(pk=dropped_only_trace.pk).deleted is True
+    assert (
+        auth_client.get(f"/tracer/trace/{dropped_only_trace.id}/").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+
+
+def test_ch_trace_retention_recovers_after_postgres_failure_on_next_apply(
+    auth_client,
+    observe_project,
+    organization,
+    live_ch_store,
+    settings,
+    monkeypatch,
+):
+    settings.TRACE_RETENTION_GRACE_DAYS = 0
+    expired_trace = Trace.no_workspace_objects.create(
+        project=observe_project, name="pg-fail-then-recover"
+    )
+    kept_trace = Trace.no_workspace_objects.create(
+        project=observe_project, name="kept-trace"
+    )
+    expired_span = _create_pg_span(observe_project, expired_trace)
+
+    live_ch_store.add_trace(observe_project, expired_trace, partition_id="20261101")
+    live_ch_store.add_trace(observe_project, kept_trace, partition_id="20261210")
+
+    fake_ch = FakeCH(
+        partitions={"spans": [("20261101", 100), ("20261210", 100)]},
+        projects={
+            ("spans", "20261101"): [str(observe_project.id)],
+            ("spans", "20261210"): [str(observe_project.id)],
+        },
+        span_traces=live_ch_store.span_traces_for_params,
+        live_traces=live_ch_store.live_trace_ids,
+    )
+    common = {
+        "max_bytes": 1024**3,
+        "tables": [SPANS],
+        "client": fake_ch,
+        "now": RETENTION_NOW,
+        "mode": "policy",
+        "resolver": lambda _org: 30,
+        "project_orgs": lambda ids: dict.fromkeys(ids, str(organization.id)),
+        "cluster": "",
+        "executor": _execute_and_evict_spans(live_ch_store),
+    }
+
+    assert _list_traces(auth_client, observe_project)["count"] == 2
+    assert (
+        auth_client.get(f"/tracer/trace/{expired_trace.id}/").status_code
+        == status.HTTP_200_OK
+    )
+
+    original_update = QuerySet.update
+    failed_once = {"triggered": False}
+
+    def fail_trace_update_once(queryset, **kwargs):
+        if queryset.model is Trace and not failed_once["triggered"]:
+            failed_once["triggered"] = True
+            raise OperationalError("connection dropped")
+        return original_update(queryset, **kwargs)
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(QuerySet, "update", fail_trace_update_once)
+        with pytest.raises(OperationalError, match="connection dropped"):
+            retention.run(apply=True, **common)
+
+    # ClickHouse dropped the partition, Postgres rolled back, pending row survived.
+    assert (
+        auth_client.get(f"/tracer/trace/{expired_trace.id}/").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+    assert Trace.all_objects.get(pk=expired_trace.pk).deleted is False
+    assert RetentionPendingTrace.objects.filter(
+        project_id=observe_project.id, trace_id=expired_trace.id
+    ).exists()
+
+    # Second --apply plans nothing new in ClickHouse, drains pending, restores agreement.
+    recovered = retention.run(apply=True, **common)
+    assert recovered["actions"] == []
+    assert recovered["applied"] == 0
+    assert recovered["pg_traces_deleted"] == 1
+    assert RetentionPendingTrace.objects.count() == 0
+
+    after_list = _list_traces(auth_client, observe_project)
+    assert after_list["count"] == 1
+    assert [row["id"] for row in after_list["results"]] == [str(kept_trace.id)]
+    assert Trace.all_objects.get(pk=expired_trace.pk).deleted is True
+    assert ObservationSpan.all_objects.get(pk=expired_span.pk).deleted is True
+    assert (
+        auth_client.get(f"/tracer/trace/{expired_trace.id}/").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+    assert (
+        auth_client.get(f"/tracer/trace/{kept_trace.id}/").status_code
         == status.HTTP_200_OK
     )
 
@@ -604,23 +919,19 @@ def test_ch_trace_retention_fixed_drop_and_partition_scope(
         project=observe_project, name="fresh"
     )
 
-    _set_created_at(in_partition_trace, datetime(2026, 1, 2, 10, tzinfo=UTC))
-    _set_created_at(other_partition_trace, datetime(2026, 1, 1, 10, tzinfo=UTC))
-    _set_created_at(fresh_trace, datetime(2026, 12, 10, 10, tzinfo=UTC))
-
-    for trace_obj in (in_partition_trace, other_partition_trace, fresh_trace):
-        live_ch_store.add_trace(observe_project, trace_obj)
+    live_ch_store.add_trace(observe_project, in_partition_trace, partition_id="20260102")
+    live_ch_store.add_trace(
+        observe_project, other_partition_trace, partition_id="20260101"
+    )
+    live_ch_store.add_trace(observe_project, fresh_trace, partition_id="20261210")
 
     fake_ch = FakeCH(
         partitions={
             "spans": [("20260101", 10), ("20260102", 10), ("20261210", 10)]
-        }
+        },
+        span_traces=live_ch_store.span_traces_for_params,
+        live_traces=live_ch_store.live_trace_ids,
     )
-
-    def execute_and_evict(client, action: PartitionAction, **kwargs):
-        retention.execute(client, action, sleep=lambda _: None, **kwargs)
-        if action.partition_id == "20260102":
-            live_ch_store.remove_trace(observe_project.id, in_partition_trace.id)
 
     summary = retention.run(
         apply=True,
@@ -631,7 +942,7 @@ def test_ch_trace_retention_fixed_drop_and_partition_scope(
         now=RETENTION_NOW,
         mode="fixed",
         cluster="",
-        executor=execute_and_evict,
+        executor=_execute_and_evict_spans(live_ch_store),
     )
     assert summary["applied"] == 1
     assert summary["pg_traces_deleted"] == 1
@@ -649,19 +960,23 @@ def test_ch_trace_retention_fixed_drop_and_partition_scope(
     assert Trace.all_objects.get(pk=other_partition_trace.pk).deleted is False
 
 
-def test_ch_trace_retention_refusal_leaves_pg_traces_untouched(
+def test_ch_trace_retention_refusal_leaves_pg_traces_untouched_and_preserves_pending_while_mutating(
     observe_project,
+    live_ch_store,
     settings,
 ):
     settings.TRACE_RETENTION_GRACE_DAYS = 0
     expired_trace = Trace.no_workspace_objects.create(
         project=observe_project, name="refused-trace"
     )
-    _set_created_at(expired_trace, datetime(2026, 1, 1, 1, tzinfo=UTC))
+    live_ch_store.add_trace(observe_project, expired_trace, partition_id="20260101")
 
     fake_ch = FakeCH(
         partitions={"spans": [("20260101", 10)]},
         projects={("spans", "20260101"): [str(observe_project.id)]},
+        pending=((1, 0),),
+        span_traces=live_ch_store.span_traces_for_params,
+        live_traces=live_ch_store.live_trace_ids,
     )
     summary = retention.run(
         apply=True,
@@ -679,29 +994,51 @@ def test_ch_trace_retention_refusal_leaves_pg_traces_untouched(
     assert summary["pg_traces_deleted"] == 0
     assert Trace.all_objects.get(pk=expired_trace.pk).deleted is False
 
+    # While a spans mutation is still running, startup drain keeps still-live rows pending.
+    assert drain_pending_pg_traces(fake_ch, check_mutations=True) == 0
+    assert RetentionPendingTrace.objects.filter(
+        project_id=observe_project.id, trace_id=expired_trace.id
+    ).exists()
 
-def test_soft_delete_expired_pg_traces_batches_and_tolerates_missing_span_table(
+    # Once the mutation finishes and the span is gone, startup drain retires the trace.
+    fake_ch.pending = [(0, 0)]
+    live_ch_store.remove_partition("20260101")
+    assert drain_pending_pg_traces(fake_ch, check_mutations=True) == 1
+    assert Trace.all_objects.get(pk=expired_trace.pk).deleted is True
+    assert RetentionPendingTrace.objects.count() == 0
+
+
+def test_stage_and_drain_pending_pg_traces_batches_and_tolerates_missing_span_table(
     observe_project,
     monkeypatch,
 ):
-    base_time = datetime(2026, 1, 5, 10, tzinfo=UTC)
     traces = [
         Trace.no_workspace_objects.create(
             project=observe_project, name=f"expired-{index}"
         )
         for index in range(5)
     ]
-    for index, trace_obj in enumerate(traces):
-        _set_created_at(trace_obj, base_time + timedelta(minutes=index))
 
     action = PartitionAction(
-        TRACES,
-        "202601",
+        SPANS,
+        "20260105",
         "drop",
         10,
         1,
         projects=frozenset({str(observe_project.id)}),
     )
+    fake_ch = FakeCH(
+        span_traces={
+            "20260105": [
+                (str(observe_project.id), str(trace_obj.id)) for trace_obj in traces
+            ]
+        },
+        live_traces=set(),
+    )
+
+    staged = stage_pending_pg_traces(fake_ch, action, batch_size=2)
+    assert staged == 5
+    assert RetentionPendingTrace.objects.count() == 5
 
     original_update = QuerySet.update
 
@@ -713,9 +1050,10 @@ def test_soft_delete_expired_pg_traces_batches_and_tolerates_missing_span_table(
     monkeypatch.setattr(QuerySet, "update", fail_span_table)
 
     with capture_logs() as logs:
-        deleted_count = soft_delete_expired_pg_traces(action, batch_size=2)
+        deleted_count = drain_pending_pg_traces(fake_ch, batch_size=2)
 
     assert deleted_count == 5
+    assert RetentionPendingTrace.objects.count() == 0
     for trace_obj in traces:
         assert Trace.all_objects.get(pk=trace_obj.pk).deleted is True
     span_warnings = [

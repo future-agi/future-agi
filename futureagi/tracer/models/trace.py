@@ -104,3 +104,27 @@ class TraceOverlay(BaseModel):
                 fields=["project_id", "bookmarked"], name="trace_overlay_bookmarked"
             )
         ]
+
+
+class RetentionPendingTrace(models.Model):
+    """Postgres traces staged before a ClickHouse ``spans`` retention drop/delete.
+
+    Staged before ClickHouse removes spans and deleted in the same Postgres
+    transaction that soft-deletes traces confirmed to have no live ClickHouse
+    spans left, so a Postgres failure or crash after ClickHouse removal is
+    recovered on the next ``ch_trace_retention --apply``.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project_id = models.UUIDField()
+    trace_id = models.UUIDField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "tracer_retention_pending_trace"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("project_id", "trace_id"),
+                name="uniq_retention_pending_project_trace",
+            ),
+        ]
