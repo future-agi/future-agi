@@ -15,6 +15,7 @@ from integrations.models import (
 )
 from integrations.services.credentials import CredentialManager
 from integrations.temporal.activities import (
+    DATADOG_LATE_COMMIT_RESCAN_WINDOW,
     DATADOG_LOG_WINDOW,
     sync_integration_connection,
 )
@@ -142,7 +143,9 @@ def _bulk_logs(connection, count, created_at, started_at):
     ).update(created_at=created_at)
 
 
-def _run(connection, now, *, fail_log_call=None, fail_series=False):
+def _run(
+    connection, now, *, fail_log_call=None, fail_series=False, on_export_logs=None
+):
     from unittest.mock import MagicMock
 
     delivered, series_sent = [], []
@@ -154,6 +157,8 @@ def _run(connection, now, *, fail_log_call=None, fail_series=False):
         if calls["logs"] == fail_log_call:
             raise RuntimeError("synthetic log refusal")
         delivered.extend(p["attributes"]["request_id"] for p in payload)
+        if on_export_logs is not None:
+            on_export_logs(calls["logs"], payload)
         return {"sent": len(payload)}
 
     def export_metrics(credentials, series):
@@ -463,3 +468,138 @@ def test_row_aged_out_between_two_failed_runs_is_not_counted(datadog_connection)
     assert "1 request log from before Datadog's 18-hour window was not sent" in (
         last_log.error_message or ""
     )
+
+
+def _create_log(connection, row_id, request_id, created_at, started_at=None):
+    row = AgentccRequestLog.no_workspace_objects.create(
+        id=row_id,
+        organization=connection.organization,
+        workspace=connection.workspace,
+        request_id=request_id,
+        model="synthetic-model",
+        provider="openai",
+        status_code=200,
+        started_at=started_at or created_at,
+        input_tokens=1,
+    )
+    AgentccRequestLog.no_workspace_objects.filter(id=row_id).update(
+        created_at=created_at
+    )
+    return row
+
+
+@pytest.mark.django_db(transaction=True)
+def test_datadog_export_freezes_upper_bound_against_concurrent_commit(
+    datadog_connection,
+):
+    from uuid import UUID
+
+    connection = datadog_connection
+    now = datetime.now(UTC)
+    _create_log(connection, UUID(int=1001), "dd-bound-1", now - timedelta(minutes=1))
+
+    def insert_concurrent_row(call_num, _payload):
+        if call_num == 1:
+            _create_log(
+                connection,
+                UUID(int=1002),
+                "dd-concurrent-2",
+                now - timedelta(seconds=10),
+            )
+
+    delivered, requests = _run(connection, now, on_export_logs=insert_concurrent_row)
+    assert delivered == ["dd-bound-1"]
+    assert requests == 1
+
+    delivered, requests = _run(connection, now + timedelta(minutes=5))
+    assert delivered == ["dd-concurrent-2"]
+    assert requests == 1
+
+    assert _run(connection, now + timedelta(minutes=10)) == ([], None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_datadog_export_trailing_rescan_picks_up_late_commit_without_duplicates(
+    datadog_connection,
+):
+    from uuid import UUID
+
+    connection = datadog_connection
+    now = datetime.now(UTC)
+    anchor_ts = now - timedelta(minutes=1)
+    anchor_id = UUID(int=2001)
+    _create_log(connection, anchor_id, "dd-first-1", anchor_ts)
+
+    delivered, requests = _run(connection, now)
+    assert delivered == ["dd-first-1"]
+    assert requests == 1
+    saved_watermark = (
+        connection.sync_cursor["request_logs"]["created_at"],
+        connection.sync_cursor["request_logs"]["id"],
+    )
+
+    # Late-committing row lands behind the saved watermark inside the trailing window.
+    _create_log(
+        connection,
+        UUID(int=2002),
+        "dd-late-1",
+        anchor_ts - timedelta(seconds=30),
+    )
+
+    delivered, requests = _run(connection, now + timedelta(minutes=2))
+    assert delivered == ["dd-late-1"]
+    assert requests == 1
+    assert (
+        connection.sync_cursor["request_logs"]["created_at"],
+        connection.sync_cursor["request_logs"]["id"],
+    ) == saved_watermark
+
+    # Subsequent sync does not re-export the late-committing row.
+    assert _run(connection, now + timedelta(minutes=4)) == ([], None)
+
+    # Late-committing row arriving alongside a new forward row exports both once.
+    _create_log(
+        connection,
+        UUID(int=2003),
+        "dd-late-2",
+        anchor_ts - timedelta(seconds=15),
+    )
+    forward_id = UUID(int=2004)
+    _create_log(
+        connection,
+        forward_id,
+        "dd-forward-2",
+        now + timedelta(minutes=5),
+    )
+
+    delivered, requests = _run(connection, now + timedelta(minutes=6))
+    assert delivered == ["dd-late-2", "dd-forward-2"]
+    assert requests == 2
+    assert connection.sync_cursor["request_logs"]["id"] == str(forward_id)
+
+    assert _run(connection, now + timedelta(minutes=8)) == ([], None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_datadog_export_ignores_row_older_than_trailing_rescan_window(
+    datadog_connection,
+):
+    from uuid import UUID
+
+    connection = datadog_connection
+    now = datetime.now(UTC)
+    anchor_ts = now - timedelta(minutes=1)
+    _create_log(connection, UUID(int=3001), "dd-anchor", anchor_ts)
+
+    delivered, requests = _run(connection, now)
+    assert delivered == ["dd-anchor"]
+    assert requests == 1
+
+    _create_log(
+        connection,
+        UUID(int=3002),
+        "dd-outside-rescan",
+        anchor_ts - DATADOG_LATE_COMMIT_RESCAN_WINDOW - timedelta(seconds=10),
+    )
+
+    assert _run(connection, now + timedelta(minutes=2)) == ([], None)
