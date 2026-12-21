@@ -116,10 +116,14 @@ describe("Edit Synthetic Data append choice", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
     await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
     const sentPayload = h.put.mock.calls[0][1];
-    expect(h.put).toHaveBeenCalledWith(UPDATE, expect.objectContaining({
-      num_rows: 10,
-      columns: [{ name: "question", data_type: "text", description: "A question", property: {} }],
-    }));
+    expect(h.put).toHaveBeenCalledWith(
+      UPDATE,
+      expect.objectContaining({
+        num_rows: 10,
+        columns: [{ name: "question", data_type: "text", description: "A question", property: {} }],
+      }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(sentPayload).not.toHaveProperty("generation_mode");
     expect(sentPayload).not.toHaveProperty("regenerate");
     expect(
@@ -134,7 +138,11 @@ describe("Edit Synthetic Data append choice", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Replace the current dataset/ }));
     fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
     await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
-    expect(h.put).toHaveBeenCalledWith(UPDATE, expect.objectContaining({ regenerate: true, num_rows: 10 }));
+    expect(h.put).toHaveBeenCalledWith(
+      UPDATE,
+      expect.objectContaining({ regenerate: true, num_rows: 10 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(h.put.mock.calls[0][1]).not.toHaveProperty("generation_mode");
     expect(h.post).not.toHaveBeenCalled();
   });
@@ -146,9 +154,13 @@ describe("Edit Synthetic Data append choice", () => {
     fireEvent.change(screen.getByRole("textbox", { name: /Dataset name/ }), { target: { value: "New dataset" } });
     fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
     await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
-    expect(h.post).toHaveBeenCalledWith(CREATE, expect.objectContaining({
-      dataset: expect.objectContaining({ name: "New dataset" }), num_rows: 10,
-    }));
+    expect(h.post).toHaveBeenCalledWith(
+      CREATE,
+      expect.objectContaining({
+        dataset: expect.objectContaining({ name: "New dataset" }), num_rows: 10,
+      }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(h.post.mock.calls[0][1]).not.toHaveProperty("generation_mode");
     expect(h.post.mock.calls[0][1]).not.toHaveProperty("regenerate");
     expect(h.put).not.toHaveBeenCalled();

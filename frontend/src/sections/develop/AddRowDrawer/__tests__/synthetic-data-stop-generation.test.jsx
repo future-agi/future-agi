@@ -10,7 +10,7 @@ vi.mock("../CreateDescriptions", () => ({
   default: () => <div data-testid="create-descriptions" />,
 }));
 
-vi.mock("src/components/ClosableDialog", () => ({
+vi.mock("src/components/custom-dialog/closable-dialog", () => ({
   default: ({ open, children }) => (open ? <div>{children}</div> : null),
 }));
 
