@@ -657,6 +657,7 @@ export function buildWidgetCatalogPickerOptions({
   selectedMetricSources = [],
   selectedMetrics = [],
   metricTargetIndex = null,
+  selectedFilters = [],
   selectedBreakdowns = [],
   otherBreakdownCount = 0,
   targetMetricSource = null,
@@ -670,6 +671,7 @@ export function buildWidgetCatalogPickerOptions({
         selectedMetricSources,
         selectedMetrics,
         metricTargetIndex,
+        selectedFilters,
         selectedBreakdowns,
         otherBreakdownCount,
         targetMetricSource,
@@ -1235,6 +1237,7 @@ export function isWidgetCatalogOptionAllowed(
     selectedMetricSources = [],
     selectedMetrics = [],
     metricTargetIndex = null,
+    selectedFilters = [],
     selectedBreakdowns = [],
     otherBreakdownCount = 0,
     targetMetricSource = null,
@@ -1244,18 +1247,29 @@ export function isWidgetCatalogOptionAllowed(
     const dimensions = selectedBreakdowns.filter(
       (item) => item.id || item.name,
     );
+    const activeFilters = selectedFilters.filter(
+      (item) => item.id || item.name,
+    );
     const prospectiveMetrics = [
       ...selectedMetrics.filter((_, index) => index !== metricTargetIndex),
       metric,
     ];
-    // Reuse the breakdown guard for both selection orders. A replacement must
-    // remove only its target; retained metrics and saved dimensions stay intact.
+    const prospectiveSources = prospectiveMetrics.map(
+      getWidgetMetricAdapterSource,
+    );
+    // Reuse the breakdown and filter guards for both selection orders so
+    // choosing a metric never silently drops existing global filters or breakdowns.
+    const filtersOk = activeFilters.every((filter) =>
+      isWidgetCatalogOptionAllowed(filter, "filter", {
+        selectedMetrics: prospectiveMetrics,
+        selectedMetricSources: prospectiveSources,
+      }),
+    );
+    if (!filtersOk) return false;
     return dimensions.every((breakdown) =>
       isWidgetCatalogOptionAllowed(breakdown, "breakdown", {
         selectedMetrics: prospectiveMetrics,
-        selectedMetricSources: prospectiveMetrics.map(
-          getWidgetMetricAdapterSource,
-        ),
+        selectedMetricSources: prospectiveSources,
         otherBreakdownCount: dimensions.length - 1,
       }),
     );
@@ -1322,7 +1336,11 @@ export function isWidgetCatalogOptionAllowed(
       : targetsTrace;
   }
 
-  const selectedSources = new Set(selectedMetricSources);
+  const effectiveSources =
+    pickerMode === "filter" && selectedMetricSources.length === 0
+      ? ["traces"]
+      : selectedMetricSources;
+  const selectedSources = new Set(effectiveSources);
   if (
     selectedSources.has("datasets") &&
     targetsDataset &&
@@ -3096,6 +3114,7 @@ function WidgetEditorBody() {
     () => ({
       selectedMetricSources,
       selectedMetrics: metrics,
+      selectedFilters: filters,
       selectedBreakdowns: breakdowns,
       metricTargetIndex: pickerMode === "metric" ? pickerTargetIndex : null,
       otherBreakdownCount: breakdowns.filter(
@@ -3105,6 +3124,7 @@ function WidgetEditorBody() {
     }),
     [
       metrics,
+      filters,
       breakdowns,
       pickerMode,
       pickerTargetIndex,
@@ -3864,16 +3884,18 @@ function WidgetEditorBody() {
         }
       }
 
+      let nextMetrics;
       if (pickerTargetIndex != null) {
         // Replace existing metric, preserving filters
         const updated = [...metrics];
         newMetric.filters = updated[pickerTargetIndex].filters;
         updated[pickerTargetIndex] = newMetric;
-        setMetrics(updated);
+        nextMetrics = updated;
       } else {
         if (metrics.length >= 5) return;
-        setMetrics([...metrics, newMetric]);
+        nextMetrics = [...metrics, newMetric];
       }
+      setMetrics(nextMetrics);
     } else if (pickerMode === "filter") {
       // For eval metrics with Pass/Fail or Choices, treat as string (selectable options)
       const evalOt = (option.outputType || "").toUpperCase();
@@ -4463,6 +4485,16 @@ function WidgetEditorBody() {
   const hasBreakdown = breakdowns.some((b) => b.id);
   const pieHasBreakdown = useMemo(
     () => previewSeries.some((s) => s.breakdownName !== "total"),
+    [previewSeries],
+  );
+  const hasCombinedTotalSeriesData = useMemo(
+    () =>
+      previewSeries.some(
+        (s) =>
+          s.breakdownName === "total" &&
+          Array.isArray(s.data) &&
+          s.data.some((pt) => pt?.y !== null && pt?.y !== undefined),
+      ),
     [previewSeries],
   );
   // From previewSeries, not the top-10-filtered chartSeries: a global cap can
@@ -7044,6 +7076,468 @@ function WidgetEditorBody() {
               <Box
                 sx={{ p: 2, display: "flex", flexDirection: "column", gap: 2 }}
               >
+                {/* Filter section */}
+                <Box>
+                  <Tooltip
+                    classes={{ tooltip: "ds-hovercard" }}
+                    placement="left"
+                    // An illustration only: it opens over the property picker,
+                    // so let clicks through and close as soon as you move on.
+                    disableInteractive
+                    arrow
+                    componentsProps={{
+                      tooltip: {
+                        sx: {
+                          maxWidth: 180,
+                        },
+                      },
+                      arrow: {
+                        sx: {
+                          "&::before": {},
+                        },
+                      },
+                    }}
+                    title={
+                      <Box sx={{ textAlign: "center" }}>
+                        <svg
+                          width="120"
+                          height="90"
+                          viewBox="0 0 120 90"
+                          fill="none"
+                          xmlns="http://www.w3.org/2000/svg"
+                        >
+                          {/* Funnel shape */}
+                          <rect
+                            x="10"
+                            y="10"
+                            width="100"
+                            height="16"
+                            rx="3"
+                            fill={
+                              isDark
+                                ? "rgba(145,107,255,0.25)"
+                                : "rgba(105,65,198,0.1)"
+                            }
+                            stroke={palette[0]}
+                            strokeWidth="1.5"
+                          />
+                          <rect
+                            x="25"
+                            y="34"
+                            width="70"
+                            height="16"
+                            rx="3"
+                            fill={
+                              isDark
+                                ? "rgba(145,107,255,0.4)"
+                                : "rgba(105,65,198,0.18)"
+                            }
+                            stroke={palette[0]}
+                            strokeWidth="1.5"
+                          />
+                          <rect
+                            x="40"
+                            y="58"
+                            width="40"
+                            height="16"
+                            rx="3"
+                            fill={
+                              isDark
+                                ? "rgba(145,107,255,0.6)"
+                                : "rgba(105,65,198,0.28)"
+                            }
+                            stroke={palette[0]}
+                            strokeWidth="1.5"
+                          />
+                          {/* Connecting lines */}
+                          <line
+                            x1="25"
+                            y1="26"
+                            x2="25"
+                            y2="34"
+                            stroke={palette[0]}
+                            strokeWidth="1"
+                            strokeDasharray="2 2"
+                          />
+                          <line
+                            x1="95"
+                            y1="26"
+                            x2="95"
+                            y2="34"
+                            stroke={palette[0]}
+                            strokeWidth="1"
+                            strokeDasharray="2 2"
+                          />
+                          <line
+                            x1="40"
+                            y1="50"
+                            x2="40"
+                            y2="58"
+                            stroke={palette[0]}
+                            strokeWidth="1"
+                            strokeDasharray="2 2"
+                          />
+                          <line
+                            x1="80"
+                            y1="50"
+                            x2="80"
+                            y2="58"
+                            stroke={palette[0]}
+                            strokeWidth="1"
+                            strokeDasharray="2 2"
+                          />
+                          {/* Data dots */}
+                          <circle
+                            cx="30"
+                            cy="18"
+                            r="2"
+                            fill={theme.palette.status.success.solid}
+                          />
+                          <circle
+                            cx="50"
+                            cy="18"
+                            r="2"
+                            fill={theme.palette.status.success.solid}
+                          />
+                          <circle
+                            cx="70"
+                            cy="18"
+                            r="2"
+                            fill={theme.palette.status.danger.solid}
+                          />
+                          <circle
+                            cx="90"
+                            cy="18"
+                            r="2"
+                            fill={theme.palette.status.success.solid}
+                          />
+                          <circle
+                            cx="40"
+                            cy="42"
+                            r="2"
+                            fill={theme.palette.status.success.solid}
+                          />
+                          <circle
+                            cx="60"
+                            cy="42"
+                            r="2"
+                            fill={theme.palette.status.success.solid}
+                          />
+                          <circle
+                            cx="80"
+                            cy="42"
+                            r="2"
+                            fill={theme.palette.status.danger.solid}
+                          />
+                          <circle
+                            cx="52"
+                            cy="66"
+                            r="2"
+                            fill={theme.palette.status.success.solid}
+                          />
+                          <circle
+                            cx="68"
+                            cy="66"
+                            r="2"
+                            fill={theme.palette.status.success.solid}
+                          />
+                        </svg>
+                        <Typography
+                          variant="caption"
+                          sx={{
+                            color: "text.secondary",
+                            mt: 0.5,
+                            display: "block",
+                            lineHeight: 1.3,
+                          }}
+                        >
+                          Filter to include or exclude specific data.
+                        </Typography>
+                      </Box>
+                    }
+                  >
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      onClick={(e) => openPicker(e, "filter")}
+                      sx={{
+                        cursor: "pointer",
+                        borderRadius: 1,
+                        px: 1,
+                        py: 0.5,
+                        mx: -1,
+                        transition: "background-color 0.15s",
+                        "&:hover": {
+                          bgcolor: "action.hover",
+                          "& .filter-section-title": {
+                            color: "primary.main",
+                          },
+                        },
+                      }}
+                    >
+                      <Typography
+                        className="filter-section-title"
+                        variant="body2"
+                        fontWeight="fontWeightSemiBold"
+                        sx={{ transition: "color 0.15s" }}
+                      >
+                        Filter
+                      </Typography>
+                      <Iconify
+                        icon="solar:add-linear"
+                        width={20}
+                        sx={{ color: "text.secondary" }}
+                      />
+                    </Stack>
+                  </Tooltip>
+                  {filters.map((f, i) => (
+                    <Box
+                      key={i}
+                      sx={{
+                        mt: 1,
+                        p: 1.5,
+                        border: `1px solid ${theme.palette.divider}`,
+                        borderRadius: 1,
+                        "&:hover .filter-hover-action": {
+                          opacity: 1,
+                        },
+                      }}
+                    >
+                      <Stack direction="row" alignItems="center" gap={1}>
+                        <Iconify
+                          icon={
+                            METRIC_TYPE_ICONS[f.type] || "solar:filter-linear"
+                          }
+                          width={16}
+                          sx={{ color: "text.secondary" }}
+                        />
+                        <Typography
+                          variant="body2"
+                          sx={{
+                            flex: 1,
+                            cursor: "pointer",
+                            "&:hover": { color: "primary.main" },
+                          }}
+                          onClick={(e) => openPicker(e, "filter", i)}
+                        >
+                          {f.name || "Select attribute"}
+                        </Typography>
+                        <IconButton
+                          className="filter-hover-action"
+                          size="small"
+                          onClick={() => handleRemoveFilter(i)}
+                          sx={{
+                            opacity: 0,
+                            transition: "opacity 0.15s",
+                          }}
+                        >
+                          <Iconify icon="solar:close-linear" width={14} />
+                        </IconButton>
+                      </Stack>
+                      {f.name &&
+                        (() => {
+                          // A skill filter takes its operators and its value
+                          // control from the scoped skill value picker.
+                          const skillRow = isSkillType(f);
+                          const RowValueControl = skillRow
+                            ? DashboardSkillValuePicker
+                            : FilterValueLabel;
+                          const ops = skillRow
+                            ? skillFilterEditorOperators(f, filters)
+                            : getWidgetFilterOperators(f.dataType);
+                          const currentOp = ops.find(
+                            (o) => o.value === f.operator,
+                          );
+                          return (
+                            <Stack
+                              direction="row"
+                              alignItems="center"
+                              gap={1}
+                              sx={{ mt: 1 }}
+                            >
+                              <FormControl size="small" sx={{ minWidth: 80 }}>
+                                <Select
+                                  disabled={Boolean(f.requiresReselection)}
+                                  value={f.operator}
+                                  onChange={(e) => {
+                                    const updated = [...filters];
+                                    const newOp = e.target.value;
+                                    const newDef = ops.find(
+                                      (o) => o.value === newOp,
+                                    );
+                                    // Ignore an operator the filter no
+                                    // longer offers.
+                                    if (newDef === undefined) return;
+                                    let newVal = f.value;
+                                    if (newDef?.noValue) newVal = "";
+                                    else if (newDef?.multi && !currentOp?.multi)
+                                      newVal = [];
+                                    else if (newDef?.range && !currentOp?.range)
+                                      newVal = ["", ""];
+                                    else if (!newDef?.multi && currentOp?.multi)
+                                      newVal = "";
+                                    else if (!newDef?.range && currentOp?.range)
+                                      newVal = "";
+                                    updated[i] = {
+                                      ...updated[i],
+                                      operator: newOp,
+                                      value: newVal,
+                                    };
+                                    setFilters(updated);
+                                  }}
+                                  variant="standard"
+                                  sx={{ fontSize: "12px" }}
+                                >
+                                  {ops.map((op) => (
+                                    <MenuItem key={op.value} value={op.value}>
+                                      {op.label}
+                                    </MenuItem>
+                                  ))}
+                                </Select>
+                              </FormControl>
+                              {currentOp?.noValue ? null : skillRow ||
+                                currentOp?.multi ? (
+                                <RowValueControl
+                                  {...(skillRow
+                                    ? skillValuePickerProps(i)
+                                    : null)}
+                                  filter={f}
+                                  source={f.source || "traces"}
+                                  disableTooltip={Boolean(
+                                    filterValueAnchor || mfValueAnchor,
+                                  )}
+                                  variant="body2"
+                                  innerRef={(el) => {
+                                    filterValueRefs.current[i] = el;
+                                  }}
+                                  onClick={(e) => {
+                                    setFilterValueAnchor(e.currentTarget);
+                                    setFilterValueIndex(i);
+                                    setFilterValueSearch("");
+                                  }}
+                                />
+                              ) : currentOp?.range ? (
+                                <Stack
+                                  direction="row"
+                                  alignItems="center"
+                                  gap={0.5}
+                                  sx={{ flex: 1 }}
+                                >
+                                  <TextField
+                                    size="small"
+                                    variant="standard"
+                                    placeholder="Min"
+                                    type="number"
+                                    value={
+                                      Array.isArray(f.value)
+                                        ? f.value[0] ?? ""
+                                        : ""
+                                    }
+                                    onChange={(e) => {
+                                      const updated = [...filters];
+                                      const cur = Array.isArray(f.value)
+                                        ? [...f.value]
+                                        : ["", ""];
+                                      cur[0] = e.target.value;
+                                      updated[i] = {
+                                        ...updated[i],
+                                        value: cur,
+                                      };
+                                      setFilters(updated);
+                                    }}
+                                    sx={{ flex: 1, fontSize: "12px" }}
+                                  />
+                                  <Typography
+                                    variant="caption"
+                                    color="text.secondary"
+                                  >
+                                    and
+                                  </Typography>
+                                  <TextField
+                                    size="small"
+                                    variant="standard"
+                                    placeholder="Max"
+                                    type="number"
+                                    value={
+                                      Array.isArray(f.value)
+                                        ? f.value[1] ?? ""
+                                        : ""
+                                    }
+                                    onChange={(e) => {
+                                      const updated = [...filters];
+                                      const cur = Array.isArray(f.value)
+                                        ? [...f.value]
+                                        : ["", ""];
+                                      cur[1] = e.target.value;
+                                      updated[i] = {
+                                        ...updated[i],
+                                        value: cur,
+                                      };
+                                      setFilters(updated);
+                                    }}
+                                    sx={{ flex: 1, fontSize: "12px" }}
+                                  />
+                                </Stack>
+                              ) : f.dataType === "boolean" ? (
+                                <FormControl size="small" sx={{ flex: 1 }}>
+                                  <Select
+                                    displayEmpty
+                                    value={
+                                      f.value === true
+                                        ? "true"
+                                        : f.value === false
+                                          ? "false"
+                                          : f.value ?? ""
+                                    }
+                                    onChange={(e) => {
+                                      const updated = [...filters];
+                                      updated[i] = {
+                                        ...updated[i],
+                                        value: e.target.value,
+                                      };
+                                      setFilters(updated);
+                                    }}
+                                    variant="standard"
+                                    renderValue={(value) => value || "Value"}
+                                    sx={{ fontSize: "12px" }}
+                                  >
+                                    <MenuItem disabled value="">
+                                      Value
+                                    </MenuItem>
+                                    <MenuItem value="true">true</MenuItem>
+                                    <MenuItem value="false">false</MenuItem>
+                                  </Select>
+                                </FormControl>
+                              ) : (
+                                <TextField
+                                  size="small"
+                                  variant="standard"
+                                  placeholder="Value"
+                                  type={
+                                    f.dataType === "number" ? "number" : "text"
+                                  }
+                                  value={f.value ?? ""}
+                                  onChange={(e) => {
+                                    const updated = [...filters];
+                                    updated[i] = {
+                                      ...updated[i],
+                                      value: e.target.value,
+                                    };
+                                    setFilters(updated);
+                                  }}
+                                  sx={{ flex: 1, fontSize: "12px" }}
+                                />
+                              )}
+                            </Stack>
+                          );
+                        })()}
+                    </Box>
+                  ))}
+                </Box>
+
+                <Divider />
+
                 {/* Metric section */}
                 <Box>
                   <Tooltip
@@ -7589,468 +8083,6 @@ function WidgetEditorBody() {
 
                 <Divider />
 
-                {/* Filter section */}
-                <Box>
-                  <Tooltip
-                    classes={{ tooltip: "ds-hovercard" }}
-                    placement="left"
-                    // An illustration only: it opens over the property picker,
-                    // so let clicks through and close as soon as you move on.
-                    disableInteractive
-                    arrow
-                    componentsProps={{
-                      tooltip: {
-                        sx: {
-                          maxWidth: 180,
-                        },
-                      },
-                      arrow: {
-                        sx: {
-                          "&::before": {},
-                        },
-                      },
-                    }}
-                    title={
-                      <Box sx={{ textAlign: "center" }}>
-                        <svg
-                          width="120"
-                          height="90"
-                          viewBox="0 0 120 90"
-                          fill="none"
-                          xmlns="http://www.w3.org/2000/svg"
-                        >
-                          {/* Funnel shape */}
-                          <rect
-                            x="10"
-                            y="10"
-                            width="100"
-                            height="16"
-                            rx="3"
-                            fill={
-                              isDark
-                                ? "rgba(145,107,255,0.25)"
-                                : "rgba(105,65,198,0.1)"
-                            }
-                            stroke={palette[0]}
-                            strokeWidth="1.5"
-                          />
-                          <rect
-                            x="25"
-                            y="34"
-                            width="70"
-                            height="16"
-                            rx="3"
-                            fill={
-                              isDark
-                                ? "rgba(145,107,255,0.4)"
-                                : "rgba(105,65,198,0.18)"
-                            }
-                            stroke={palette[0]}
-                            strokeWidth="1.5"
-                          />
-                          <rect
-                            x="40"
-                            y="58"
-                            width="40"
-                            height="16"
-                            rx="3"
-                            fill={
-                              isDark
-                                ? "rgba(145,107,255,0.6)"
-                                : "rgba(105,65,198,0.28)"
-                            }
-                            stroke={palette[0]}
-                            strokeWidth="1.5"
-                          />
-                          {/* Connecting lines */}
-                          <line
-                            x1="25"
-                            y1="26"
-                            x2="25"
-                            y2="34"
-                            stroke={palette[0]}
-                            strokeWidth="1"
-                            strokeDasharray="2 2"
-                          />
-                          <line
-                            x1="95"
-                            y1="26"
-                            x2="95"
-                            y2="34"
-                            stroke={palette[0]}
-                            strokeWidth="1"
-                            strokeDasharray="2 2"
-                          />
-                          <line
-                            x1="40"
-                            y1="50"
-                            x2="40"
-                            y2="58"
-                            stroke={palette[0]}
-                            strokeWidth="1"
-                            strokeDasharray="2 2"
-                          />
-                          <line
-                            x1="80"
-                            y1="50"
-                            x2="80"
-                            y2="58"
-                            stroke={palette[0]}
-                            strokeWidth="1"
-                            strokeDasharray="2 2"
-                          />
-                          {/* Data dots */}
-                          <circle
-                            cx="30"
-                            cy="18"
-                            r="2"
-                            fill={theme.palette.status.success.solid}
-                          />
-                          <circle
-                            cx="50"
-                            cy="18"
-                            r="2"
-                            fill={theme.palette.status.success.solid}
-                          />
-                          <circle
-                            cx="70"
-                            cy="18"
-                            r="2"
-                            fill={theme.palette.status.danger.solid}
-                          />
-                          <circle
-                            cx="90"
-                            cy="18"
-                            r="2"
-                            fill={theme.palette.status.success.solid}
-                          />
-                          <circle
-                            cx="40"
-                            cy="42"
-                            r="2"
-                            fill={theme.palette.status.success.solid}
-                          />
-                          <circle
-                            cx="60"
-                            cy="42"
-                            r="2"
-                            fill={theme.palette.status.success.solid}
-                          />
-                          <circle
-                            cx="80"
-                            cy="42"
-                            r="2"
-                            fill={theme.palette.status.danger.solid}
-                          />
-                          <circle
-                            cx="52"
-                            cy="66"
-                            r="2"
-                            fill={theme.palette.status.success.solid}
-                          />
-                          <circle
-                            cx="68"
-                            cy="66"
-                            r="2"
-                            fill={theme.palette.status.success.solid}
-                          />
-                        </svg>
-                        <Typography
-                          variant="caption"
-                          sx={{
-                            color: "text.secondary",
-                            mt: 0.5,
-                            display: "block",
-                            lineHeight: 1.3,
-                          }}
-                        >
-                          Filter to include or exclude specific data.
-                        </Typography>
-                      </Box>
-                    }
-                  >
-                    <Stack
-                      direction="row"
-                      justifyContent="space-between"
-                      alignItems="center"
-                      onClick={(e) => openPicker(e, "filter")}
-                      sx={{
-                        cursor: "pointer",
-                        borderRadius: 1,
-                        px: 1,
-                        py: 0.5,
-                        mx: -1,
-                        transition: "background-color 0.15s",
-                        "&:hover": {
-                          bgcolor: "action.hover",
-                          "& .filter-section-title": {
-                            color: "primary.main",
-                          },
-                        },
-                      }}
-                    >
-                      <Typography
-                        className="filter-section-title"
-                        variant="body2"
-                        fontWeight="fontWeightSemiBold"
-                        sx={{ transition: "color 0.15s" }}
-                      >
-                        Filter
-                      </Typography>
-                      <Iconify
-                        icon="solar:add-linear"
-                        width={18}
-                        sx={{ color: "text.secondary" }}
-                      />
-                    </Stack>
-                  </Tooltip>
-                  {filters.map((f, i) => (
-                    <Box
-                      key={i}
-                      sx={{
-                        mt: 1,
-                        p: 1.5,
-                        border: `1px solid ${theme.palette.divider}`,
-                        borderRadius: 1,
-                        "&:hover .filter-hover-action": {
-                          opacity: 1,
-                        },
-                      }}
-                    >
-                      <Stack direction="row" alignItems="center" gap={1}>
-                        <Iconify
-                          icon={
-                            METRIC_TYPE_ICONS[f.type] || "solar:filter-linear"
-                          }
-                          width={14}
-                          sx={{ color: "text.secondary" }}
-                        />
-                        <Typography
-                          variant="body2"
-                          sx={{
-                            flex: 1,
-                            cursor: "pointer",
-                            "&:hover": { color: "primary.main" },
-                          }}
-                          onClick={(e) => openPicker(e, "filter", i)}
-                        >
-                          {f.name || "Select attribute"}
-                        </Typography>
-                        <IconButton
-                          className="filter-hover-action"
-                          size="small"
-                          onClick={() => handleRemoveFilter(i)}
-                          sx={{
-                            opacity: 0,
-                            transition: "opacity 0.15s",
-                          }}
-                        >
-                          <Iconify icon="solar:close-linear" width={13} />
-                        </IconButton>
-                      </Stack>
-                      {f.name &&
-                        (() => {
-                          // A skill filter takes its operators and its value
-                          // control from the scoped skill value picker.
-                          const skillRow = isSkillType(f);
-                          const RowValueControl = skillRow
-                            ? DashboardSkillValuePicker
-                            : FilterValueLabel;
-                          const ops = skillRow
-                            ? skillFilterEditorOperators(f, filters)
-                            : getWidgetFilterOperators(f.dataType);
-                          const currentOp = ops.find(
-                            (o) => o.value === f.operator,
-                          );
-                          return (
-                            <Stack
-                              direction="row"
-                              alignItems="center"
-                              gap={1}
-                              sx={{ mt: 1 }}
-                            >
-                              <FormControl size="small" sx={{ minWidth: 80 }}>
-                                <Select
-                                  disabled={Boolean(f.requiresReselection)}
-                                  value={f.operator}
-                                  onChange={(e) => {
-                                    const updated = [...filters];
-                                    const newOp = e.target.value;
-                                    const newDef = ops.find(
-                                      (o) => o.value === newOp,
-                                    );
-                                    // Ignore an operator the filter no
-                                    // longer offers.
-                                    if (newDef === undefined) return;
-                                    let newVal = f.value;
-                                    if (newDef?.noValue) newVal = "";
-                                    else if (newDef?.multi && !currentOp?.multi)
-                                      newVal = [];
-                                    else if (newDef?.range && !currentOp?.range)
-                                      newVal = ["", ""];
-                                    else if (!newDef?.multi && currentOp?.multi)
-                                      newVal = "";
-                                    else if (!newDef?.range && currentOp?.range)
-                                      newVal = "";
-                                    updated[i] = {
-                                      ...updated[i],
-                                      operator: newOp,
-                                      value: newVal,
-                                    };
-                                    setFilters(updated);
-                                  }}
-                                  variant="standard"
-                                  sx={{ fontSize: "11px" }}
-                                >
-                                  {ops.map((op) => (
-                                    <MenuItem key={op.value} value={op.value}>
-                                      {op.label}
-                                    </MenuItem>
-                                  ))}
-                                </Select>
-                              </FormControl>
-                              {currentOp?.noValue ? null : skillRow ||
-                                currentOp?.multi ? (
-                                <RowValueControl
-                                  {...(skillRow
-                                    ? skillValuePickerProps(i)
-                                    : null)}
-                                  filter={f}
-                                  source={f.source || "traces"}
-                                  disableTooltip={Boolean(
-                                    filterValueAnchor || mfValueAnchor,
-                                  )}
-                                  variant="body2"
-                                  innerRef={(el) => {
-                                    filterValueRefs.current[i] = el;
-                                  }}
-                                  onClick={(e) => {
-                                    setFilterValueAnchor(e.currentTarget);
-                                    setFilterValueIndex(i);
-                                    setFilterValueSearch("");
-                                  }}
-                                />
-                              ) : currentOp?.range ? (
-                                <Stack
-                                  direction="row"
-                                  alignItems="center"
-                                  gap={0.5}
-                                  sx={{ flex: 1 }}
-                                >
-                                  <TextField
-                                    size="small"
-                                    variant="standard"
-                                    placeholder="Min"
-                                    type="number"
-                                    value={
-                                      Array.isArray(f.value)
-                                        ? f.value[0] ?? ""
-                                        : ""
-                                    }
-                                    onChange={(e) => {
-                                      const updated = [...filters];
-                                      const cur = Array.isArray(f.value)
-                                        ? [...f.value]
-                                        : ["", ""];
-                                      cur[0] = e.target.value;
-                                      updated[i] = {
-                                        ...updated[i],
-                                        value: cur,
-                                      };
-                                      setFilters(updated);
-                                    }}
-                                    sx={{ flex: 1, fontSize: "11px" }}
-                                  />
-                                  <Typography
-                                    variant="caption"
-                                    color="text.secondary"
-                                  >
-                                    and
-                                  </Typography>
-                                  <TextField
-                                    size="small"
-                                    variant="standard"
-                                    placeholder="Max"
-                                    type="number"
-                                    value={
-                                      Array.isArray(f.value)
-                                        ? f.value[1] ?? ""
-                                        : ""
-                                    }
-                                    onChange={(e) => {
-                                      const updated = [...filters];
-                                      const cur = Array.isArray(f.value)
-                                        ? [...f.value]
-                                        : ["", ""];
-                                      cur[1] = e.target.value;
-                                      updated[i] = {
-                                        ...updated[i],
-                                        value: cur,
-                                      };
-                                      setFilters(updated);
-                                    }}
-                                    sx={{ flex: 1, fontSize: "11px" }}
-                                  />
-                                </Stack>
-                              ) : f.dataType === "boolean" ? (
-                                <FormControl size="small" sx={{ flex: 1 }}>
-                                  <Select
-                                    displayEmpty
-                                    value={
-                                      f.value === true
-                                        ? "true"
-                                        : f.value === false
-                                          ? "false"
-                                          : f.value ?? ""
-                                    }
-                                    onChange={(e) => {
-                                      const updated = [...filters];
-                                      updated[i] = {
-                                        ...updated[i],
-                                        value: e.target.value,
-                                      };
-                                      setFilters(updated);
-                                    }}
-                                    variant="standard"
-                                    renderValue={(value) => value || "Value"}
-                                    sx={{ fontSize: "11px" }}
-                                  >
-                                    <MenuItem disabled value="">
-                                      Value
-                                    </MenuItem>
-                                    <MenuItem value="true">true</MenuItem>
-                                    <MenuItem value="false">false</MenuItem>
-                                  </Select>
-                                </FormControl>
-                              ) : (
-                                <TextField
-                                  size="small"
-                                  variant="standard"
-                                  placeholder="Value"
-                                  type={
-                                    f.dataType === "number" ? "number" : "text"
-                                  }
-                                  value={f.value ?? ""}
-                                  onChange={(e) => {
-                                    const updated = [...filters];
-                                    updated[i] = {
-                                      ...updated[i],
-                                      value: e.target.value,
-                                    };
-                                    setFilters(updated);
-                                  }}
-                                  sx={{ flex: 1, fontSize: "11px" }}
-                                />
-                              )}
-                            </Stack>
-                          );
-                        })()}
-                    </Box>
-                  ))}
-                </Box>
-
-                <Divider />
-
                 {/* Breakdown section */}
                 <Box>
                   <Tooltip
@@ -8351,6 +8383,32 @@ function WidgetEditorBody() {
                         )}
                     </Box>
                   ))}
+                  {hasBreakdown &&
+                    !queryMutation.isPending &&
+                    hasCombinedTotalSeriesData &&
+                    !pieHasBreakdown && (
+                      <Alert
+                        severity="info"
+                        variant="outlined"
+                        role="note"
+                        aria-live="polite"
+                        sx={{
+                          mt: 1,
+                          py: 0.5,
+                          px: 1.25,
+                          "& .MuiAlert-message": { py: 0.25 },
+                        }}
+                      >
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          sx={{ display: "block", lineHeight: 1.4 }}
+                        >
+                          No distinct breakdown values found for the current
+                          query; the chart shows a single combined series.
+                        </Typography>
+                      </Alert>
+                    )}
                 </Box>
               </Box>
             )}

@@ -42,6 +42,7 @@ import { evalDetailQuery } from "src/sections/evals/hooks/useEvalDetail";
 import { useEvalPickerData } from "./hooks/useEvalPickerData";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
 import { useCompositeDetail } from "src/sections/evals/hooks/useCompositeEval";
+import { usesWeights } from "src/sections/common/EvalTypes/compositeModel";
 import { typedEvalLabel } from "src/sections/common/EvalTypes/typedEvalTypes";
 import TypedEvalPickerSummary from "src/sections/common/EvalTypes/TypedEvalPickerSummary";
 
@@ -251,7 +252,10 @@ const EvalDetailPanel = ({ evalData }) => {
     const aggregation =
       compositeDetail?.aggregation_function ||
       compositeDetail?.aggregationFunction ||
-      "weighted_average";
+      "weighted_avg";
+    const showChildWeights =
+      compositeDetail?.aggregation_enabled !== false &&
+      (aggregation === "weighted_average" || usesWeights(aggregation));
     return (
       <Box sx={panelSx}>
         <Box sx={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
@@ -310,16 +314,18 @@ const EvalDetailPanel = ({ evalData }) => {
                   >
                     {c.name || c.child_name || c.child_id}
                   </Typography>
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      fontSize: "11px",
-                      color: "text.tertiary",
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    {`weight ${c.weight ?? 1}`}
-                  </Typography>
+                  {showChildWeights && (
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        fontSize: "11px",
+                        color: "text.tertiary",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {`weight ${c.weight ?? 1}`}
+                    </Typography>
+                  )}
                 </Box>
               ))
             )}

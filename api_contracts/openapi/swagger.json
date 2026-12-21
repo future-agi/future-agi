@@ -22304,6 +22304,210 @@
                 "description": "Requests, errors and refusals per time bucket, under the list's own filters.",
                 "parameters": [
                     {
+                        "name": "status_code",
+                        "in": "query",
+                        "description": "Comma-separated HTTP status codes from 100 to 599.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "metadata_error",
+                        "in": "query",
+                        "description": "Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "user_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "session_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "api_key_id",
+                        "in": "query",
+                        "description": "Gateway key id (not the API key's UUID primary key).",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "account_pool_id",
+                        "in": "query",
+                        "description": "Comma-separated connected account pool IDs.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "billing_mode",
+                        "in": "query",
+                        "description": "Comma-separated billing modes (managed, byok).",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "request_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "model",
+                        "in": "query",
+                        "description": "Comma-separated model names.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "provider",
+                        "in": "query",
+                        "description": "Comma-separated provider names.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "min_status_code",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "max_status_code",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "is_error",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "cache_hit",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "fallback_used",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "guardrail_triggered",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "is_stream",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "started_after",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "started_before",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "min_latency",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "max_latency",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "min_cost",
+                        "in": "query",
+                        "required": false,
+                        "type": "number"
+                    },
+                    {
+                        "name": "max_cost",
+                        "in": "query",
+                        "required": false,
+                        "type": "number"
+                    },
+                    {
+                        "name": "min_tokens",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "max_tokens",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "ordering",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "error_category",
+                        "in": "query",
+                        "description": "Comma-separated error categories to count, as in the Errors view.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
                         "name": "start",
                         "in": "query",
                         "description": "Window start; 24 hours before end by default.",
@@ -258383,6 +258587,36 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "request_id": {
+                    "title": "Request id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "subject_id": {
+                    "title": "Subject id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "subject_kind": {
+                    "title": "Subject kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "author_id": {
+                    "title": "Author id",
+                    "type": "string",
+                    "minLength": 1
                 }
             },
             "additionalProperties": false

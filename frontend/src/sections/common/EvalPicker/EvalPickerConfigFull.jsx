@@ -71,6 +71,7 @@ import {
 import { withoutInstructions } from "src/sections/common/DecisionJudges/decisionModels";
 import { useCompositeDetail } from "src/sections/evals/hooks/useCompositeEval";
 import { useCompositeChildrenInputs } from "src/sections/evals/hooks/useCompositeChildrenKeys";
+import { usesWeights } from "src/sections/common/EvalTypes/compositeModel";
 import DatasetTestMode from "src/sections/evals/components/DatasetTestMode";
 import TracingTestMode from "src/sections/evals/components/TracingTestMode";
 import SimulationTestMode from "src/sections/evals/components/SimulationTestMode";
@@ -2911,7 +2912,7 @@ const EvalPickerConfigFull = ({
                     </Typography>
                   </Box>
 
-                  {/* Children with editable weights */}
+                  {/* Children (with editable weights only when aggregation uses weights) */}
                   <Box>
                     <Typography
                       variant="caption"
@@ -2961,67 +2962,75 @@ const EvalPickerConfigFull = ({
                                 {child.eval_type || "llm"}
                               </Typography>
                             </Box>
-                            <Box
-                              sx={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 0.5,
-                                flexShrink: 0,
-                              }}
-                            >
-                              <Typography
-                                variant="caption"
-                                color="text.secondary"
-                                sx={{ fontSize: "11px" }}
-                              >
-                                Weight
-                              </Typography>
-                              <input
-                                type="number"
-                                min="0"
-                                step="0.1"
-                                aria-label={`Weight for ${child.child_name}`}
-                                value={displayCompositeWeightValue(
-                                  compositeWeightDrafts,
-                                  compositeChildWeights,
-                                  child.child_id,
-                                  child.weight ?? 1,
-                                )}
-                                onChange={(e) => {
-                                  const next = applyCompositeWeightChange(
-                                    compositeWeightDrafts,
-                                    compositeChildWeights,
-                                    child.child_id,
-                                    e.target.value,
-                                  );
-                                  setCompositeWeightDrafts(next.drafts);
-                                  if (next.changed) {
-                                    setCompositeChildWeights(next.weights);
-                                    setIsDirty(true);
-                                  }
-                                }}
-                                onBlur={() => {
-                                  const next = commitCompositeWeightBlur(
-                                    compositeWeightDrafts,
-                                    compositeChildWeights,
-                                    child.child_id,
-                                    child.weight ?? 1,
-                                  );
-                                  setCompositeWeightDrafts(next.drafts);
-                                  setCompositeChildWeights(next.weights);
-                                }}
-                                style={{
-                                  width: 50,
-                                  padding: "2px 6px",
-                                  fontSize: "11px",
-                                  borderRadius: 4,
-                                  border: "1px solid var(--border-default)",
-                                  background: "transparent",
-                                  color: "inherit",
-                                  textAlign: "center",
-                                }}
-                              />
-                            </Box>
+                            {(compositeDetail?.aggregation_enabled ??
+                              fullEval?.aggregation_enabled) !== false &&
+                              usesWeights(
+                                compositeDetail?.aggregation_function ||
+                                  fullEval?.aggregation_function ||
+                                  "weighted_avg",
+                              ) && (
+                                <Box
+                                  sx={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 0.5,
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  <Typography
+                                    variant="caption"
+                                    color="text.secondary"
+                                    sx={{ fontSize: "11px" }}
+                                  >
+                                    Weight
+                                  </Typography>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.1"
+                                    aria-label={`Weight for ${child.child_name}`}
+                                    value={displayCompositeWeightValue(
+                                      compositeWeightDrafts,
+                                      compositeChildWeights,
+                                      child.child_id,
+                                      child.weight ?? 1,
+                                    )}
+                                    onChange={(e) => {
+                                      const next = applyCompositeWeightChange(
+                                        compositeWeightDrafts,
+                                        compositeChildWeights,
+                                        child.child_id,
+                                        e.target.value,
+                                      );
+                                      setCompositeWeightDrafts(next.drafts);
+                                      if (next.changed) {
+                                        setCompositeChildWeights(next.weights);
+                                        setIsDirty(true);
+                                      }
+                                    }}
+                                    onBlur={() => {
+                                      const next = commitCompositeWeightBlur(
+                                        compositeWeightDrafts,
+                                        compositeChildWeights,
+                                        child.child_id,
+                                        child.weight ?? 1,
+                                      );
+                                      setCompositeWeightDrafts(next.drafts);
+                                      setCompositeChildWeights(next.weights);
+                                    }}
+                                    style={{
+                                      width: 50,
+                                      padding: "2px 6px",
+                                      fontSize: "11px",
+                                      borderRadius: 4,
+                                      border: "1px solid var(--border-default)",
+                                      background: "transparent",
+                                      color: "inherit",
+                                      textAlign: "center",
+                                    }}
+                                  />
+                                </Box>
+                              )}
                           </Box>
                           <CompositeChildParams params={child.config?.params} />
                         </Box>

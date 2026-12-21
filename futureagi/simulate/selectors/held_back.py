@@ -42,10 +42,7 @@ from simulate.services.hosted_harness_gateway import (
     closed_failure_cause,
 )
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
-from simulate.services.run_compare import (
-    trial_verdict,
-    wilson_interval,
-)
+from simulate.services.run_compare import trial_verdict
 
 # The environment payload metadata key; never copied to a run's payload.
 HELD_BACK_METADATA_KEY = "verify_held_back"
@@ -578,10 +575,12 @@ def version_verify(
 def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     """How an agent version did on the held-back cases, as counts only. A trial passes
     when every sub-goal held and fails on a failed required eval; one nothing decided
-    counts as neither. The range is the 95% Wilson interval of the trial pass rate,
-    once the run has finished. It says how the cases were chosen: a verify that ran
-    before its pair was locked held back a sample, and stays one. On a lock it counts
-    the test cases it left out because a coding agent had read them, never naming one."""
+    counts as neither. The range is the 95% Wilson interval with a case as the sampling
+    unit (via ``scenario_interval``), once the run has finished and enough cases have a
+    decided trial. It says how the cases were chosen: a verify that ran before its pair
+    was locked held back a sample, and stays one. On a lock it counts the test cases it
+    left out because a coding agent had read them, never naming one."""
+    from simulate.services.run_reliability_v3 import scenario_interval
     from simulate.services.run_results_v3 import call_outcome
     from simulate.services.run_results_v3_scoring import (
         LiveEvals,
@@ -604,10 +603,12 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     specs = {eval_id: one.spec for eval_id, one in live.items()}
     judged_by_required = judged_by_required_evals(live.required_ids())
     passed = failed = total = 0
+    by_case: dict[Any, list[int]] = {}
     for execution in (
         HostedHarnessExecution.no_workspace_objects.filter(job=run)
         .select_related("call_execution")
         .only(
+            "source_scenario_id",
             "call_execution",
             "call_execution__status",
             "call_execution__eval_outputs",
@@ -630,11 +631,28 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
             else None,
             judged=judged_by_required,
         )
-        passed += verdict is True
-        failed += verdict is False
+        if verdict is True:
+            passed += 1
+            counts = by_case.setdefault(execution.source_scenario_id, [0, 0])
+            counts[0] += 1
+            counts[1] += 1
+        elif verdict is False:
+            failed += 1
+            counts = by_case.setdefault(execution.source_scenario_id, [0, 0])
+            counts[1] += 1
     rate = None
-    if run.state in FINISHED_RUN_STATES and passed + failed:
-        rate = [round(bound, 4) for bound in wilson_interval(passed, passed + failed)]
+    if run.state in FINISHED_RUN_STATES and by_case:
+        interval = scenario_interval(
+            [
+                (case_passed, case_decided)
+                for case_passed, case_decided in by_case.values()
+            ]
+        )
+        if interval is not None:
+            rate = [
+                round(interval["low"] / 100, 4),
+                round(interval["high"] / 100, 4),
+            ]
     return {
         "state": run.state,
         "passed": passed,

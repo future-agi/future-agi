@@ -35,7 +35,7 @@ from scripts.update_rehearsal_eval_task_reference import (
 from scripts.update_rehearsal_usage_reference import (
     USAGE_REFERENCE_MODELS, seed_usage_reference, verify_usage_reference,
 )
-from scripts.update_rehearsal_inventory import SHAPE_CHECK, check_shapes
+from scripts.update_rehearsal_inventory import check_shapes, shape_check
 from scripts.update_rehearsal_investigation_reference import (
     INVESTIGATION_REFERENCE_MODELS, INVESTIGATION_REFERENCE_SHARED_TABLES, seed_investigation_reference_family,
 )
@@ -533,7 +533,7 @@ ERROR_FEED_REFERENCE_INVENTORY = check_shapes({
 })
 
 
-_ERROR_FEED_REFERENCE_COMMON = DJANGO_PREFIX + SHAPE_CHECK + (
+_ERROR_FEED_REFERENCE_COMMON = DJANGO_PREFIX + shape_check('error_feed') + (
     '\nINVENTORY = ' + repr(ERROR_FEED_REFERENCE_INVENTORY) + '\n') + """
 import uuid, hashlib
 from datetime import datetime, timedelta
@@ -579,7 +579,7 @@ assert connection.vendor=='postgresql', 'error_feed_reference: PostgreSQL requir
 expected_tables={Group:'tracer_trace_error_group',Member:'tracer_error_cluster_traces',Log:'tracer_eval_logger'}
 for model in (Group,Member,Log):
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'error_feed_reference: table/managed drift'
-    inventory_shape(model,INVENTORY[model.__name__],'error_feed')
+    inventory_shape(model,INVENTORY[model.__name__])
     assert model._meta.pk.get_internal_type()=='UUIDField', 'error_feed_reference: UUID pk required'
     assert not any(f.unique and not f.primary_key for f in model._meta.concrete_fields), 'error_feed_reference: unexpected unique field'
     for name,kind in [('deleted','BooleanField'),('deleted_at','DateTimeField'),('created_at','DateTimeField'),('updated_at','DateTimeField')]:
@@ -876,6 +876,64 @@ def _complete_output_before_shutdown_crash(result):
     except (RehearsalError, CompatibilityError, UnicodeEncodeError):
         return False
     return True
+
+
+# A seed program's own assert messages are its '<family>_reference: ...' literals.
+_REFERENCE_LITERAL = re.compile(r"""(['"])([a-z][a-z_]*_reference: [^'"\\\n]*)\1""")
+_PROGRAM_WORD = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+# Every suffixed reference assert appends one to three dot-separated names
+# (a model, model.field or app.model.field).
+_MAX_SUFFIX_PARTS = 3
+_MAX_SUFFIX_CHARS = 160
+
+
+def program_assertion(source, message):
+    """Rebuild `message` from words of the program `source`, or return None.
+
+    Public diagnostics carry closed values, never process output
+    (update_rehearsal_milestone.py). A literal of the program without a
+    trailing space must be the whole message. A literal ending in a space
+    starts a message that continues after that space, or is the message
+    without it. The longest such literal is kept, copied from the program.
+    What follows it is kept only when it is one to three dot-separated whole
+    words of the program (a model, field or kind name), at most 160
+    characters, each copied from the program, so the result only holds text
+    the repository already publishes. Applying it to its own result returns it.
+    """
+    if not isinstance(source, str) or not isinstance(message, str):
+        return None
+    literals = []
+    for match in _REFERENCE_LITERAL.finditer(source):
+        literal = match.group(2)
+        core = literal.rstrip()
+        if message == core or (literal != core and message.startswith(literal)):
+            literals.append(literal)
+    if not literals:
+        return None
+    literal = max(literals, key=lambda value: (len(value.rstrip()), len(value)))
+    core = literal.rstrip()
+    if literal == core or not message.startswith(literal):
+        return core
+    tail = message[len(literal):]
+    parts = tail.split('.')
+    words = {word: word for word in _PROGRAM_WORD.findall(source)}
+    if (len(tail) <= _MAX_SUFFIX_CHARS and len(parts) <= _MAX_SUFFIX_PARTS
+            and all(part in words for part in parts)):
+        return literal + '.'.join(words[part] for part in parts)
+    return core
+
+
+def failed_reference_assertion(source, stderr):
+    """The failed reference assert of `source`, if stderr's last line is one."""
+    if isinstance(stderr, str):
+        stderr = stderr.encode('utf-8', errors='replace')
+    if not stderr:
+        return None
+    lines = [line for line in bytes(stderr[-65536:]).decode('utf-8', errors='replace').splitlines() if line.strip()]
+    prefix = 'AssertionError: '
+    if not lines or not lines[-1].startswith(prefix):
+        return None
+    return program_assertion(source, lines[-1][len(prefix):])
 
 
 RELATIONAL_ABSENCE = DJANGO_PREFIX + '''
@@ -1411,6 +1469,15 @@ class ShippingRehearsal:
     def diagnostics(self):
         result = copy.deepcopy(self._diagnostic_data)
         result['cleanup_verified'] = self.cleanup_verified
+        # Check membership again where it is published: the program that ran
+        # must produce this exact assertion, or the key is dropped.
+        sources = getattr(self, '_operation_sources', {})
+        for entry in result.get('product_operations', []):
+            if 'assertion' in entry:
+                source = sources.get(entry.get('script_sha256'))
+                value = entry['assertion']
+                if not isinstance(value, str) or program_assertion(source, value) != value:
+                    del entry['assertion']
         return result
 
     def _docker(self,*args,check=True):
@@ -1564,7 +1631,7 @@ class ShippingRehearsal:
         finally:
             self._collect_diagnostics()
 
-    def _record_product_failure(self, operation, result, *, script_sha256=None):
+    def _record_product_failure(self, operation, result, *, script_sha256=None, source=None):
         from deploy.update.processes import stderr_class
 
         entry = dict(
@@ -1574,8 +1641,17 @@ class ShippingRehearsal:
         )
         if script_sha256 is not None:
             entry['script_sha256'] = script_sha256
+            # Words of the program that ran, never output (program_assertion).
+            assertion = failed_reference_assertion(source, result.stderr)
+            if assertion is not None:
+                entry['assertion'] = assertion
+                sources = getattr(self, '_operation_sources', {})
+                self._operation_sources = {**sources, script_sha256: source}
         operations = self._diagnostic_data['product_operations']
         self._diagnostic_data['product_operations'] = [*operations[-7:], entry]
+        kept = {row.get('script_sha256') for row in self._diagnostic_data['product_operations']}
+        self._operation_sources = {sha: text for sha, text in getattr(self, '_operation_sources', {}).items()
+                                   if sha in kept}
 
     def app_python(self,source,argument):
         p=producer()
@@ -1592,7 +1668,7 @@ class ShippingRehearsal:
                 TEMPORAL_ABSENCE: 'temporal_absence',
             }.get(source, 'app_python')
             self._record_product_failure(
-                operation, result, script_sha256=p.sha(source.encode())
+                operation, result, script_sha256=p.sha(source.encode()), source=source
             )
             self._collect_diagnostics()
             if _complete_output_before_shutdown_crash(result):

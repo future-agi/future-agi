@@ -689,6 +689,14 @@ _STORAGE_POLICY_ERRORS = (
 # 300 s waits and five retries.
 _STARTUP_STORAGE_TIMEOUT = (2, 5)
 
+# After a startup check that storage did not answer in time, one more try after
+# each of these many seconds, in the background, then the first upload decides.
+_STARTUP_RETRY_GAPS = (5, 15, 30, 60, 120)
+# Buckets with a retry thread running, so a second startup call for the same
+# bucket does not start a second one.
+_startup_retry_lock = threading.Lock()
+_startup_retry_buckets: set[str] = set()
+
 
 def _anonymous_read_statement(bucket_name: str) -> dict:
     """Anyone may download an object by its URL, and do nothing else.
@@ -1023,20 +1031,10 @@ def ensure_private_bucket(
     _ensured_private_buckets.add(bucket_name)
 
 
-def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> bool:
-    """Tighten the bundled MinIO upload bucket policy on app startup so upgraded
-    installs immediately protect newly added private prefixes without waiting for
-    the next upload. Never raises on startup."""
-    if not STORAGE_BUNDLED or STORAGE_BACKEND != "minio":
-        return False
-    target_bucket = (
-        bucket_name
-        or os.getenv("UPLOAD_BUCKET_NAME", "").strip()
-        or os.getenv("S3_BUCKET", "").strip()
-        or "futureagi"
-    )
-    if not target_bucket or target_bucket in _checked_bucket_policies:
-        return False
+def _try_startup_tighten(target_bucket: str) -> str:
+    """One bounded attempt, on a client of its own. "done" when the bucket is
+    tightened, "absent" when there is no bucket (the first upload makes it, with
+    its policy), "retry" when storage did not answer in time or at all."""
     http_client = None
     try:
         # Its own short-lived client: the cached one would wait up to 300 s a
@@ -1048,10 +1046,10 @@ def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> 
         )
         client = build_storage_client(http_client)
         if not client.bucket_exists(target_bucket):
-            return False
+            return "absent"
         if _tighten_existing_bucket_policy(client, target_bucket):
             _checked_bucket_policies.add(target_bucket)
-            return True
+            return "done"
     except _STORAGE_POLICY_ERRORS as exc:
         logger.warning(
             "storage_bucket_policy_startup_tighten_failed",
@@ -1061,7 +1059,70 @@ def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> 
     finally:
         if http_client is not None:
             http_client.clear()
-    return False
+    return "retry"
+
+
+def _retry_startup_tighten(target_bucket: str, gaps: tuple[float, ...]) -> None:
+    try:
+        for gap in gaps:
+            time.sleep(gap)
+            # The first storage call (ensure_bucket) does the same work, and the
+            # settings may have changed under a test; either way nothing is left.
+            if (
+                target_bucket in _checked_bucket_policies
+                or not STORAGE_BUNDLED
+                or STORAGE_BACKEND != "minio"
+            ):
+                return
+            if _try_startup_tighten(target_bucket) != "retry":
+                return
+    finally:
+        with _startup_retry_lock:
+            _startup_retry_buckets.discard(target_bucket)
+
+
+def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> bool:
+    """Tighten the bundled MinIO upload bucket policy on app startup so upgraded
+    installs immediately protect newly added private prefixes without waiting for
+    the next upload. Never raises on startup.
+
+    Storage that was too slow or not there yet is tried again in the background
+    (a bucket from an older release stays loose until it is tightened), by one
+    thread per bucket. A process that forks after this call loses that thread; its
+    first upload still tightens the bucket (ensure_bucket)."""
+    if not STORAGE_BUNDLED or STORAGE_BACKEND != "minio":
+        return False
+    target_bucket = (
+        bucket_name
+        or os.getenv("UPLOAD_BUCKET_NAME", "").strip()
+        or os.getenv("S3_BUCKET", "").strip()
+        or "futureagi"
+    )
+    if not target_bucket or target_bucket in _checked_bucket_policies:
+        return False
+    outcome = _try_startup_tighten(target_bucket)
+    gaps = tuple(_STARTUP_RETRY_GAPS)
+    if outcome == "retry" and gaps:
+        with _startup_retry_lock:
+            if target_bucket in _startup_retry_buckets:
+                return False
+            _startup_retry_buckets.add(target_bucket)
+        try:
+            # A daemon: a short-lived caller of django.setup() (bootstrap, a
+            # consumer's startup, a management command) must be able to exit
+            # without waiting for the gaps to run out.
+            threading.Thread(
+                target=_retry_startup_tighten,
+                args=(target_bucket, gaps),
+                name="storage-startup-tighten-retry",
+                daemon=True,
+            ).start()
+        except RuntimeError:
+            # No new threads (the interpreter is shutting down): the first upload
+            # tightens the bucket, as before.
+            with _startup_retry_lock:
+                _startup_retry_buckets.discard(target_bucket)
+    return outcome == "done"
 
 
 def ensure_bundled_private_bucket_on_startup(bucket_name: str | None = None) -> bool:
