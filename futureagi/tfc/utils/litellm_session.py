@@ -21,11 +21,11 @@ This module coordinates three execution contexts without cross-thread clobbering
 from __future__ import annotations
 
 import asyncio
+import threading
+import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-import threading
 from typing import Any
-import weakref
 
 import structlog
 
