@@ -285,6 +285,8 @@ def test_member_reactivation_preserves_other_org_sessions(
     assert cache.get(f"access_token_{org_b_token.id}") == str(member.id)
     assert cache.get(f"access_token_{unscoped_token.id}") == str(member.id)
     assert cache.get(f"user_org_{member.id}") is None
+
+
 @pytest.mark.django_db
 def test_org_member_removal_keeps_user_and_other_org_sessions(
     django_capture_on_commit_callbacks,

@@ -3625,15 +3625,16 @@ class ManageTeamView(APIView):
                                 include_unscoped=True,
                             )
                         )
-                        for api_key, secret_key in OrgApiKey.no_workspace_objects.filter(
+                        for (
+                            api_key,
+                            secret_key,
+                        ) in OrgApiKey.no_workspace_objects.filter(
                             user_id=member.id,
                             organization=organization,
                         ).values_list("api_key", "secret_key"):
                             if api_key:
                                 transaction.on_commit(
-                                    partial(
-                                        publish_key_revocation, api_key, secret_key
-                                    )
+                                    partial(publish_key_revocation, api_key, secret_key)
                                 )
                         revoke_member_gateway_keys_in_atomic(organization, member.id)
                         revoke_member_mcp_oauth_grants(
