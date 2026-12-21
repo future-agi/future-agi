@@ -35,9 +35,7 @@ def _public_acl(group):
 
 
 def _no_policy():
-    return S3Error(
-        "NoSuchBucketPolicy", "no policy", "resource", "request", "host", None
-    )
+    return S3Error(None, "NoSuchBucketPolicy", "no policy", "resource", "request", "host")
 
 
 @pytest.fixture(autouse=True)
