@@ -1044,7 +1044,7 @@ describe("Coding-agent failure paths and disabled finished-view layout", () => {
       expect(clipboard.copy).toHaveBeenCalledTimes(1);
     });
     expect(
-      await screen.findByText(/Could not copy to clipboard/i),
+      await screen.findByText(/Your browser did not allow the copy/i),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Copy for coding agent" }),
