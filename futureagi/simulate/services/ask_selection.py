@@ -496,7 +496,8 @@ def check_before_launch(
             "Some calls can't be read right now. Please retry in a moment.",
             calls=unreadable,
         )
-    counted = [_count(question, states) for question in questions]
+    labels = _trial_labels(selection.call_ids, calls)
+    counted = [_count(question, states, labels) for question in questions]
     priced = [
         one["ready"]
         for question, one in zip(questions, counted, strict=True)
@@ -534,20 +535,69 @@ def _checked_questions(questions: Sequence[Question]) -> list[Question]:
     return checked
 
 
-def _count(question: Question, states: list[dict]) -> dict[str, Any]:
+def _call_base_name(call: CallExecution) -> str:
+    scenario = getattr(call, "scenario", None)
+    scenario_name = getattr(scenario, "name", None)
+    if isinstance(scenario_name, str) and scenario_name.strip():
+        return scenario_name.strip()
+    metadata = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+    for key in ("scenario_name", "scenario_key"):
+        value = metadata.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return str(call.id)[:8]
+
+
+def _trial_labels(
+    call_ids: Sequence[str], calls: Mapping[str, CallExecution]
+) -> list[str]:
+    base_names = [_call_base_name(calls[cid]) for cid in call_ids]
+    totals = Counter(base_names)
+    seen: Counter[str] = Counter()
+    labels: list[str] = []
+    for cid, base in zip(call_ids, base_names, strict=True):
+        call = calls[cid]
+        metadata = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+        trial_index = metadata.get("trial_index")
+        if isinstance(trial_index, int) and not isinstance(trial_index, bool) and trial_index >= 1:
+            labels.append(f"{base} · Trial {trial_index}")
+        elif totals[base] > 1:
+            seen[base] += 1
+            labels.append(f"{base} · Trial {seen[base]}")
+        else:
+            labels.append(base)
+    return labels
+
+
+def _count(
+    question: Question,
+    states: list[dict],
+    labels: Sequence[str] | None = None,
+) -> dict[str, Any]:
     by_kind: dict[str, dict[str, Any]] = {
-        kind.value: {"present": 0, "not_applicable": 0, "not_captured": Counter()}
+        kind.value: {
+            "present": 0,
+            "not_applicable": 0,
+            "not_captured": Counter(),
+            "trials_by_cause": {},
+            "not_applicable_trials": [],
+        }
         for kind in question.kinds
     }
     ready = unmeasured = not_applicable = 0
-    for call in states:
+    for idx, call in enumerate(states):
+        label = labels[idx] if labels is not None and idx < len(labels) else None
         seen = [call[kind] for kind in question.kinds]
         for kind, (state, cause) in zip(question.kinds, seen, strict=True):
             row = by_kind[kind.value]
             if state == State.NOT_CAPTURED:
                 row["not_captured"][cause.value] += 1
+                if label is not None:
+                    row["trials_by_cause"].setdefault(cause.value, []).append(label)
             else:
                 row[state.value] += 1
+                if state == State.NOT_APPLICABLE and label is not None:
+                    row["not_applicable_trials"].append(label)
         if any(state == State.NOT_CAPTURED for state, _ in seen):
             unmeasured += 1
         elif any(state == State.NOT_APPLICABLE for state, _ in seen):

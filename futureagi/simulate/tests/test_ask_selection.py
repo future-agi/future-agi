@@ -571,11 +571,12 @@ def test_a_run_kept_at_metadata_only_is_unmeasured_without_any_evaluator_call(
         2,
         0,
     )
-    assert question["by_kind"]["tool_calls"] == {
-        "present": 10,
-        "not_applicable": 0,
-        "not_captured": {Cause.LEVEL_FORBIDS.value: 2},
-    }
+    tool_counts = question["by_kind"]["tool_calls"]
+    assert tool_counts["present"] == 10
+    assert tool_counts["not_applicable"] == 0
+    assert tool_counts["not_captured"] == {Cause.LEVEL_FORBIDS.value: 2}
+    assert len(tool_counts["trials_by_cause"][Cause.LEVEL_FORBIDS.value]) == 2
+    assert tool_counts["not_applicable_trials"] == []
     assert check["requested"] == len(traced) + len(bare)
     assert check["answers"] == 10
 
@@ -1660,3 +1661,38 @@ def test_a_plain_runs_check_reads_the_version_and_the_workspace_once(
     many = _plain_queries_for(organization, workspace, second, scenario, version, 8)
 
     assert (many - few) / 6 <= PLAIN_QUERIES_PER_CALL, (few, many)
+
+
+@pytest.mark.django_db
+def test_check_before_launch_names_skipped_trials_by_cause_and_not_applicable(
+    organization, workspace, run, scenario
+):
+    from simulate.serializers.run_ask import AskKindCountsSerializer
+
+    _calls(run, scenario, 2, recording_url="https://example.com/r.mp3")
+    frozen = _freeze(organization, workspace, SelectionKind.RUNS, [run])
+    question = Question(
+        name="Did the agent verify the order?",
+        kinds=(Kind.TRANSCRIPT, Kind.WORLD_CHANGES),
+        decision_model="jev-latest",
+    )
+
+    check = check_before_launch(
+        frozen, [question], organization=organization, workspace_id=workspace.id
+    )
+    (counted,) = check["questions"]
+    transcript_row = counted["by_kind"]["transcript"]
+    world_row = counted["by_kind"]["world_changes"]
+
+    expected_labels = [f"{scenario.name} · Trial 1", f"{scenario.name} · Trial 2"]
+    assert transcript_row["not_captured"] == {"no_record": 2}
+    assert transcript_row["trials_by_cause"] == {"no_record": expected_labels}
+    assert transcript_row["not_applicable_trials"] == []
+
+    assert world_row["not_applicable"] == 2
+    assert world_row["not_applicable_trials"] == expected_labels
+    assert world_row["trials_by_cause"] == {}
+
+    for row in (transcript_row, world_row):
+        serializer = AskKindCountsSerializer(data=row)
+        assert serializer.is_valid(), serializer.errors

@@ -66789,10 +66789,14 @@ export interface AskCheckRequestApi {
 
 export type AskKindCountsApiNotCaptured = { [key: string]: number };
 
+export type AskKindCountsApiTrialsByCause = { [key: string]: string[] };
+
 export interface AskKindCountsApi {
   present: number;
   not_applicable: number;
   not_captured: AskKindCountsApiNotCaptured;
+  trials_by_cause?: AskKindCountsApiTrialsByCause;
+  not_applicable_trials?: string[];
 }
 
 export type AskCheckedQuestionApiByKind = { [key: string]: AskKindCountsApi };

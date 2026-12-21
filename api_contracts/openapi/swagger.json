@@ -348361,6 +348361,25 @@
                     "additionalProperties": {
                         "type": "integer"
                     }
+                },
+                "trials_by_cause": {
+                    "title": "Trials by cause",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "not_applicable_trials": {
+                    "title": "Not applicable trials",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
