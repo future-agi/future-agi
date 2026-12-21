@@ -152,7 +152,7 @@ class MembershipSocketGuard:
     forced checks and fresh run-boundary checks read the membership for
     them too.
 
-    A forced check that does not complete (for example a database error)
+    Any check that does not complete (for example a database error)
     leaves the socket pending: every delivery, SAML or not, then checks again
     and nothing is delivered until a check succeeds.
     """
@@ -276,6 +276,7 @@ class MembershipSocketGuard:
                 )
         except Exception as exc:  # noqa: BLE001 - skip delivery until a check succeeds
             self._last_validated_at = None
+            self._revalidation_pending = True
             logger.warning(
                 "socket_membership_check_failed", error_type=type(exc).__name__
             )
