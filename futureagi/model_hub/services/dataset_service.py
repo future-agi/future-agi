@@ -28,10 +28,12 @@ class ServiceError:
 def _check_resource_limit(organization, workspace, api_call_type, config=None):
     """Check resource limits. Returns True if allowed, False if limit reached."""
     try:
-        from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+        from tfc.constants.api_calls import APICallStatusChoices
 
         try:
-            from ee.usage.utils import log_and_deduct_cost_for_resource_request
+            from ee.usage.utils.usage_entries import (
+                log_and_deduct_cost_for_resource_request,
+            )
         except ImportError:
             log_and_deduct_cost_for_resource_request = None
 
