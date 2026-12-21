@@ -56910,7 +56910,7 @@ export interface HarnessVerifyResultApi {
    */
   trials: number;
   /**
-   * 95% range of the trial pass rate, [low, high]; null until it ends.
+   * 95% range of the mean per-case pass rate (each case is one sampling unit), [low, high]; null until the run ends or while fewer than 10 cases have a decided trial. May differ from pooled passed/(passed+failed).
    * @minItems 2
    * @maxItems 2
    */
