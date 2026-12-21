@@ -14298,7 +14298,7 @@ class TestDashboardQueryValidation:
                 ],
             ),
             patch(
-                "model_hub.utils.workspace_scope.scoped_dataset_queryset",
+                "model_hub.utils.workspace_scope.scoped_dataset_queryset_for_stored_workspace",
                 side_effect=[
                     scoped_queryset([first_dataset_id, second_dataset_id]),
                     scoped_queryset([first_dataset_id]),
