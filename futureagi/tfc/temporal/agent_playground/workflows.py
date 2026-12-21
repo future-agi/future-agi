@@ -59,6 +59,11 @@ NODE_EXECUTION_RETRY_POLICY = RetryPolicy(
 )
 
 
+# Marks the change that stops a node being launched twice (see Phase 3 below).
+# Histories recorded before it replay the old behaviour.
+_LAUNCH_ONCE_PATCH = "graph-launch-once-v1"
+
+
 # =============================================================================
 # Helper Functions
 # =============================================================================
@@ -190,7 +195,8 @@ class GraphExecutionWorkflow:
         # skipped exactly once (get_ready_nodes never returns a node that is
         # already RUNNING/completed, and Temporal retries happen inside the
         # activity — transparent to this loop), so total_node_count is the
-        # exact ceiling.
+        # exact ceiling.  The one exception, a node that is launched but whose
+        # activity has not started yet, is filtered out against `running`.
         max_node_actions = total_node_count
         node_actions = 0  # incremented per launch or skip
         running: dict[asyncio.Task, str] = {}  # task -> node_id
@@ -214,6 +220,13 @@ class GraphExecutionWorkflow:
                 pending_node_ids = get_result_field(
                     ready_result, "pending_node_ids", []
                 )
+
+                # A node launched earlier still reads as ready until its
+                # activity has started and marked it RUNNING, which can come
+                # after this re-read. Launching it again would run it twice.
+                if workflow.patched(_LAUNCH_ONCE_PATCH):
+                    launched = set(running.values())
+                    ready_node_ids = [n for n in ready_node_ids if n not in launched]
 
                 # Mark skipped nodes
                 for node_id, reason in skip_nodes:
