@@ -726,17 +726,17 @@ class ExtractJsonColumnView(APIView):
             if not cell.value:
                 return None
 
-            # Parse the string as a Python literal
+            # Parse strict JSON first; fall back to Python literal for legacy cells.
             try:
-                python_obj = ast.literal_eval(cell.value)
-            except (ValueError, SyntaxError) as e:
-                raise ValueError(
-                    f"Invalid data format - cannot parse as JSON: {e}"
-                ) from e
-
-            # Convert Python object to JSON
-            json_data = json.dumps(python_obj)
-            json_data = json.loads(json_data)
+                json_data = json.loads(cell.value)
+            except (json.JSONDecodeError, TypeError):
+                try:
+                    python_obj = ast.literal_eval(cell.value)
+                except (ValueError, SyntaxError) as e:
+                    raise ValueError(
+                        f"Invalid data format - cannot parse as JSON: {e}"
+                    ) from e
+                json_data = json.loads(json.dumps(python_obj))
 
             # Handle nested keys using dot notation (e.g., "key1.key2")
             value = json_data
