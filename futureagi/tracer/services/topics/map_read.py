@@ -115,6 +115,11 @@ CACHE_SECONDS = 300
 # A build the sweep's warm made (about every 5 minutes) is kept until after
 # the next warm, so a read between them never builds it again.
 WARM_TTL_S = 600
+# A warm builds a grouping's map again only when sessions were read since its
+# last build, or once that build is this old, so whatever else the map shows
+# is never older than this. Until then it keeps the build it made.
+WARM_REBUILD_S = 900
+WARM_STAMP = "warm-build"
 # The built-in groupings the hub can map, then the map's own.
 MAPPED_LENSES = ("want", "short", "feel")
 MAP_ONLY_LENS = "did"
@@ -1260,13 +1265,23 @@ def _hour_build(
     project, config, lens, unit, layout, meta, end, *, warm: bool = False
 ) -> dict:
     """The grouping's one build for the hour ``end`` falls in (14 days to
-    ``end``), kept so every read in the hour draws from it. A warm builds it
-    again whatever is kept and keeps it past the next warm (WARM_TTL_S)."""
+    ``end``), kept so every read in the hour draws from it. A warm keeps it
+    past the next warm (WARM_TTL_S), and builds it again unless its own last
+    build rests on the same newest read and is younger than WARM_REBUILD_S
+    (``_warm_kept``)."""
     # A suggestion added, merged or ignored is no longer an island, and a
     # renamed, hidden or merged topic reads as it is now: a read after an
     # edit or a decision is never served the map from before it.
     fresh = f"{_open_suggestions(project, lens)}:{_topics_changed(project, lens)}"
     key = f"{_cache_key(project, lens, layout.layout_version, end)}:{fresh}"
+    read: str | None = None
+    if warm:
+        # Read before the build: sessions read meanwhile leave a stamp
+        # older than the build, so the next warm builds again.
+        read = _newest_read(project)
+        kept = None if read is None else _warm_kept(key, read)
+        if kept is not None:
+            return kept
     result: dict | None = None if warm else cache.get(key)
     if result is None:
         result = _build(
@@ -1290,6 +1305,57 @@ def _hour_build(
             sorting = any(c["flags"].get("sorting") for c in result["clusters"])
             ttl = WARM_TTL_S if warm else CACHE_SECONDS
             cache.set(key, result, timeout=60 if sorting else ttl)
+            if warm and not sorting:
+                _note_warm_build(key, read)
+    return result
+
+
+def _newest_read(project) -> str | None:
+    """When the project's newest session was read, as the stamp a warm
+    build rests on ("-" before the first; None when it can't be read, and
+    the warm builds again)."""
+    from tracer.services.topics import analytics
+
+    try:
+        at = analytics._latest_read(project)
+    except Exception:  # noqa: BLE001 - the warm builds again
+        logger.warning("topics_map_warm_read_unreadable", exc_info=True)
+        return None
+    return at.isoformat() if isinstance(at, datetime) else "-"
+
+
+def _note_warm_build(key: str, read: str | None) -> None:
+    if read is None:
+        return
+    try:
+        cache.set(
+            f"{key}:{WARM_STAMP}",
+            {"read": read, "at": timezone.now().isoformat()},
+            timeout=WARM_TTL_S,
+        )
+    except Exception:  # noqa: BLE001 - the next warm only builds again
+        logger.warning("topics_map_warm_stamp_unwritable", exc_info=True)
+
+
+def _warm_kept(key: str, read: str) -> dict | None:
+    """The build a warm keeps as it is, for WARM_TTL_S more: its own last
+    build of the key, on the same newest read, younger than WARM_REBUILD_S.
+    None means build again (any doubt, a cache outage included)."""
+    stamp_key = f"{key}:{WARM_STAMP}"
+    try:
+        stamp = cache.get(stamp_key)
+        if not isinstance(stamp, dict) or stamp.get("read") != read:
+            return None
+        built = datetime.fromisoformat(str(stamp.get("at")))
+        if (timezone.now() - built).total_seconds() >= WARM_REBUILD_S:
+            return None
+        result = cache.get(key)
+        if not isinstance(result, dict) or not cache.touch(key, WARM_TTL_S):
+            return None
+        cache.touch(stamp_key, WARM_TTL_S)
+    except Exception:  # noqa: BLE001 - the warm builds again
+        logger.warning("topics_map_warm_stamp_unreadable", exc_info=True)
+        return None
     return result
 
 
