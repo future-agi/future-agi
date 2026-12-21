@@ -199,9 +199,9 @@ const bearerTokenOf = (init) => {
   return null;
 };
 
-const makeBatchExchangeResponse = (init, claimOverrides = {}) => {
+const makeBatchExchangeResponse = (init, claimOverrides = {}, signingOpts = {}) => {
   const reqBody = JSON.parse(init?.body || "{}");
-  if (reqBody.count !== undefined && !verifyGatewayBatchSignature(init)) {
+  if (reqBody.count !== undefined && !verifyGatewayBatchSignature(init, signingOpts)) {
     return new Response(
       JSON.stringify({ count: ["Batch assertions require a browser session."] }),
       { status: 400, headers: { "content-type": "application/json" } },
@@ -1792,3 +1792,320 @@ test("loadConfig parses OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL independently of
       .then((r) => assert.deepEqual(r, { revoked: false, unavailable: true, source: "no-redis" })),
   ]);
 });
+
+test(
+  "live Redis: reference-install default cloud env (stack Redis + insecure flag + shared keyring) enables pooling automatically after Django heartbeat and sustains >= 25 exec/s",
+  { skip: !process.env.REDIS_URL },
+  async (t) => {
+    const pool = createAssertionPool();
+    const baseRedis = process.env.REDIS_URL.replace(/\/\d+$/, "");
+    const authRevocationRedisUrl = `${baseRedis}/13`;
+    const secretsFile = writeHostEventsSecrets(t);
+
+    // Reference Helm default env on non-TLS stack Redis: no OMEGA_GATEWAY_ASSERTION_CACHE_*
+    // overrides needed; pooling activates automatically once Django's first exchange writes
+    // the signed heartbeat into the shared revocation Redis.
+    const config = loadConfig(
+      cloudEnv(t, {
+        OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: `${baseRedis}/14`,
+        OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: authRevocationRedisUrl,
+        OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD: "on",
+        OMEGA_HOST_EVENTS_SECRETS_FILE: secretsFile,
+        OMEGA_GATEWAY_HOST_EVENTS_KEY_ID: HOST_KEY_ID,
+      }),
+    );
+    assert.equal(config.authRevocationStore?.kind, "redis");
+    assert.equal(config.assertionCache.batchSize, 8);
+    assert.equal(config.assertionCache.ttlMs, 15_000);
+
+    const adminRedis = createRedisClient(config.authRevocationStore);
+    t.after(() => adminRedis.close());
+    await adminRedis.command(["DEL", FI_AUTH_REVOKE_HEARTBEAT_KEY]);
+    t.after(async () => {
+      await adminRedis.command(["DEL", FI_AUTH_REVOKE_HEARTBEAT_KEY]).catch(() => {});
+    });
+
+    const consumedJtis = new Set();
+    let replayed = 0;
+    let exchangeCount = 0;
+    let exchangeTail = Promise.resolve();
+
+    const gateway = await startGateway(t, {
+      config,
+      manifest,
+      routePolicy,
+      rateLimiter: createRateLimiter({
+        store: createMemoryStore(),
+        classes: {
+          ...RATE_CLASSES,
+          "sandbox-exec": [
+            { scope: "user", capacity: 200, perSecond: 100 },
+            { scope: "workspace", capacity: 600, perSecond: 300 },
+          ],
+        },
+      }),
+      apiKeyAssertionPool: pool,
+      handler: {
+        upstream: (_url, init) => {
+          const token = bearerTokenOf(init);
+          const { jti } = claimsOf(token);
+          if (!jti || consumedJtis.has(jti)) {
+            replayed += 1;
+            return new Response(JSON.stringify({ code: "assertion_replayed" }), {
+              status: 401,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          consumedJtis.add(jti);
+          return new Response(JSON.stringify({ ok: true, jti }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+        exchange: async (init) => {
+          const run = async () => {
+            exchangeCount += 1;
+            // Simulate 160ms Django session-exchange latency (~6 req/s unpooled ceiling).
+            await new Promise((r) => setTimeout(r, 160));
+            // Django publishes the signed heartbeat on API-key session exchange.
+            const hb = signRevocationFeedHeartbeat({
+              keyId: HOST_KEY_ID,
+              key: Buffer.from(HOST_SECRET, "utf8"),
+            });
+            await adminRedis.command([
+              "SET",
+              FI_AUTH_REVOKE_HEARTBEAT_KEY,
+              hb,
+              "EX",
+              "60",
+            ]);
+            return makeBatchExchangeResponse(init);
+          };
+          const result = exchangeTail.then(run, run);
+          exchangeTail = result.then(() => {}, () => {});
+          return result;
+        },
+      },
+    });
+
+    assert.equal(await gateway.gateway.revocationTracker.waitUntilSubscribed(2_000), true);
+
+    // Warm-up single command triggers Django's first exchange + signed heartbeat write.
+    const warmup = await fetch(`${gateway.base}${EXEC_SBX1}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": "ref-install-key",
+        "x-secret-key": "ref-install-secret",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo warmup" }),
+    });
+    assert.equal(warmup.status, 200);
+    assert.equal(exchangeCount, 1);
+
+    // Sustained 20-worker burst of 80 sandbox commands must pool by default (>= 25 exec/s).
+    const totalRequests = 80;
+    const workers = 20;
+    const perWorker = totalRequests / workers;
+    const t0 = performance.now();
+    await Promise.all(
+      Array.from({ length: workers }, async () => {
+        for (let i = 0; i < perWorker; i += 1) {
+          const res = await fetch(`${gateway.base}${EXEC_SBX1}`, {
+            method: "POST",
+            headers: {
+              "x-api-key": "ref-install-key",
+              "x-secret-key": "ref-install-secret",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ command: `echo ${i}` }),
+          });
+          assert.equal(res.status, 200);
+        }
+      }),
+    );
+    const elapsedSec = (performance.now() - t0) / 1000;
+    const throughput = totalRequests / elapsedSec;
+    t.diagnostic(
+      `reference-install default-on benchmark: ${totalRequests} execs in ${elapsedSec.toFixed(3)}s = ${throughput.toFixed(1)} exec/s, exchanges=${exchangeCount}, unique_jtis=${consumedJtis.size}, replayed=${replayed}`,
+    );
+    assert.equal(replayed, 0, "must never replay a single-use jti");
+    assert.equal(consumedJtis.size, totalRequests + 1);
+    assert.ok(
+      exchangeCount <= 12,
+      `expected batched exchanges (<= 12) instead of unpooled (${exchangeCount})`,
+    );
+    assert.ok(
+      throughput >= 25,
+      `expected default-on pooled throughput >= 25 exec/s, got ${throughput.toFixed(1)} exec/s`,
+    );
+  },
+);
+
+test(
+  "live Redis: Standalone local-container default env (app Redis + shared keyring) enables pooling automatically after Django heartbeat and sustains >= 25 exec/s across 20 workers",
+  { skip: !process.env.REDIS_URL },
+  async (t) => {
+    const pool = createAssertionPool();
+    const baseRedis = process.env.REDIS_URL.replace(/\/\d+$/, "");
+    const authRevocationRedisUrl = `${baseRedis}/12`;
+    const secretsFile = writeHostEventsSecrets(t, [
+      { keyId: "selfhost-1", secret: HOST_SECRET },
+    ]);
+    const baseCloud = cloudEnv(t);
+
+    // Exact Standalone compose overlay defaults: local-container mode, dedicated
+    // stack revocation Redis DB 0 (using DB 12 in test for isolation), shared
+    // host-events keyring with selfhost-1, and NO OMEGA_GATEWAY_ASSERTION_CACHE_* overrides.
+    const config = loadConfig({
+      OMEGA_GATEWAY_MODE: "local-container",
+      HOST: "127.0.0.1",
+      PORT: "0",
+      OMEGA_GATEWAY_BASE_PATH: "/omega/api",
+      OMEGA_GATEWAY_LOCAL_HOSTS: "host.docker.internal,app,omega-ee,127.0.0.1,localhost",
+      OMEGA_REMOTE_BASE_URL: "http://127.0.0.1:8787",
+      OMEGA_SESSION_EXCHANGE_URL: "http://127.0.0.1:8000/accounts/omega/session-exchange/",
+      OMEGA_ALLOWED_ORIGINS: "http://localhost:3000",
+      OMEGA_ASSERTION_ISSUER: baseCloud.OMEGA_ASSERTION_ISSUER,
+      OMEGA_ASSERTION_JWKS_FILE: baseCloud.OMEGA_ASSERTION_JWKS_FILE,
+      OMEGA_GATEWAY_ROUTE_POLICY_FILE: path.resolve(import.meta.dirname, "../config/selfhost-route-policy.json"),
+      OMEGA_HOST_EVENTS_SECRETS_FILE: secretsFile,
+      OMEGA_GATEWAY_HOST_EVENTS_KEY_ID: "selfhost-1",
+      OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: authRevocationRedisUrl,
+    });
+    assert.equal(config.mode, "local-container");
+    assert.equal(config.authRevocationStore?.kind, "redis");
+    assert.equal(config.assertionCache.batchSize, 8);
+    assert.equal(config.assertionCache.ttlMs, 15_000);
+
+    const adminRedis = createRedisClient(config.authRevocationStore);
+    t.after(() => adminRedis.close());
+    await adminRedis.command(["DEL", FI_AUTH_REVOKE_HEARTBEAT_KEY]);
+    t.after(async () => {
+      await adminRedis.command(["DEL", FI_AUTH_REVOKE_HEARTBEAT_KEY]).catch(() => {});
+    });
+
+    const consumedJtis = new Set();
+    let replayed = 0;
+    let exchangeCount = 0;
+    let exchangeTail = Promise.resolve();
+
+    const gateway = await startGateway(t, {
+      config,
+      manifest,
+      routePolicy,
+      rateLimiter: createRateLimiter({
+        store: createMemoryStore(),
+        classes: {
+          ...RATE_CLASSES,
+          "sandbox-exec": [
+            { scope: "user", capacity: 200, perSecond: 100 },
+            { scope: "workspace", capacity: 600, perSecond: 300 },
+          ],
+        },
+      }),
+      apiKeyAssertionPool: pool,
+      handler: {
+        upstream: (_url, init) => {
+          const token = bearerTokenOf(init);
+          const { jti } = claimsOf(token);
+          if (!jti || consumedJtis.has(jti)) {
+            replayed += 1;
+            return new Response(JSON.stringify({ code: "assertion_replayed" }), {
+              status: 401,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          consumedJtis.add(jti);
+          return new Response(JSON.stringify({ ok: true, jti }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+        exchange: async (init) => {
+          const run = async () => {
+            exchangeCount += 1;
+            assert.equal(
+              verifyGatewayBatchSignature(init, {
+                keyId: "selfhost-1",
+                secret: HOST_SECRET,
+              }),
+              true,
+              "Standalone gateway batch exchange must carry valid selfhost-1 HMAC signature",
+            );
+            // Simulate 160ms Django session-exchange latency (~6 req/s unpooled ceiling).
+            await new Promise((r) => setTimeout(r, 160));
+            // Standalone Django app writes the signed heartbeat to its bundled Redis.
+            const hb = signRevocationFeedHeartbeat({
+              keyId: "selfhost-1",
+              key: Buffer.from(HOST_SECRET, "utf8"),
+            });
+            await adminRedis.command([
+              "SET",
+              FI_AUTH_REVOKE_HEARTBEAT_KEY,
+              hb,
+              "EX",
+              "60",
+            ]);
+            return makeBatchExchangeResponse(init, {}, { keyId: "selfhost-1", secret: HOST_SECRET });
+          };
+          const result = exchangeTail.then(run, run);
+          exchangeTail = result.then(() => {}, () => {});
+          return result;
+        },
+      },
+    });
+
+    assert.equal(await gateway.gateway.revocationTracker.waitUntilSubscribed(2_000), true);
+
+    // Warm-up single command triggers Django's first exchange + signed heartbeat write.
+    const warmup = await fetch(`${gateway.base}/omega/api${EXEC_SBX1}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": "standalone-default-key",
+        "x-secret-key": "standalone-default-secret",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo warmup" }),
+    });
+    assert.equal(warmup.status, 200);
+    assert.equal(exchangeCount, 1);
+
+    // Sustained 20-worker burst of 80 sandbox commands must pool by default (>= 25 exec/s).
+    const totalRequests = 80;
+    const workers = 20;
+    const perWorker = totalRequests / workers;
+    const t0 = performance.now();
+    await Promise.all(
+      Array.from({ length: workers }, async () => {
+        for (let i = 0; i < perWorker; i += 1) {
+          const res = await fetch(`${gateway.base}/omega/api${EXEC_SBX1}`, {
+            method: "POST",
+            headers: {
+              "x-api-key": "standalone-default-key",
+              "x-secret-key": "standalone-default-secret",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ command: `echo ${i}` }),
+          });
+          assert.equal(res.status, 200);
+        }
+      }),
+    );
+    const elapsedSec = (performance.now() - t0) / 1000;
+    const throughput = totalRequests / elapsedSec;
+    t.diagnostic(
+      `standalone local-container default-on 20-worker benchmark: ${totalRequests} execs in ${elapsedSec.toFixed(3)}s = ${throughput.toFixed(1)} exec/s, exchanges=${exchangeCount}, unique_jtis=${consumedJtis.size}, replayed=${replayed}`,
+    );
+    assert.equal(replayed, 0, "must never replay a single-use jti");
+    assert.equal(consumedJtis.size, totalRequests + 1);
+    assert.ok(
+      exchangeCount <= 12,
+      `expected batched exchanges (<= 12) instead of unpooled (${exchangeCount})`,
+    );
+    assert.ok(
+      throughput >= 25,
+      `expected Standalone default-on pooled throughput >= 25 exec/s, got ${throughput.toFixed(1)} exec/s`,
+    );
+  },
+);

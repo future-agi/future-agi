@@ -43,6 +43,10 @@ WHERE datname = current_database() AND pid <> pg_backend_pid()
 AND application_name <> 'futureagi-update-progress'))"""
 
 
+# Fixed path in the verified container, never a path from release data.
+STATUS_FILE = '/run/futureagi/status.json'
+
+
 class HostRuntimeObserver:
     """Injectable read-only facilities; no Django import or mutable probe SQL.
 
@@ -70,10 +74,19 @@ class HostRuntimeObserver:
         from .docker_host import bounded_installation
         from .compatibility import decode_document
         inst = bounded_installation(self.installation, self.timeout)
-        # Fixed path in the verified container, never a path from release data.
-        result = inst.docker_run('exec', roster['app']['Id'], 'cat', '/run/futureagi/status.json', check=False)
-        need(result.returncode == 0, ReasonCode.MIGRATION_STALLED)
-        status = decode_document(result.stdout.encode(), 16384)
+        result = inst.docker_run('exec', '-e', 'LC_ALL=C', roster['app']['Id'], 'cat', STATUS_FILE, check=False)
+        # The image's start script empties /run/futureagi and writes this file only
+        # after its own checks, so the first sample after `docker start` finds no file
+        # yet. That is a boot that has not reported, not a stalled migration. The
+        # readiness wait still fails a container that stops running or restarts, and
+        # bounds a silent boot by the stall rule (or by the startup deadline when no
+        # migration is planned). Every other failed read still refuses.
+        if (result.returncode == 1 and (getattr(result, 'stderr', None) or '').strip() ==
+                f'cat: {STATUS_FILE}: No such file or directory'):
+            status = {'phase': 'starting'}
+        else:
+            need(result.returncode == 0, ReasonCode.MIGRATION_STALLED)
+            status = decode_document(result.stdout.encode(), 16384)
         phase = status.get('phase')
         need(isinstance(phase, str) and re.fullmatch(r'[a-z_]{1,64}', phase), ReasonCode.MIGRATION_STALLED)
         migration = status.get('current_migration') or status.get('migration') or ''

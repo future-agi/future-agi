@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import uuid
 from collections.abc import Iterable
 from functools import partial
@@ -23,6 +24,7 @@ from agentcc.models import (
     AgentccEEVirtualServer,
     AgentccGuardrailFeedback,
     AgentccGuardrailPolicy,
+    AgentccManagedUpstreamKey,
     AgentccMCPCredential,
     AgentccMCPOAuthClient,
     AgentccOrgConfig,
@@ -41,6 +43,8 @@ from agentcc.serializers.org_config import (
 )
 from agentcc.services import auth_bridge
 from agentcc.services.credential_manager import ENCRYPTED_PREFIX, encrypt_token
+from agentcc.services.webhook_credential_updates import update_webhook
+from agentcc.services.webhook_delivery import shown_delivery_error
 
 PLATFORM_OAUTH_CALLBACK_BASE = "https://api.futureagi.com/agentcc/connect/callback"
 
@@ -57,7 +61,16 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
     list_display = ("name", "owner", "status", "key_prefix", "created_at")
     list_filter = ("status",)
     search_fields = ("name", "owner", "key_prefix")
-    readonly_fields = ("user", "organization", "workspace", "created_at", "updated_at")
+    # The database sets the versions (migration 0057).
+    readonly_fields = (
+        "user",
+        "organization",
+        "workspace",
+        "created_at",
+        "updated_at",
+        "sync_version",
+        "gateway_notified_version",
+    )
 
     def has_add_permission(self, request):
         # Keys are issued only through the creating person's session flow.
@@ -375,7 +388,35 @@ class AgentccWebhookAdmin(admin.ModelAdmin):
     list_display = ("name", "url", "is_active", "created_at")
     list_filter = ("is_active",)
     search_fields = ("name", "url")
-    readonly_fields = ("created_at", "updated_at")
+    fields = (
+        "id",
+        "organization",
+        "name",
+        "url",
+        "events",
+        "is_active",
+        "description",
+        "created_at",
+        "updated_at",
+    )
+    readonly_fields = ("id", "organization", "url", "created_at", "updated_at")
+
+    def has_add_permission(self, request):
+        # Credentials and destination changes use the authorized API boundary.
+        return False
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            return
+        # Never let a stale admin instance save context, storage or internal state.
+        update_webhook(
+            obj,
+            {
+                name: form.cleaned_data[name]
+                for name in ("name", "events", "is_active", "description")
+                if name in form.changed_data
+            },
+        )
 
 
 @admin.register(AgentccWebhookEvent)
@@ -383,7 +424,30 @@ class AgentccWebhookEventAdmin(admin.ModelAdmin):
     list_display = ("event_type", "webhook", "status", "attempts", "created_at")
     list_filter = ("status", "event_type")
     search_fields = ("event_type",)
-    readonly_fields = ("created_at", "updated_at")
+    fields = (
+        "deleted",
+        "deleted_at",
+        "organization",
+        "webhook",
+        "event_type",
+        "payload",
+        "status",
+        "attempts",
+        "max_attempts",
+        "last_attempt_at",
+        "last_response_code",
+        "display_last_error",
+        "next_retry_at",
+        "created_at",
+        "updated_at",
+    )
+    readonly_fields = ("created_at", "updated_at", "display_last_error")
+
+    @admin.display(
+        description=AgentccWebhookEvent._meta.get_field("last_error").verbose_name
+    )
+    def display_last_error(self, obj):
+        return shown_delivery_error(obj.last_error)
 
 
 @admin.register(AgentccCustomPropertySchema)
@@ -672,3 +736,92 @@ class ManagedToolPriceRateAdmin(admin.ModelAdmin):
     @admin.action(description="Set markup to 2500 bps (25%)")
     def action_set_markup_2500_bps(self, request, queryset):
         self._bulk_set_markup(request, queryset, 2500)
+
+
+class _ManagedVendorKeyAdminForm(forms.ModelForm):
+    plaintext_api_key = forms.CharField(
+        required=False,
+        widget=forms.PasswordInput(render_value=False),
+        label="API key (write-only)",
+        help_text=(
+            "Paste a new upstream API key to encrypt and store. Stored encrypted "
+            "via CredentialManager and never shown again."
+        ),
+    )
+
+    class Meta:
+        model = AgentccManagedUpstreamKey
+        exclude = ("encrypted_key", "key_hash")
+
+    def clean(self):
+        cleaned_data = super().clean() or {}
+        raw_key = cleaned_data.get("plaintext_api_key")
+        if raw_key:
+            self.instance.encrypted_key = encrypt_token(raw_key)
+            if not self.instance.key_hash:
+                self.instance.key_hash = hashlib.sha256(
+                    raw_key.encode("utf-8")
+                ).hexdigest()[:16]
+        elif not self.instance.encrypted_key:
+            self.add_error(
+                "plaintext_api_key",
+                "An upstream API key is required when creating a managed key.",
+            )
+        return cleaned_data
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        raw_key = self.cleaned_data.get("plaintext_api_key")
+        if raw_key:
+            instance.encrypted_key = encrypt_token(raw_key)
+            if not instance.key_hash:
+                instance.key_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[
+                    :16
+                ]
+        if commit:
+            instance.save()
+        return instance
+
+
+@admin.register(AgentccManagedUpstreamKey)
+class AgentccManagedUpstreamKeyAdmin(admin.ModelAdmin):
+    form = _ManagedVendorKeyAdminForm
+    list_display = (
+        "provider_id",
+        "organization",
+        "label",
+        "status",
+        "readiness_indicator",
+        "masked_key",
+        "limit_usd",
+        "rotated_at",
+        "created_at",
+    )
+    list_filter = ("status", "provider_id")
+    search_fields = ("provider_id", "label", "key_hash")
+    readonly_fields = (
+        "id",
+        "key_hash",
+        "readiness_indicator",
+        "masked_key",
+        "created_at",
+        "rotated_at",
+    )
+
+    @admin.display(description="Readiness")
+    def readiness_indicator(self, obj):
+        encrypted = bool(
+            isinstance(obj.encrypted_key, str)
+            and obj.encrypted_key.startswith(ENCRYPTED_PREFIX)
+        )
+        if obj.status == AgentccManagedUpstreamKey.Status.ACTIVE and encrypted:
+            return "Ready (Managed)"
+        return "Needs Key"
+
+    @admin.display(description="API Key")
+    def masked_key(self, obj):
+        if isinstance(obj.encrypted_key, str) and obj.encrypted_key.startswith(
+            ENCRYPTED_PREFIX
+        ):
+            return "•••••••• (encrypted)"
+        return "Not configured"

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useEpochSocket, usePageVisible } from "src/hooks/useEpochSocket";
+import { ENVIRONMENT_LIST_STALE_TIME_MS } from "src/hooks/useEnvironmentStatusSocket";
 import axios, { endpoints } from "src/utils/axios";
 
 import { fetchRunCalls, mapCallRow } from "./runCalls";
@@ -237,6 +238,7 @@ function useFixRunsList({
 
   const { connected } = useEpochSocket({
     enabled: Boolean(allowed && enabled && (hasLive || pageVisible)),
+    environmentId: envId || null,
     onEvent: (msg) => {
       if (msg?.type === "reconnected") {
         queryClient.invalidateQueries({ queryKey: key });
@@ -292,6 +294,9 @@ function useFixRunsList({
         agentDefinitionId,
       }),
     enabled: allowed && enabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     // The list says why it failed, and steps back from a page past the end
     // at once: no toast, and no retry of a 404.
     meta: { errorHandled: true },
@@ -335,7 +340,10 @@ function useFixRunsList({
 
 export function useFixRun(fixId) {
   const queryClient = useQueryClient();
-  const [socketWanted, setSocketWanted] = useState(false);
+  const [socketTarget, setSocketTarget] = useState({
+    wanted: false,
+    environmentId: null,
+  });
   const dataRef = useRef(null);
   const queueTimerRef = useRef(null);
 
@@ -347,7 +355,9 @@ export function useFixRun(fixId) {
   );
 
   const { connected } = useEpochSocket({
-    enabled: Boolean(fixId && socketWanted),
+    enabled: Boolean(fixId && socketTarget.wanted),
+    environmentId: socketTarget.environmentId,
+    fixRunId: fixId || null,
     onEvent: (msg) => {
       if (!fixId) return;
       if (msg?.type === "reconnected") {
@@ -392,6 +402,8 @@ export function useFixRun(fixId) {
     queryKey: fixRunKey(fixId),
     queryFn: () => getFixRun(fixId),
     enabled: !!fixId,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
       fixPollInterval(query.state.data, { socketConnected: connected }),
   });
@@ -401,9 +413,16 @@ export function useFixRun(fixId) {
       data &&
       (FIX_LIVE_STATES.has(data.state) || data.eval_grading === "pending"),
   );
+  const nextEnvironmentId = needsLiveSocket
+    ? data?.environment_id || null
+    : null;
   useEffect(() => {
-    setSocketWanted(needsLiveSocket);
-  }, [needsLiveSocket]);
+    setSocketTarget((prev) =>
+      prev.wanted === needsLiveSocket && prev.environmentId === nextEnvironmentId
+        ? prev
+        : { wanted: needsLiveSocket, environmentId: nextEnvironmentId },
+    );
+  }, [needsLiveSocket, nextEnvironmentId]);
   return { fix: data, isLoading, error };
 }
 
@@ -449,6 +468,8 @@ export async function stopFixRun(fixId) {
   return res.data;
 }
 
+// The winner ships as is; a trial only its must-pass check refused ships with
+// the user's reason (options.overrideReason).
 export async function shipCandidate(fix, candidateId, options = {}) {
   const body = options?.overrideReason
     ? { override_reason: options.overrideReason }

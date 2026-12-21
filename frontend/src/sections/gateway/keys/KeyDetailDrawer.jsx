@@ -22,6 +22,12 @@ import { GatewayDetailDrawer, GatewayStatusChip } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useApiKeyDetail } from "./hooks/useApiKeys";
+import SecretRotationSection from "./SecretRotationSection";
+import {
+  CONFIG_KEY_ROTATE_REASON,
+  canRotateSecret,
+  isConfigKey,
+} from "./secretRotation";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { useAnalyticsUsage } from "../analytics/hooks/useAnalyticsUsage";
 import { rangeWindow } from "../analytics/analyticsRange";
@@ -144,6 +150,7 @@ const KeyDetailDrawer = ({
   gatewayId,
   onEdit,
   onRotate,
+  onRotateSecret,
   onRevoke,
   revokeWarning,
   paperRef,
@@ -281,6 +288,9 @@ const KeyDetailDrawer = ({
     ["active", "pending", "failed"].includes(effectiveStatus) &&
     !revokedLocally;
   const metadataRows = metadataRowsFor(keyData?.metadata);
+  // Secret rotation (TH-14033): who may revoke the key may rotate its secret
+  // and end its grace period.
+  const rotatable = live && canRotateSecret(keyData, canRevoke);
   const logsHref = `${paths.dashboard.gateway.logs}?api_key_id=${encodeURIComponent(
     keyData?.gatewayKeyId || keyId || "",
   )}`;
@@ -325,6 +335,19 @@ const KeyDetailDrawer = ({
                 </Button>
               </GatewayAdminOnly>
             )}
+            {live && canRevoke(keyData) && (
+              <Button
+                variant="outlined"
+                startIcon={<FaIcon name="reload" />}
+                onClick={() => rotatable && onRotateSecret?.(keyData)}
+                disabled={!rotatable}
+                title={
+                  isConfigKey(keyData) ? CONFIG_KEY_ROTATE_REASON : undefined
+                }
+              >
+                Rotate secret
+              </Button>
+            )}
             <GatewayAdminOnly allowed={canRevoke(keyData)}>
               <Button
                 variant="outlined"
@@ -350,6 +373,7 @@ const KeyDetailDrawer = ({
           severity="error"
           action={
             <Button
+              variant="outlined"
               color="inherit"
               disabled={isFetching}
               onClick={() => refetch()}
@@ -380,6 +404,7 @@ const KeyDetailDrawer = ({
             action={
               keyData.gatewayKeyId ? (
                 <Button
+                  variant="outlined"
                   size="small"
                   startIcon={<FaIcon name="copy" />}
                   onClick={() =>
@@ -423,6 +448,15 @@ const KeyDetailDrawer = ({
             </Box>
           </DetailSection>
 
+          {keyData.secretRotatedAt && (
+            <SecretRotationSection
+              keyData={keyData}
+              live={live}
+              canEndGrace={canRevoke(keyData)}
+              onChanged={refetch}
+            />
+          )}
+
           <Divider />
 
           <DetailSection title="Allowed models">
@@ -454,6 +488,7 @@ const KeyDetailDrawer = ({
             action={
               <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                 <Button
+                  variant="outlined"
                   size="small"
                   startIcon={<FaIcon name="reload" />}
                   disabled={!resolvedKeyId || usageFetching}
@@ -599,6 +634,7 @@ const KeyDetailDrawer = ({
             title="Key self-check (GET /v1/key)"
             action={
               <Button
+                variant="outlined"
                 size="small"
                 startIcon={<FaIcon name="copy" />}
                 onClick={async () => {
@@ -626,7 +662,7 @@ const KeyDetailDrawer = ({
             <Box
               component="code"
               sx={{
-                  fontFamily: GATEWAY_MONO,
+                fontFamily: GATEWAY_MONO,
                 display: "block",
                 m: 0,
                 p: 1.25,
@@ -659,6 +695,7 @@ KeyDetailDrawer.propTypes = {
   gatewayId: PropTypes.string,
   onEdit: PropTypes.func,
   onRotate: PropTypes.func,
+  onRotateSecret: PropTypes.func,
   onRevoke: PropTypes.func,
   revokeWarning: PropTypes.string,
   paperRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),

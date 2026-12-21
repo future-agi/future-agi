@@ -230,6 +230,21 @@ def test_start_graph_execution_async_marks_failed_when_temporal_start_raises(
     assert "temporal unavailable" in graph_execution.error_message
 
 
+@pytest.mark.unit
+def test_start_graph_execution_rejects_non_positive_concurrency(
+    active_graph_version,
+):
+    """Invalid concurrency is refused before a GraphExecution is created."""
+    with pytest.raises(ValueError, match="greater than zero"):
+        start_graph_execution(
+            graph_version_id=str(active_graph_version.id),
+            input_payload={"topic": "hello"},
+            max_concurrent_nodes=0,
+        )
+
+    assert GraphExecution.no_workspace_objects.count() == 0
+
+
 @pytest.mark.django_db(transaction=True)
 def test_post_dispatch_db_error_does_not_mark_running_workflow_failed(
     active_graph_version, monkeypatch

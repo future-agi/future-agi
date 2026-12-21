@@ -237,15 +237,14 @@ ALLOWED_HOSTS = _split_env("ALLOWED_HOSTS", "*")
 RL_API_HOSTS = parse_rl_api_hosts(_split_env("RL_API_HOSTS"))
 
 # ── CORS (django-cors-headers) ────────────────────────────────────────────
-# Default: permissive — any browser origin can hit the API. Production
-# self-hosters should set CORS_ALLOWED_ORIGINS (comma-separated) to flip
-# CORS_ALLOW_ALL_ORIGINS off when explicit origins are configured.
-_cors_origins = _split_env("CORS_ALLOWED_ORIGINS")
-if _cors_origins:
-    CORS_ALLOW_ALL_ORIGINS = False
-    CORS_ALLOWED_ORIGINS = _cors_origins
-else:
-    CORS_ALLOW_ALL_ORIGINS = True
+# Keep CORS_ALLOW_ALL_ORIGINS off when CORS_ALLOW_CREDENTIALS is enabled.
+# When neither CORS_ALLOWED_ORIGINS nor CORS_ALLOWED_ORIGIN_REGEXES is set,
+# default allowed origins are derived from the configured app/API URLs below.
+_cors_origins = [
+    origin for origin in _split_env("CORS_ALLOWED_ORIGINS") if origin and origin != "*"
+]
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOWED_ORIGINS = _cors_origins
 # Legacy alias (django-cors-headers pre-4.0)
 CORS_ORIGIN_ALLOW_ALL = CORS_ALLOW_ALL_ORIGINS
 
@@ -578,6 +577,8 @@ CLICKHOUSE = {
     "CH_PORT": os.getenv("CH_PORT", "8123"),
     "CH_USERNAME": os.getenv("CH_USERNAME", "default"),
     "CH_PASSWORD": os.getenv("CH_PASSWORD", ""),
+    "CH_AUTH_MODE": os.getenv("CH_AUTH_MODE", "password"),
+    "CH_TOKEN_FILE": os.getenv("CH_TOKEN_FILE", ""),
     "CH_DATABASE": os.getenv("CH_DATABASE", "futureagi"),
     # Phase 6: ClickHouse Analytics Backend
     "CH_ENABLED": os.getenv("CH_ENABLED", "false").lower() in ("true", "1", "yes"),
@@ -1162,6 +1163,24 @@ DEPLOYMENT_TELEMETRY_SLACK_WEBHOOK = os.getenv(
 )
 ERROR_LOGS_WEBHOOK = os.getenv("ERROR_LOGS_WEBHOOK", "").strip()
 
+
+def _launch_waitlist_enabled() -> bool:
+    """Off unless explicitly on. A typo refuses to start instead of opening the gate."""
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("LAUNCH_WAITLIST_ENABLED", "").strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"", "0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured("LAUNCH_WAITLIST_ENABLED must be true or false")
+
+
+# Launch waitlist (Future AGI Cloud only). Off: today's behaviour exactly.
+LAUNCH_WAITLIST_ENABLED = _launch_waitlist_enabled()
+# Secret: incoming webhook for #waitlist-priority. Empty: no alert is posted.
+WAITLIST_SLACK_WEBHOOK_URL = os.getenv("WAITLIST_SLACK_WEBHOOK_URL", "").strip()
+
 AIRBYTE_HEADERS = {
     "Content-Type": "application/json",
     "Authorization": "Basic YWlyYnl0ZTpwYXNzd29yZA==",
@@ -1371,6 +1390,7 @@ ERROR_FEED_ESCALATION_SOURCES = tuple(
 # Internal Omega EE endpoint and shared service token for deployment ownership checks.
 OMEGA_EE_INTERNAL_URL = os.getenv("OMEGA_EE_INTERNAL_URL", "").strip()
 OMEGA_EE_INTERNAL_TOKEN = os.getenv("OMEGA_EE_INTERNAL_TOKEN", "").strip()
+OMEGA_OS_API_KEY = os.getenv("OMEGA_OS_API_KEY", "").strip()
 ERROR_FEED_OMEGA_DELAY_SECONDS = _env_int("ERROR_FEED_OMEGA_DELAY_SECONDS", 60)
 ERROR_FEED_OMEGA_LEASE_SECONDS = _env_int("ERROR_FEED_OMEGA_LEASE_SECONDS", 120)
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
@@ -1448,6 +1468,16 @@ GITHUB_APP_CLIENT_SECRET = os.getenv("GITHUB_APP_CLIENT_SECRET", "")
 GITHUB_APP_FALLBACK_INSTALLATION_ID = os.getenv(
     "GITHUB_APP_FALLBACK_INSTALLATION_ID", ""
 )
+HARNESS_GITHUB_SHARED_ANONYMOUS_ORG_HOURLY_LIMIT = _env_int(
+    "HARNESS_GITHUB_SHARED_ANONYMOUS_ORG_HOURLY_LIMIT", 24
+)
+HARNESS_GITHUB_SHARED_BACKGROUND_ORG_HOURLY_LIMIT = _env_int(
+    "HARNESS_GITHUB_SHARED_BACKGROUND_ORG_HOURLY_LIMIT", 12
+)
+HARNESS_GITHUB_SHARED_FALLBACK_ORG_HOURLY_LIMIT = _env_int(
+    "HARNESS_GITHUB_SHARED_FALLBACK_ORG_HOURLY_LIMIT", 500
+)
+HARNESS_GITHUB_ORG_HOURLY_LIMIT = _env_int("HARNESS_GITHUB_ORG_HOURLY_LIMIT", 500)
 ALK_HOSTED_SOURCE_MAX_BYTES = int(
     os.getenv("ALK_HOSTED_SOURCE_MAX_BYTES", str(256 * 1024 * 1024))
 )
@@ -1611,6 +1641,20 @@ ALK_E2B_TEMPLATE_CPU_UNITS = _env_int("ALK_E2B_TEMPLATE_CPU_UNITS", 4)
 ALK_E2B_TEMPLATE_MEMORY_MB = _env_int("ALK_E2B_TEMPLATE_MEMORY_MB", 8192)
 ALK_E2B_TEMPLATE_DISK_GB = _env_int("ALK_E2B_TEMPLATE_DISK_GB", 10)
 ALK_E2B_MAX_TTL_SECONDS = _env_int("ALK_E2B_MAX_TTL_SECONDS", 0)
+# boxd: an isolated machine restored from a snapshot that runs the hosted ALK image as the
+# futureagi-alk container. The digest is that container's image ID; a sandbox whose container
+# runs another image is refused. A machine has its snapshot's size, set at snapshot time.
+BOXD_API_KEY = os.getenv("BOXD_API_KEY", "")
+BOXD_ORG = os.getenv("BOXD_ORG", "")
+BOXD_REGION = os.getenv("BOXD_REGION", "")
+BOXD_MACHINE_NAME_PREFIX = os.getenv("BOXD_MACHINE_NAME_PREFIX", "futureagi-")
+ALK_BOXD_SNAPSHOT = os.getenv("ALK_BOXD_SNAPSHOT", "")
+ALK_BOXD_SNAPSHOT_DIGEST = os.getenv("ALK_BOXD_SNAPSHOT_DIGEST", "")
+ALK_BOXD_SNAPSHOT_CPU_UNITS = _env_int("ALK_BOXD_SNAPSHOT_CPU_UNITS", 4)
+ALK_BOXD_SNAPSHOT_MEMORY_MB = _env_int("ALK_BOXD_SNAPSHOT_MEMORY_MB", 16384)
+ALK_BOXD_SNAPSHOT_DISK_GB = _env_int("ALK_BOXD_SNAPSHOT_DISK_GB", 100)
+# Bounded renewable E2B lease window for hosted runs with active poll renewal.
+ALK_E2B_LEASE_TTL_SECONDS = _env_int("ALK_E2B_LEASE_TTL_SECONDS", 1800)
 # "Fix my agent": the improvement engine runs in its own E2B template, built on the hosted ALK
 # template (the svc-control user and /opt/alk-venv the E2B bootstrap expects).
 AGENT_FIX_E2B_TEMPLATE_REFERENCE = os.getenv("AGENT_FIX_E2B_TEMPLATE_REFERENCE", "")
@@ -2185,8 +2229,8 @@ HARNESS_MAX_EXECUTIONS_PER_RUN = int(
 # Each profile is an operator-certified size/connector/snapshot combination.
 HARNESS_RESOURCE_PROFILES = json.loads(os.getenv("HARNESS_RESOURCE_PROFILES", "[]"))
 # Comma-separated allowlist of provider runtime identifiers certified for W>1.
-# For Daytona these are snapshot digests; for E2B they are template build IDs.
-# Empty (the default) fails closed for pinned runtimes.
+# For Daytona these are snapshot digests; for E2B they are template build IDs; for boxd
+# they are ALK_BOXD_SNAPSHOT_DIGEST values. Empty (the default) fails closed for pinned runtimes.
 HARNESS_PARALLEL_SNAPSHOT_DIGESTS = [
     digest.strip()
     for digest in os.getenv("HARNESS_PARALLEL_SNAPSHOT_DIGESTS", "").split(",")
@@ -2197,6 +2241,8 @@ HARNESS_PARALLEL_SNAPSHOT_DIGESTS = [
 LIVEKIT_URL = os.getenv("LIVEKIT_URL", "")
 LIVEKIT_API_KEY = os.getenv("LIVEKIT_API_KEY", "")
 LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "")
+LIVEKIT_NEXT_API_KEY = os.getenv("LIVEKIT_NEXT_API_KEY", "")
+LIVEKIT_NEXT_API_SECRET = os.getenv("LIVEKIT_NEXT_API_SECRET", "")
 
 # Fallback concurrency when a LiveKit agent's credentials don't specify one.
 # Kept low by default to protect LiveKit quota; override per-agent via the
@@ -2238,6 +2284,12 @@ STRIPE_WEBHOOK_SECRET = os.getenv(
 # Keep one resolved value so OSS and EE billing routes cannot select different
 # webhook secrets during a rolling/local mixed-version deployment.
 WEBHOOK_SECRET = STRIPE_WEBHOOK_SECRET
+
+from .stripe_billing import resolve_accept_live  # noqa: E402
+
+BILLING_LEDGER_ACCEPT_LIVE, BILLING_LEDGER_ACCEPT_LIVE_OWNER_GO = resolve_accept_live(
+    os.environ
+)
 
 BUSINESS_MONTHLY_STRIPE_PRICE_IDS_ALL = [
     x
@@ -2337,6 +2389,26 @@ MINIO_URL = os.getenv(
 UPLOAD_BUCKET_NAME = os.getenv(
     "UPLOAD_BUCKET_NAME", "fi-content-dev" if _is_local else "fi-content"
 )
+# Dedicated private object-storage bucket with no public/anonymous access for
+# agent code, harness archives, KB files, Falcon attachments, and RL logs.
+PRIVATE_STORAGE_BUCKET = os.getenv("PRIVATE_STORAGE_BUCKET", "").strip()
+# Dual-read from UPLOAD_BUCKET_NAME on NoSuchKey while backfilling existing
+# objects into PRIVATE_STORAGE_BUCKET. Set false once backfill completes.
+PRIVATE_STORAGE_LEGACY_FALLBACK = os.getenv(
+    "PRIVATE_STORAGE_LEGACY_FALLBACK", "true"
+).strip().lower() in ("1", "true", "yes", "on")
+# Temporary break-glass opt-in to bypass fail-closed GCS enforcement when
+# PRIVATE_STORAGE_BUCKET is unset.
+ALLOW_INSECURE_GCS_SINGLE_BUCKET = os.getenv(
+    "ALLOW_INSECURE_GCS_SINGLE_BUCKET", "false"
+).strip().lower() in ("1", "true", "yes", "on")
+
+# Exports never share the anonymous-readable upload bucket. GCS requires an
+# explicitly provisioned bucket with public access prevention enforced and
+# uniform bucket-level access, plus ADC permission to read bucket metadata.
+# S3 requires all four bucket public-access blocks enabled before upload.
+# MinIO/S3 can create a separate bucket; no backend changes existing policies.
+ANNOTATION_EXPORT_BUCKET_NAME = os.getenv("ANNOTATION_EXPORT_BUCKET_NAME", "")
 
 # Storage backend: "s3" (default/US), "gcs" (EU via S3-interop HMAC keys),
 # or "minio" (self-hosted OSS local stack)
@@ -2410,6 +2482,69 @@ APP_BASE_URL = _app_base_url(APP_URL, _APP_URL_SCHEME, _ssl)
 # The UI that links leaving the app point at (emails, the MCP OAuth consent
 # page): FRONTEND_URL when set, else APP_BASE_URL. Empty when neither is set.
 FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstrip("/")
+
+_LOCAL_DEV_CORS_ORIGINS = (
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://localhost:3031",
+    "http://127.0.0.1:3000",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:3031",
+)
+
+
+def _normalize_cors_origin(raw: str | None) -> str | None:
+    text = (raw or "").strip()
+    if not text:
+        return None
+    parsed = urlsplit(text)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    hostname = parsed.hostname
+    if ":" in hostname:
+        host = f"[{hostname.lower()}]"
+    else:
+        try:
+            host = hostname.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            return None
+    default_port = 443 if scheme == "https" else 80
+    if port is None or port == default_port:
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
+
+
+def _default_cors_allowed_origins(
+    *,
+    app_base_url: str | None,
+    frontend_base_url: str | None,
+    base_url: str | None,
+    is_local: bool,
+) -> list[str]:
+    candidates: list[str] = []
+    for raw in (frontend_base_url, app_base_url, base_url):
+        origin = _normalize_cors_origin(raw)
+        if origin and origin not in candidates:
+            candidates.append(origin)
+    if is_local:
+        for origin in _LOCAL_DEV_CORS_ORIGINS:
+            if origin not in candidates:
+                candidates.append(origin)
+    return candidates
+
+
+if not CORS_ALLOWED_ORIGINS and not CORS_ALLOWED_ORIGIN_REGEXES:
+    CORS_ALLOWED_ORIGINS = _default_cors_allowed_origins(
+        app_base_url=APP_BASE_URL,
+        frontend_base_url=FRONTEND_BASE_URL,
+        base_url=BASE_URL,
+        is_local=_is_local or DEBUG,
+    )
 
 # Where SSO sends the browser back to the UI.
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"
@@ -2614,6 +2749,13 @@ PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
 )
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+AGENTCC_BILLING_REDIS_URL = os.getenv("AGENTCC_BILLING_REDIS_URL", "").strip()
+AGENTCC_BILLING_REDIS_REQUIRED = (
+    os.getenv("AGENTCC_BILLING_REDIS_REQUIRED", "false").lower() == "true"
+)
+AGENTCC_BILLING_REDIS_ALLOW_SHARED = (
+    os.getenv("AGENTCC_BILLING_REDIS_ALLOW_SHARED", "false").lower() == "true"
+)
 
 # Billing usage events go to the Redis stream usage:events, which only the
 # UsageConsumerWorkflow of Future AGI Cloud (ee.cloud) drains. Without it the
@@ -2793,6 +2935,12 @@ def _clickhouse_v2_connection(env, legacy):
         ),
         "CH25_USER": _ch25_setting(env, "CH25_USER", legacy.get("CH_USERNAME")),
         "CH25_PASSWORD": _ch25_setting(env, "CH25_PASSWORD", legacy.get("CH_PASSWORD")),
+        "CH25_AUTH_MODE": _ch25_setting(
+            env, "CH25_AUTH_MODE", legacy.get("CH_AUTH_MODE", "password")
+        ),
+        "CH25_TOKEN_FILE": _ch25_setting(
+            env, "CH25_TOKEN_FILE", legacy.get("CH_TOKEN_FILE", "")
+        ),
         "CH25_DATABASE": _ch25_setting(env, "CH25_DATABASE", legacy.get("CH_DATABASE")),
     }
 

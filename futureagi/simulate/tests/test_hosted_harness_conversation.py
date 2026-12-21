@@ -41,9 +41,23 @@ from simulate.services.hosted_harness_conversation import (
     serialize_conversation,
 )
 from simulate.tests.e2b_commands import E2BBackedSandbox
+from simulate.utils.websocket_notifications import notify_environment_update
 from tfc.ee_loader import has_ee
 
 BASE = "/simulate/api/harness/conversations"
+
+
+def _split_commit_callbacks(callbacks):
+    """Split commit callbacks into (Environment status publishes, the rest).
+
+    A conversation state change also publishes an Environment status update on
+    commit, so sandbox-stop assertions look only at the other callbacks.
+    """
+    publishes = [
+        cb for cb in callbacks if getattr(cb, "func", None) is notify_environment_update
+    ]
+    others = [cb for cb in callbacks if cb not in publishes]
+    return publishes, others
 
 
 class _Stops(list):
@@ -761,6 +775,190 @@ def test_a_post_build_turn_that_cannot_be_priced_keeps_its_usage_and_bills_nothi
     assert turn.report is None
     assert billed == []
     assert any(str(command.id) in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_builder_turn_billing_enqueues_durable_retry_on_transient_error(
+    organization, monkeypatch, django_capture_on_commit_callbacks
+):
+    """A transient DB error in on_commit enqueues the Temporal retry, which bills the turn."""
+    from django.db import OperationalError
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    from ee.usage.services import emitter
+    from simulate.tasks import hosted_harness_usage as usage_tasks
+
+    billed = []
+    monkeypatch.setattr(emitter, "emit", billed.append)
+    queued = []
+    monkeypatch.setattr(
+        usage_tasks.bill_hosted_harness_builder_turn,
+        "apply_async",
+        lambda args, **options: queued.append((list(args), options)),
+    )
+
+    _job, conversation, command, capability = _post_build_turn(
+        organization, "transient-billing-error"
+    )
+    ending = {
+        "command_message_id": str(command.id),
+        "outcome": "success",
+        "usage": _TURN_USAGE,
+    }
+
+    def fail_get_or_create(*args, **kwargs):
+        raise OperationalError("temporary connection reset")
+
+    monkeypatch.setattr(
+        HostedHarnessBuilderTurnUsage.no_workspace_objects,
+        "get_or_create",
+        fail_get_or_create,
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        _deliver(conversation, capability, 1, "turn_started", {})
+        _deliver(conversation, capability, 2, "turn_completed", ending)
+
+    assert _turn_rows(command) == []
+    assert billed == []
+    assert len(queued) == 1
+    args, options = queued[0]
+    lease = capability.lease
+    # The retry carries the lease that ran the turn, so it can tell a metered turn.
+    scope = f"lease:{lease.id}:{lease.fence_hash}"
+    assert args == [str(conversation.id), ending, scope]
+    assert options["task_id"] == f"hosted-harness-builder-turn-bill-{command.id}"
+    assert options["id_conflict_policy"] == WorkflowIDConflictPolicy.USE_EXISTING
+
+    # When the transient error clears, running the retry activity bills the turn.
+    monkeypatch.undo()
+    monkeypatch.setattr(emitter, "emit", billed.append)
+    with django_capture_on_commit_callbacks(execute=True):
+        result = usage_tasks.bill_hosted_harness_builder_turn._original_func(*args)
+
+    assert result == {"conversation_id": str(conversation.id), "billed": True}
+    assert len(_turn_rows(command)) == 1
+    assert len(billed) == 1
+
+
+@pytest.mark.django_db
+def test_builder_turn_billing_activity_reraises_on_error(organization, monkeypatch):
+    """The durable retry activity re-raises DB errors so Temporal retries them."""
+    from django.db import OperationalError
+
+    from simulate.tasks import hosted_harness_usage as usage_tasks
+
+    _job, conversation, command, _capability = _post_build_turn(
+        organization, "activity-reraise"
+    )
+
+    def fail_get_or_create(*args, **kwargs):
+        raise OperationalError("still unavailable")
+
+    monkeypatch.setattr(
+        HostedHarnessBuilderTurnUsage.no_workspace_objects,
+        "get_or_create",
+        fail_get_or_create,
+    )
+    with pytest.raises(OperationalError, match="still unavailable"):
+        usage_tasks.bill_hosted_harness_builder_turn._original_func(
+            str(conversation.id),
+            {"command_message_id": str(command.id), "usage": _TURN_USAGE},
+        )
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_replayed_turn_completed_bills_unbilled_builder_turn(
+    organization, monkeypatch, django_capture_on_commit_callbacks
+):
+    """Replaying a chat-only turn_completed event bills it if the prior on_commit failed."""
+    from django.db import OperationalError
+
+    from ee.usage.services import emitter
+    from simulate.tasks import hosted_harness_usage as usage_tasks
+
+    billed = []
+    monkeypatch.setattr(emitter, "emit", billed.append)
+    monkeypatch.setattr(
+        usage_tasks.bill_hosted_harness_builder_turn,
+        "apply_async",
+        lambda args, **options: None,
+    )
+    _job, conversation, command, capability = _post_build_turn(
+        organization, "replay-unbilled-turn"
+    )
+    ending = {
+        "command_message_id": str(command.id),
+        "outcome": "success",
+        "usage": _TURN_USAGE,
+    }
+    event = {
+        "schema_version": "futureagi.harness-conversation-event.v1",
+        "event_id": f"ce-replay-{uuid.uuid4()}",
+        "conversation_id": str(conversation.id),
+        "sequence": 2,
+        "kind": "turn_completed",
+        "message_id": None,
+        "stage": "builder",
+        "invocation_id": "turn-1",
+        "function_call_id": None,
+        "emitted_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "payload": ending,
+    }
+    event["digest"] = canonical_digest(event)
+
+    def post_turn_completed():
+        response = APIClient().post(
+            f"{BASE}/{conversation.id}/events/",
+            {
+                "schema_version": "futureagi.harness-conversation-event.v1",
+                "acknowledged_through": 1,
+                "events": [event],
+            },
+            format="json",
+            **_headers(capability),
+        )
+        assert response.status_code == 200, response.content
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _deliver(conversation, capability, 1, "turn_started", {})
+
+    # First delivery persists the event, but billing fails transiently.
+    original_get_or_create = (
+        HostedHarnessBuilderTurnUsage.no_workspace_objects.get_or_create
+    )
+    monkeypatch.setattr(
+        HostedHarnessBuilderTurnUsage.no_workspace_objects,
+        "get_or_create",
+        lambda *a, **kw: (_ for _ in ()).throw(OperationalError("db blip")),
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        post_turn_completed()
+
+    assert _turn_rows(command) == []
+    assert billed == []
+
+    # Replaying the exact same event_id after the DB recovers bills the turn.
+    monkeypatch.setattr(
+        HostedHarnessBuilderTurnUsage.no_workspace_objects,
+        "get_or_create",
+        original_get_or_create,
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        post_turn_completed()
+
+    assert len(_turn_rows(command)) == 1
+    assert len(billed) == 1
+
+    # A subsequent replay sees the recorded usage row and does not re-emit.
+    with django_capture_on_commit_callbacks(execute=True):
+        post_turn_completed()
+
+    assert len(_turn_rows(command)) == 1
+    assert len(billed) == 1
 
 
 @pytest.mark.django_db
@@ -2126,8 +2324,10 @@ def test_abandon_stops_the_sandbox_after_commit(
     assert command.state == HostedHarnessConversationMessage.State.FAILED
     assert lease.state == "expired"
     assert stops == []
-    assert len(callbacks) == 1
-    callbacks[0]()
+    publishes, stop_callbacks = _split_commit_callbacks(callbacks)
+    assert len(publishes) == 1
+    assert len(stop_callbacks) == 1
+    stop_callbacks[0]()
     assert stops == [(str(conversation.id), "sandbox")]
 
 
@@ -2223,8 +2423,10 @@ def test_abandon_stops_a_stale_starting_sandbox_with_a_real_ref(
 
     assert _lease_of(conversation).state == "expired"
     assert stops == []
-    assert len(callbacks) == 1
-    callbacks[0]()
+    publishes, stop_callbacks = _split_commit_callbacks(callbacks)
+    assert len(publishes) == 1
+    assert len(stop_callbacks) == 1
+    stop_callbacks[0]()
     assert stops == [(str(conversation.id), "sandbox-real")]
 
 
@@ -2638,9 +2840,11 @@ def test_dead_lease_reaper_respects_limit_warns_and_batches_stops_once(
     assert batch_calls == [
         [(str(conv_1.id), "sbx-limit-1"), (str(conv_2.id), "sbx-limit-2")]
     ]
-    assert len(callbacks) == 1
+    publishes, stop_callbacks = _split_commit_callbacks(callbacks)
+    assert len(publishes) == 2
+    assert len(stop_callbacks) == 1
     assert stops == []
-    callbacks[0]()
+    stop_callbacks[0]()
     assert stops == [(str(conv_1.id), "sbx-limit-1"), (str(conv_2.id), "sbx-limit-2")]
     warnings = [
         r for r in caplog.records if "dead_chat_lease_reaper_limit_reached" in r.message

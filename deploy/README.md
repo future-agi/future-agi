@@ -394,6 +394,31 @@ short authoring run before moving full suites. The simulated caller's model is c
 separately by `SIMULATOR_LLM_PROVIDER` and `SIMULATOR_LLM_MODEL`; `SIMULATOR_LLM_THINKING`
 optionally lowers its deliberation (for example `minimal`) where the model supports it.
 
+Each hosted sandbox launch first mints its own short-lived gateway key through
+`AGENTCC_ADMIN_TOKEN`: scoped to the run's models, capped in spend, and revoked when the run
+ends. `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` decides what happens when that key cannot be
+minted. Unset or blank, it is `false` on a self-hosted install and `true` when
+`CLOUD_DEPLOYMENT` names a Future AGI Cloud region; an explicit value wins either way, so
+`false` turns it off on Cloud.
+
+- Off: the launch still starts. Normal builds, certify/prove validations and release runs
+  fall back to the shared `AGENTCC_HARNESS_API_KEY`; launches that place no calls use a
+  per-run reading token instead.
+- On (`true`, `1`, `yes` or `on`): the launch is refused with HTTP `503`
+  (`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required` or
+  `sandbox_ephemeral_key_issue_failed`), whether or not it places calls. It never falls
+  back to `AGENTCC_HARNESS_API_KEY`.
+
+Turn it on for multi-tenant self-hosted installs, where sandboxes run code you do not control
+and must never hold the long-lived platform key. Set it on the backend and on every worker
+that launches sandboxes (the simulation-runner worker). Before turning it on, check that:
+
+- `AGENTCC_ADMIN_TOKEN` is set on those same services;
+- a platform organization resolves: `RL_METERING_PLATFORM_ORG_ID`, or an active stored
+  gateway key whose hash matches `AGENTCC_HARNESS_API_KEY`;
+- `AGENTCC_SANDBOX_EPHEMERAL_KEYS` is left on (the default). With it off no per-run key is
+  minted, so calling launches are refused.
+
 ## Email alerts need Temporal
 
 Two kinds of alert email are sent by a Temporal worker, not by the backend that
@@ -743,6 +768,14 @@ when configuring the proxy: list the proxy's address as the API sees it and
 any earlier proxies that append to `X-Forwarded-For`. Without this setting,
 request logs and per-IP limits use the connection address instead.
 
+The same setting decides whether the API trusts `X-Forwarded-Proto`. Each proxy
+listed in `AUTH_TRUSTED_PROXY_CIDRS` must overwrite `X-Forwarded-Proto` with the
+scheme the browser used (not append to a value a client sent). On a connection
+from a listed proxy, the rightmost non-empty value `https` makes the API build
+`https://` absolute URLs, such as the OAuth callback address of an MCP
+connector. If the setting is empty, `X-Forwarded-Proto` is ignored and those
+URLs follow the scheme of the connection the API sees.
+
 ### Caddy
 
 ```
@@ -861,13 +894,17 @@ and earlier releases cannot read the result. It prints one JSON summary and is
 idempotent, so running it again changes nothing. Before a later rollback, see
 [update/README.md](update/README.md#roll-back).
 
-The step leaves Model Hub provider credentials in their current format, which
-this release reads either way. It encrypts them only when
-`FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` reaches it, and production
-containers do not take that setting from `deploy/.env.production`. To include
-them, add `-e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` to the post-rollout
-command above. Before a later rollback to an earlier release, convert them back
-to the format earlier releases read:
+The step also encrypts Model Hub provider and BYOK credentials that earlier
+releases stored in the reversible legacy encoding, and new and edited
+credentials are written encrypted by default. Both need a persistent, valid
+`INTEGRATION_ENCRYPTION_KEY`; without one, credentials keep the legacy
+encoding, the backend logs `model_hub_credential_fernet_default_unavailable`,
+and the step reports `skipped_no_encryption_key`. A credential the step cannot
+convert keeps its stored value and is counted in `failed_rows`. To keep the
+legacy encoding while pods of a release that cannot read `enc::` still run,
+pass `-e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` to the backend and to this
+step, and drop it once the rollout finishes. Before a later rollback to an
+earlier release, convert them back to the format earlier releases read:
 
 ```bash
 $COMPOSE run --rm --no-deps \
@@ -962,14 +999,20 @@ starts an Omega gateway. With no upstream configured, nginx answers
 `GET /omega/api/healthz` with HTTP 200 JSON `{"live":false}`, and both
 `/omega/api/*` and `/omega/console/*` with HTTP 404 JSON.
 
-> **External Omega EE required.** This checkout ships the nginx routes, the
-> Compose overlays (with a source build for `omega-gateway`), the gateway's
-> Console listener, `/accounts/omega/session-exchange/`, runtime
+> **Opt-in Omega EE and Console bundle profiles (`--profile omega-ee`, `--profile omega-console-bundle`).**
+> This checkout ships the nginx routes, the Compose overlays (with a source build
+> for `omega-gateway` and opt-in `omega-ee` and `omega-console-bundle` profiles),
+> the gateway's Console listener, `/accounts/omega/session-exchange/`, runtime
 > `VITE_OMEGA_CONSOLE` / `VITE_OMEGA_CONSOLE_URL` injection, and the Omega
-> pages (the **Agent infrastructure** sidebar group). It does not ship a
-> published `omega-gateway` image, a prebuilt Omega Console, or Omega EE:
-> point `OMEGA_REMOTE_BASE_URL` at your Omega EE instance and mount a Console
-> embed build (see [Omega Console](#omega-console)). In auto mode
+> pages (the **Agent infrastructure** sidebar group). No prebuilt `omega-ee` or
+> `omega-console-static` image is published yet: enable `--profile omega-ee`
+> (default image `futureagi/omega-ee:local`, override with `OMEGA_EE_IMAGE`) or
+> run `./bin/install --with-omega` to wire `omega`, `omega-console-bundle`, and
+> `omega-ee` together (writing `OMEGA_REMOTE_BASE_URL=http://omega-ee:8787` in
+> `.env` when unset; the overlays themselves keep `OMEGA_REMOTE_BASE_URL` at
+> `http://host.docker.internal:8787` and fall back `OMEGA_EE_INTERNAL_URL` to
+> `${OMEGA_REMOTE_BASE_URL:-}` so BYO-EE `.env` files and non-`omega-ee` runs
+> keep their existing defaults). See [Omega Console](#omega-console). In auto mode
 > (`VITE_OMEGA_CONSOLE` unset), a healthy gateway answering `{"live":true}` on
 > `/omega/api/healthz` turns the **Agent infrastructure** sidebar group on;
 > without a reachable gateway (or with `VITE_OMEGA_CONSOLE=0`), the sidebar
@@ -1004,10 +1047,12 @@ Compose refuses to start the overlay until each of these is set:
 | Setting | What it is |
 | --- | --- |
 | `OMEGA_ASSERTION_JWKS_FILE` | Host path of the Omega issuer JWKS file the gateway checks assertions with. |
-| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file that Omega EE also reads; `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
+| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file shared by `omega-gateway`, `omega-ee`, and Django (`app` in Standalone, staged to uid `10001` mode `0600` by `bin/start`, and `backend` in Distributed); `OMEGA_HOST_EVENTS_KEY_ID` / `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
 | `OMEGA_CONSOLE_STATIC_DIR` | Host path of a locally built Omega Console (overrides the `omega_console_static` volume; use this until `omega-console-static` is published). |
 | `OMEGA_CONSOLE_STATIC_IMAGE` | Opt-in `omega-console-static` bundle image used by `--profile omega-console-bundle` (no image is published yet; defaults to local tag `futureagi/omega-console-static:local`; once published by Omega EE's `publish-ee-registry` workflow, set to `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>` and pin by `@sha256:...` digest). |
+| `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL` | Optional dedicated Django auth-revocation Redis URL for `omega-gateway` API-key assertion pooling (defaults to `redis://:${REDIS_PASSWORD:-local-dev-only-redis-password}@app:6379/0` in the Standalone Omega overlay alongside `REDIS_BIND=0.0.0.0` and the staged `app` host-events keyring, and `redis://redis:6379/0` in the Distributed Omega overlay alongside the shared `backend` host-events keyring; set `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL=""` to disable pooling explicitly or set `rediss://...` to override with TLS/external Redis). |
+| `OMEGA_EE_IMAGE` | Opt-in `omega-ee` runtime image used by `--profile omega-ee` (and `./bin/install --with-omega`); defaults to local tag `futureagi/omega-ee:local` and starts with self-host sandbox env (`OMEGA_RELEASE_PROFILE=selfhost`, `OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`, `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`). |
 
 `./services/omega-gateway/scripts/init-selfhost.sh` writes a host-events
 secrets file (`mode 0600`), and
@@ -1158,4 +1203,4 @@ Passkey registration derives `WEBAUTHN_ORIGIN` from `WEBAUTHN_ORIGIN`, `FRONTEND
 
 ### External object-storage bucket privacy
 
-When using an external S3-compatible bucket instead of the bundled MinIO store, keep these object prefixes private (deny anonymous reads): `agent-fix/`, `harness-sources/`, `code-archives/`, `harness-conversations/`, `falcon-ai/`, `agent-contracts/`, `harness-environments/`, `harness-suites/`, `harness-authoring/`, `harness-sealed/`, `harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`, `harness-releases/`, `harness-diagnostics/`, `environment-source-imports/`, `environment-source-snapshots/`, `harness-design-documents/`, `harness-trial-media/`, `knowledge-base/`, `rl-logs/`, and `environment-contracts/`.
+When using an external S3-compatible bucket instead of the bundled MinIO store, keep these object prefixes private (deny anonymous reads): `agent-fix/`, `harness-sources/`, `code-archives/`, `harness-conversations/`, `falcon-ai/`, `agent-contracts/`, `harness-environments/`, `harness-suites/`, `harness-authoring/`, `harness-sealed/`, `harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`, `harness-releases/`, `harness-diagnostics/`, `environment-source-imports/`, `environment-source-snapshots/`, `harness-design-documents/`, `harness-trial-media/`, `knowledge-base/`, `rl-logs/`, `compare/`, and `environment-contracts/`.

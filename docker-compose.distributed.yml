@@ -72,6 +72,7 @@ x-backend-env: &backend-env
   FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
   FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
+  FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS: ${FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS:-false}
   FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
   FUTURE_AGI_TELEMETRY_BUFFER_DIR: ${FUTURE_AGI_TELEMETRY_BUFFER_DIR:-/data/telemetry}
   # The next three are forwarded so staging/test installs can redirect the
@@ -135,6 +136,15 @@ x-backend-env: &backend-env
   ALK_E2B_TEMPLATE_DISK_GB: ${ALK_E2B_TEMPLATE_DISK_GB:-10}
   ALK_E2B_MAX_TTL_SECONDS: ${ALK_E2B_MAX_TTL_SECONDS:-0}
   AGENT_FIX_E2B_TEMPLATE_REFERENCE: ${AGENT_FIX_E2B_TEMPLATE_REFERENCE:-}
+  BOXD_API_KEY: ${BOXD_API_KEY:-}
+  BOXD_ORG: ${BOXD_ORG:-}
+  BOXD_REGION: ${BOXD_REGION:-}
+  BOXD_MACHINE_NAME_PREFIX: ${BOXD_MACHINE_NAME_PREFIX:-futureagi-}
+  ALK_BOXD_SNAPSHOT: ${ALK_BOXD_SNAPSHOT:-}
+  ALK_BOXD_SNAPSHOT_DIGEST: ${ALK_BOXD_SNAPSHOT_DIGEST:-}
+  ALK_BOXD_SNAPSHOT_CPU_UNITS: ${ALK_BOXD_SNAPSHOT_CPU_UNITS:-4}
+  ALK_BOXD_SNAPSHOT_MEMORY_MB: ${ALK_BOXD_SNAPSHOT_MEMORY_MB:-16384}
+  ALK_BOXD_SNAPSHOT_DISK_GB: ${ALK_BOXD_SNAPSHOT_DISK_GB:-100}
 
   # LLM gateway + code sandbox + embedding service
   # Compose services must use the gateway's container port. Do not allow an
@@ -250,6 +260,7 @@ x-backend-env: &backend-env
   S3_ACCESS_KEY: ${MINIO_ROOT_USER:-futureagi}
   S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-futureagi}
   S3_BUCKET: futureagi
+  PRIVATE_STORAGE_BUCKET: ${PRIVATE_STORAGE_BUCKET:-futureagi-private}
 
   # Temporal
   TEMPORAL_HOST: temporal:7233
@@ -288,7 +299,7 @@ services:
   postgres-schema-bootstrap:
     <<: &backend-bootstrap
       # x-release-please-start-version
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
       # x-release-please-end
       working_dir: /app/backend
       restart: "no"
@@ -424,7 +435,7 @@ services:
 
   frontend:
     # x-release-please-start-version
-    image: futureagi/frontend:${FRONTEND_VERSION:-v1.66.0}
+    image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.0}
     # x-release-please-end
     ports:
       - "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
@@ -459,7 +470,7 @@ services:
 
   backend:
     # x-release-please-start-version
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
     # x-release-please-end
     ports:
       - "${BACKEND_PORT:-8000}:80"
@@ -516,7 +527,7 @@ services:
 
   worker:
     # x-release-please-start-version
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
     # x-release-please-end
     env_file:
       - path: .env
@@ -552,7 +563,7 @@ services:
   worker-default:
     <<: &queue-worker
       # x-release-please-start-version
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
       # x-release-please-end
       profiles: ["workers", "all", "full"]
       env_file:
@@ -671,7 +682,7 @@ services:
     # instead of requiring the var — avoids breaking every compose command when
     # SIMULATION_RUNNER_VERSION is unset.
     # x-release-please-start-version
-    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-v1.66.0}
+    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-v1.68.0}
     # x-release-please-end
     environment:
       <<: *backend-env
@@ -735,7 +746,7 @@ services:
   # the shipped example via AGENTCC_CONFIG_PATH).
   agentcc-gateway:
     # x-release-please-start-version
-    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.66.0}
+    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.68.0}
     # x-release-please-end
     ports:
       - "${FI_GATEWAY_BIND:-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
@@ -780,7 +791,7 @@ services:
 
   serving:
     # x-release-please-start-version
-    image: futureagi/serving:${SERVING_VERSION:-v1.66.0}
+    image: futureagi/serving:${SERVING_VERSION:-v1.68.0}
     # x-release-please-end
     ports:
       - "127.0.0.1:${SERVING_PORT:-8080}:8080"
@@ -807,7 +818,7 @@ services:
   # must list both networks: [default, executor].
   code-executor:
     # x-release-please-start-version
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.66.0}
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.0}
     # x-release-please-end
     ports:
       - "127.0.0.1:${CODE_EXECUTOR_PORT:-8060}:8060"
@@ -834,6 +845,7 @@ services:
       CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
       CODE_EXECUTOR_EGRESS_PORTS: ${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
       CODE_EXECUTOR_INTERNAL_CIDRS: ${CODE_EXECUTOR_INTERNAL_CIDRS:-}
+      CODE_EVAL_EXTRA_MODULES: ${CODE_EVAL_EXTRA_MODULES:-}
     deploy:
       resources:
         limits:

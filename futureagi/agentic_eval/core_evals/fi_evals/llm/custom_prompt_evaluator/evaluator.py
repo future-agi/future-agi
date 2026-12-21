@@ -90,6 +90,44 @@ def _spaced_field_position_error(
     )
 
 
+# Judge model generation parameters a binding may set in
+# ``run_config.model_params``. Only keys the judge call actually sends are
+# accepted; keep in sync with frontend/src/sections/evals/utils/judgeModelParams.js.
+JUDGE_MODEL_PARAM_KEYS = ("temperature", "max_tokens")
+_JUDGE_TEMPERATURE_RANGE = (0.0, 2.0)
+_JUDGE_MAX_TOKENS_RANGE = (1, 65536)
+
+
+def judge_model_params(raw) -> dict:
+    """Return the valid judge model params from a stored override.
+
+    Unknown keys, non-numeric values (bools included) and out-of-range values
+    are ignored, so a malformed binding falls back to the judge's defaults
+    instead of failing the run. ``0`` is a real temperature and is kept.
+    """
+    if not isinstance(raw, dict):
+        return {}
+    params: dict = {}
+    temperature = raw.get("temperature")
+    if (
+        isinstance(temperature, (int, float))
+        and not isinstance(temperature, bool)
+        and math.isfinite(temperature)
+        and _JUDGE_TEMPERATURE_RANGE[0] <= temperature <= _JUDGE_TEMPERATURE_RANGE[1]
+    ):
+        params["temperature"] = float(temperature)
+    max_tokens = raw.get("max_tokens")
+    if isinstance(max_tokens, float) and max_tokens.is_integer():
+        max_tokens = int(max_tokens)
+    if (
+        isinstance(max_tokens, int)
+        and not isinstance(max_tokens, bool)
+        and _JUDGE_MAX_TOKENS_RANGE[0] <= max_tokens <= _JUDGE_MAX_TOKENS_RANGE[1]
+    ):
+        params["max_tokens"] = max_tokens
+    return params
+
+
 class CustomPromptEvaluator(LLM):
     """
     This evaluator can be configured with custom examples and instructions.
@@ -119,6 +157,7 @@ class CustomPromptEvaluator(LLM):
         self.system_prompt = system_prompt
         self._output_type = output_type
         self._model = model
+        self._effective_model = model
         self.system_template_value = ""  # Store the template value for use in messages
         if kwargs.get("fractional_score") and output_type in ("score", "numeric"):
             self._fractional_score_threshold = float(kwargs.get("pass_threshold", 0.5))
@@ -142,6 +181,12 @@ class CustomPromptEvaluator(LLM):
         self.knowledge_base_id = kwargs.get("knowledge_base_id", None)
         self.template_format = kwargs.get("template_format", "mustache")
         self._is_turing = ModelConfigs.is_turing(model) if model else False
+        # A binding's judge model params (run_config.model_params). Future
+        # AGI's built-in judges run with their own fixed settings, so the
+        # override applies to provider models only.
+        generation_params = (
+            {} if self._is_turing else judge_model_params(kwargs.get("model_params"))
+        )
 
         super().__init__(
             is_judge=True,
@@ -150,7 +195,11 @@ class CustomPromptEvaluator(LLM):
             api_key=api_key,
             org_id=kwargs.get("organization_id") or kwargs.get("org_id"),
             workspace_id=kwargs.get("workspace_id"),
+            **generation_params,
         )
+        # The user chose this limit, so it is sent on every route (the
+        # provider-key fallback otherwise leaves max_tokens to the provider).
+        self.max_tokens_explicit = "max_tokens" in generation_params
 
     @property
     def name(self):
@@ -571,6 +620,17 @@ class CustomPromptEvaluator(LLM):
             input_data_types=input_data_types,
             image_urls=kwargs.get("image_urls"),
         )
+        effective_model = (
+            ModelConfigs.resolve_turing_model_for_modalities(
+                self._model, detected_media_types
+            )
+            if self._is_turing
+            else self._model
+        )
+        self._effective_model = effective_model
+        routed_log_fields: dict[str, str] = {}
+        if effective_model != self._model:
+            routed_log_fields["configured_model"] = self._model
 
         gt_blocks = kwargs.get("ground_truth_blocks") or []
         feedback_blocks = kwargs.get("few_shots") or []
@@ -661,13 +721,14 @@ class CustomPromptEvaluator(LLM):
         )
         logger.info(
             "custom_prompt_eval_llm_call_start",
-            model=self._model,
+            model=effective_model,
             provider=self.provider,
             message_count=len(messages),
             has_media=bool(media_blocks),
             detected_modalities=(
                 list(detected_media_types.values()) if detected_media_types else []
             ),
+            **routed_log_fields,
         )
 
         try:
@@ -685,7 +746,7 @@ class CustomPromptEvaluator(LLM):
                 # TuringClient handles model upgrade (e.g. turing_large → turing_large_xl
                 # for audio/pdf) and modality validation internally.
                 chat_completion_response = turing_client.chat_completion(
-                    model=self._model,
+                    model=effective_model,
                     messages=messages,
                     temperature=self.temperature,
                     max_tokens=self.max_tokens,
@@ -736,7 +797,7 @@ class CustomPromptEvaluator(LLM):
                 "custom_prompt_eval_error",
                 error=error_msg,
                 error_type=type(e).__name__,
-                model=self._model,
+                model=effective_model,
                 provider=self.provider,
                 is_turing=self._is_turing,
                 output_type=self._output_type,
@@ -753,6 +814,7 @@ class CustomPromptEvaluator(LLM):
                 has_few_shot=bool(self._few_shot_examples),
                 rendered_prompt_length=len(rendered_prompt) if rendered_prompt else 0,
                 exc_info=not isinstance(e, ProviderRequestRefusalError),
+                **routed_log_fields,
             )
             try:
                 from ee.turing.client import ModalityNotSupportedError
@@ -776,7 +838,8 @@ class CustomPromptEvaluator(LLM):
             if managed_error_cls is not None and isinstance(e, managed_error_cls):
                 code = getattr(e, "code", "") or ""
                 model_label = (
-                    getattr(self, "_model", None)
+                    effective_model
+                    or getattr(self, "_model", None)
                     or getattr(self, "model_name", None)
                     or "This Turing model"
                 )
@@ -836,10 +899,11 @@ class CustomPromptEvaluator(LLM):
                 phase="result_validation",
                 error=str(exc),
                 error_type=type(exc).__name__,
-                model=self._model,
+                model=effective_model,
                 provider=self.provider,
                 output_type=self._output_type,
                 result_type=type(result_value).__name__,
+                **routed_log_fields,
             )
             raise
         if self._output_type in ("score", "numeric"):
@@ -857,7 +921,7 @@ class CustomPromptEvaluator(LLM):
             "metadata": metadata,
             "reason": chat_completion_response_json["explanation"],
             "runtime": eval_runtime_ms,
-            "model": self._model,
+            "model": effective_model,
             "metrics": [
                 {
                     "id": "custom_eval_score",
@@ -872,7 +936,8 @@ class CustomPromptEvaluator(LLM):
             result_type=type(result_value).__name__,
             failure=llm_eval_result["failure"],
             runtime_ms=eval_runtime_ms,
-            model=self._model,
+            model=effective_model,
+            **routed_log_fields,
         )
 
         return llm_eval_result

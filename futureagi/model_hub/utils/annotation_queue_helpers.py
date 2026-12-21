@@ -115,6 +115,12 @@ def _is_terminal_span_status(status):
 
 def _automation_rule_filter_error_message(exc):
     """Return a short public error while full exception details stay in logs."""
+    from tracer.services.clickhouse.query_builders.filters import (
+        FilterTranslationError,
+    )
+
+    if isinstance(exc, FilterTranslationError):
+        return "One or more filter conditions are unsupported or invalid."
     message = str(exc).strip()
     if isinstance(exc, ValueError) and message and "\n" not in message:
         return message[:240]
@@ -635,6 +641,13 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
     return queue
 
 
+def _is_current_queue_scope_member(queue, user) -> bool:
+    """Return whether *user* is a current member of *queue*'s org and workspace."""
+    from model_hub.models.annotation_queues import is_current_queue_scope_member
+
+    return is_current_queue_scope_member(queue, user)
+
+
 def _ensure_default_queue_annotator(queue, user):
     """Add *user* to an existing default queue as an annotator.
 
@@ -642,6 +655,13 @@ def _ensure_default_queue_annotator(queue, user):
     downgraded and a plain member is never promoted.
     """
     if not queue or not user or not getattr(queue, "is_default", False):
+        return None
+    if not _is_current_queue_scope_member(queue, user):
+        logger.debug(
+            "default_queue_annotator_skipped_non_member",
+            queue_id=str(getattr(queue, "id", "")),
+            user_id=str(getattr(user, "id", "")),
+        )
         return None
 
     from model_hub.models.annotation_queues import AnnotationQueueAnnotator
@@ -686,6 +706,13 @@ def _ensure_default_queue_member_can_manage(queue, user):
     create annotations but cannot manage the resulting default queue.
     """
     if not queue or not user or not getattr(queue, "is_default", False):
+        return None
+    if not _is_current_queue_scope_member(queue, user):
+        logger.debug(
+            "default_queue_manager_skipped_non_member",
+            queue_id=str(getattr(queue, "id", "")),
+            user_id=str(getattr(user, "id", "")),
+        )
         return None
 
     from model_hub.models.annotation_queues import (
@@ -5486,7 +5513,7 @@ def _evaluate_filter_mode_rule(
 
     # Custom queue scope is authoritative for trace/span/session/call_execution
     # too. Default queues are flexible and prefer the rule's selected scope.
-    resolver = None
+    resolver: Any = None
     scope_project_id = scope.get("project_id")
     if source_type == QueueItemSourceType.CALL_EXECUTION.value:
         if (
@@ -5565,6 +5592,12 @@ def _evaluate_filter_mode_rule(
         "cap": cap,
         "user": user,
     }
+    if source_type in (
+        QueueItemSourceType.TRACE.value,
+        QueueItemSourceType.OBSERVATION_SPAN.value,
+        QueueItemSourceType.TRACE_SESSION.value,
+    ):
+        resolver_kwargs["strict_filters"] = True
     if source_type == QueueItemSourceType.TRACE.value:
         resolver_kwargs["is_voice_call"] = bool(scope.get("is_voice_call", False))
         resolver_kwargs["remove_simulation_calls"] = bool(

@@ -228,7 +228,9 @@ export default function SharedView() {
                 : isTrace
                   ? `Shared Trace — ${resourceId?.substring(0, 8) || "..."}`
                   : resourceType === "dashboard"
-                    ? `Shared Dashboard — ${resourceData?.name || resourceId?.substring(0, 8) || "..."}`
+                    ? resourceData?.name
+                      ? `Shared Dashboard — ${resourceData.name}`
+                      : "Shared Dashboard"
                     : resourceType === "project"
                       ? `Shared Project — ${resourceData?.name || resourceId?.substring(0, 8) || "..."}`
                       : "Shared Resource"}
@@ -300,7 +302,7 @@ export default function SharedView() {
                         ? "Shared project"
                         : `Shared ${resourceType || "resource"}`}
             </Typography>
-            {resourceId && (
+            {resourceId && resourceType !== "dashboard" && (
               <Box
                 sx={{
                   display: "flex",
@@ -527,7 +529,10 @@ export default function SharedView() {
         ) : resourceType === "dashboard" ? (
           <SharedDashboardView dashboard={resourceData} />
         ) : resourceType === "project" ? (
-          <SharedProjectView project={resourceData} />
+          <SharedProjectView
+            project={resourceData}
+            authenticated={Boolean(authenticated)}
+          />
         ) : (
           /* Unsupported resource type — keep a bounded debug payload visible. */
           <Box sx={{ flex: 1, p: 3, overflow: "auto" }}>
@@ -550,8 +555,8 @@ export default function SharedView() {
   );
 }
 
-function SharedProjectView({ project }) {
-  const projectUrl = project?.url_path || null;
+function SharedProjectView({ project, authenticated = false }) {
+  const projectUrl = authenticated ? project?.url_path || null : null;
   const traceType = project?.trace_type || "project";
   const modelType = project?.model_type || null;
 
@@ -714,8 +719,11 @@ function SharedDashboardView({ dashboard }) {
               gap: 2,
             }}
           >
-            {widgets.map((widget) => (
-              <DashboardWidgetPreview key={widget.id} widget={widget} />
+            {widgets.map((widget, index) => (
+              <DashboardWidgetPreview
+                key={`${widget.name || "widget"}-${index}`}
+                widget={widget}
+              />
             ))}
           </Box>
         ) : (
@@ -872,7 +880,9 @@ function WidgetStat({ label, value }) {
 }
 
 function chartTypeLabel(value) {
-  return String(value || "chart").replaceAll("_", " ");
+  const normalized = String(value || "chart").trim().toLowerCase();
+  if (normalized === "distribution") return "Distribution";
+  return normalized.replaceAll("_", " ");
 }
 
 function metricLabel(metric) {
@@ -911,6 +921,7 @@ const dashboardWidgetShape = PropTypes.shape({
 });
 
 SharedProjectView.propTypes = {
+  authenticated: PropTypes.bool,
   project: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,

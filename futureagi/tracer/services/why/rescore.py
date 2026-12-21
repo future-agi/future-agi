@@ -416,7 +416,10 @@ def _start_on_commit(task: EvalTask, rescore: WhyRescore) -> None:
                 rescore_id=str(rescore.id),
                 task_id=str(task.id),
             )
-            EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.FAILED)
+            # A failed start records no diagnosis.
+            EvalTask.objects.filter(id=task.id).update(
+                status=EvalTaskStatus.FAILED, failure_reason=None
+            )
             WhyRescore.no_workspace_objects.filter(id=rescore.id).update(
                 status=FAILED, error=START_ERROR
             )
@@ -469,7 +472,7 @@ def start(
     with transaction.atomic():
         # Two starts at once both passed a count; the organization's row lock
         # serializes them, as it does Instant eval's own starts.
-        Organization.objects.select_for_update().filter(id=org.id).first()
+        Organization.objects.select_for_update(no_key=True).filter(id=org.id).first()
         active = _active_runs(org)
         if len(active) >= max_active():
             raise Busy(active)

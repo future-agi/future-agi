@@ -98,11 +98,14 @@ from model_hub.utils.json_path_resolver import (  # noqa: E402
     resolve_json_path,
 )
 from sdk.utils.helpers import (
+    _ROUTABLE_TURING_MODELS,
     _emit_jev_usage,
     _get_api_call_type,
+    _promote_routed_turing_api_call_type,
+    _reconcile_turing_api_call_type,
     _without_unconfigured_jev_label,
 )
-from tfc.constants.api_calls import APICallStatusChoices
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
@@ -721,6 +724,8 @@ def _resolve_prompt_chain_from_run_prompter(runner, row):
             col_id,
             model_name="",
             template_format=rp_config.get("template_format"),
+            # Rebuilds the prompt text for an eval; nothing is sent from here.
+            strict=False,
         )
 
         return _format_messages_to_prompt_chain(populated_messages)
@@ -792,9 +797,19 @@ def _resolve_special_value(value, row, runner):
                     "and no run_prompter"
                 )
                 return None
+            from model_hub.services.experiment_config_resolver import (
+                DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
+                resolve_prompt_config,
+                snapshot_template_format,
+            )
+
+            # Render the chain the way the experiment run rendered the prompt:
+            # same template format, cell values inserted as written.
             epc = getattr(runner.experiment_dataset, "prompt_config", None)
             if epc:
                 messages = epc.get_messages()
+                # Resolved through the version ownership check.
+                tf = resolve_prompt_config(epc)["configuration"]["template_format"]
             else:
                 # Check if this is an agent experiment
                 eac = getattr(runner.experiment_dataset, "agent_config", None)
@@ -805,6 +820,12 @@ def _resolve_special_value(value, row, runner):
                     )
                     return None
                 messages = _get_agent_node_messages(eac, runner.column)
+                # The agent runtime renders the node in its saved format, so
+                # read it before the snapshot is flattened into messages.
+                tf = (
+                    snapshot_template_format(messages)
+                    or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT
+                )
 
             if not messages:
                 logger.warning(
@@ -823,10 +844,6 @@ def _resolve_special_value(value, row, runner):
             from model_hub.views.run_prompt import populate_placeholders
 
             col_id = runner.column.id if runner.column else None
-            # Extract template_format from experiment prompt config if available
-            tf = None
-            if epc and hasattr(epc, "configuration"):
-                tf = (epc.configuration or {}).get("template_format")
             populated_messages = populate_placeholders(
                 messages,
                 runner.dataset.id,
@@ -834,6 +851,9 @@ def _resolve_special_value(value, row, runner):
                 col_id,
                 model_name="",
                 template_format=tf,
+                # Rebuilds the prompt text for an eval; nothing is sent from here.
+                strict=False,
+                escape_mustache=False,
             )
 
             return _format_messages_to_prompt_chain(populated_messages)
@@ -1692,7 +1712,12 @@ class EvaluationRunner:
                     calculate_total_cost,
                 )
 
-                _model = self.user_eval_metric.model or "unknown"
+                _effective_model = getattr(eval_instance, "_effective_model", None)
+                _model = (
+                    _effective_model
+                    if isinstance(_effective_model, str) and _effective_model
+                    else (self.user_eval_metric.model or "unknown")
+                )
                 _fallback = calculate_total_cost(_model, _token_usage)
                 _fallback_cost = _fallback.get("total_cost") or 0
                 _fallback_pricing_source = _fallback.get("pricing_source", "")
@@ -1746,6 +1771,20 @@ class EvaluationRunner:
                     getattr(self.user_eval_metric, "config", None),
                 )
             )
+            if not (_is_code_eval and BillingEventType is not None):
+                logged_type = getattr(
+                    getattr(api_call_log_row, "api_call_type", None), "name", None
+                )
+                eval_event_type = _reconcile_turing_api_call_type(
+                    _promote_routed_turing_api_call_type(
+                        eval_event_type,
+                        logged_type,
+                        evaluator=eval_instance,
+                    ),
+                    column_model,
+                    evaluator=eval_instance,
+                    api_call_log_row=api_call_log_row,
+                )
             if (
                 emit is not None
                 and UsageEvent is not None
@@ -2139,14 +2178,6 @@ class EvaluationRunner:
             if eval_template is not None
             else (self.eval_template if build_from_version_enabled() else None)
         )
-        api_call_type = _get_api_call_type(
-            model, template=billing_template, runtime_config=runtime_config
-        )
-        if eval_template is None:
-            # Can only remove the Jev label: the main call hands no template.
-            api_call_type = _without_unconfigured_jev_label(
-                api_call_type, model, self.eval_template, runtime_config
-            )
 
         is_futureagi_eval = self.futureagi_eval
 
@@ -2227,8 +2258,28 @@ class EvaluationRunner:
         if log_and_deduct_cost_for_api_request is None:
             return None
 
+        api_call_type = _get_api_call_type(
+            model,
+            template=billing_template,
+            runtime_config=runtime_config,
+            mappings=api_call_config.get("mappings"),
+            inputs_as_text=bool(api_call_config.get("inputs_as_text")),
+        )
+        if eval_template is None:
+            # Can only remove the Jev label: the main call hands no template.
+            api_call_type = _without_unconfigured_jev_label(
+                api_call_type, model, self.eval_template, runtime_config
+            )
+
+        target_org = org if org else self.user_eval_metric.organization
+        if (
+            api_call_type == APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+            and model in _ROUTABLE_TURING_MODELS
+        ):
+            self._enforce_routed_usage_limit(target_org, api_call_type)
+
         api_call_log_row = log_and_deduct_cost_for_api_request(
-            org if org else self.user_eval_metric.organization,
+            target_org,
             api_call_type,
             config=api_call_config,
             source=self.source,
@@ -2258,7 +2309,39 @@ class EvaluationRunner:
             error_message = get_error_for_api_status(api_call_log_row.status)
             raise EvalConfigError(error_message)
 
+        logged_call_type = getattr(
+            getattr(api_call_log_row, "api_call_type", None), "name", None
+        )
+        if (
+            isinstance(logged_call_type, str)
+            and logged_call_type
+            and logged_call_type != api_call_type
+        ):
+            self._enforce_routed_usage_limit(
+                target_org,
+                logged_call_type,
+                api_call_log_row=api_call_log_row,
+            )
+
         return api_call_log_row
+
+    def _enforce_routed_usage_limit(
+        self, target_org, api_call_type: str, *, api_call_log_row=None
+    ) -> None:
+        """Check usage limits when audio/PDF inputs promote a Turing call to Large."""
+        if target_org is None:
+            return
+        try:
+            from ee.usage.services.metering import check_usage
+        except ImportError:
+            return
+        usage_check = check_usage(str(target_org.id), api_call_type)
+        if not usage_check.allowed:
+            if api_call_log_row is not None:
+                api_call_log_row.status = APICallStatusChoices.ERROR.value
+                if hasattr(api_call_log_row, "save"):
+                    api_call_log_row.save(update_fields=["status"])
+            raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
 
     def _http_row_recorded(self, row):
         """Check this row's receipt while the caller holds the HTTP fence."""
@@ -2414,6 +2497,28 @@ class EvaluationRunner:
                 },
             )
             self._commit_http_result_cells(dataset, row, response, status)
+            from model_hub.services.native_eval_score_sync import (
+                sync_native_eval_score_ref,
+            )
+
+            sync_native_eval_score_ref(
+                source_configs=getattr(self, "source_configs", None),
+                user_eval_metric_id=self.user_eval_metric_id,
+                row_id=row.id,
+                value=value,
+                response=response,
+                status=status,
+                output_column_id=(
+                    self.column.id
+                    if getattr(self, "column", None) is not None
+                    else None
+                ),
+                choice_scores=(
+                    self._effective_choice_scores()
+                    if hasattr(self, "_effective_choice_scores")
+                    else None
+                ),
+            )
         except Exception as e:
             logger.error(
                 "eval_runner_cell_upsert_failed",
@@ -3537,6 +3642,21 @@ class EvaluationRunner:
             )
             config["organization_id"] = str(caller_org_id) if caller_org_id else None
             config["workspace_id"] = str(caller_ws_id) if caller_ws_id else None
+            if effective_config.get("few_shot_examples"):
+                from model_hub.utils.few_shot_examples import (
+                    expand_static_few_shot_examples,
+                )
+
+                config["few_shot_examples"] = expand_static_few_shot_examples(
+                    effective_config.get("few_shot_examples"),
+                    organization=caller_org_id
+                    or getattr(self.eval_template, "organization", None),
+                    workspace_id=(
+                        caller_ws_id
+                        if caller_org_id is not None or caller_ws_id is not None
+                        else getattr(self.eval_template, "workspace_id", None)
+                    ),
+                )
 
         elif eval_type_id == "CustomPromptEvaluator":
             config["provider"] = effective_config.get("provider")

@@ -39,6 +39,7 @@ def test_close_session_dispatches_async_sandbox_delete_and_fails_open():
     updated: list[dict[str, Any]] = []
     revoked_ephemeral: list[str] = []
     revoked_metering: list[Any] = []
+    evicted: list[tuple[str, int]] = []
 
     class _FakeQS:
         def filter(self, **_kw):
@@ -76,8 +77,12 @@ def test_close_session_dispatches_async_sandbox_delete_and_fails_open():
         try:
             ns = _extract_functions(
                 _SERVICE_PATH,
-                {"_schedule_sandbox_delete", "close_session"},
+                {"_schedule_sandbox_delete", "close_session", "_drop_preview"},
                 {
+                    "invalidate_sandbox_preview": lambda ref, port: evicted.append(
+                        (ref, port)
+                    ),
+                    "SANDBOX_PORT": 8080,
                     "RlSession": SimpleNamespace(
                         State=SimpleNamespace(CLOSED="closed"),
                         no_workspace_objects=_FakeQS(),
@@ -114,6 +119,7 @@ def test_close_session_dispatches_async_sandbox_delete_and_fails_open():
 
     _run_with_task(_Task(fail=False), provider_ref="sb-1")
     assert dispatched == [(["sess-42"], "rl-session-delete-sess-42")]
+    assert evicted == [("sb-1", 8080)]
     assert revoked_ephemeral == ["rl-session-sess-42"]
     assert revoked_metering == ["sess-42"]
 
@@ -126,6 +132,7 @@ def test_sweep_sessions_deletes_multiple_sandboxes_concurrently_with_wait_false(
     max_in_flight = 0
     wait_flags: list[bool] = []
     finalized: list[str] = []
+    evicted: list[str] = []
     lock = threading.Lock()
 
     class _Provider:
@@ -173,8 +180,10 @@ def test_sweep_sessions_deletes_multiple_sandboxes_concurrently_with_wait_false(
     sentinel_delete = object()
     ns = _extract_functions(
         _SERVICE_PATH,
-        {"_provider_delete_sandbox", "sweep_sessions"},
+        {"_provider_delete_sandbox", "sweep_sessions", "_drop_preview"},
         {
+            "invalidate_sandbox_preview": lambda ref, _port: evicted.append(ref),
+            "SANDBOX_PORT": 8080,
             "Any": Any,
             "ThreadPoolExecutor": ThreadPoolExecutor,
             "RlSession": SimpleNamespace(
@@ -204,6 +213,7 @@ def test_sweep_sessions_deletes_multiple_sandboxes_concurrently_with_wait_false(
             "rl_gateway_metering": SimpleNamespace(
                 revoke_ended_session_keys=lambda _t: (0, 0)
             ),
+            "_revoke_ended_rl_ephemeral_gateway_keys": lambda: None,
             "hosted_sandbox": SimpleNamespace(get_sandbox_provider=lambda: _Provider()),
             "SandboxNotFoundError": KeyError,
             "_delete_sandbox": sentinel_delete,
@@ -219,6 +229,7 @@ def test_sweep_sessions_deletes_multiple_sandboxes_concurrently_with_wait_false(
     assert wait_flags == [False, False, False, False]
     assert max_in_flight >= 2
     assert set(finalized) == {f"sess-{i}" for i in range(4)}
+    assert sorted(evicted) == [f"sb-{i}" for i in range(4)]
 
 
 def test_capacity_grace_window_query_excludes_stale_delete_tried_terminal_sessions():
@@ -291,6 +302,7 @@ def test_sweep_single_session_delete_failure_updates_retry_timestamp():
             "rl_gateway_metering": SimpleNamespace(
                 revoke_ended_session_keys=lambda _t: (0, 0)
             ),
+            "_revoke_ended_rl_ephemeral_gateway_keys": lambda: None,
             "_delete_sandbox": lambda _sid, **_kw: False,
             "_DEFAULT_DELETE_SANDBOX": sentinel_delete,
         },

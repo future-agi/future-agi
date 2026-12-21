@@ -1608,6 +1608,18 @@ PII_SCRUB_RETRY_DELAYS = (
 )
 
 
+def _pii_scrub_error_summary(exc: BaseException) -> str:
+    """Return only exception class names for PII scrub retry logs.
+
+    Exception messages may quote raw span text, so ``str(exc)`` is never passed
+    to retry logging.
+    """
+    cause = exc.__cause__
+    if cause is not None:
+        return f"{type(exc).__name__} ({type(cause).__name__})"
+    return type(exc).__name__
+
+
 def _retry_unscrubbed_batch(
     payload_key: str, payload_bytes: bytes, task_args: list, *, attempt: int, error: str
 ) -> None:
@@ -1947,7 +1959,7 @@ def bulk_create_observation_span_task(
             payload_bytes,
             [organization_id, user_id, workspace_id, payload_format],
             attempt=pii_scrub_attempt,
-            error=str(exc),
+            error=_pii_scrub_error_summary(exc),
         )
     except Exception as exc:
         logger.error(

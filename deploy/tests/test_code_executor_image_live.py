@@ -250,6 +250,86 @@ class ImageInitTests(unittest.TestCase):
         self.assertEqual(answer.get("status"), "success", answer)
         self.assertEqual(answer.get("data"), 3, answer)
 
+    def test_missing_extra_modules_makes_health_503_and_logs_boot_error(self):
+        """CODE_EVAL_EXTRA_MODULES passes through executor-init to gunicorn/server.py
+        and turns /health into 503 with the boot error log line."""
+        image = os.environ["CODE_EXECUTOR_TEST_IMAGE"]
+        name = f"executor-init-test-{os.getpid()}-extra-modules"
+        started = subprocess.run(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--name",
+                name,
+                *self.OPTIONS,
+                "-e",
+                "CODE_EVAL_EXTRA_MODULES=nonexistent_pkg_xyz",
+                image,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.addCleanup(
+            subprocess.run,
+            ["docker", "rm", "-f", name],
+            capture_output=True,
+            timeout=60,
+        )
+        self.assertEqual(started.returncode, 0, started.stderr)
+
+        health_probe = r"""
+import socket, sys
+c = socket.socket(socket.AF_UNIX)
+c.settimeout(5)
+c.connect("/tmp/fa-code-executor.sock")
+c.sendall(b"GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n")
+chunks = []
+while True:
+    d = c.recv(4096)
+    if not d:
+        break
+    chunks.append(d)
+sys.stdout.write(b"".join(chunks).decode())
+"""
+        response = ""
+        last_err = ""
+        for _ in range(30):
+            ran = subprocess.run(
+                ["docker", "exec", name, "python3", "-I", "-c", health_probe],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if ran.returncode == 0:
+                normalized = ran.stdout.replace("\r\n", "\n")
+                if "\n\n" in normalized:
+                    response = normalized
+                    break
+            last_err = f"rc={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r}"
+            if self.inspect(name, "{{.State.Running}}") != "true":
+                break
+            time.sleep(2)
+
+        self.assertTrue(
+            response, f"executor /health never answered ({last_err}): " + self.logs(name)
+        )
+        headers, body = response.split("\n\n", 1)
+        status_line = headers.splitlines()[0]
+        self.assertIn(" 503 ", status_line, response)
+        self.assertEqual(
+            json.loads(body),
+            {
+                "status": "error",
+                "missing_extra_modules": ["nonexistent_pkg_xyz"],
+            },
+        )
+        self.assertFalse(self.healthy(name), "executor_health.py must fail on 503")
+        logs = self.logs(name)
+        self.assertIn("CODE_EVAL_EXTRA_MODULES", logs)
+        self.assertIn("nonexistent_pkg_xyz", logs)
+
 
 @unittest.skipUnless(NSJAIL, "needs nsjail on this host: skipped, not green")
 class RealJailTests(unittest.TestCase):
@@ -685,6 +765,169 @@ class LiveTokenReachTests(unittest.TestCase):
                     self.assertEqual(status, 200)
                 else:
                     self.assertIn(status, (404, 405))
+
+
+# server.py's per-run process budget (CODE_EXECUTOR_MAX_PROCESSES, not set here).
+PROCESS_BUDGET = 64
+
+# Forks until the kernel refuses, keeps the children alive for HOLD seconds, and
+# answers how many it started and why it stopped. The run answers once its children
+# have exited, so they exit soon after HOLD.
+FORK_PYTHON = """
+import errno, os, time
+
+def evaluate(**kwargs):
+    started, stop = 0, ""
+    while started < 2000:
+        try:
+            pid = os.fork()
+        except OSError as error:
+            stop = errno.errorcode.get(error.errno, str(error.errno))
+            break
+        if pid == 0:
+            time.sleep(HOLD + 3)
+            os._exit(0)
+        started += 1
+    time.sleep(HOLD)
+    return {"started": started, "stop": stop}
+"""
+
+# The same with child_process. A refused spawn has no pid; its error event comes later.
+FORK_JAVASCRIPT = """
+function evaluate() {
+  const load = typeof require === 'function' ? require
+    : process.mainModule.require.bind(process.mainModule);
+  const cp = load('child_process');
+  let started = 0, stop = '';
+  while (started < 2000) {
+    const child = cp.spawn('/bin/sleep', [String(HOLD + 3)], { stdio: 'ignore' });
+    child.on('error', () => {});
+    if (child.pid === undefined) { stop = 'refused'; break; }
+    started++;
+  }
+  const end = Date.now() + HOLD * 1000;
+  while (Date.now() < end) {}
+  return { started: started, stop: stop };
+}
+"""
+
+# Each language's trivial eval and the answer's data.
+TRIVIAL = {
+    "python": ("def evaluate(**kwargs):\n    return {'result': 1.0, 'reason': 'ok'}\n",
+               {"result": 1.0, "reason": "ok"}),
+    "javascript": ("function evaluate() { return 1 + 2; }", 3),
+}
+
+
+@unittest.skipUnless(os.environ.get("CODE_EXECUTOR_TEST_IMAGE") and shutil.which("docker"),
+                     "set CODE_EXECUTOR_TEST_IMAGE to a built futureagi/code-executor image (needs Docker)")
+class LiveProcessBudgetTests(unittest.TestCase):
+    """The process budget as the kernel enforces it in real jails, on the default Python
+    and JavaScript paths with network off and on: a fork loop stops at the budget, and
+    other runs keep working while one run holds all of its budget."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.token = "synthetic-" + secrets.token_hex(24)
+        cls.names = {}
+        try:
+            for network in ("false", "true"):
+                cls.names[network] = cls.start(network)
+        except Exception:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        for name in cls.names.values():
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60)
+
+    @classmethod
+    def start(cls, network):
+        name = f"executor-budget-{os.getpid()}-{network}"
+        apparmor = os.environ.get("CODE_EXECUTOR_TEST_APPARMOR", "unconfined")
+        seccomp = ROOT / "deploy" / "seccomp" / "fa-code-executor.json"
+        mounts = []
+        for file in MOUNTED:
+            mounts += ["-v", f"{EXECUTOR / file}:/sandbox/{file}:ro"]
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60)
+        cls.names[network] = name
+        started = subprocess.run(
+            ["docker", "run", "-d", "--name", name,
+             "--user", "65534:65534", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
+             "--read-only", "--security-opt", f"seccomp={seccomp}",
+             "--security-opt", f"apparmor={apparmor}",
+             "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777",
+             "--tmpfs", "/sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700",
+             "-e", "CODE_EXECUTOR_EGRESS_PORTS=80,443", "-e", "CODE_EXECUTOR_INTERNAL_CIDRS=",
+             "-e", f"CODE_EXECUTOR_ALLOW_NETWORK={network}",
+             "-e", f"CODE_EXECUTOR_API_TOKEN={cls.token}", *mounts,
+             os.environ["CODE_EXECUTOR_TEST_IMAGE"]],
+            capture_output=True, text=True, timeout=120)
+        assert started.returncode == 0, started.stderr
+        for _ in range(30):
+            if cls.healthy(name):
+                return name
+            time.sleep(1)
+        logs = subprocess.run(["docker", "logs", name], capture_output=True, text=True, timeout=60)
+        raise AssertionError("executor did not start: " + (logs.stdout + logs.stderr)[-2000:])
+
+    @staticmethod
+    def healthy(name):
+        return subprocess.run(
+            ["docker", "exec", name, "python3", "-I", "-S", "/sandbox/executor_health.py"],
+            capture_output=True, timeout=30).returncode == 0
+
+    def execute(self, name, language, code, timeout=30):
+        body = {"code": code, "language": language, "timeout": timeout, "input_data": {}}
+        ran = subprocess.run(["docker", "exec", "-i", name, "python3", "-I", "-c", EXECUTE_CLIENT],
+                             input=self.token + "\n" + json.dumps(body), capture_output=True,
+                             text=True, timeout=timeout + 60)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        answer = json.loads(ran.stdout)
+        if str(answer.get("data")).startswith(SANDBOX_HOST_REFUSAL):
+            self.skipTest("nsjail cannot create namespaces on this host: " + answer["data"])
+        return answer
+
+    def fork_loop(self, name, language, hold):
+        code = (FORK_PYTHON if language == "python" else FORK_JAVASCRIPT).replace("HOLD", str(hold))
+        return self.execute(name, language, code, timeout=45)
+
+    def assert_stopped_at_budget(self, answer):
+        self.assertEqual(answer.get("status"), "success", answer)
+        data = answer["data"]
+        # The run itself (and node's own threads) count against the budget.
+        self.assertLess(data["started"], PROCESS_BUDGET, data)
+        self.assertGreaterEqual(data["started"], PROCESS_BUDGET // 2, data)
+        self.assertIn(data["stop"], ("EAGAIN", "refused"), data)
+
+    def test_a_fork_loop_stops_at_the_process_budget(self):
+        for network, name in self.names.items():
+            for language in ("python", "javascript"):
+                with self.subTest(network=network, language=language):
+                    self.assert_stopped_at_budget(self.fork_loop(name, language, 1))
+
+    def test_other_runs_work_while_one_run_holds_its_whole_budget(self):
+        for network, name in self.names.items():
+            for language in ("python", "javascript"):
+                with self.subTest(network=network, holder=language):
+                    held = {}
+                    holder = threading.Thread(
+                        target=lambda: held.setdefault("a", self.fork_loop(name, language, 15)))
+                    holder.start()
+                    time.sleep(5)
+                    try:
+                        self.assertTrue(self.healthy(name))
+                        for other in ("python", "javascript"):
+                            code, expected = TRIVIAL[other]
+                            answer = self.execute(name, other, code)
+                            self.assertEqual(answer.get("status"), "success", answer)
+                            self.assertEqual(answer.get("data"), expected, answer)
+                        # A second fork loop gets a budget of its own, not what is left.
+                        self.assert_stopped_at_budget(self.fork_loop(name, "python", 1))
+                    finally:
+                        holder.join(90)
+                    self.assert_stopped_at_budget(held["a"])
 
 
 if __name__ == "__main__":

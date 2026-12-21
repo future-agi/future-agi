@@ -39,6 +39,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/otel"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
@@ -54,6 +55,9 @@ import (
 
 // Server is the Agentcc gateway HTTP server.
 type Server struct {
+	// alertTestEgress is the guarded dialer alert channel tests send through
+	// (routes_alerting.go).
+	alertTestEgress      alertTestEgress
 	videoAudit           *audit.Logger
 	videoAuditOnce       sync.Once
 	cfg                  *config.Config
@@ -78,6 +82,8 @@ type Server struct {
 	orgHandlers          *OrgConfigHandlers // the per-org config admin handlers
 	metricsRegistry      *metrics.Registry
 	logFlusherDroppedFn  func() int64
+	otelDroppedFn        func() int64
+	rateLimiter          *ratelimitplugin.Plugin
 	batchProcessor       *batch.Processor
 	delegated            *auth.EnvelopeVerifier
 	clusterMgr           *cluster.Manager
@@ -181,6 +187,7 @@ var routeStubs = []routeStub{
 	{"connector_triggers", (*Server).registerConnectorTriggerRoutes},
 	{"capability_echo", (*Server).registerCapabilityEchoRoutes},
 	{"cap_daily", (*Server).registerCapDailyRoutes},
+	{"alerting", (*Server).registerAlertingRoutes},
 }
 
 // OrgConfigHandlers returns the per-org config admin handlers (PUT, GET and
@@ -473,6 +480,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// the chunks go past, and only if something is going to record it.
 	handlers.SetCaptureStreamContent(cfg.Logging.RequestLogging.IncludeBodies || (cfg.OTel.Enabled && cfg.OTel.IncludeBodies))
 	handlers.reserveDefaultOutputTokens = cfg.Managed.ReserveDefaultOutputTokens
+	handlers.SetRequireInternalListenerForProviderKey(cfg.Security.InternalListenAddr != "")
 	s.initAccountPools(redisClient)
 	if s.accountPoolMgr != nil {
 		handlers.SetAccountPoolManager(s.accountPoolMgr, s.resolveAccountPoolCaller)
@@ -487,6 +495,30 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handlers.mixedBillingChains = cfg.Managed.MixedBillingChains
 	handlers.videoIPACL = cfg.IPACL
 	s.handlers = handlers
+
+	if engine != nil {
+		if rl, ok := engine.Plugin("ratelimit").(*ratelimitplugin.Plugin); ok && rl != nil {
+			if tenantStore != nil {
+				rl.SetTenantStore(tenantStore)
+			}
+			if modelDBPtr != nil {
+				rl.SetModelDB(func() *modeldb.ModelDB { return modelDBPtr.Load() })
+			}
+			if metricsRegistry != nil {
+				rl.SetMetrics(metricsRegistry)
+			}
+			if cfg != nil && len(cfg.Providers) > 0 {
+				rl.SetOperatorProviderLimits(cfg.Providers)
+			}
+			handlers.rateLimiter = rl
+			s.rateLimiter = rl
+			s.OnConfigReload(func(next *config.Config) {
+				if next != nil {
+					rl.SetOperatorProviderLimits(next.Providers)
+				}
+			})
+		}
+	}
 
 	// The model shutdown calendar and the provider hosts it is looked up by.
 	if cal, err := catalogdata.Deprecations(); err != nil {
@@ -928,6 +960,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if keyStore != nil {
 		s.keyHandlers = NewKeyHandlers(keyStore, cfg.Admin.Token)
 		s.keyHandlers.SetAdminAuth(s.matchAdminBearer)
+		s.keyHandlers.authoringMeterReady = cfg.Auth.Enabled && redisClient != nil && cfg.ControlPlane.URL != "" && cfg.ControlPlane.WebhookSecret != ""
 		adminRouter.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
 		adminRouter.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
 		adminRouter.Handle("POST", "/-/keys/sync", s.keyHandlers.ImportKeys)
@@ -948,6 +981,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 		adminRouter.Handle("PUT", "/-/orgs/{org_id}/config", orgHandlers.SetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/config", orgHandlers.GetOrgConfig)
+		adminRouter.Handle("GET", "/-/orgs/{org_id}/ratelimits/usage", s.adminOrgRateLimitUsage)
 		runGuards := newAdminRunGuardHandlers(orgHandlers, redisClient, cfg.Redis.Prefix)
 		adminRouter.handleEscapedParam("GET", "/-/orgs/{org_id}/runs/{run_id}/guard", "run_id", runGuards.handle(runGuardRead))
 		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/stop", "run_id", runGuards.handle(runGuardStop))
@@ -1191,6 +1225,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	s.keyScopes = newKeyScopeState(cfg)
 	handler = s.trustedAccountPoolAdminMiddleware(handler)
 	handler = middleware.KeyAuthScoped(authKeyStore, authEnabled, keyGateIPACL(cfg, tenantStore), s.keyScopes.gate(), keyGatedRoots...)(handler)
+	// Requests the key gate refuses never reach the pipeline; the tracing
+	// plugin, when there is one, still exports a span for each.
+	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
 	// The gate counts neither the /-/ control plane nor the session streams'
 	// GETs (session_streams.go).
 	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, newSessionStreamRoutes(cfg).match)(handler)
@@ -1598,6 +1635,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 			"control_plane":        "pre-733",
 			"admission_cap_ledger": s.admissionCapLedgerStatus(r.Context()),
 		}
+		s.addBudgetHold(body)
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
@@ -1613,7 +1651,8 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		// to no blocking budget are still served, every blocking budget
 		// already fails closed (503 budget_state_unavailable) on its own,
 		// and every replica of one control plane would drop out together.
-		// /readyz names the hold and its reason instead ("budgets").
+		// /readyz names the hold and its reason instead ("budgets_held",
+		// "budgets"; addBudgetHold).
 		body := map[string]any{
 			"status":               "ready",
 			"admission_cap_ledger": s.admissionCapLedgerStatus(r.Context()),
@@ -1621,9 +1660,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if n := admission.SaturatedEntries(); n > 0 {
 			body["saturated_provider_entries"] = n
 		}
-		if hold := s.budgetHoldSummary(); hold != "" {
-			body["budgets"] = hold
-		}
+		s.addBudgetHold(body)
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
@@ -2485,18 +2522,29 @@ func (s *Server) SetTelemetryDropSources(logFlusherDropped func() int64) {
 	s.logFlusherDroppedFn = logFlusherDropped
 }
 
+// SetOTelDropSource wires the trace exporter's dropped-span counter into
+// /-/telemetry-drops, so spans the exporter could not deliver (collector busy,
+// queue full, retries exhausted, shutdown) are visible outside the logs.
+func (s *Server) SetOTelDropSource(otelDropped func() int64) {
+	s.otelDroppedFn = otelDropped
+}
+
 func (s *Server) telemetryDropsHandler(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAdminAuth(w, r) {
 		return
 	}
-	var logDropped int64
+	var logDropped, otelDropped int64
 	if s.logFlusherDroppedFn != nil {
 		logDropped = s.logFlusherDroppedFn()
+	}
+	if s.otelDroppedFn != nil {
+		otelDropped = s.otelDroppedFn()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]int64{
 		"log_flusher_dropped_records": logDropped,
+		"otel_spans_dropped":          otelDropped,
 	})
 }
 
@@ -2534,4 +2582,16 @@ func logMCPConnectError(serverID string, err error, secrets ...string) {
 		"server", serverID,
 		"error", models.RedactSecrets(err.Error(), secrets...),
 	)
+}
+
+// gateRefusalObserver is the pipeline plugin that traces key-gate refusals
+// (the otel plugin), or nil when the engine has none.
+func gateRefusalObserver(engine *pipeline.Engine) middleware.GateRefusalObserver {
+	if engine == nil {
+		return nil
+	}
+	if observer, ok := engine.Plugin("otel").(middleware.GateRefusalObserver); ok {
+		return observer
+	}
+	return nil
 }

@@ -113,6 +113,30 @@ class TestJson:
             ("agent", "I can process a replacement right away."),
         ]
 
+    def test_none_text_column_falls_through_to_parts(self):
+        text = json.dumps(
+            [
+                {
+                    "role": "user",
+                    "content": None,
+                    "parts": [{"text": "Need help with my booking."}],
+                },
+                {
+                    "role": "model",
+                    "text": None,
+                    "parts": [{"text": "Happy to help."}],
+                },
+            ]
+        )
+        assert _turns(text, "json") == [
+            ("user", "Need help with my booking."),
+            ("agent", "Happy to help."),
+        ]
+
+    def test_none_text_column_and_none_parts_is_still_refused(self):
+        text = json.dumps([{"role": "user", "content": None, "parts": None}])
+        assert _fails(text, "json") == "Line 1: A message has no content."
+
     def test_not_a_list_of_messages(self):
         assert _fails('{"turns": []}', "json").startswith(
             "Line 1: Expected a list of messages"
@@ -218,6 +242,44 @@ class TestText:
                 "order_id: 123",
             ),
         ]
+
+    def test_unlisted_mid_turn_word_colon_lines_stay_part_of_open_turn(self):
+        text = (
+            "User: I am filling out the intake form.\n"
+            "Question: Does the warranty cover water damage?\n"
+            "Symptom: Screen flickers after charging\n"
+            "Agent: Here is what I found.\n"
+            "Answer: Accidental damage requires the extended plan.\n"
+            "Greeting: Hope that helps!\n"
+        )
+        assert _turns(text, "text") == [
+            (
+                "user",
+                "I am filling out the intake form.\n"
+                "Question: Does the warranty cover water damage?\n"
+                "Symptom: Screen flickers after charging",
+            ),
+            (
+                "agent",
+                "Here is what I found.\n"
+                "Answer: Accidental damage requires the extended plan.\n"
+                "Greeting: Hope that helps!",
+            ),
+        ]
+
+    def test_unlisted_label_before_any_turn_is_still_refused(self):
+        text = "Question: Can I return this?\nUser: hi"
+        assert (
+            _fails(text, "text")
+            == "Line 1: Unknown speaker 'Question': use User or Agent."
+        )
+
+    def test_timestamped_unlisted_label_mid_turn_is_still_refused(self):
+        text = "User: hi\n[10:31] Question: Can I return this?"
+        assert (
+            _fails(text, "text")
+            == "Line 2: Unknown speaker 'Question': use User or Agent."
+        )
 
     def test_leading_timestamps_before_speakers_are_stripped(self):
         text = (

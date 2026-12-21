@@ -1,67 +1,127 @@
-import React from "react";
-import { m } from "framer-motion";
-import { useCallback } from "react";
+import React, { useCallback, useState } from "react";
 
+import Button from "@mui/material/Button";
+import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
-import IconButton from "@mui/material/IconButton";
+import Typography from "@mui/material/Typography";
 
 import Iconify from "src/components/iconify";
-import { varHover } from "src/components/animate";
-import CustomPopover, { usePopover } from "src/components/custom-popover";
-import { allLangs } from "./languages";
+import { useAuthLocales, useAuthTranslate } from "src/locales/use-locales";
 
 // ----------------------------------------------------------------------
 
 export default function LanguagePopover() {
-  const popover = usePopover();
+  const [anchorEl, setAnchorEl] = useState(null);
+  const { allLangs, currentLang, dir } = useAuthLocales();
+  const { t, onChangeLang } = useAuthTranslate();
+  const htmlLang = currentLang.value === "cn" ? "zh" : currentLang.value;
 
-  const currentLang = allLangs[0];
+  const open = Boolean(anchorEl);
 
-  const handleChangeLang = useCallback(() => {
-    popover.onClose();
-  }, [popover]);
+  const handleOpen = useCallback((event) => {
+    setAnchorEl(event.currentTarget);
+  }, []);
+
+  const handleClose = useCallback(() => {
+    setAnchorEl(null);
+  }, []);
+
+  const handleChangeLang = useCallback(
+    (newLang) => {
+      onChangeLang(newLang);
+      setAnchorEl(null);
+    },
+    [onChangeLang],
+  );
 
   return (
     <>
-      <IconButton
-        component={m.button}
-        whileTap="tap"
-        whileHover="hover"
-        variants={varHover(1.05)}
-        onClick={popover.onOpen}
+      <Button
+        size="small"
+        variant="outlined"
+        color="inherit"
+        aria-label={`${t("auth.language", { defaultValue: "Language" })}: ${currentLang.label}`}
+        aria-haspopup="menu"
+        aria-expanded={open ? "true" : undefined}
+        onClick={handleOpen}
+        startIcon={
+          <Iconify
+            icon={currentLang.icon}
+            width={16}
+            sx={{ borderRadius: 0.5 }}
+          />
+        }
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         sx={{
-          width: 40,
-          ...(popover.open && {
-            bgcolor: "action.selected",
-          }),
+          minWidth: 0,
+          px: 1.25,
+          py: 0.5,
+          lineHeight: 1.2,
+          color: "var(--ds-fg-secondary, inherit)",
+          borderColor: "var(--ds-border-default, currentColor)",
+          bgcolor: "transparent",
+          "&:hover": {
+            color: "var(--ds-fg-default, inherit)",
+            borderColor: "var(--ds-border-strong, currentColor)",
+            bgcolor: "var(--ds-bg-hover, transparent)",
+          },
         }}
       >
-        <Iconify
-          icon={currentLang.icon}
-          sx={{ borderRadius: 0.65, width: 28 }}
-        />
-      </IconButton>
+        {currentLang.label}
+      </Button>
 
-      <CustomPopover
-        open={popover.open}
-        onClose={popover.onClose}
-        sx={{ width: 160 }}
+      <Menu
+        anchorEl={anchorEl}
+        open={open}
+        onClose={handleClose}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{
+          paper: {
+            className: "sg-layer",
+            lang: htmlLang,
+            dir,
+            sx: {
+              minWidth: 160,
+              mt: 0.5,
+              bgcolor: "var(--ds-bg-overlay, background.paper)",
+              color: "var(--ds-fg-default, text.primary)",
+              border: "1px solid",
+              borderColor: "var(--ds-border-default, divider)",
+            },
+          },
+        }}
       >
         {allLangs.map((option) => (
           <MenuItem
             key={option.value}
             selected={option.value === currentLang.value}
-            onClick={handleChangeLang}
+            onClick={() => handleChangeLang(option.value)}
+            sx={{
+              gap: 1.25,
+              "&:hover": {
+                bgcolor: "var(--ds-bg-hover, action.hover)",
+              },
+              "&.Mui-selected": {
+                bgcolor: "var(--ds-bg-selected, action.selected)",
+              },
+            }}
           >
             <Iconify
               icon={option.icon}
-              sx={{ borderRadius: 0.65, width: 28 }}
+              width={20}
+              sx={{ borderRadius: 0.5, flexShrink: 0 }}
             />
-
-            {option.label}
+            <Typography
+              component="span"
+              lang={option.value === "cn" ? "zh" : option.value}
+              sx={{ typography: "s2", color: "inherit" }}
+            >
+              {option.label}
+            </Typography>
           </MenuItem>
         ))}
-      </CustomPopover>
+      </Menu>
     </>
   );
 }

@@ -67,6 +67,10 @@ from agentic_eval.core.embeddings.embedding_manager import (
     model_manager,
 )
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.custom_code_pause import (
+    PAUSED_MESSAGE,
+    custom_code_paused,
+)
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from analytics.utils import (
@@ -237,7 +241,7 @@ from model_hub.serializers.develop_dataset_contracts import (
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
 from model_hub.serializers.eval_runner import UserEvalSerializer
 from model_hub.serializers.experiments import DerivedDatasetSerializer
-from model_hub.services import eval_template_audit
+from model_hub.services import column_code, eval_template_audit
 from model_hub.services.bounded_dataset_read import (
     DATASET_ROW_ADJACENCY_MAX_ROWS,
     BoundedDatasetPageDepthExceeded,
@@ -272,6 +276,7 @@ from model_hub.services.derived_variable_service import (
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
+from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
 from model_hub.types import ConversionResult
 from model_hub.utils.annotation_queue_helpers import (
     TEXT_FILTER_LOOKUPS,
@@ -340,6 +345,13 @@ from model_hub.views.run_prompt import PROVIDERS_WITH_JSON
 from model_hub.views.utils.dataset_limit import (
     dataset_add_refusal,
     dataset_row_limit_reached_response,
+)
+from model_hub.views.utils.disabled_code import (
+    code_execution_disabled_message,
+    code_refusal_applies,
+    conditional_config_uses_code,
+    custom_code_columns_enabled,
+    operation_uses_code,
 )
 from model_hub.views.utils.evals import process_eval_for_single_row
 from model_hub.views.utils.utils import (
@@ -1786,7 +1798,15 @@ class AddAsNewDataset(APIView):
                         **{
                             **model_to_dict(
                                 source_run_prompter,
-                                exclude=["id", "dataset", "organization", "tools"],
+                                # A copy starts with no queued selection of its own.
+                                exclude=[
+                                    "id",
+                                    "dataset",
+                                    "organization",
+                                    "tools",
+                                    "queued_row_ids",
+                                    "queued_request_id",
+                                ],
                             ),
                             "organization": getattr(request, "organization", None)
                             or request.user.organization,
@@ -5756,13 +5776,13 @@ class AddEmptyRowsView(APIView):
                 ]
             )
 
-            last_row = (
-                Row.all_objects.filter(dataset=dataset).order_by("-created_at").first()
+            last_order = (
+                Row.all_objects.filter(dataset=dataset)
+                .order_by("-order")
+                .values_list("order", flat=True)
+                .first()
             )
-            if last_row:
-                max_order = last_row.order
-            else:
-                max_order = -1
+            max_order = -1 if last_order is None else last_order
 
             # Create new rows and cells
             for i in range(num_rows):
@@ -9121,8 +9141,13 @@ class StartEvalsProcess(APIView):
             if {str(metric.id) for metric in eval_metrics} != requested_eval_ids:
                 return self._gm.not_found("Eval not found")
 
+            from model_hub.services.jury_versions import jury_result_column_type
             from model_hub.utils.eval_validators import validate_metric_required_mapping
 
+            # Result column type per metric, resolved before any write: a jury
+            # binding uses the aggregation of the jury version it runs, and an
+            # unavailable jury version is refused here.
+            result_types = {}
             for metric in eval_metrics:
                 if metric.column_deleted:
                     return self._gm.bad_request(
@@ -9132,6 +9157,12 @@ class StartEvalsProcess(APIView):
                     validate_metric_required_mapping(metric)
                 except ValueError as err:
                     return self._gm.bad_request(str(err))
+                try:
+                    result_types[metric.id] = jury_result_column_type(
+                        metric, infer_eval_result_column_data_type(metric.template)
+                    )
+                except serializers.ValidationError as exc:
+                    return self._gm.bad_request(_validation_error_message(exc))
 
             # Update status for all specified evals
             updated = UserEvalMetric.objects.filter(
@@ -9161,9 +9192,7 @@ class StartEvalsProcess(APIView):
             column_order_changed = False
 
             for user_eval_metric in eval_metrics:
-                data_type = infer_eval_result_column_data_type(
-                    user_eval_metric.template
-                )
+                data_type = result_types[user_eval_metric.id]
 
                 source_id = str(user_eval_metric.id)
                 column = existing_columns.get(str(source_id))
@@ -9444,6 +9473,16 @@ class DeleteTemplateEvalsView(APIView):
             )
 
 
+def _validation_error_message(exc):
+    """One readable message from a DRF ValidationError raised by a service."""
+    detail = exc.detail
+    if isinstance(detail, dict):
+        detail = detail.get("detail", list(detail.values()))
+    if isinstance(detail, (list, tuple)):
+        return " ".join(str(item) for item in detail)
+    return str(detail)
+
+
 class EditAndRunUserEvalView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -9494,6 +9533,17 @@ class EditAndRunUserEvalView(APIView):
                 )
                 if not eval_metric:
                     return self._gm.not_found("Eval not found")
+
+                # Validate a jury binding's mapping and version before any
+                # binding write, against the dataset the evaluation is on.
+                from model_hub.services.jury_binding import prepare_jury_binding
+
+                try:
+                    prepare_jury_binding(
+                        request, eval_metric.dataset, request_data, eval_metric
+                    )
+                except serializers.ValidationError as exc:
+                    return self._gm.bad_request(_validation_error_message(exc))
                 if eval_metric.column_deleted:
                     return self._gm.bad_request(
                         f"{get_error_message('COLUMN_DELETED')} {eval_metric.name}"
@@ -10020,13 +10070,15 @@ class AddUserEvalView(CreateAPIView):
             # The knowledge base is checked before the template copy below, so
             # a refusal leaves no copied template behind.
             kb_id = validated_data.get("kb_id", None)
-            if (
-                kb_id
-                and not KnowledgeBaseFile.no_workspace_objects.filter(
-                    id=kb_id, organization=organization
-                ).exists()
-            ):
-                return self._gm.bad_request("Knowledge base not found")
+            if kb_id:
+                from model_hub.utils.workspace_scope import workspace_filter
+
+                if not KnowledgeBaseFile.no_workspace_objects.filter(
+                    workspace_filter(getattr(request, "workspace", None)),
+                    id=kb_id,
+                    organization=organization,
+                ).exists():
+                    return self._gm.bad_request("Knowledge base not found")
 
             # Checked before the template copy below, so a same-name retry
             # does not leave a copied template behind.
@@ -10037,6 +10089,72 @@ class AddUserEvalView(CreateAPIView):
                 deleted=False,
             ).exists():
                 return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
+
+            template = (
+                _request_eval_template_queryset(request).filter(id=template_id).first()
+            )
+            if not template:
+                return self._gm.not_found("Eval template not found")
+
+            is_composite_eval = (
+                getattr(template, "template_type", "single") == "composite"
+            )
+            if is_composite_eval:
+                # Validate a jury binding's mapping and version before any
+                # write (including the save-as-template copy below).
+                from model_hub.services.jury_binding import prepare_jury_binding
+
+                jury_payload = {
+                    "template_id": str(template.id),
+                    "config": validated_data.get("config", {}),
+                    "save_as_template": save_as_template,
+                }
+                if "pinned_version_id" in request_data:
+                    jury_payload["pinned_version_id"] = request_data[
+                        "pinned_version_id"
+                    ]
+                try:
+                    prepare_jury_binding(request, dataset, jury_payload)
+                except serializers.ValidationError as exc:
+                    return self._gm.bad_request(_validation_error_message(exc))
+                validated_data["config"] = jury_payload["config"]
+
+            # Validate JEV binding, required mapping keys, and runtime config
+            # before any save-as-template copy is written, so a refused request
+            # leaves no orphan template behind to block a same-name retry.
+            from model_hub.utils.jev_templates import validate_jev_binding
+
+            jev_error = validate_jev_binding(
+                template,
+                model=validated_data.get("model"),
+                runtime_config=validated_data.get("config"),
+            )
+            if jev_error is not None:
+                return jev_error
+
+            from model_hub.utils.eval_validators import (
+                get_required_mapping_keys_for_template,
+                validate_required_key_mapping,
+            )
+
+            mapping = validated_data.get("config", {}).get("mapping", {})
+            required_keys = get_required_mapping_keys_for_template(template)
+            is_user_custom_eval = bool(
+                template.config and template.config.get("custom_eval", False)
+            )
+            if is_composite_eval or not is_user_custom_eval:
+                missing_keys = validate_required_key_mapping(mapping, required_keys)
+                if missing_keys:
+                    return self._gm.bad_request(
+                        f"Missing required mapping keys: {', '.join(missing_keys)}"
+                    )
+
+            try:
+                normalized_runtime_config = normalize_eval_runtime_config(
+                    template.config, validated_data.get("config", {})
+                )
+            except ValueError as e:
+                return self._gm.bad_request(str(e))
 
             if save_as_template:
                 try:
@@ -10056,17 +10174,22 @@ class AddUserEvalView(CreateAPIView):
                             get_error_message("EVAL_NAME_EXISTS")
                         )
 
-                    template = (
-                        _request_eval_template_queryset(request)
-                        .filter(id=validated_data.get("template_id"))
-                        .first()
-                    )
-                    if not template:
-                        return self._gm.not_found("Eval template not found")
+                    new_config = copy.deepcopy(template.config or {})
+                    input_config = normalized_runtime_config.get("config", {})
+                    input_params = normalized_runtime_config.get("params", {})
+                    for key in input_config:
+                        if key in new_config.get("config", {}):
+                            new_config["config"][key]["default"] = input_config[key]
+                    if has_function_params_schema(new_config):
+                        for key, value in input_params.items():
+                            if key in new_config.get("function_params_schema", {}):
+                                new_config["function_params_schema"][key]["default"] = (
+                                    value
+                                )
                     new_template = EvalTemplate(
                         name=validated_data.get("name"),
                         description=template.description,
-                        config=template.config,
+                        config=new_config,
                         eval_tags=template.eval_tags,
                         organization=getattr(request, "organization", None)
                         or request.user.organization,
@@ -10080,22 +10203,6 @@ class AddUserEvalView(CreateAPIView):
                         choice_scores=template.choice_scores,
                         pass_threshold=template.pass_threshold,
                     )
-                    new_config = template.config
-                    runtime_config = normalize_eval_runtime_config(
-                        template.config, validated_data.get("config", {})
-                    )
-                    input_config = runtime_config.get("config", {})
-                    input_params = runtime_config.get("params", {})
-                    for key in input_config:
-                        if key in new_config.get("config", {}):
-                            new_config["config"][key]["default"] = input_config[key]
-                    if has_function_params_schema(new_config):
-                        for key, value in input_params.items():
-                            if key in new_config.get("function_params_schema", {}):
-                                new_config["function_params_schema"][key]["default"] = (
-                                    value
-                                )
-                    new_template.config = new_config
                     with transaction.atomic():
                         new_template.save()
                         audit_eval_template_change(
@@ -10110,6 +10217,7 @@ class AddUserEvalView(CreateAPIView):
                             },
                         )
                     template_id = new_template.id
+                    template = new_template
                 except ValidationError as e:
                     return self._gm.bad_request(", ".join(e.messages))
                 except ValueError as e:
@@ -10119,21 +10227,6 @@ class AddUserEvalView(CreateAPIView):
                     return self._gm.bad_request(
                         get_error_message("FAILED_TO_CREATE_TEMPLATE")
                     )
-
-            template = (
-                _request_eval_template_queryset(request).filter(id=template_id).first()
-            )
-            if not template:
-                return self._gm.not_found("Eval template not found")
-            from model_hub.utils.jev_templates import validate_jev_binding
-
-            jev_error = validate_jev_binding(
-                template,
-                model=validated_data.get("model"),
-                runtime_config=validated_data.get("config"),
-            )
-            if jev_error is not None:
-                return jev_error
 
             # Inherit template-level enablement unless caller explicitly overrides.
             if "error_localizer" in request.data:
@@ -10145,38 +10238,7 @@ class AddUserEvalView(CreateAPIView):
                     getattr(template, "error_localizer_enabled", False)
                 )
 
-            # Validate required mapping keys. System evals stay strict —
-            # every required key must be mapped. Custom evals allow
-            # partial mappings; the shared validator at run time decides
-            # whether to fail (all empty) or run with a warning. Composite
-            # parents are always strict because their required keys live on
-            # child templates, not on the parent config.
-            from model_hub.utils.eval_validators import (
-                get_required_mapping_keys_for_template,
-                validate_required_key_mapping,
-            )
-
-            mapping = validated_data.get("config", {}).get("mapping", {})
-            required_keys = get_required_mapping_keys_for_template(template)
-            is_composite_eval = (
-                getattr(template, "template_type", "single") == "composite"
-            )
-            is_user_custom_eval = bool(
-                template.config and template.config.get("custom_eval", False)
-            )
-            if is_composite_eval or not is_user_custom_eval:
-                missing_keys = validate_required_key_mapping(mapping, required_keys)
-                if missing_keys:
-                    return self._gm.bad_request(
-                        f"Missing required mapping keys: {', '.join(missing_keys)}"
-                    )
-
-            try:
-                validated_data["config"] = normalize_eval_runtime_config(
-                    template.config, validated_data.get("config", {})
-                )
-            except ValueError as e:
-                return self._gm.bad_request(str(e))
+            validated_data["config"] = normalized_runtime_config
 
             # Default reason_column to True for single-eval creation so the
             # paired EVALUATION_REASON column is always materialized (matches
@@ -10253,7 +10315,14 @@ class AddUserEvalView(CreateAPIView):
                     dataset = Dataset.no_workspace_objects.select_for_update().get(
                         id=id1
                     )
-                    data_type = infer_eval_result_column_data_type(template)
+                    # A jury binding keeps its saved version's aggregation.
+                    from model_hub.services.jury_versions import (
+                        jury_result_column_type,
+                    )
+
+                    data_type = jury_result_column_type(
+                        user_eval_metric, infer_eval_result_column_data_type(template)
+                    )
 
                     column = Column.objects.create(
                         name=validated_data.get("name"),
@@ -10706,6 +10775,8 @@ class PreviewRunEvalView(APIView):
                 protect=protect,
                 protect_flash=protect_flash,
                 sdk_uuid=sdk_uuid,
+                organization_id=dataset.organization_id,
+                workspace_id=dataset.workspace_id,
             )
             runner._resolved_version = resolved_version
             runner.eval_template = eval_template
@@ -12019,7 +12090,9 @@ def add_api_column_async(config, dataset_id, concurrency, new_column_id):
     # insert_embeddings_task.delay(column_ids=[str(new_column_id)])
 
 
-class ExecutePythonCodeView(APIView):
+class ExecutePythonCodeView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
+    always_runs_code = True
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -12030,6 +12103,10 @@ class ExecutePythonCodeView(APIView):
         for trusted users. Consider implementing proper sandboxing.
         """
         try:
+            if not custom_code_columns_enabled():
+                return None, {"reason": code_execution_disabled_message()}
+            if custom_code_paused():
+                return None, {"reason": PAUSED_MESSAGE}
             if contains_sql(code):
                 return "Raw SQL queries are not allowed in Python code.", {
                     "reason": "Raw SQL queries are not allowed in Python code."
@@ -12056,43 +12133,30 @@ class ExecutePythonCodeView(APIView):
             # Create kwargs from cell data
             kwargs = {cell.column.name: cell.value for cell in cells}
 
-            # Restricted globals - only safe builtins
-            safe_builtins = {
-                "abs": abs,
-                "all": all,
-                "any": any,
-                "bool": bool,
-                "dict": dict,
-                "enumerate": enumerate,
-                "filter": filter,
-                "float": float,
-                "int": int,
-                "len": len,
-                "list": list,
-                "map": map,
-                "max": max,
-                "min": min,
-                "range": range,
-                "round": round,
-                "set": set,
-                "sorted": sorted,
-                "str": str,
-                "sum": sum,
-                "tuple": tuple,
-                "zip": zip,
-            }
-            _global_namespace = {"__builtins__": safe_builtins}
-            local_namespace = {}
+            # Run user code in the sandbox; main(**kwargs) receives row values.
+            from agentic_eval.core_evals.fi_utils.sandbox import (
+                execute_sandboxed_python,
+            )
 
-            # Execute the provided code with restricted globals
-            # WARNING: This still has security implications and should be properly sandboxed
-            # exec(code, _global_namespace, local_namespace)  # nosec B102 - sandboxed execution
+            sandbox_result = execute_sandboxed_python(
+                code=code,
+                input_data=kwargs,
+                timeout=30,
+                raw_result=True,
+            )
 
-            # Validate presence of `main()` function
-            if "main" not in local_namespace or not callable(local_namespace["main"]):
-                raise ValueError("Code must define a callable 'main' function.")
+            if (
+                not isinstance(sandbox_result, dict)
+                or sandbox_result.get("status") != "success"
+            ):
+                reason = (
+                    sandbox_result.get("data")
+                    if isinstance(sandbox_result, dict)
+                    else "Sandboxed execution failed."
+                )
+                return str(reason), {"reason": str(reason)}
 
-            result = local_namespace["main"](**kwargs)
+            result = sandbox_result.get("data")
 
             return str(result), None
 
@@ -12109,6 +12173,11 @@ class ExecutePythonCodeView(APIView):
             # Validation
             if not all([code]):
                 return self._gm.bad_request(get_error_message("CODE_MISSING"))
+
+            if code_refusal_applies("execute_code"):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
 
             if Column.objects.filter(
                 name=new_column_name, dataset=dataset_id, deleted=False
@@ -12165,6 +12234,7 @@ class ExecutePythonCodeView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_s")
 def execute_python_code_async(code, dataset_id, concurrency, new_column_id):
+    column_code.preflight_column_code()
     concurrency = bounded_concurrency(concurrency)
     view = ExecutePythonCodeView()
     # Process rows concurrently
@@ -12232,7 +12302,9 @@ def execute_python_code_async(code, dataset_id, concurrency, new_column_id):
     # insert_embeddings_task.delay(column_ids=[str(new_column_id)])
 
 
-class ConditionalColumnView(APIView):
+class ConditionalColumnView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
+    conditional_code_check = True
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -12489,6 +12561,11 @@ class ConditionalColumnView(APIView):
 
             dataset = Dataset.objects.get(id=dataset_id)
 
+            if code_refusal_applies("conditional", config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if operation_uses_code("conditional", config) and custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
+
             # Same branch checks as the dynamic_columns view.
             config_error = conditional_api_config_error(config, dataset)
             if config_error:
@@ -12548,6 +12625,8 @@ class ConditionalColumnView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def conditional_column_async(config, dataset_id, concurrency, new_column_id):
+    if conditional_config_uses_code(config):
+        column_code.preflight_column_code()
     concurrency = bounded_concurrency(concurrency)
     view = ConditionalColumnView()
     # Process rows
@@ -17301,6 +17380,22 @@ class ComparePreviewRunEvalView(APIView):
                 else False
             )
             eval_id = eval_template.config.get("eval_type_id")
+            compare_org_ids = {
+                ds.organization_id
+                for ds in scoped_datasets.values()
+                if getattr(ds, "organization_id", None) is not None
+            }
+            compare_ws_ids = {
+                ds.workspace_id
+                for ds in scoped_datasets.values()
+                if getattr(ds, "workspace_id", None) is not None
+            }
+            compare_org_id = (
+                next(iter(compare_org_ids)) if len(compare_org_ids) == 1 else None
+            )
+            compare_ws_id = (
+                next(iter(compare_ws_ids)) if len(compare_ws_ids) == 1 else None
+            )
             runner = EvaluationRunner(
                 eval_id,
                 is_only_eval=is_only_eval,
@@ -17311,6 +17406,8 @@ class ComparePreviewRunEvalView(APIView):
                 source=DATASET_EVALUATION_SOURCE,
                 source_id=template_id,
                 protect=protect,
+                organization_id=compare_org_id,
+                workspace_id=compare_ws_id,
             )
             runner._resolved_version = resolved_version
             runner.eval_template = eval_template
@@ -17395,6 +17492,9 @@ class ComparePreviewRunEvalView(APIView):
                             f"{column_id}.{json_path}" if json_path else column_id
                         )
 
+                    ds_org = getattr(
+                        scoped_datasets.get(ds_id), "organization", None
+                    ) or _request_organization(request)
                     # Process each row in the dataset in parallel
                     for row in ds_rows:
                         future = executor.submit(
@@ -17411,6 +17511,7 @@ class ComparePreviewRunEvalView(APIView):
                             source,
                             ds_id,
                             model,
+                            organization=ds_org,
                         )
                         futures.append(future)
 

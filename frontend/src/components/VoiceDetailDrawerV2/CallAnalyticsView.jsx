@@ -133,6 +133,7 @@ const KpiStrip = ({ metrics, apiMetrics, columns = null }) => {
     assistantTalkPct,
     silenceTotal,
     timeToFirstWord,
+    worstAgentLatency: worstLatency,
   } = m;
 
   const turnCount = api.turnCount ?? m.turnCount;
@@ -173,6 +174,14 @@ const KpiStrip = ({ metrics, apiMetrics, columns = null }) => {
       label: "Latency",
       value: avgLatency != null ? fmtMs(avgLatency, { forceMs: true }) : "—",
       hint: "Avg agent response latency",
+    },
+    {
+      label: "Worst latency",
+      value:
+        worstLatency != null
+          ? fmtMs(worstLatency * 1000, { forceMs: true })
+          : "—",
+      hint: "Longest silence before an agent turn",
     },
     { label: "User / AI", value: talkRatioValue, hint: "Talk time split (%)" },
     {

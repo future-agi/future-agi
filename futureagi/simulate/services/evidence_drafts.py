@@ -809,7 +809,10 @@ def start_drafting(
             ]
         )
     return start_next_batch(
-        str(locked.id), user=user, endpoint_base_url=endpoint_base_url
+        str(locked.id),
+        user=user,
+        endpoint_base_url=endpoint_base_url,
+        max_batches=1,
     )
 
 
@@ -854,8 +857,25 @@ def _stop_for_production_disabled(evidence_import_id) -> None:
     )
 
 
+def _schedule_next_batch_continuation(evidence_import_id: str) -> None:
+    """Schedule a deduplicated per-import continuation for remaining queued batches."""
+    from simulate.tasks.evidence_drafts import schedule_next_batch
+
+    try:
+        schedule_next_batch(evidence_import_id)
+    except Exception:  # noqa: BLE001 - periodic sweep recovers stalled imports
+        logger.exception(
+            "evidence_next_batch_schedule_failed",
+            evidence_import=evidence_import_id,
+        )
+
+
 def start_next_batch(
-    evidence_import_id: str, *, user=None, endpoint_base_url: str | None = None
+    evidence_import_id: str,
+    *,
+    user=None,
+    endpoint_base_url: str | None = None,
+    max_batches: int | None = None,
 ) -> HostedHarnessConversation | None:
     """Start the import's next batch when none drafts and it is not stopped. Its
     sources are read first (outside any lock: a read takes seconds), then, under
@@ -878,6 +898,7 @@ def start_next_batch(
         schedule_conversation_runtime,
     )
 
+    batches_attempted = 0
     while True:
         evidence_import = (
             EvidenceImport.no_workspace_objects.filter(
@@ -962,10 +983,35 @@ def start_next_batch(
             read_batch(locked, cases, evidence, reads=repeat_reads)
             ready = [c for c in cases if c.status == EvidenceImportCase.Status.QUEUED]
             if locked.starting_data == EvidenceImport.StartingData.BLOCKED:
-                # No source records its starting state yet, so every case is held.
-                _block(ready, NO_STARTING_STATE)
+                # Block current-batch ready cases and any other already-read queued cases
+                # (read_batch is a no-op once parts is populated), while leaving unread
+                # (parts is None) cases queued so later batches still run through
+                # read_batch for unavailable/duplicate classification.
+                extra_read = list(
+                    locked.cases.select_for_update(of=("self",))
+                    .filter(
+                        status=EvidenceImportCase.Status.QUEUED,
+                        parts__isnull=False,
+                    )
+                    .exclude(id__in=[case.id for case in cases])
+                )
+                to_block = ready + extra_read
+                if to_block:
+                    _block(to_block, NO_STARTING_STATE)
                 ready = []
+            batches_attempted += 1
             if not ready:
+                if max_batches is not None and batches_attempted >= max_batches:
+                    if locked.cases.filter(
+                        status=EvidenceImportCase.Status.QUEUED
+                    ).exists():
+                        locked_id = str(locked.id)
+
+                        def _continue(target_id: str = locked_id) -> None:
+                            _schedule_next_batch_continuation(target_id)
+
+                        transaction.on_commit(_continue)
+                    return None
                 continue
             # Each batch is a builder turn the organization pays for. A refusal
             # stops drafting: its cases wait again, and the review says why.
@@ -1037,9 +1083,28 @@ def _next_batch(evidence_import_id: str, *, settled: bool) -> None:
     no other call counts it), and start the next one. Never raises: the sweep
     starts a batch this could not."""
     if settled:
-        EvidenceImport._base_manager.filter(id=evidence_import_id).update(
+        updated = EvidenceImport._base_manager.filter(id=evidence_import_id).update(
             drafting_batches_done=F("drafting_batches_done") + 1
         )
+        if updated:
+            meta = (
+                EvidenceImport._base_manager.filter(id=evidence_import_id)
+                .values("organization_id", "workspace_id", "environment_id")
+                .first()
+            )
+            if meta is not None:
+                from simulate.utils.websocket_notifications import (
+                    EnvironmentUpdateResource,
+                    schedule_environment_update,
+                )
+
+                schedule_environment_update(
+                    organization_id=meta["organization_id"],
+                    workspace_id=meta["workspace_id"],
+                    resource=EnvironmentUpdateResource.EVIDENCE_IMPORT,
+                    environment_id=meta["environment_id"],
+                    import_id=evidence_import_id,
+                )
     try:
         started = start_next_batch(evidence_import_id)
     except Exception:  # noqa: BLE001 - the sweep starts it on its next pass
@@ -1222,7 +1287,7 @@ def forget(evidence_import_id: str, drafting_job_id: str | None = None) -> None:
     job. Deferred callers pass the job ID they observed so a retry cannot touch a
     later draft on the same import."""
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
-    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils.private_storage import list_private_objects, remove_private_object
     from tfc.utils.storage_client import get_storage_client
 
     # A deleted import too: its environment's deletion leaves its drafting here.
@@ -1265,10 +1330,9 @@ def forget(evidence_import_id: str, drafting_job_id: str | None = None) -> None:
         prefix = (
             f"harness-conversations/{conversation.organization_id}/{conversation.id}/"
         )
-        for stored in client.list_objects(
-            UPLOAD_BUCKET_NAME, prefix=prefix, recursive=True
-        ):
-            client.remove_object(UPLOAD_BUCKET_NAME, stored.object_name)
+        for stored in list_private_objects(prefix, recursive=True, client=client):
+            if stored.object_name:
+                remove_private_object(stored.object_name, client=client)
         with transaction.atomic():
             environment = HostedHarnessJob._base_manager.select_for_update().get(
                 id=evidence_import.environment_id

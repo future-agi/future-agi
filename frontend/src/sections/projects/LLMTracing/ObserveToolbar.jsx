@@ -36,6 +36,7 @@ import TraceFilterPanel from "./TraceFilterPanel";
 import InputOutputSearch from "./InputOutputSearch.jsx";
 import { isInputOutputSearchFilter } from "./inputOutputSearch";
 import BulkActionsBar from "./BulkActionsBar";
+import BulkExportButton from "./BulkExportButton";
 import EvaluateMenu from "./InstantEval/EvaluateMenu";
 import { unitMeta } from "./InstantEval/instantEvalUnits";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
@@ -261,6 +262,9 @@ const ObserveToolbar = ({
   onAddEvals,
   onInstantEval,
   onInsights,
+  onScoreAnalytics,
+  // Bulk export configuration (projectId, rowType, filters, attributeKeys, bookmarkedOnly)
+  bulkExport,
   // Spans view — swaps "Trace Name" filter label to "Span Name"
   isSpansView = false,
 }) => {
@@ -292,6 +296,8 @@ const ObserveToolbar = ({
     );
   const [searchReset, setSearchReset] = useState(0);
   const [displayAnchor, setDisplayAnchor] = useState(null);
+  const [exportAnchor, setExportAnchor] = useState(null);
+  const showBulkExport = Boolean(bulkExport?.projectId);
   // On a phone Bookmarked and Display sit in one "More" menu, so the
   // toolbar keeps Trace/Spans, search, date, Filter and Evaluate in two
   // lines. From sm up they stay buttons.
@@ -317,6 +323,7 @@ const ObserveToolbar = ({
   useEffect(() => {
     setMoreAnchor(null);
     setDisplayAnchor(null);
+    setExportAnchor(null);
     setSheetOpen(false);
     setDateAnchor(null);
     setCustomDateOpen(false);
@@ -554,7 +561,9 @@ const ObserveToolbar = ({
   };
   const meta = unitMeta(askUnit);
   const hasEvaluateActions = Boolean(
-    (canAsk && (onInstantEval || (!isSpansView && onInsights))) || onAddEvals,
+    (canAsk && (onInstantEval || (!isSpansView && onInsights))) ||
+      onAddEvals ||
+      onScoreAnalytics,
   );
   const phoneSheet = (
     <ClosableDialog
@@ -577,13 +586,6 @@ const ObserveToolbar = ({
       <DialogTitle id={sheetTitleId} sx={{ pr: 7 }}>
         Trace list options
       </DialogTitle>
-      <IconButton
-        aria-label="Close trace list options"
-        onClick={closeSheet}
-        sx={{ position: "absolute", top: 12, right: 12 }}
-      >
-        <Iconify icon="solar:close-linear" width={20} />
-      </IconButton>
       <DialogContent dividers sx={{ px: 2 }}>
         {dateLabel && !isGraphCompareActive && (
           <Stack gap={0.75} mb={1.5}>
@@ -673,6 +675,22 @@ const ObserveToolbar = ({
               secondary="Columns, row height, chart type and compare"
             />
           </ListItemButton>
+          {showBulkExport && (
+            <ListItemButton
+              aria-label="Export"
+              onClick={actFromSheet(() =>
+                setExportAnchor(moreButtonRef.current),
+              )}
+            >
+              <ListItemIcon>
+                <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              </ListItemIcon>
+              <ListItemText
+                primary="Export"
+                secondary="Export rows or manage export schedules"
+              />
+            </ListItemButton>
+          )}
         </Box>
         {hasEvaluateActions && (
           <Box role="group" aria-label="Evaluate">
@@ -704,6 +722,14 @@ const ObserveToolbar = ({
                 <ListItemText
                   primary="Add evaluators"
                   secondary="Run saved evaluators on this view, once or continuously."
+                />
+              </ListItemButton>
+            )}
+            {onScoreAnalytics && (
+              <ListItemButton onClick={actFromSheet(onScoreAnalytics)}>
+                <ListItemText
+                  primary="Score analytics"
+                  secondary="Inspect score distributions, trends, and annotator agreement."
                 />
               </ListItemButton>
             )}
@@ -898,6 +924,26 @@ const ObserveToolbar = ({
             </Button>
           )}
 
+          {/* Export — bulk export jobs and scheduled exports */}
+          {!isPhone && showBulkExport && (
+            <Button
+              variant="outlined"
+              size="small"
+              aria-haspopup="dialog"
+              aria-expanded={exportAnchor ? "true" : undefined}
+              startIcon={
+                <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              }
+              onClick={(e) => setExportAnchor(e.currentTarget)}
+              sx={{
+                ...pillSx,
+                bgcolor: exportAnchor ? "action.hover" : "background.paper",
+              }}
+            >
+              Export
+            </Button>
+          )}
+
           {/* More — Bookmarked and Display on a phone. The dot says the
               Bookmarked filter is on while its item is out of sight. */}
           {isPhone && !oneRowTraceToolbar && (
@@ -1000,6 +1046,22 @@ const ObserveToolbar = ({
                   </ListItemIcon>
                   <ListItemText primary="Display" />
                 </MenuItem>
+                {showBulkExport && (
+                  <MenuItem
+                    onClick={() => {
+                      setMoreAnchor(null);
+                      setExportAnchor(moreButtonRef.current);
+                    }}
+                  >
+                    <ListItemIcon>
+                      <Iconify
+                        icon="solar:download-minimalistic-linear"
+                        width={16}
+                      />
+                    </ListItemIcon>
+                    <ListItemText primary="Export" />
+                  </MenuItem>
+                )}
               </Menu>
             </>
           )}
@@ -1041,6 +1103,32 @@ const ObserveToolbar = ({
             onToggleSimulationCalls={onToggleSimulationCalls}
           />
 
+          {showBulkExport && (
+            <Popover
+              keepMounted
+              open={Boolean(exportAnchor)}
+              anchorEl={exportAnchor}
+              onClose={() => setExportAnchor(null)}
+              anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+              transformOrigin={{ vertical: "top", horizontal: "right" }}
+              slotProps={{
+                paper: {
+                  sx: { mt: 0.5, p: 1.5, borderRadius: "8px", width: 320 },
+                },
+              }}
+            >
+              <BulkExportButton
+                projectId={bulkExport.projectId}
+                rowType={bulkExport.rowType}
+                filters={bulkExport.filters}
+                attributeKeys={bulkExport.attributeKeys}
+                bookmarkedOnly={bulkExport.bookmarkedOnly}
+                compact
+                onOpenDialog={() => setExportAnchor(null)}
+              />
+            </Popover>
+          )}
+
           {/* Evaluate: ask AI a question about a sample or every row in
               view, find patterns with Insights, or run saved evaluators. */}
           {!oneRowTraceToolbar && (
@@ -1049,6 +1137,7 @@ const ObserveToolbar = ({
               onAsk={canAsk ? onInstantEval : undefined}
               onFindPatterns={canAsk && !isSpansView ? onInsights : undefined}
               onAddEvaluators={onAddEvals}
+              onScoreAnalytics={onScoreAnalytics}
             />
           )}
 
@@ -1207,6 +1296,14 @@ ObserveToolbar.propTypes = {
   onAddEvals: PropTypes.func,
   onInstantEval: PropTypes.func,
   onInsights: PropTypes.func,
+  onScoreAnalytics: PropTypes.func,
+  bulkExport: PropTypes.shape({
+    projectId: PropTypes.string,
+    rowType: PropTypes.oneOf(["traces", "spans", "sessions"]).isRequired,
+    filters: PropTypes.array,
+    attributeKeys: PropTypes.arrayOf(PropTypes.string),
+    bookmarkedOnly: PropTypes.bool,
+  }),
   isSimulator: PropTypes.bool,
   excludeSimulationCalls: PropTypes.bool,
   onToggleSimulationCalls: PropTypes.func,

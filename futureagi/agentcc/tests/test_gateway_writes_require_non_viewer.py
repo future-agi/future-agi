@@ -150,6 +150,11 @@ GATEWAY_WRITES = [
     ("set-budget", {"level": "org", "config": {"limit": 50}}),
     ("remove-budget", {"level": "org"}),
     (
+        "update-alert-channel",
+        {"name": "ops", "channel": {"name": "ops", "type": "log"}},
+    ),
+    ("test-alert-channel", {"name": "ops"}),
+    (
         "update-mcp-server",
         {"server_id": "search", "config": {"url": "https://mcp.example.com/search"}},
     ),
@@ -294,6 +299,8 @@ ADMIN_ONLY_WRITE_IDS = frozenset(
                 "remove-guardrail",
                 "set-budget",
                 "remove-budget",
+                "update-alert-channel",
+                "test-alert-channel",
                 "update-mcp-server",
                 "remove-mcp-server",
                 "update-mcp-guardrails",

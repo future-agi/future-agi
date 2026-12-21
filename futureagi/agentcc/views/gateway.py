@@ -41,6 +41,7 @@ from agentcc.guardrail_settings import (
     without_client_policy_refs,
 )
 from agentcc.mcp_features import client_oauth_enabled
+from agentcc.mcp_release_gates import route_unavailable
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
     MCPTextRefused,
@@ -57,6 +58,7 @@ from agentcc.org_config_defaults import (
 )
 from agentcc.permissions import (
     GatewaySettingsWritePermissionMixin,
+    IsOrganizationViewerOrAbove,
     IsOrgGatewayAdmin,
     is_gateway_admin,
 )
@@ -64,6 +66,9 @@ from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
     AgentccListResultResponseSerializer,
+    GatewayAlertChannelTestRequestSerializer,
+    GatewayAlertChannelTestResponseSerializer,
+    GatewayAlertChannelUpdateRequestSerializer,
     GatewayBatchCancelResponseSerializer,
     GatewayBatchDetailResponseSerializer,
     GatewayBatchRequestSerializer,
@@ -82,6 +87,8 @@ from agentcc.serializers.contracts import (
     GatewayMCPPromptGetResponseSerializer,
     GatewayMCPResourceReadRequestSerializer,
     GatewayMCPResourceReadResponseSerializer,
+    GatewayMCPServedToolsQuerySerializer,
+    GatewayMCPServedToolsResponseSerializer,
     GatewayMCPServerRemoveRequestSerializer,
     GatewayMCPServerUpdateRequestSerializer,
     GatewayMCPServerUpdateResponseSerializer,
@@ -132,6 +139,10 @@ from agentcc.serializers.provider_credential import (
     unencodable_text_error,
     validated_service_account_json,
 )
+from agentcc.services.alert_channels import (
+    edit_alert_channel,
+    send_stored_channel_test,
+)
 from agentcc.services.budget_validation import budget_keys_validation_error
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
@@ -157,6 +168,7 @@ from agentcc.services.delegated_availability import (
     console_batch_submission_available,
     unavailable_response,
 )
+from agentcc.services.gateway_admin import mcp as gateway_mcp_admin
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
     GatewayClientError,
@@ -332,6 +344,13 @@ GATEWAY_BAD_REQUEST_RESPONSES = {
 }
 GATEWAY_NOT_FOUND_RESPONSES = {
     404: AgentccErrorResponseSerializer,
+}
+# The gateway's not-found codes for a served-tools filter value the
+# organization does not have.
+MCP_SERVED_TOOLS_UNKNOWN_FILTER = {
+    "virtual_server_not_found": "The virtual server was not found.",
+    "key_not_found": "The API key was not found.",
+    "server_not_found": "The MCP server was not found.",
 }
 GATEWAY_BAD_REQUEST_OR_NOT_FOUND_RESPONSES = {
     **GATEWAY_BAD_REQUEST_RESPONSES,
@@ -779,6 +798,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     _SUPPORT_REFUSED_ACTIONS = frozenset(
         {
             "update_config",
+            "update_alert_channel",
+            "test_alert_channel",
             "update_provider",
             "remove_provider",
             "update_mcp_server",
@@ -802,6 +823,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "remove_guardrail",
             "set_budget",
             "remove_budget",
+            "update_alert_channel",
+            "test_alert_channel",
             "update_mcp_server",
             "remove_mcp_server",
             "update_mcp_guardrails",
@@ -2761,6 +2784,82 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("remove_budget_error", e)
 
+    # ------------------------------------------------------------------
+    # alert channels (Gateway > Monitoring > Channels)
+    # ------------------------------------------------------------------
+
+    @validated_request(
+        request_serializer=GatewayAlertChannelUpdateRequestSerializer,
+        responses={
+            200: GatewayMutationResponseSerializer,
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="update-alert-channel")
+    def update_alert_channel(self, request, pk=None):
+        """Edit one alert channel in place and push.
+
+        Renaming it renames it in every rule that notifies it. A URL or header
+        value sent back as a read shows it keeps the stored one while the
+        channel's type and URL stay as stored.
+        """
+        try:
+            org = self._current_org(request)
+            name = request.validated_data["name"]
+            channel = dict(request.validated_data["channel"])
+            refuse_control_characters("alerting", {"channels": [channel]})
+
+            def updater(cfg):
+                value = edit_alert_channel(cfg.alerting, name, channel)
+                reason = alerting_settings_error(
+                    value, lookups=Lookups(org, request.user)
+                )
+                if reason:
+                    raise SettingsRefused(reason)
+                cfg.alerting = value
+
+            new_config, synced = self._update_org_config(
+                org,
+                updater,
+                user=request.user,
+                desc=f"Edit alert channel {name}",
+            )
+            data = {"version": new_config.version, "gateway_synced": synced}
+            if not synced:
+                data["gateway_warning"] = _GATEWAY_SYNC_WARNING
+            return self._gm.success_response(data)
+        except DatabaseError as e:
+            logger.error("update_alert_channel_error", **error_log_fields(e))
+            return self._gm.bad_request(SAVE_FAILED_MESSAGE)
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("update_alert_channel_error", e)
+
+    @validated_request(
+        request_serializer=GatewayAlertChannelTestRequestSerializer,
+        responses={
+            200: GatewayAlertChannelTestResponseSerializer,
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="test-alert-channel")
+    def test_alert_channel(self, request, pk=None):
+        """Send a sample alert through one saved channel, from the gateway.
+
+        The gateway sends it as it sends a real alert (same egress guard,
+        headers and timeout), and the answer says whether the destination
+        accepted it, its HTTP status, and otherwise why not.
+        """
+        try:
+            org = self._current_org(request)
+            result = send_stored_channel_test(
+                org, request.validated_data["name"], get_gateway_client()
+            )
+            return self._gm.success_response(result)
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("test_alert_channel_error", e, GATEWAY_FAILED)
+
     # --- Batch API proxy ---
 
     @validated_request(
@@ -3184,6 +3283,70 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if isinstance(tool, dict)
             and (tool.get("server_id") or tool.get("server")) in servers
         ]
+        return self._gm.success_response(tools)
+
+    @validated_request(
+        query_serializer=GatewayMCPServedToolsQuerySerializer,
+        responses={
+            200: GatewayMCPServedToolsResponseSerializer,
+            **GATEWAY_BAD_REQUEST_OR_NOT_FOUND_RESPONSES,
+            502: AgentccErrorResponseSerializer,
+            503: AgentccErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="mcp-served-tools",
+        permission_classes=[IsAuthenticated, IsOrganizationViewerOrAbove],
+    )
+    def mcp_served_tools(self, request, pk=None):
+        """The tools the gateway's MCP runtime serves this organization now.
+
+        Read-only, so every active member, Viewer and up, may read it.
+        ``vs``, ``key_id`` and ``server_id`` narrow the list within the
+        caller's own organization; the organization always comes from the
+        session.
+        """
+        refusal = route_unavailable(request)
+        if refusal is not None:
+            return refusal
+        org = self._current_org(request)
+        if not org:
+            return self._gm.success_response([])
+        query = request.validated_query_data
+        try:
+            tools = gateway_mcp_admin.list_served_tools(
+                str(org.id),
+                vs=query.get("vs", ""),
+                key_id=query.get("key_id", ""),
+                server_id=query.get("server_id", ""),
+            )
+        except GatewayClientError as e:
+            code = e.error_code or e.plain_error_code
+            if e.status_code == 404 and code == "org_not_found":
+                # The runtime holds no MCP configuration for the organization,
+                # so it serves no tools.
+                return self._gm.success_response([])
+            if e.status_code == 404 and code in MCP_SERVED_TOOLS_UNKNOWN_FILTER:
+                # A stale or foreign selection in the filter, not a missing
+                # route: the console keeps 404 for "not served here".
+                return self._gm.custom_error_response(
+                    400, MCP_SERVED_TOOLS_UNKNOWN_FILTER[code], code=code
+                )
+            logger.warning(
+                "mcp_served_tools_gateway_unavailable",
+                org_id=str(org.id),
+                status_code=e.status_code,
+                error_code=code,
+            )
+            status_code = 503 if e.status_code and e.status_code >= 500 else 502
+            return self._gm.custom_error_response(
+                status_code,
+                "The gateway's live served tools are currently unavailable.",
+                code="gateway_unavailable",
+            )
         return self._gm.success_response(tools)
 
     @validated_request(

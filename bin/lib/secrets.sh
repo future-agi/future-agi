@@ -57,23 +57,77 @@ pepper_env_value() { # VAR; returns nonzero rather than guessing on unsafe synta
   printf '%s' "$_ENV_VALUE"
 }
 
+# MCP state keys are raw UTF-8 entries, not encoded secrets to rotate. Return
+# only a new value (empty output means preserve every configured byte).
+prepare_mcp_state_keys() {
+  local current part space before generated count=0
+  local -a entries=()
+  # Go strings.TrimSpace's exact Unicode whitespace as UTF-8 bytes, independent of the locale.
+  local -a spaces=($' ' $'\t' $'\n' $'\v' $'\f' $'\r' $'\xc2\x85' $'\xc2\xa0' $'\xe1\x9a\x80' $'\xe2\x80\x80' $'\xe2\x80\x81' $'\xe2\x80\x82' $'\xe2\x80\x83' $'\xe2\x80\x84' $'\xe2\x80\x85' $'\xe2\x80\x86' $'\xe2\x80\x87' $'\xe2\x80\x88' $'\xe2\x80\x89' $'\xe2\x80\x8a' $'\xe2\x80\xa8' $'\xe2\x80\xa9' $'\xe2\x80\xaf' $'\xe2\x81\x9f' $'\xe3\x80\x80')
+  if [[ ${AGENTCC_MCP_STATE_KEYS+x} ]]; then
+    warn "Unset AGENTCC_MCP_STATE_KEYS in the shell; it overrides .env. Credentials unchanged"
+    return 1
+  fi
+  if [[ -f .env ]]; then
+    # Refuse invalid UTF-8 or NUL rather than letting a shell silently discard bytes.
+    if ! iconv -f UTF-8 -t UTF-8 .env >/dev/null 2>&1 ||
+       ! LC_ALL=C tr -d '\000' < .env | cmp -s .env -; then
+      warn "Cannot safely read AGENTCC_MCP_STATE_KEYS; credentials unchanged"
+      return 1
+    fi
+  fi
+  current=$(pepper_env_value AGENTCC_MCP_STATE_KEYS) || {
+    warn "Cannot safely read AGENTCC_MCP_STATE_KEYS; credentials unchanged"; return 1;
+  }
+  if [[ -n "$current" ]]; then
+    IFS=, read -r -a entries < <(printf '%s\n' "$current")
+    for part in "${entries[@]}"; do
+      while :; do
+        before=$part
+        for space in "${spaces[@]}"; do
+          part=${part#"$space"}
+          part=${part%"$space"}
+        done
+        [[ "$part" != "$before" ]] || break
+      done
+      [[ -n "$part" ]] || continue
+      if (( $(printf '%s' "$part" | LC_ALL=C wc -c) < 32 )); then
+        warn "Invalid AGENTCC_MCP_STATE_KEYS; credentials unchanged"; return 1
+      fi
+      count=$((count + 1))
+    done
+    if (( count == 0 )); then
+      warn "Invalid AGENTCC_MCP_STATE_KEYS; credentials unchanged"; return 1
+    fi
+    return 0
+  fi
+  generated=$(gen_secret) || {
+    warn "Could not generate AGENTCC_MCP_STATE_KEYS; credentials unchanged"; return 1;
+  }
+  if [[ ! "$generated" =~ ^[0-9a-f]{64}$ ]]; then
+    warn "Could not generate AGENTCC_MCP_STATE_KEYS; credentials unchanged"; return 1
+  fi
+  printf '%s' "$generated"
+}
+
 pepper_dotenv_error() {
   warn "Cannot safely decode FI_API_SECRET_PEPPER / FI_API_SECRET_PEPPERS_RETIRED from .env; use single-line literal assignments before rotation (no interpolation or escaped quotes). Peppers unchanged"
 }
 
 # Fresh install: generate a 64-hex FI_API_SECRET_PEPPER when unset, empty,
-# published-default, or CHANGEME-*, without retiring the published default.
+# published-default, CHANGEME-*, or shorter than 32 characters (Django and
+# fi-collector both reject peppers under 32 chars), without retiring it.
 fill_fresh_api_secret_pepper() {
   local published=local-dev-only-api-secret-pepper-replace-me
   local current new_pepper
   if [[ ${FI_API_SECRET_PEPPER+x} ]]; then
     if [[ -n "$FI_API_SECRET_PEPPER" && "$FI_API_SECRET_PEPPER" != "$published" \
-      && "$FI_API_SECRET_PEPPER" != CHANGEME-* ]]; then return 0; fi
-    warn "Unset FI_API_SECRET_PEPPER in the shell before generating one; it overrides .env. Peppers unchanged"
+      && "$FI_API_SECRET_PEPPER" != CHANGEME-* && ${#FI_API_SECRET_PEPPER} -ge 32 ]]; then return 0; fi
+    warn "Unset FI_API_SECRET_PEPPER in the shell (or set a value of at least 32 characters) before generating one; it overrides .env. Peppers unchanged"
     return 1
   fi
   current=$(pepper_env_value FI_API_SECRET_PEPPER) || { pepper_dotenv_error; return 1; }
-  if [[ -n "$current" && "$current" != "$published" && "$current" != CHANGEME-* ]]; then return 0; fi
+  if [[ -n "$current" && "$current" != "$published" && "$current" != CHANGEME-* && ${#current} -ge 32 ]]; then return 0; fi
   new_pepper=$(gen_secret) || return $?
   if [[ ! "$new_pepper" =~ ^[0-9a-f]{64}$ ]]; then
     warn "Could not generate FI_API_SECRET_PEPPER; .env unchanged"
@@ -174,9 +228,10 @@ clickhouse_running_password() { # project
 # and the app read AGENTCC_WEBHOOK_SECRET, and code-executor and the app
 # CODE_EXECUTOR_API_TOKEN, afresh on every start.
 write_secrets() { # fresh (0|1), distributed (0|1), project
-  local fresh="$1" distributed="$2" project="$3" var minio_pwd
+  local fresh="$1" distributed="$2" project="$3" var minio_pwd mcp_state_key
   local _CLICKHOUSE_RUNNING_PASSWORD _ENV_RESOLVED
   local -a published_defaults=()
+  mcp_state_key=$(prepare_mcp_state_keys) || return 1
   if (( fresh == 1 )); then
     for var in "${INSTALL_SECRETS[@]}"; do
       fill_secret "$var" gen_secret
@@ -228,6 +283,10 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
   fill_secret AGENTCC_WEBHOOK_SECRET gen_secret
   fill_secret CODE_EXECUTOR_API_TOKEN gen_secret
   fill_secret FI_COLLECTOR_ADMIN_TOKEN gen_secret
+  if [[ -n "$mcp_state_key" ]]; then
+    set_env_var AGENTCC_MCP_STATE_KEYS "$mcp_state_key"
+    ok "Generated AGENTCC_MCP_STATE_KEYS"
+  fi
   if (( distributed == 0 )); then fill_secret REDIS_PASSWORD gen_secret; fi
   # SQL Workbench service principal credentials (idempotent: keep existing values).
   if [[ -z "$(env_value SQL_WORKBENCH_CH_USER "")" ]]; then

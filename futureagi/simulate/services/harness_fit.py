@@ -31,6 +31,7 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
+from simulate.services.connected_agent_config import is_http_url
 from simulate.services.harness_environment import _TERMINAL_FAILED
 from simulate.services.harness_releases import (
     _chain,
@@ -39,6 +40,7 @@ from simulate.services.harness_releases import (
     _visible,
     adaptation_of,
     archive_files,
+    chat_endpoint_config,
     connects,
     is_public_benchmark_suite,
     open_adaptation_recovery,
@@ -92,8 +94,18 @@ class FitProgress:
     so the page can read it (`fit_progress`) while the fit request is still running. Without an
     id nothing is kept."""
 
-    def __init__(self, key: str | None):
+    def __init__(
+        self,
+        key: str | None,
+        *,
+        organization_id: Any = None,
+        workspace_id: Any = None,
+        progress_id: str | None = None,
+    ):
         self.key = key
+        self.organization_id = organization_id
+        self.workspace_id = workspace_id
+        self.progress_id = progress_id
         self.steps = [
             {"key": step, "label": label, "state": "pending", "detail": None}
             for step, label in FIT_STEPS
@@ -106,9 +118,20 @@ class FitProgress:
 
     @classmethod
     def for_request(
-        cls, organization: Organization, progress_id: str | None
+        cls,
+        organization: Organization,
+        progress_id: str | None,
+        *,
+        workspace: Any = None,
     ) -> "FitProgress":
-        return cls(_progress_key(organization, progress_id) if progress_id else None)
+        if not progress_id:
+            return cls(None)
+        return cls(
+            _progress_key(organization, progress_id),
+            organization_id=organization.id,
+            workspace_id=getattr(workspace, "id", None),
+            progress_id=progress_id,
+        )
 
     def state(self) -> dict[str, Any]:
         running = next((s for s in self.steps if s["state"] == "running"), None)
@@ -122,7 +145,22 @@ class FitProgress:
 
     def _save(self) -> None:
         if self.key:
-            cache.set(self.key, self.state(), _PROGRESS_SECONDS)
+            current_state = self.state()
+            cache.set(self.key, current_state, _PROGRESS_SECONDS)
+            if self.organization_id is not None and self.progress_id:
+                from simulate.utils.websocket_notifications import (
+                    EnvironmentUpdateResource,
+                    notify_environment_update,
+                )
+
+                notify_environment_update(
+                    organization_id=self.organization_id,
+                    workspace_id=self.workspace_id,
+                    resource=EnvironmentUpdateResource.RELEASE_FIT,
+                    progress_id=self.progress_id,
+                    state="failed" if current_state["failed"] else "running",
+                    stage=current_state["current"],
+                )
 
     def _mark(self, step: str, state: str, detail: str | None) -> None:
         for one in self.steps:
@@ -313,20 +351,16 @@ def _missing_fields(required: set[str], available: list[str]) -> list[str]:
     )
 
 
+def _reached_chat_endpoint(agent_version) -> dict[str, Any] | None:
+    config = chat_endpoint_config(agent_version)
+    return config if config is not None and is_http_url(config["url"]) else None
+
+
 def is_chat_endpoint_agent(agent_version) -> bool:
-    """A self-hosted HTTP chat endpoint (an "others" text agent with an http(s) URL). It has no
-    tools of its own, so the world's tools stay unpaired and the agent is reached by its URL."""
-    definition = getattr(agent_version, "agent_definition", None)
-    if definition is None:
-        return False
-    connector = str(getattr(definition, "provider", "") or "").strip().lower()
-    agent_type = str(getattr(definition, "agent_type", "") or "").strip().lower()
-    endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
-    return (
-        connector == "others"
-        and agent_type == "text"
-        and endpoint_url.startswith(("http://", "https://"))
-    )
+    """A self-hosted HTTP chat endpoint: a version that pins an HTTP chat connector, or an
+    "others" text agent that pins none, reached at an http(s) URL. It has no tools of its own,
+    so the world's tools stay unpaired and the agent is reached by its URL."""
+    return _reached_chat_endpoint(agent_version) is not None
 
 
 def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any]:
@@ -340,20 +374,12 @@ def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any
         return harness_code_agents.agent_of(
             agent_version, allow_empty_tools=allow_empty_tools
         )
-    if is_chat_endpoint_agent(agent_version):
-        definition = agent_version.agent_definition
-        endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
-        instructions = str(getattr(definition, "description", "") or "").strip()
-        model_name = str(getattr(definition, "model", "") or "").strip()
-        chat_config: dict[str, Any] = {"url": endpoint_url}
-        if model_name:
-            chat_config["model"] = model_name
-        if instructions:
-            chat_config["target_system_prompt"] = instructions
+    chat_config = _reached_chat_endpoint(agent_version)
+    if chat_config is not None:
         return {
             "tools": [],
             "platform_actions": [],
-            "instructions": instructions,
+            "instructions": chat_config.get("target_system_prompt", ""),
             "digest": http_chat_digest(chat_config),
         }
     definition = agent_version.agent_definition

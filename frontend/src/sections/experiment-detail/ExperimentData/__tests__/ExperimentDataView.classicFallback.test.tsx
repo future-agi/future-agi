@@ -185,6 +185,32 @@ describe("ExperimentDataView classic results fallback", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("renders ClassicExperimentDataView when experiments/v2/<id>/ returns an empty inline run catalog", () => {
+    mockUseExperimentDetail.mockReturnValue({
+      data: {
+        id: "exp-classic-1",
+        dataset_id: "ds-1",
+        runs: [],
+        runs_total: 0,
+        runs_has_more: false,
+        runs_next: null,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      failureReason: null,
+    });
+
+    render(<ExperimentDataView />);
+
+    expect(
+      screen.getByTestId("classic-experiment-data-view"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("dsx-run-results-view"),
+    ).not.toBeInTheDocument();
+  });
+
   it("renders RunResultsView when experiments/v2/<id>/ returns an inline canonical run catalog", () => {
     mockUseExperimentDetail.mockReturnValue({
       data: {

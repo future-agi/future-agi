@@ -347,12 +347,14 @@ def _max_concurrent_chunks() -> int:
     return max(1, parsed)
 
 
+def _is_case_unsettled(case: EvidenceImportCase) -> bool:
+    return not isinstance(case.reproduction, dict) or case.reproduction.get(
+        "status"
+    ) in ("pending", "running")
+
+
 def _chunk_has_unsettled(chunk_cases: list[EvidenceImportCase]) -> bool:
-    return any(
-        not isinstance(c.reproduction, dict)
-        or c.reproduction.get("status") in ("pending", "running")
-        for c in chunk_cases
-    )
+    return any(_is_case_unsettled(c) for c in chunk_cases)
 
 
 def _is_chunk_active(repro_run: EvidenceReproduceRun) -> bool:
@@ -386,6 +388,9 @@ def _launch_reproduce_chunks(
     existing_by_chunk: dict[int, EvidenceReproduceRun] | None = None,
     *,
     active_chunk_indices: set[int] | None = None,
+    relaunch_from_run_id: dict[int, str] | None = None,
+    canceled_relaunch_links: dict[int, EvidenceReproduceRun] | None = None,
+    skip_dispatch_chunk_indices: set[int] | None = None,
 ) -> bool:
     """Build private versions and idempotently launch/dispatch chunked check
     runs for ``cases``, keeping at most ``_max_concurrent_chunks()`` active at
@@ -394,36 +399,81 @@ def _launch_reproduce_chunks(
     environment = evidence_import.environment
     trials = max(1, min(20, int(evidence_import.reproduce_trials or 1)))
     existing_by_chunk = existing_by_chunk or {}
+    skipped_dispatch = skip_dispatch_chunk_indices or set()
+    canceled_links = canceled_relaunch_links or {}
     per_chunk = _chunk_size(trials)
-    chunks = [
-        (idx, cases[start : start + per_chunk])
-        for idx, start in enumerate(range(0, len(cases), per_chunk))
-    ]
+    cases_by_id = {str(c.id): c for c in cases}
 
     non_terminal_indices = {
         idx
         for idx, rr in existing_by_chunk.items()
-        if rr.run.state not in _TERMINAL_STATES
+        if idx not in skipped_dispatch and rr.run.state not in _TERMINAL_STATES
     }
     if active_chunk_indices is None:
         active_indices = non_terminal_indices | {
-            idx for idx, rr in existing_by_chunk.items() if _is_chunk_active(rr)
+            idx
+            for idx, rr in existing_by_chunk.items()
+            if idx not in skipped_dispatch and _is_chunk_active(rr)
         }
     else:
         active_indices = non_terminal_indices | active_chunk_indices
     active_count = len(active_indices)
     open_slots = max(0, _max_concurrent_chunks() - active_count)
 
-    pending_chunks = [
-        (idx, chunk)
-        for idx, chunk in chunks
-        if idx not in existing_by_chunk and _chunk_has_unsettled(chunk)
+    non_terminal_case_ids: set[str] = {
+        cid
+        for idx, rr in existing_by_chunk.items()
+        if idx not in skipped_dispatch
+        and (rr.run.state not in _TERMINAL_STATES or _is_chunk_active(rr))
+        for cid in (rr.case_ids or [])
+    }
+    covered_case_ids: set[str] = {
+        cid for rr in existing_by_chunk.values() for cid in (rr.case_ids or [])
+    } | {cid for rr in canceled_links.values() for cid in (rr.case_ids or [])}
+
+    pending_chunks: list[tuple[int, list[EvidenceImportCase]]] = []
+    # Relaunch each canceled link using its own unsettled case_ids (excluding
+    # any cases already owned by another non-terminal link), never a positional
+    # slice of the shifted eligible list.
+    for idx, canceled_link in sorted(canceled_links.items()):
+        link_targets = [
+            cases_by_id[cid]
+            for cid in (canceled_link.case_ids or [])
+            if cid in cases_by_id
+            and _is_case_unsettled(cases_by_id[cid])
+            and cid not in non_terminal_case_ids
+        ]
+        if link_targets:
+            pending_chunks.append((idx, link_targets))
+
+    uncovered_unsettled = [
+        c
+        for c in cases
+        if _is_case_unsettled(c)
+        and str(c.id) not in covered_case_ids
+        and str(c.id) not in non_terminal_case_ids
     ]
+    used_indices = set(existing_by_chunk) | set(canceled_links)
+    next_idx = 0
+    for start in range(0, len(uncovered_unsettled), per_chunk):
+        while next_idx in used_indices:
+            next_idx += 1
+        pending_chunks.append(
+            (next_idx, uncovered_unsettled[start : start + per_chunk])
+        )
+        used_indices.add(next_idx)
+        next_idx += 1
+
     chunks_to_launch = pending_chunks[:open_slots]
     unlaunched_cases = [case for _idx, chunk in pending_chunks for case in chunk]
 
     try:
         if chunks_to_launch:
+            from simulate.services.harness_provider import _refuse_paused_run
+
+            # Refuse paused platform telephony before building private versions or
+            # deleting canceled relaunch links.
+            _refuse_paused_run(environment)
             require_harness_call_usage(environment)
             env_ver, suite_ver = _build_private_versions(
                 environment, evidence_import, cases
@@ -448,7 +498,10 @@ def _launch_reproduce_chunks(
 
     any_active = active_count > 0
     now = timezone.now()
+    relaunch_prev = relaunch_from_run_id or {}
     for idx, existing_link in existing_by_chunk.items():
+        if idx in skipped_dispatch:
+            continue
         if existing_link.run.state == HostedHarnessJob.State.QUEUED:
             try:
                 _dispatch_run(existing_link.run)
@@ -461,18 +514,27 @@ def _launch_reproduce_chunks(
                     error=str(exc),
                 )
 
-    for idx, chunk in chunks_to_launch:
+    for idx, target_cases in chunks_to_launch:
+        prev_run_id = relaunch_prev.get(idx)
+        idempotency_key = (
+            f"evidence-repro:{evidence_import.id}:c{idx}:r{prev_run_id}"
+            if prev_run_id
+            else f"evidence-repro:{evidence_import.id}:c{idx}"
+        )
         try:
+            link_to_delete = canceled_links.get(idx)
+            if link_to_delete is not None:
+                link_to_delete.delete()
             run, created = create_selected_harness_run(
                 environment,
-                scenario_keys=[c.scenario_key for c in chunk],
+                scenario_keys=[c.scenario_key for c in target_cases],
                 trials=trials,
-                idempotency_key=f"evidence-repro:{evidence_import.id}:c{idx}",
+                idempotency_key=idempotency_key,
                 picks=picks,
                 for_agent_fix=True,
                 reproduce_import=evidence_import,
                 reproduce_chunk_index=idx,
-                reproduce_case_ids=[str(c.id) for c in chunk],
+                reproduce_case_ids=[str(c.id) for c in target_cases],
             )
             if run.state not in _TERMINAL_STATES:
                 any_active = True
@@ -482,7 +544,7 @@ def _launch_reproduce_chunks(
                 status="running", trials=trials, run_id=str(run.id)
             ).model_dump(mode="json")
             EvidenceImportCase.no_workspace_objects.filter(
-                id__in=[c.id for c in chunk]
+                id__in=[c.id for c in target_cases]
             ).update(reproduction=running_payload, updated_at=now)
             any_active = True
         except Exception as exc:  # noqa: BLE001 - isolate failure to this chunk
@@ -492,7 +554,7 @@ def _launch_reproduce_chunks(
                 chunk_index=idx,
                 error=str(exc),
             )
-            _mark_cases_failed(chunk, trials)
+            _mark_cases_failed(target_cases, trials)
 
     return any_active
 
@@ -686,6 +748,16 @@ def _cancel_run_safe(run_id: str) -> None:
         logger.warning("evidence_reproduce_cancel_failed", run_id=run_id)
 
 
+def _cancel_active_reproduce_runs(evidence_import_id: str) -> None:
+    """Cancel any non-terminal reproduce runs for an import that no longer needs them."""
+    runs = EvidenceReproduceRun.no_workspace_objects.filter(
+        evidence_import__id=evidence_import_id
+    ).select_related("run")
+    for repro_run in runs:
+        if repro_run.run.state not in _TERMINAL_STATES:
+            _cancel_run_safe(str(repro_run.run_id))
+
+
 def advance_reproduce(evidence_import_id: str) -> bool:
     """One Temporal activity tick for ``EvidenceReproduceWorkflow``.
     Returns True when all chunks are settled or timed out."""
@@ -702,6 +774,7 @@ def advance_reproduce(evidence_import_id: str) -> bool:
         .first()
     )
     if evidence_import is None or evidence_import.reproduce_trials <= 0:
+        _cancel_active_reproduce_runs(evidence_import_id)
         return True
 
     cases = list(
@@ -712,6 +785,7 @@ def advance_reproduce(evidence_import_id: str) -> bool:
     )
     eligible = [c for c in cases if c.proposal_object_key and c.scenario_key]
     if not eligible:
+        _cancel_active_reproduce_runs(evidence_import_id)
         return True
 
     existing_runs = list(
@@ -722,29 +796,48 @@ def advance_reproduce(evidence_import_id: str) -> bool:
         .order_by("chunk_index")
     )
     trials = max(1, int(evidence_import.reproduce_trials or 1))
-    per_chunk = _chunk_size(trials)
-    expected_chunks = (len(eligible) + per_chunk - 1) // per_chunk
     existing_by_chunk = {rr.chunk_index: rr for rr in existing_runs}
     cases_by_id = {str(c.id): c for c in eligible}
     now = timezone.now()
     still_running = False
     active_chunk_indices: set[int] = set()
+    cancelled_chunk_indices: set[int] = set()
+    relaunch_from_run_id: dict[int, str] = {}
+    canceled_relaunch_links: dict[int, EvidenceReproduceRun] = {}
 
     for repro_run in existing_runs:
         run = repro_run.run
         chunk_cases = [
             cases_by_id[cid] for cid in (repro_run.case_ids or []) if cid in cases_by_id
         ]
-        unsettled = [
-            c
-            for c in chunk_cases
-            if not isinstance(c.reproduction, dict)
-            or c.reproduction.get("status") in ("pending", "running")
-        ]
+        unsettled = [c for c in chunk_cases if _is_case_unsettled(c)]
         if not unsettled:
             if run.state not in _TERMINAL_STATES:
-                active_chunk_indices.add(repro_run.chunk_index)
+                if not chunk_cases:
+                    _cancel_run_safe(str(run.id))
+                    cancelled_chunk_indices.add(repro_run.chunk_index)
+                else:
+                    active_chunk_indices.add(repro_run.chunk_index)
             continue
+        if run.state == HostedHarnessJob.State.CANCELED:
+            restored = [c for c in unsettled if c.reproduction is None]
+            if restored:
+                # Settle any sibling cases still running/pending on the canceled run
+                # so only cases restored to reproduction=None relaunch.
+                non_restored_by_id = {
+                    str(c.id): c for c in unsettled if c.reproduction is not None
+                }
+                if non_restored_by_id:
+                    _settle_chunk(repro_run, non_restored_by_id, trials)
+                # Restored DRAFTED cases (e.g. after unreject_cases) relaunch with a
+                # fresh idempotency key instead of settling as failed or replaying
+                # the canceled run. Defer deleting the link until the chunk acquires
+                # a launch slot so deferred ticks preserve relaunch_from_run_id.
+                relaunch_from_run_id[repro_run.chunk_index] = str(run.id)
+                canceled_relaunch_links[repro_run.chunk_index] = repro_run
+                existing_by_chunk.pop(repro_run.chunk_index, None)
+                cancelled_chunk_indices.add(repro_run.chunk_index)
+                continue
         timed_out = now - repro_run.created_at > REPRODUCE_TIMEOUT
         evals_done = (
             run.test_execution_id is None
@@ -770,13 +863,36 @@ def advance_reproduce(evidence_import_id: str) -> bool:
             still_running = True
             active_chunk_indices.add(repro_run.chunk_index)
 
-    has_unlaunched = any(
-        idx not in existing_by_chunk
-        and _chunk_has_unsettled(eligible[idx * per_chunk : (idx + 1) * per_chunk])
-        for idx in range(expected_chunks)
+    non_terminal_case_ids: set[str] = {
+        cid
+        for idx, rr in existing_by_chunk.items()
+        if idx not in cancelled_chunk_indices
+        and (rr.run.state not in _TERMINAL_STATES or _is_chunk_active(rr))
+        for cid in (rr.case_ids or [])
+    }
+    has_canceled_relaunch = any(
+        any(
+            cid in cases_by_id
+            and _is_case_unsettled(cases_by_id[cid])
+            and cid not in non_terminal_case_ids
+            for cid in (rr.case_ids or [])
+        )
+        for rr in canceled_relaunch_links.values()
+    )
+    covered_case_ids: set[str] = {
+        cid for rr in existing_runs for cid in (rr.case_ids or [])
+    }
+    has_unlaunched = has_canceled_relaunch or any(
+        _is_case_unsettled(c)
+        and str(c.id) not in covered_case_ids
+        and str(c.id) not in non_terminal_case_ids
+        for c in eligible
     )
     has_undispatched = any(
-        rr.run.state == HostedHarnessJob.State.QUEUED for rr in existing_runs
+        rr.run.state == HostedHarnessJob.State.QUEUED
+        and rr.chunk_index not in cancelled_chunk_indices
+        and any(cid in cases_by_id for cid in (rr.case_ids or []))
+        for rr in existing_runs
     )
     if not existing_runs or has_unlaunched or has_undispatched:
         any_active = _launch_reproduce_chunks(
@@ -784,6 +900,9 @@ def advance_reproduce(evidence_import_id: str) -> bool:
             eligible,
             existing_by_chunk,
             active_chunk_indices=active_chunk_indices,
+            relaunch_from_run_id=relaunch_from_run_id,
+            canceled_relaunch_links=canceled_relaunch_links,
+            skip_dispatch_chunk_indices=cancelled_chunk_indices,
         )
         if any_active:
             return False
