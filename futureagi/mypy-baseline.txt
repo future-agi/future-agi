@@ -5617,7 +5617,6 @@ tracer/serializers/trace.py:0: error: Argument "default" to "SortParamListQueryP
 tracer/serializers/trace.py:0: error: Argument "default" to "SortParamListQueryParamField" has incompatible type "type[list[_T]]"; expected "str | _StrPromise | Callable[[], str | _StrPromise] | _Empty | None"  [arg-type]
 tracer/serializers/trace.py:0: error: Argument "default" to "SortParamListQueryParamField" has incompatible type "type[list[_T]]"; expected "str | _StrPromise | Callable[[], str | _StrPromise] | _Empty | None"  [arg-type]
 tracer/serializers/trace.py:0: error: Incompatible types in assignment (expression has type "CharField", base class "Field" defined the type as "Callable[..., Any] | str | None")  [assignment]
-tracer/serializers/trace.py:0: error: Incompatible types in assignment (expression has type "TraceSessionTableRowSerializer", base class "TraceObserveListResultSerializer" defined the type as "ListField")  [assignment]
 tracer/serializers/trace_investigation.py:0: error: Unexpected keyword argument "max_length" for "GatewayAccountingSerializer"  [call-arg]
 tracer/serializers/trace_investigation.py:0: error: Unexpected keyword argument "max_length" for "InvestigationEvidenceReceiptSerializer"  [call-arg]
 tracer/serializers/trace_investigation.py:0: error: Unexpected keyword argument "max_length" for "InvestigationFindingSerializer"  [call-arg]

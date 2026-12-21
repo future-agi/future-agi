@@ -25,6 +25,7 @@ import PasswordSentView from "src/sections/auth/jwt/password-sent-view";
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
+  register: vi.fn(),
   mode: {
     isOSS: false,
     isCloud: true,
@@ -42,7 +43,7 @@ vi.mock("src/routes/hooks", async () => ({
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({
     login: vi.fn(),
-    register: vi.fn(),
+    register: mocks.register,
     marketplaceRegister: vi.fn(),
   }),
 }));
@@ -138,6 +139,8 @@ beforeEach(() => {
   setAuthLangCode("en");
   window.localStorage.removeItem(AUTH_LANG_STORAGE_KEY);
   window.localStorage.removeItem("i18nextLng");
+  window.sessionStorage.clear();
+  window.history.replaceState({}, "", "/");
 });
 
 afterEach(() => {
@@ -146,6 +149,8 @@ afterEach(() => {
   setAuthLangCode("en");
   window.localStorage.removeItem(AUTH_LANG_STORAGE_KEY);
   window.localStorage.removeItem("i18nextLng");
+  window.sessionStorage.clear();
+  window.history.replaceState({}, "", "/");
 });
 
 describe("resolveSupportedLang", () => {
@@ -437,5 +442,88 @@ describe("LanguagePopover on real auth views", () => {
       }),
     ).toBeInTheDocument();
     window.history.replaceState({}, "", "/");
+  });
+
+  it("translates register headline, Marketplace next-step, and Marketplace sign-in notice in es", () => {
+    setAuthLangCode("es");
+    window.history.replaceState(
+      {},
+      "",
+      "/auth/jwt/register?onboarding_gcp_token=tok&denied=true&reason_code=email_unverified",
+    );
+
+    renderAuthRoute("/auth/jwt/register", <JwtRegisterView />);
+
+    expect(
+      screen.getByText(
+        "Tu proveedor no ha verificado la dirección de correo electrónico de esta cuenta, por lo que no podemos iniciar sesión con ella.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Tu registro de Google Cloud Marketplace sigue abierto. Para completarlo, verifica la dirección con tu proveedor y continúa con Google o GitHub, o regístrate con tu nombre y correo.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Iniciar sesión en una cuenta existente no completará tu registro de Google Cloud Marketplace.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("translates register network error alert in es at render time", async () => {
+    mocks.register.mockRejectedValueOnce({ transportCode: "ERR_NETWORK" });
+    setAuthLangCode("es");
+
+    renderAuthRoute("/auth/jwt/register", <JwtRegisterView />);
+
+    fireEvent.change(screen.getByLabelText("Nombre completo"), {
+      target: { value: "Ana Lopez" },
+    });
+    fireEvent.change(screen.getByLabelText("Correo electrónico"), {
+      target: { value: "ana@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Crear cuenta" }));
+
+    expect(
+      await screen.findByText(
+        "No se puede conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("translates deactivated session alert and password success notices on JwtLoginView in es", () => {
+    setAuthLangCode("es");
+    window.sessionStorage.setItem(
+      "auth_error",
+      "Your account has been deactivated. Please contact your administrator.",
+    );
+    window.sessionStorage.setItem(
+      "passwordSuccessNotice",
+      JSON.stringify({ id: "reset", at: Date.now() }),
+    );
+
+    renderAuthRoute("/auth/jwt/login", <JwtLoginView />);
+
+    expect(
+      screen.getByText(
+        "Tu cuenta ha sido desactivada. Comunícate con tu administrador.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Nueva contraseña establecida correctamente"),
+    ).toBeInTheDocument();
+
+    cleanup();
+    window.sessionStorage.setItem(
+      "passwordSuccessNotice",
+      JSON.stringify({ id: "invite", at: Date.now() }),
+    );
+
+    renderAuthRoute("/auth/jwt/login", <JwtLoginView />);
+
+    expect(
+      screen.getByText("Contraseña establecida correctamente. Inicia sesión."),
+    ).toBeInTheDocument();
   });
 });

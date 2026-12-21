@@ -548,7 +548,7 @@ func main() {
 	if cfg.ControlPlane.URL != "" && cfg.Logging.RequestLogging.Enabled {
 		flushInterval := 5 * time.Second
 		maxBuffered := 5000
-		webhookURL := loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.URL)
+		webhookURL := loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.LogsWebhookBase())
 		logFlusher := loggingplugin.NewLogFlusher(webhookURL, cfg.ControlPlane.WebhookSecret, flushInterval, maxBuffered)
 		logFlusher.SetSpool(logSpool, logSpoolKey)
 		spoolingFlusher = logFlusher
@@ -668,6 +668,16 @@ func main() {
 	// remembered until the normal shutdown path owns the connected clients.
 	lifetime, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
+	if redisClient != nil && cfg.ControlPlane.URL != "" && cfg.ControlPlane.WebhookSecret != "" {
+		authoring := loggingplugin.NewAuthoringOutbox(redisClient.Redis(), redisPrefix,
+			loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.URL), cfg.ControlPlane.WebhookSecret)
+		loggingPlugin.SetAuthoringOutbox(authoring)
+		if metricsRegistry != nil {
+			metricsRegistry.SetCollector("authoring_outbox", authoring.Metrics)
+		}
+		go authoring.Run(lifetime)
+	}
+
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
 	srv.SetTelemetryDropSources(func() int64 { return loggingPlugin.Dropped() })

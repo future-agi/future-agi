@@ -1190,14 +1190,112 @@ $stabilitySeconds = Get-BoundedEnvInt 'INSTALL_STABILITY_SECONDS' 15 5 120
 # slow first boot "starting" that long, so the installer does not give up first.
 $readyMax = Get-BoundedEnvInt 'INSTALL_READY_MAX_SECONDS' 3600 300 7200
 
-function Get-AppliedMigrationCount {
-  $log = (Invoke-Compose logs --tail 2000 $AppService 2>&1 | Out-String)
-  return @($log -split "`n" | Where-Object { $_ -match 'Applying ' }).Count
+function Get-AppLog {
+  return (Invoke-Compose logs --tail 2000 $AppService 2>&1 | Out-String)
 }
+function Measure-MigrationAttempts {
+  param([string]$Log)
+  return @($Log -split "`n" | Where-Object { $_ -match 'Applying ' }).Count
+}
+function Get-AppliedMigrationCount {
+  return (Measure-MigrationAttempts (Get-AppLog))
+}
+
+function Format-Seconds {
+  param([int]$Seconds)
+  return ('{0}m{1:d2}s' -f [math]::Floor($Seconds / 60), ($Seconds % 60))
+}
+
+# The last lifecycle marker in the app's log, read the way bin/install reads
+# it: entrypoint.sh's lines for the distributed backend, Django's migrate
+# output and the bootstrap's ready line for the single app container.
+function Get-AppPhaseLabel {
+  param([string]$Log)
+  $found = [regex]::Matches($Log, 'Waiting for database|Running database migrations|Running migrations:|Migrations completed|Static files collected|Listening at|Future AGI is ready')
+  $marker = ''
+  if ($found.Count -gt 0) { $marker = $found[$found.Count - 1].Value }
+  switch ($marker) {
+    'Waiting for database'        { return "$AppService waiting for Postgres" }
+    'Running database migrations' { return 'loading Django before migrations (slowest under emulation)' }
+    'Running migrations:'         { return 'applying migrations' }
+    'Migrations completed'        { return 'collecting static files' }
+    'Static files collected'      { return 'booting the web server' }
+    'Listening at'                { return 'web server up, waiting for /health/' }
+    'Future AGI is ready'         { return 'web server up, waiting for /health/' }
+  }
+  return "starting the $AppService container"
+}
+
+# How many migrations `migrate` still has to apply, as bin/install counts it:
+# the length of Django's migration plan against the database, so a re-install
+# or an upgrade counts only what is pending rather than the whole graph. The
+# progress count is `Applying` lines (attempts), so the total is the attempts
+# seen when the result is collected plus the plan. Read in a background job,
+# never inside the 5 s loop, and retried at most every 30 s while the database
+# is not reachable yet. 0 = unknown, -1 = nothing pending.
+$migrationsTotal = 0
+$migrationsTotalJob = $null
+$migrationsTotalNext = [datetime]::MinValue
+$migrationPlanCode = 'import django; django.setup(); from django.db import connection; from django.db.migrations.executor import MigrationExecutor; executor = MigrationExecutor(connection); print(len(executor.migration_plan(executor.loader.graph.leaf_nodes())))'
+
+function Update-MigrationsTotal {
+  param([datetime]$Now)
+  if ($script:migrationsTotal -ne 0) { return }
+  $job = $script:migrationsTotalJob
+  if ($job) {
+    if ($job.State -eq 'NotStarted' -or $job.State -eq 'Running') { return }
+    $out = @(Receive-Job -Job $job -ErrorAction SilentlyContinue)
+    Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+    $script:migrationsTotalJob = $null
+    $value = ''
+    if ($out.Count -gt 0) { $value = ([string]$out[$out.Count - 1]).Trim() }
+    if ($value -match '^[0-9]+$') {
+      $base = $script:lastMigrationsApplied
+      if ([int]$value -eq 0 -and $base -eq 0) {
+        $script:migrationsTotal = -1
+      } else {
+        $script:migrationsTotal = $base + [int]$value
+      }
+      return
+    }
+  }
+  if ($Now -lt $script:migrationsTotalNext) { return }
+  $script:migrationsTotalNext = $Now.AddSeconds(30)
+  # Windows PowerShell 5.1 starts a job in the Documents folder: hand it this
+  # directory so Compose finds the project. The job's own error preference is
+  # Continue, so the container's stderr is dropped rather than fatal.
+  try {
+    $script:migrationsTotalJob = Start-Job -ScriptBlock {
+      param($Dir, $Cmd, $CmdArgs, $Service, $Code)
+      Set-Location -LiteralPath $Dir
+      & $Cmd @CmdArgs exec -T $Service python -c $Code 2>$null | Select-Object -Last 1
+    } -ArgumentList (Get-Location).ProviderPath, $DcCmd, $DcArgs, $AppService, $migrationPlanCode
+  } catch {
+    $script:migrationsTotalJob = $null
+  }
+}
+
+function Stop-MigrationsTotal {
+  if ($script:migrationsTotalJob) {
+    Remove-Job -Job $script:migrationsTotalJob -Force -ErrorAction SilentlyContinue
+    $script:migrationsTotalJob = $null
+  }
+}
+
 $deadline = (Get-Date).AddSeconds($readyTimeout)
 $hardDeadline = (Get-Date).AddSeconds($readyMax)
 $readySince = $null
 $lastMigrationsApplied = Get-AppliedMigrationCount
+# A heartbeat every 15 s: the phase from the app's log and, while migrations
+# run, attempts against the pending total with an ETA. It also covers the
+# stretches where the migration line is silent (Django loading before the
+# first migration, static files and the web server after the last). A plain
+# line, so it reaches the install log and piped or CI output too.
+$waitStartedAt = Get-Date
+$heartbeatSeconds = 15
+$lastHeartbeat = $waitStartedAt
+$migrationsRateSince = $null
+$migrationsRateBase = 0
 $pendingGate = $GateContainers
 $lastReadySignature = ''
 $firstAppRestarts = $null
@@ -1285,9 +1383,18 @@ while ($true) {
   # A first install spends most of its readiness budget applying migrations.
   # Extend only while the backend is itself the unmet gate and its migration
   # count is still climbing, so a stuck peer service can never hide behind it.
+  $appLog = ''
   if (-not $backendHealthy) {
-    $migrationsApplied = Get-AppliedMigrationCount
+    $appLog = Get-AppLog
+    $migrationsApplied = Measure-MigrationAttempts $appLog
     if ($migrationsApplied -gt $lastMigrationsApplied) {
+      if ($lastMigrationsApplied -eq 0) {
+        Say "  Phase: database migrations (first boot applies 1,100+ migrations and typically takes 10-15 min)"
+      }
+      if ($null -eq $migrationsRateSince) {
+        $migrationsRateSince = $now
+        $migrationsRateBase = $lastMigrationsApplied
+      }
       $lastMigrationsApplied = $migrationsApplied
       Say "  migrations in progress ($migrationsApplied migration attempts seen), extending the readiness window"
       $deadline = $now.AddSeconds($readyTimeout)
@@ -1296,6 +1403,7 @@ while ($true) {
   }
 
   if ($fatalReason) {
+    Stop-MigrationsTotal
     Save-ReadinessDiagnostics
     Die "$fatalReason. Relevant service logs were appended to $LogFile"
   }
@@ -1313,6 +1421,7 @@ while ($true) {
         Ok "App container stable for ${stabilitySeconds}s; UI answering on port $FrontendPort"
       }
       Ok "Backend healthy at http://localhost:$BackendPort"
+      Stop-MigrationsTotal
       break
     }
   } else {
@@ -1320,7 +1429,43 @@ while ($true) {
     $lastReadySignature = ''
   }
 
+  if (($now - $lastHeartbeat).TotalSeconds -ge $heartbeatSeconds) {
+    $lastHeartbeat = $now
+    if ($allReady) {
+      $stable = 0
+      if ($readySince) { $stable = [int]($now - $readySince).TotalSeconds }
+      $label = "all services up, confirming stable ${stable}/${stabilitySeconds}s"
+    } elseif ($backendHealthy) {
+      $label = "backend up, waiting on $pendingGate"
+    } else {
+      Update-MigrationsTotal $now
+      $label = Get-AppPhaseLabel $appLog
+      if ($label -eq 'applying migrations') {
+        $applied = $lastMigrationsApplied
+        if ($migrationsTotal -gt 0 -and $applied -ge $migrationsTotal) {
+          $label = 'migrations applied, finishing startup'
+        } elseif ($migrationsTotal -gt 0) {
+          $pct = [int][math]::Floor($applied * 100 / $migrationsTotal)
+          $eta = ''
+          if ($null -ne $migrationsRateSince -and $applied -gt $migrationsRateBase) {
+            $left = $migrationsTotal - $applied
+            $rateSeconds = ($now - $migrationsRateSince).TotalSeconds
+            $eta = ", ~$(Format-Seconds ([int]($left * $rateSeconds / ($applied - $migrationsRateBase)))) left"
+          }
+          $label = "applying migrations ${applied}/${migrationsTotal} (${pct}%${eta})"
+        } else {
+          $label = "applying migrations (${applied} attempts so far)"
+        }
+      }
+    }
+    Say "  $label, $(Format-Seconds ([int]($now - $waitStartedAt).TotalSeconds)) elapsed"
+  } elseif (-not $backendHealthy) {
+    # Collect the total between heartbeats too, so it is ready when one prints.
+    Update-MigrationsTotal $now
+  }
+
   if ($now -ge $deadline) {
+    Stop-MigrationsTotal
     Save-ReadinessDiagnostics
     $gate = if ($pendingGate) { $pendingGate } else { $GateContainers }
     Die "Stack did not become fully ready, still waiting on $gate. Relevant service logs were appended to $LogFile. The stack keeps starting: on a slow host, check 'docker compose logs -f $AppService', or raise INSTALL_READY_MAX_SECONDS (up to 7200) in .env and run the installer again."

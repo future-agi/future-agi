@@ -127,7 +127,7 @@
       "metadata": {},
       "name": "conversation",
       "observation_type": "conversation",
-      "provider": "openai",
+      "provider": "vapi",
       "span_attributes": {
         "ai_interruption_count": 0.0,
         "ai_interruption_rate": 0.0,
@@ -184,7 +184,6 @@
         "endpointingLatencyAverage": 146.7,
         "fi.conversation.transcript": "[{\"id\": \"00000000-0000-0000-0000-000000000001\", \"role\": \"bot\", \"content\": \"Hello, this is the Example Clinic. How can I help you today?\", \"time\": \"2026-09-01T10:00:02.800000+00:00\", \"duration\": 2.8}, {\"id\": \"00000000-0000-0000-0000-000000000002\", \"role\": \"user\", \"content\": \"Hi, I would like to book an appointment for next Tuesday.\", \"time\": \"2026-09-01T10:00:06.500000+00:00\", \"duration\": 3.2}, {\"id\": \"00000000-0000-0000-0000-000000000003\", \"role\": \"bot\", \"content\": \"Of course. Would you prefer the morning or the afternoon?\", \"time\": \"2026-09-01T10:00:10.400000+00:00\", \"duration\": 1.7}, {\"id\": \"00000000-0000-0000-0000-000000000004\", \"role\": \"user\", \"content\": \"Morning, please.\", \"time\": \"2026-09-01T10:00:13+00:00\", \"duration\": 1.1}, {\"id\": \"00000000-0000-0000-0000-000000000005\", \"role\": \"bot\", \"content\": \"You are booked for Tuesday at nine in the morning. Anything else?\", \"time\": \"2026-09-01T10:00:14.900000+00:00\", \"duration\": 3.1}, {\"id\": \"00000000-0000-0000-0000-000000000006\", \"role\": \"user\", \"content\": \"No, that is all. Thank you.\", \"time\": \"2026-09-01T10:00:19+00:00\", \"duration\": 1.9}, {\"id\": \"00000000-0000-0000-0000-000000000007\", \"role\": \"bot\", \"content\": \"Goodbye, and have a nice day.\", \"time\": \"2026-09-01T10:00:21.500000+00:00\", \"duration\": 0.8}]",
         "fi.span.kind": "CONVERSATION",
-        "gen_ai.provider.name": "openai",
         "gen_ai.request.model": "gpt-4o-mini",
         "gen_ai.span.kind": "CONVERSATION",
         "gen_ai.system": "vapi",

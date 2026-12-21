@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import update_unit_chunks as chunks
 
@@ -17,16 +19,26 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "update-ci.yml"
 
 
-def run_script(*args: str) -> subprocess.CompletedProcess[str]:
+def run_script(
+    *args: str, cwd: Path | None = None, umask: int | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(Path(chunks.__file__)), *args],
         capture_output=True,
         text=True,
+        cwd=cwd,
+        umask=-1 if umask is None else umask,
     )
 
 
-def log(*rows: tuple[str, str], prefix: str = "") -> str:
-    """Log lines as GitHub writes them: seven fractional digits, colour codes."""
+def log(*rows: tuple[str, str], prefix: str = "", ran: bool = True) -> str:
+    """Log lines as GitHub writes them: seven fractional digits, colour codes.
+
+    A finished unittest run ends with a "Ran N tests in" line; ran=False leaves
+    it out, as a log cut short would.
+    """
+    if ran and rows:
+        rows = (*rows, (rows[-1][0], "Ran 1 test in 1.000s"))
     return "\n".join(
         f"{prefix}2026-12-18T20:{stamp}Z \x1b[0m{text}" for stamp, text in rows
     )
@@ -207,6 +219,88 @@ class MeasureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "backwards"):
             chunks.measure([text])
 
+    def test_a_result_on_its_own_line_after_a_test_printed_is_charged_to_it(self) -> None:
+        # A test that prints between its header and its result leaves a bare
+        # "ok" (or a bare "skipped ...") line. Its seconds belong to its own
+        # module, not to the next module's finished test.
+        text = log(
+            ("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+            ("00:10.0000000", "test_b (test_update_one.T.test_b) ... printed by the test"),
+            ("00:12.0000000", "ok"),
+            ("00:15.0000000", "test_c (test_update_two.T.test_c) ... noise"),
+            ("00:16.0000000", "skipped 'no docker'"),
+            ("00:20.0000000", "test_d (test_update_three.T.test_d) ... ok"),
+        )
+        self.assertEqual(
+            chunks.measure([text]),
+            {"test_update_one": 12.0, "test_update_two": 4.0, "test_update_three": 4.0},
+        )
+
+    def test_a_log_cut_short_is_refused(self) -> None:
+        # A job still running, or a download that stopped, has results but no
+        # "Ran N tests in" line; its last module would be counted as if done.
+        rows = (
+            ("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+            ("00:03.0000000", "test_b (test_update_two.T.test_b) ... ok"),
+        )
+        with self.assertRaisesRegex(ValueError, "cut short"):
+            chunks.measure([log(*rows, ran=False)])
+        with self.assertRaisesRegex(ValueError, "log 2.*cut short"):
+            chunks.measure([log(*rows), log(*rows, ran=False)])
+
+    def test_a_complete_job_does_not_hide_a_cut_short_one(self) -> None:
+        # gh run view --log can hold several jobs; an earlier "Ran N tests in"
+        # line must not stand in for the missing one of the job cut short.
+        complete = log(("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"))
+        cut = log(("00:05.0000000", "test_b (test_update_two.T.test_b) ... ok"), ran=False)
+        with self.assertRaisesRegex(ValueError, "cut short"):
+            chunks.measure([complete + "\n" + cut])
+
+    def test_a_failure_report_before_the_ran_line_is_still_a_finished_log(self) -> None:
+        # unittest prints the failure report, then "Ran N tests in": the report's
+        # headers come first, so they must not make a finished log look cut short.
+        text = log(
+            ("00:00.0000000", "test_a (test_update_one.T.test_a) ... FAIL"),
+            ("00:04.0000000", "FAIL: test_a (test_update_one.T.test_a)"),
+            ("00:04.0000000", "Traceback (most recent call last):"),
+            ("00:04.0000000", "AssertionError: 1 != 2"),
+        )
+        self.assertEqual(chunks.measure([text]), {"test_update_one": 0.0})
+
+    def test_a_printed_line_that_starts_with_skipped_is_not_a_result(self) -> None:
+        # unittest prints a skip as skipped 'reason' (a quoted string).
+        text = log(
+            ("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+            ("00:10.0000000", "test_b (test_update_one.T.test_b) ... "),
+            ("00:11.0000000", "skipped the slow part of the setup"),
+            ("00:12.0000000", "ok"),
+            ("00:15.0000000", "test_c (test_update_two.T.test_c) ... ok"),
+        )
+        self.assertEqual(
+            chunks.measure([text]), {"test_update_one": 12.0, "test_update_two": 3.0}
+        )
+
+    def test_reading_the_umask_never_opens_it_up_and_puts_it_back(self) -> None:
+        real = os.umask
+        current = real(0o027)
+        calls: list[int] = []
+
+        def spy(mask: int) -> int:
+            calls.append(mask)
+            return real(mask)
+
+        try:
+            with mock.patch.object(chunks.os, "umask", spy):
+                mode = chunks._new_file_mode()
+            self.assertEqual(mode, 0o640)
+            # The probe is never 0 (a window where files would be world-writable),
+            # and the last call puts the caller's umask back.
+            self.assertNotEqual(calls[0], 0)
+            self.assertEqual(calls[-1], 0o027)
+            self.assertEqual(real(0o027), 0o027)
+        finally:
+            real(current)
+
     def test_cli_prints_the_times_and_nothing_else(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "leg.log"
@@ -237,12 +331,18 @@ class MeasureTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            cut = here / "cut.log"
+            cut.write_text(
+                log(("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"), ran=False),
+                encoding="utf-8",
+            )
             cases = {
                 "no paths": (),
                 "a missing file": (str(here / "missing.log"),),
                 "a directory": (str(here),),
                 "a log with no modules": (str(empty),),
                 "a timestamp going backwards": (str(backwards),),
+                "a log cut short": (str(cut),),
             }
             for label, paths in cases.items():
                 run = run_script("--measure", *paths)
@@ -276,8 +376,14 @@ class MeasureTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            cut = here / "cut.log"
+            cut.write_text(
+                log(("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"), ran=False),
+                encoding="utf-8",
+            )
             before = sorted(path.name for path in here.iterdir())
             bad_runs = {
+                "a log cut short": ("--measure", "--output", str(target), str(cut)),
                 "no logs": ("--measure", "--output", str(target)),
                 "a missing log": ("--measure", "--output", str(target), str(here / "x.log")),
                 "a log with no modules": ("--measure", "--output", str(target), str(empty)),
@@ -314,6 +420,56 @@ class MeasureTests(unittest.TestCase):
             # No temporary file is left beside it.
             self.assertEqual(sorted(p.name for p in here.iterdir()), before)
 
+    def test_a_new_output_file_gets_the_mode_the_umask_allows(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            here = Path(directory)
+            good = here / "good.log"
+            good.write_text(
+                log(("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok")),
+                encoding="utf-8",
+            )
+            for umask, mode in ((0o022, 0o644), (0o027, 0o640), (0o077, 0o600)):
+                target = here / f"times-{umask:o}.json"
+                run = run_script(
+                    "--measure", "--output", str(target), str(good), umask=umask
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(target.stat().st_mode & 0o777, mode, f"umask {umask:o}")
+
+    def test_output_given_twice_or_without_a_path_is_a_usage_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            here = Path(directory)
+            good = here / "good.log"
+            good.write_text(
+                log(("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok")),
+                encoding="utf-8",
+            )
+            before = sorted(path.name for path in here.iterdir())
+            bad_runs = {
+                "--output twice": (
+                    "--measure", "--output", "a.json", "--output", "b.json", "good.log"
+                ),
+                "a flag where the path should be": (
+                    "--measure", "--output", "--output", "good.log"
+                ),
+                "a flag that does not exist": (
+                    "--measure", "--outptu", "a.json", "good.log"
+                ),
+                "a single-dash path": ("--measure", "--output", "-", "good.log"),
+                "a single-dash flag as the path": ("--measure", "--output", "-h", "good.log"),
+                "an empty path": ("--measure", "--output", "", "good.log"),
+                "a single-dash option": ("--measure", "-o", "a.json", "good.log"),
+            }
+            for label, args in bad_runs.items():
+                # cwd is the temporary folder: a run that wrongly treats a flag
+                # as a path would create that file here, not in the checkout.
+                run = run_script(*args, cwd=here)
+                self.assertEqual(run.returncode, 2, label)
+                self.assertEqual(run.stdout, "", label)
+                self.assertIn("usage:", run.stderr, label)
+                self.assertNotIn("Traceback", run.stderr, label)
+                self.assertEqual(sorted(p.name for p in here.iterdir()), before, label)
+
     def test_the_docs_point_to_output_and_call_a_plain_redirect_unsafe(self) -> None:
         self.assertIn("--output", chunks.__doc__)
         self.assertIn("redirect", chunks.__doc__)
@@ -331,7 +487,7 @@ class MeasureTests(unittest.TestCase):
             workflows.mkdir(parents=True)
             (root / "deploy" / "tests").mkdir(parents=True)
             (root / "scripts").mkdir()
-            (workflows / "update-ci.yml").write_text(clean)
+            (workflows / "update-ci.yml").write_text(clean, encoding="utf-8")
             self.assertEqual(redirecting_onto_the_times_file(root), [])
             # Each place the scan reads, with a redirect seeded in it.
             places = {
@@ -340,12 +496,16 @@ class MeasureTests(unittest.TestCase):
                 "scripts/refresh_update_times.sh": root / "scripts" / "refresh_update_times.sh",
             }
             for name, path in places.items():
-                path.write_text(seeded)
+                path.write_text(seeded, encoding="utf-8")
                 self.assertEqual(redirecting_onto_the_times_file(root), [name], name)
-                path.write_text(clean)
-            # A binary file and a symlink are not read, however they look.
+                path.write_text(clean, encoding="utf-8")
+            # A binary file is not read, however it looks.
             (root / "deploy" / "blob.bin").write_bytes(b"\0" + seeded.encode())
-            (root / "deploy" / "link.sh").symlink_to(root / "deploy" / "blob.bin")
+            self.assertEqual(redirecting_onto_the_times_file(root), [])
+            # Nor is a symlink, even to plain text the scan would flag: the file
+            # it points to lies outside the places the scan reads.
+            (root / "notes.txt").write_text(seeded, encoding="utf-8")
+            (root / "deploy" / "link.sh").symlink_to(root / "notes.txt")
             self.assertEqual(redirecting_onto_the_times_file(root), [])
 
     def test_no_pull_request_path_redirects_onto_the_times_file(self) -> None:

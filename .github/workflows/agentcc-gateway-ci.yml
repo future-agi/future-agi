@@ -74,6 +74,9 @@ jobs:
     needs: [changes]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.gateway == 'true' }}
     runs-on: ubuntu-latest
+    # Measured on 25 successful runs to 4 Dec (the job ran in none of the
+    # last 100 runs): median 3.4, max 7.4 min; the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 30
 
     services:
       redis:
