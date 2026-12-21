@@ -6,6 +6,7 @@ from collections import defaultdict
 
 import pandas as pd
 import structlog
+from django.db import Error as DjangoDBError
 from django.db import close_old_connections
 
 from model_hub.models.choices import CellStatus, SourceChoices, StatusType
@@ -339,7 +340,7 @@ def add_scenario_columns_task(
         # End the cells that were waiting for the data
         try:
             _end_running_cells(dataset_id, new_column_ids)
-        except Exception as cleanup_error:
+        except DjangoDBError as cleanup_error:
             logger.error(
                 "Error ending the new cells for dataset %s: %s",
                 dataset_id,

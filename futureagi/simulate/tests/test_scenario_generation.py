@@ -1263,28 +1263,35 @@ class TestFailedScenarioCellsEnd:
         import pandas as pd
 
         row_ids = TestGenerateScenarioRowsPrefetch._seed_rows(scenario_dataset, 3)
-        new_columns, new_ids = self._new_columns(scenario_dataset, ["tone"])
+        # Two columns: a cleanup that ended only the first would leave the second running
+        new_columns, new_ids = self._new_columns(scenario_dataset, ["tone", "locale"])
         self._running_cells(scenario_dataset, new_columns, row_ids)
         scenario = self._scenario(
             scenario_dataset, agent_definition, organization, workspace
         )
         generated = pd.DataFrame(
-            {"tone": ["warm", "dry"]}, index=[str(row_ids[0]), str(row_ids[1])]
+            {"tone": ["warm", "dry"], "locale": ["en", "fr"]},
+            index=[str(row_ids[0]), str(row_ids[1])],
         )
 
         self._add_columns(
-            scenario_dataset, scenario, ["tone"], new_ids, generated=generated
+            scenario_dataset,
+            scenario,
+            ["tone", "locale"],
+            new_ids,
+            generated=generated,
         )
 
-        by_row = {
-            str(c.row_id): (c.status, c.value)
-            for c in Cell.objects.filter(column=new_columns[0])
-        }
-        assert by_row == {
-            str(row_ids[0]): (CellStatus.PASS.value, "warm"),
-            str(row_ids[1]): (CellStatus.PASS.value, "dry"),
-            str(row_ids[2]): (CellStatus.ERROR.value, None),
-        }
+        for column, values in zip(new_columns, (["warm", "dry"], ["en", "fr"])):
+            by_row = {
+                str(c.row_id): (c.status, c.value)
+                for c in Cell.objects.filter(column=column)
+            }
+            assert by_row == {
+                str(row_ids[0]): (CellStatus.PASS.value, values[0]),
+                str(row_ids[1]): (CellStatus.PASS.value, values[1]),
+                str(row_ids[2]): (CellStatus.ERROR.value, None),
+            }, column.name
 
     def test_add_columns_that_succeeds_leaves_no_cell_running(
         self, db, scenario_dataset, agent_definition, organization, workspace
