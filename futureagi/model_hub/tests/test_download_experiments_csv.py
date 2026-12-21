@@ -25,88 +25,64 @@ def test_download_experiment_csv_preserves_multi_variant_eval_reason_and_metadat
         dataset=dataset,
         name="question",
         source=SourceChoices.OTHERS.value,
-        organization=organization,
-        workspace=workspace,
     )
     v1_out = Column.no_workspace_objects.create(
         dataset=dataset,
         name="Output",
         source=SourceChoices.EXPERIMENT.value,
-        organization=organization,
-        workspace=workspace,
     )
     v1_eval = Column.no_workspace_objects.create(
         dataset=dataset,
         name="Accuracy",
         source=SourceChoices.EXPERIMENT_EVALUATION.value,
-        organization=organization,
-        workspace=workspace,
     )
     v1_reason = Column.no_workspace_objects.create(
         dataset=dataset,
         name="Accuracy_reason",
         source=SourceChoices.EVALUATION_REASON.value,
-        organization=organization,
-        workspace=workspace,
     )
     v2_out = Column.no_workspace_objects.create(
         dataset=dataset,
         name="Output",
         source=SourceChoices.EXPERIMENT.value,
-        organization=organization,
-        workspace=workspace,
     )
     v2_eval = Column.no_workspace_objects.create(
         dataset=dataset,
         name="Accuracy",
         source=SourceChoices.EXPERIMENT_EVALUATION.value,
-        organization=organization,
-        workspace=workspace,
     )
     v2_reason = Column.no_workspace_objects.create(
         dataset=dataset,
         name="Accuracy_reason",
         source=SourceChoices.EVALUATION_REASON.value,
-        organization=organization,
-        workspace=workspace,
     )
 
     experiment = ExperimentsTable.no_workspace_objects.create(
         name="Multi Variant Export",
         dataset=dataset,
         snapshot_dataset=dataset,
-        organization=organization,
-        workspace=workspace,
     )
     edt1 = ExperimentDatasetTable.no_workspace_objects.create(
         name="GPT-4o",
         experiment=experiment,
-        organization=organization,
-        workspace=workspace,
     )
     edt1.columns.add(v1_out, v1_eval, v1_reason)
 
     edt2 = ExperimentDatasetTable.no_workspace_objects.create(
         name="Claude",
         experiment=experiment,
-        organization=organization,
-        workspace=workspace,
     )
     edt2.columns.add(v2_out, v2_eval, v2_reason)
 
     row = Row.no_workspace_objects.create(
         dataset=dataset,
         order=1,
-        organization=organization,
-        workspace=workspace,
     )
     Cell.no_workspace_objects.create(
         dataset=dataset,
         row=row,
         column=input_col,
         value="What is 2+2?",
-        organization=organization,
-        workspace=workspace,
     )
     Cell.no_workspace_objects.create(
         dataset=dataset,
@@ -120,24 +96,18 @@ def test_download_experiment_csv_preserves_multi_variant_eval_reason_and_metadat
                 "cost": {"total_cost": 0.0005},
             }
         },
-        organization=organization,
-        workspace=workspace,
     )
     Cell.no_workspace_objects.create(
         dataset=dataset,
         row=row,
         column=v1_eval,
         value="1.0",
-        organization=organization,
-        workspace=workspace,
     )
     Cell.no_workspace_objects.create(
         dataset=dataset,
         row=row,
         column=v1_reason,
         value="Exact match",
-        organization=organization,
-        workspace=workspace,
     )
     Cell.no_workspace_objects.create(
         dataset=dataset,
@@ -151,24 +121,18 @@ def test_download_experiment_csv_preserves_multi_variant_eval_reason_and_metadat
                 "cost": {"total_cost": 0.0008},
             }
         },
-        organization=organization,
-        workspace=workspace,
     )
     Cell.no_workspace_objects.create(
         dataset=dataset,
         row=row,
         column=v2_eval,
         value="0.9",
-        organization=organization,
-        workspace=workspace,
     )
     Cell.no_workspace_objects.create(
         dataset=dataset,
         row=row,
         column=v2_reason,
         value="Equivalent word form",
-        organization=organization,
-        workspace=workspace,
     )
 
     client = APIClient()
