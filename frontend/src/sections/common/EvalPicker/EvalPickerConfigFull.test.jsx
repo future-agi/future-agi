@@ -118,7 +118,7 @@ const {
   stableVersions,
   stableCreateVersion,
   stableCompositeDetail,
-  stableUnionKeys,
+  stableChildInputs,
 } = vi.hoisted(() => ({
   stableEvalDetail: {
     data: {
@@ -137,7 +137,15 @@ const {
   stableVersions: { data: { versions: [] } },
   stableCreateVersion: { mutateAsync: async () => ({}) },
   stableCompositeDetail: { data: null },
-  stableUnionKeys: [],
+  stableChildInputs: {
+    keys: [],
+    required: [],
+    unknown: false,
+    hasData: true,
+    isLoading: false,
+    isError: false,
+    retry: () => {},
+  },
 }));
 
 vi.mock("src/sections/evals/hooks/useEvalDetail", () => ({
@@ -155,7 +163,7 @@ vi.mock("src/sections/evals/hooks/useCompositeEval", () => ({
 }));
 
 vi.mock("src/sections/evals/hooks/useCompositeChildrenKeys", () => ({
-  useCompositeChildrenInputs: () => ({ keys: stableUnionKeys }),
+  useCompositeChildrenInputs: () => stableChildInputs,
 }));
 
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
