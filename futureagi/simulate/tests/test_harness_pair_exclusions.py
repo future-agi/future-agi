@@ -10,6 +10,7 @@ from django.core.cache import cache
 from simulate.models import (
     HarnessAssembledBundle,
     HarnessEnvironmentVersion,
+    HarnessLockedVersion,
     HarnessLockedVersionMember,
 )
 from simulate.services.harness_verify import ensure_held_back, start_verify
@@ -46,7 +47,7 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture(autouse=True)
 def versioning_on(settings):
     settings.HARNESS_VERSIONING_ENABLED = True
-    settings.HARNESS_CERTIFY_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
     cache.clear()
     yield
     cache.clear()
@@ -293,15 +294,20 @@ class TestLocksSplitsAndVerify:
         suite = _suite(env, _scenarios(16))
         _put_bundle(env, env.environment_version, suite, excluded_keys=("s0", "s1"))
 
-        locked = lock_version(
+        lock_version(
             env,
             environment_version_id=env.environment_version_id,
             suite_version_id=suite.id,
             user=user,
         )
+        locked_version = HarnessLockedVersion.no_workspace_objects.get(
+            environment=env,
+            environment_version=env.environment_version,
+            suite_version=suite,
+        )
         member_keys = set(
             HarnessLockedVersionMember.no_workspace_objects.filter(
-                locked_version=locked
+                locked_version=locked_version
             ).values_list("scenario__scenario_key", flat=True)
         )
         assert "s0" not in member_keys
@@ -314,15 +320,20 @@ class TestLocksSplitsAndVerify:
         env = _environment(user, workspace, storage, "pair-split")
         suite = _suite(env, _scenarios(16))
         # Lock before exclusions exist so every scenario is in the lock's roster.
-        locked = lock_version(
+        lock_version(
             env,
             environment_version_id=env.environment_version_id,
             suite_version_id=suite.id,
             user=user,
         )
+        locked_version = HarnessLockedVersion.no_workspace_objects.get(
+            environment=env,
+            environment_version=env.environment_version,
+            suite_version=suite,
+        )
         train_keys = sorted(
             HarnessLockedVersionMember.no_workspace_objects.filter(
-                locked_version=locked, split="train"
+                locked_version=locked_version, split="train"
             ).values_list("scenario__scenario_key", flat=True)
         )
         target = train_keys[0]
