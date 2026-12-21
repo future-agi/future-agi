@@ -1622,11 +1622,12 @@ class TestProjectGraphDataAPI:
         }
         assert kwargs["filters"] == [date_filter, attribute_filter]
         assert kwargs["interval"] == "day"
+
     def test_update_project_config_preserves_concurrent_trace_type_change(
         self, auth_client, observe_project
     ):
         """Saving visibility config writes only config/updated_at, never trace_type."""
-        from tracer.views.project import ProjectViewSet
+        from tracer.views.project import ProjectView
 
         observe_project.config = [{"id": "col_a", "is_visible": True}]
         observe_project.save(update_fields=["config", "updated_at"])
@@ -1635,7 +1636,7 @@ class TestProjectGraphDataAPI:
         Project.objects.filter(pk=observe_project.pk).update(trace_type="experiment")
 
         with patch.object(
-            ProjectViewSet, "_get_project_in_scope", return_value=stale_project
+            ProjectView, "_get_project_in_scope", return_value=stale_project
         ):
             response = auth_client.post(
                 "/tracer/project/update_project_config/",
