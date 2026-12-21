@@ -58,8 +58,10 @@ class TestGuardrailFeedbackWorkspaceScope:
             is_default=False,
         )
         other_org = Organization.objects.create(name="Second Org")
-        other_ws = Workspace.no_workspace_objects.get(
-            organization=other_org, is_default=True
+        other_ws, _ = Workspace.no_workspace_objects.get_or_create(
+            organization=other_org,
+            is_default=True,
+            defaults={"name": "Second Org Default"},
         )
 
         client_a, user_a = _make_user_client(organization, workspace)

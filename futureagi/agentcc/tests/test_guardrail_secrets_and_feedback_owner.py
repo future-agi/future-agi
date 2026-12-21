@@ -211,33 +211,53 @@ def test_guardrail_feedback_mutations_are_owner_only(auth_client, user):
         password="test-password-123!",
         organization=user.organization,
     )
-    OrganizationMembership.no_workspace_objects.get_or_create(
+    from accounts.models.workspace import WorkspaceMembership
+    from conftest import WorkspaceAwareAPIClient
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    colleague_membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
         user=colleague,
         organization=user.organization,
-        defaults={"role": "Member", "is_active": True},
+        defaults={"role": "Member", "level": Level.MEMBER, "is_active": True},
     )
-    other_client = APIClient()
+    if log.workspace is not None:
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=colleague,
+            workspace=log.workspace,
+            defaults={
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "level": Level.WORKSPACE_MEMBER,
+                "organization_membership": colleague_membership,
+                "is_active": True,
+            },
+        )
+    other_client = WorkspaceAwareAPIClient()
     other_client.force_authenticate(user=colleague)
+    if log.workspace is not None:
+        other_client.set_workspace(log.workspace)
+    try:
+        patch_resp = other_client.patch(
+            f"/agentcc/guardrail-feedback/{fb.id}/",
+            {"feedback": "false_positive", "comment": "overwritten"},
+            format="json",
+        )
+        assert patch_resp.status_code == 403, patch_resp.json()
+        assert patch_resp.json().get("code") == "feedback_not_yours"
 
-    patch_resp = other_client.patch(
-        f"/agentcc/guardrail-feedback/{fb.id}/",
-        {"feedback": "false_positive", "comment": "overwritten"},
-        format="json",
-    )
-    assert patch_resp.status_code == 403, patch_resp.json()
-    assert patch_resp.json().get("code") == "feedback_not_yours"
+        put_resp = other_client.put(
+            f"/agentcc/guardrail-feedback/{fb.id}/",
+            {"feedback": "false_negative", "comment": "replaced"},
+            format="json",
+        )
+        assert put_resp.status_code == 403, put_resp.json()
+        assert put_resp.json().get("code") == "feedback_not_yours"
 
-    put_resp = other_client.put(
-        f"/agentcc/guardrail-feedback/{fb.id}/",
-        {"feedback": "false_negative", "comment": "replaced"},
-        format="json",
-    )
-    assert put_resp.status_code == 403, put_resp.json()
-    assert put_resp.json().get("code") == "feedback_not_yours"
-
-    del_resp = other_client.delete(f"/agentcc/guardrail-feedback/{fb.id}/")
-    assert del_resp.status_code == 403, del_resp.json()
-    assert del_resp.json().get("code") == "feedback_not_yours"
+        del_resp = other_client.delete(f"/agentcc/guardrail-feedback/{fb.id}/")
+        assert del_resp.status_code == 403, del_resp.json()
+        assert del_resp.json().get("code") == "feedback_not_yours"
+    finally:
+        other_client.stop_workspace_injection()
 
     fb.refresh_from_db()
     assert fb.feedback == AgentccGuardrailFeedback.CORRECT
