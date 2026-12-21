@@ -149,6 +149,9 @@ const BillingPageV2 = lazyWithRetry(
 const HostUpdatesPage = lazyWithRetry(
   () => import("src/sections/settings/Updates/HostUpdatesPage"),
 );
+const DeploymentHealthPage = lazyWithRetry(
+  () => import("src/sections/settings/DeploymentHealth/DeploymentHealthPage"),
+);
 const LicensePage = lazyWithRetry(
   () => import("src/sections/settings/License/LicensePage"),
 );
@@ -200,7 +203,6 @@ const SkillEditorPage = lazyWithRetry(
 const SkillComparePage = lazyWithRetry(
   () => import("src/pages/dashboard/skills/SkillComparePage"),
 );
-const Prompt = lazyWithRetry(() => import("src/pages/dashboard/Prompt/Prompt"));
 const Evals = lazyWithRetry(() => import("src/pages/dashboard/evals/Evals"));
 const EvalsUsage = lazyWithRetry(
   () => import("src/pages/dashboard/evals/EvalsUsage"),
@@ -216,9 +218,6 @@ const EvalGroups = lazyWithRetry(
 );
 const EvalsIndividualGroup = lazyWithRetry(
   () => import("src/pages/dashboard/EvalGroups/EvalsIndividualGroup.jsx"),
-);
-const AddNewPrompt = lazyWithRetry(
-  () => import("src/pages/dashboard/Prompt/AddNewPrompt"),
 );
 const GatewayOverview = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayOverview"),
@@ -876,6 +875,16 @@ function CompareIndexRedirect() {
 // explanation) are registered. The Router passes useWhyExplainerRoute();
 // with it false (the default) their URLs reach the 404, as before the pages
 // existed.
+function LegacyPromptAddRedirect() {
+  const { id } = useParams();
+  return (
+    <Navigate
+      to={id ? `/dashboard/workbench/create/${id}` : "/dashboard/workbench"}
+      replace
+    />
+  );
+}
+
 export const dashboardRoutes = (
   user,
   workspaceRole,
@@ -924,6 +933,14 @@ export const dashboardRoutes = (
     // The page owns the strict organization/deployment gate, including direct
     // navigation; workspace-inclusive RoleProtection is not sufficient here.
     { path: "updates", element: <HostUpdatesPage /> },
+    {
+      path: "deployment-health",
+      element: (
+        <RoleProtection allowedRoles={["Owner", "Admin"]}>
+          <DeploymentHealthPage />
+        </RoleProtection>
+      ),
+    },
     {
       path: "org-settings",
       element: (
@@ -1750,11 +1767,11 @@ export const dashboardRoutes = (
       children: [
         {
           index: true,
-          element: <Prompt />,
+          element: <Navigate to="/dashboard/workbench" replace />,
         },
         {
           path: "add/:id",
-          element: <AddNewPrompt />,
+          element: <LegacyPromptAddRedirect />,
         },
       ],
     },

@@ -20,6 +20,8 @@ newest stable release tags and with this checkout.
 
 from __future__ import annotations
 
+import re
+
 
 def common_fields(shapes):
     """The fields every shape of one model has: the only ones a seed may write."""
@@ -50,16 +52,28 @@ def check_shapes(inventory):
 
 
 # Program text (runs inside the source app). `shapes` maps label -> field names.
-SHAPE_CHECK = """
-def inventory_shape(model,shapes,family):
+_SHAPE_CHECK = """
+def inventory_shape(model,shapes):
     actual={f.name for f in model._meta.concrete_fields}
     labels=[label for label,names in shapes.items() if actual==set(names)]
-    assert labels, family+'_reference: field inventory drift '+model.__name__
+    assert labels, 'FAMILY_reference: field inventory drift '+model.__name__
     common=set.intersection(*(set(names) for names in shapes.values()))
     for field in model._meta.concrete_fields:
         if field.name in common: continue
         defaulted=(field.null or field.has_default()
             or getattr(field,'auto_now',False) or getattr(field,'auto_now_add',False))
-        assert defaulted, family+'_reference: unwritten field without default '+model.__name__+'.'+field.name
+        assert defaulted, 'FAMILY_reference: unwritten field without default '+model.__name__+'.'+field.name
     return labels[0]
 """
+
+
+def shape_check(family):
+    """The shape check as program text, its assert messages literal for `family`.
+
+    A failed seed program's diagnostics record its assert only when the
+    '<family>_reference: ...' message is a literal of that program, so the
+    family name is written into the text rather than passed at run time.
+    """
+    if not isinstance(family, str) or not re.fullmatch(r"[a-z][a-z_]*", family):
+        raise ValueError("malformed family name")
+    return _SHAPE_CHECK.replace("'FAMILY_reference: ", "'" + family + "_reference: ")

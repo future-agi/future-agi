@@ -80,6 +80,10 @@ from simulate.services.scoring_status import (
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import is_worker_subject
 from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
+from simulate.utils.websocket_notifications import (
+    EnvironmentUpdateResource,
+    schedule_environment_update,
+)
 from tracer.services.observability_switch import (
     ObservabilityRefused,
     refusal_body,
@@ -670,16 +674,6 @@ def create_selected_harness_run(
             "environment has no durable validated snapshot",
             status_code=409,
         )
-    from simulate.services.harness_provider import _refuse_paused_run
-
-    # Every caller, before any lookup or write: a paused run would only fail at launch.
-    _refuse_paused_run(
-        environment,
-        picks=picks,
-        rerun_of=rerun_of,
-        fix_run=fix_run,
-        reproduce_import=reproduce_import,
-    )
     if coding_agent_key_id is not None:
         idempotency_key = f"coding-agent:{coding_agent_key_id}:{idempotency_key}"
     child_idempotency_key = run_idempotency_key(environment, idempotency_key)
@@ -710,7 +704,18 @@ def create_selected_harness_run(
     )
     existing = same_key.first()
     if existing is not None and _replayed_run(existing, environment, request):
+        _refuse_if_saved_telephony_paused(getattr(existing, "payload", None) or {})
         return existing, False
+    from simulate.services.harness_provider import _refuse_paused_run
+
+    # Every caller, before any write: a paused run would only fail at launch.
+    _refuse_paused_run(
+        environment,
+        picks=picks,
+        rerun_of=rerun_of,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
+    )
     # Resolved after the replay check, so replaying a run whose persona was later
     # deleted returns that run instead of persona_not_found.
     run_persona = (
@@ -1150,6 +1155,9 @@ def create_selected_harness_run(
         child_payload.pop("job_id", None)
         child_payload.pop("run_id", None)
 
+        from simulate.services.hosted_harness_ingress import (
+            refuse_callbacks_without_ingress,
+        )
         from simulate.services.phone_telephony import (
             refuse_disallowed_destination,
             refuse_excessive_dial_calls,
@@ -1157,6 +1165,7 @@ def create_selected_harness_run(
 
         refuse_disallowed_destination(child_payload)
         refuse_excessive_dial_calls(child_payload, planned_calls=len(manifest))
+        refuse_callbacks_without_ingress(child_payload)
 
         child, created = create_hosted_job(
             environment.organization,
@@ -3152,7 +3161,7 @@ def rerun_calls_in_run(
     from simulate.services.alk_simulate_ingestion import (
         PREALLOCATED_CALL_METADATA_KEYS,
     )
-    from simulate.services.call_rerun import clear_call_for_rerun
+    from simulate.services.call_rerun import clear_calls_for_rerun
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_versioning.backfill import effective_runtime
     from simulate.services.hosted_harness_ingress import public_base_url
@@ -3278,11 +3287,10 @@ def rerun_calls_in_run(
                 "some selected calls do not belong to this run",
                 status_code=400,
             )
-        for allocation in allocations:
-            clear_call_for_rerun(
-                allocation.call_execution,
-                keep_metadata_keys=PREALLOCATED_CALL_METADATA_KEYS,
-            )
+        clear_calls_for_rerun(
+            [allocation.call_execution for allocation in allocations],
+            keep_metadata_keys=PREALLOCATED_CALL_METADATA_KEYS,
+        )
         payload = dict(job.payload)
         next_metadata = {
             **(payload.get("metadata") or {}),
@@ -3451,7 +3459,7 @@ def resume_run(
     from simulate.services.alk_simulate_ingestion import (
         PREALLOCATED_CALL_METADATA_KEYS,
     )
-    from simulate.services.call_rerun import clear_call_for_rerun
+    from simulate.services.call_rerun import clear_calls_for_rerun
     from simulate.services.credit_cap_migration import job_dollar_cap
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_usage import (
@@ -3596,11 +3604,10 @@ def resume_run(
                 job=job, call_execution_id__in=call_ids
             ).select_related("call_execution")
         )
-        for allocation in allocations:
-            clear_call_for_rerun(
-                allocation.call_execution,
-                keep_metadata_keys=PREALLOCATED_CALL_METADATA_KEYS,
-            )
+        clear_calls_for_rerun(
+            [allocation.call_execution for allocation in allocations],
+            keep_metadata_keys=PREALLOCATED_CALL_METADATA_KEYS,
+        )
 
         payload = dict(job.payload)
         next_metadata = {
@@ -3803,6 +3810,16 @@ def fail_unscheduled_run(
                 completed_at=now,
                 error_reason=message,
             )
+            if run.fix_run_id is None and run.verify_of_id is None:
+                schedule_environment_update(
+                    organization_id=run.organization_id,
+                    workspace_id=run.workspace_id,
+                    resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                    environment_id=run.environment_id or run.id,
+                    run_test_id=run.run_test_id,
+                    test_execution_id=run.test_execution_id,
+                    state=TestExecution.ExecutionStatus.FAILED,
+                )
     return now is not None
 
 
@@ -7074,6 +7091,18 @@ def fail_unscheduled(
     )
     if marked:
         schedule_job_sandbox_key_retirement(job.id)
+    if marked and job.fix_run_id is None and job.verify_of_id is None:
+        schedule_environment_update(
+            organization_id=job.organization_id,
+            workspace_id=job.workspace_id,
+            resource=EnvironmentUpdateResource.HARNESS_JOB,
+            environment_id=job.environment_id or job.id,
+            job_id=job.id,
+            run_test_id=job.run_test_id,
+            test_execution_id=job.test_execution_id,
+            state=HostedHarnessJob.State.FAILED,
+            stage="failed",
+        )
     return now if marked else None
 
 
@@ -7176,10 +7205,30 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
                 status=TestExecution.ExecutionStatus.EVALUATING, error_reason=None
             )
             settle_run_after_commit(job.test_execution_id)
+            if job.fix_run_id is None and job.verify_of_id is None:
+                schedule_environment_update(
+                    organization_id=job.organization_id,
+                    workspace_id=job.workspace_id,
+                    resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                    environment_id=job.environment_id or job.id,
+                    run_test_id=job.run_test_id,
+                    test_execution_id=job.test_execution_id,
+                    state=TestExecution.ExecutionStatus.EVALUATING,
+                )
         else:
             in_transport.update(
                 status=execution_status, completed_at=now, error_reason=None
             )
+            if job.fix_run_id is None and job.verify_of_id is None:
+                schedule_environment_update(
+                    organization_id=job.organization_id,
+                    workspace_id=job.workspace_id,
+                    resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                    environment_id=job.environment_id or job.id,
+                    run_test_id=job.run_test_id,
+                    test_execution_id=job.test_execution_id,
+                    state=execution_status,
+                )
             from simulate.services.harness_usage import finalize_run_cost
 
             transaction.on_commit(partial(finalize_run_cost, job.id), robust=True)
@@ -7189,6 +7238,16 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
         completed_at=now,
         error_reason=message if job.state == HostedHarnessJob.State.FAILED else None,
     )
+    if job.fix_run_id is None and job.verify_of_id is None:
+        schedule_environment_update(
+            organization_id=job.organization_id,
+            workspace_id=job.workspace_id,
+            resource=EnvironmentUpdateResource.SIMULATION_RUN,
+            environment_id=job.environment_id or job.id,
+            run_test_id=job.run_test_id,
+            test_execution_id=job.test_execution_id,
+            state=execution_status,
+        )
     from simulate.services.harness_usage import finalize_run_cost
 
     transaction.on_commit(partial(finalize_run_cost, job.id), robust=True)
@@ -7322,13 +7381,49 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
         # A queryset update bypasses ``auto_now``, so the content timestamp is set
         # explicitly here: scenarios finishing is exactly the kind of progress the
         # environments list means by "last updated".
-        HostedHarnessJob.no_workspace_objects.filter(id=locked_job.id).exclude(
+        job_rows = HostedHarnessJob.no_workspace_objects.filter(id=locked_job.id)
+        stale_jobs = job_rows.exclude(
             completed_count=scenario_completed, failed_count=scenario_failed
-        ).update(
+        )
+        moved_job = stale_jobs.update(
             completed_count=scenario_completed,
             failed_count=scenario_failed,
             content_updated_at=timezone.now(),
         )
+        if locked_job.fix_run_id is None and locked_job.verify_of_id is None:
+            evaluating = (
+                execution_state is not None
+                and execution_state["status"] in TRANSPORT_RUN_STATUSES
+                and calls_completed > 0
+                and (execution_state["total_calls"] or 0) > 0
+                and terminal_calls >= int(execution_state["total_calls"])
+            )
+            run_state: str | None
+            if evaluating:
+                run_state = TestExecution.ExecutionStatus.EVALUATING
+            else:
+                run_state = execution_state["status"] if execution_state else None
+            schedule_environment_update(
+                organization_id=locked_job.organization_id,
+                workspace_id=locked_job.workspace_id,
+                resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                environment_id=locked_job.environment_id or locked_job.id,
+                run_test_id=locked_job.run_test_id,
+                test_execution_id=locked_job.test_execution_id,
+                state=run_state,
+            )
+            if moved_job:
+                schedule_environment_update(
+                    organization_id=locked_job.organization_id,
+                    workspace_id=locked_job.workspace_id,
+                    resource=EnvironmentUpdateResource.HARNESS_JOB,
+                    environment_id=locked_job.environment_id or locked_job.id,
+                    job_id=locked_job.id,
+                    run_test_id=locked_job.run_test_id,
+                    test_execution_id=locked_job.test_execution_id,
+                    state=locked_job.state,
+                    stage=locked_job.current_stage,
+                )
 
 
 def _keep_accepted_cancel(attempt: HostedHarnessAttempt) -> bool:

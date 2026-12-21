@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import re
 import traceback
 import uuid
@@ -213,7 +214,9 @@ class AgentLoop:
         self.workspace_ended = False
         self._budget_paused = False
         self.model_used = ""
-        self.llm_client = FalconLLMClient()
+        self.llm_client = FalconLLMClient(
+            provider=os.environ.get("FALCON_AI_PROVIDER") or None
+        )
         self.prompt_builder = PromptBuilder()
         self.context_manager = ContextManager()
         self.tools = []

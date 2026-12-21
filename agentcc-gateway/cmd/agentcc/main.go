@@ -450,7 +450,10 @@ func main() {
 	} else {
 		rateLimiter = localLimiter
 	}
-	plugins = append(plugins, ratelimitplugin.New(cfg.RateLimiting, keyStore, rateLimiter))
+	rlPlugin := ratelimitplugin.New(cfg.RateLimiting, keyStore, rateLimiter)
+	rlPlugin.SetTenantStore(tenantStore)
+	rlPlugin.SetOperatorProviderLimits(cfg.Providers)
+	plugins = append(plugins, rlPlugin)
 
 	// Create model metadata database (shared between plugins and server).
 	var sharedModelDB atomic.Pointer[modeldb.ModelDB]
@@ -462,6 +465,8 @@ func main() {
 	}
 	slog.Info("model database initialized", "source", modeldb.SourceBundled, "models", sharedModelDB.Load().Count())
 	modelDBGetter := func() *modeldb.ModelDB { return sharedModelDB.Load() }
+	rlPlugin.SetModelDB(modelDBGetter)
+	rlPlugin.LogStartup()
 
 	// Create model validation plugin (priority 150: after auth, before cache).
 	if cfg.ModelDatabase.IsValidationEnabled() {
@@ -543,7 +548,7 @@ func main() {
 	if cfg.ControlPlane.URL != "" && cfg.Logging.RequestLogging.Enabled {
 		flushInterval := 5 * time.Second
 		maxBuffered := 5000
-		webhookURL := loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.URL)
+		webhookURL := loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.LogsWebhookBase())
 		logFlusher := loggingplugin.NewLogFlusher(webhookURL, cfg.ControlPlane.WebhookSecret, flushInterval, maxBuffered)
 		logFlusher.SetSpool(logSpool, logSpoolKey)
 		spoolingFlusher = logFlusher
@@ -616,6 +621,7 @@ func main() {
 	var metricsRegistry *metrics.Registry
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
+		rlPlugin.SetMetrics(metricsRegistry)
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
 		// Days until each loaded price card goes stale, set on every card load.
 		metricsRegistry.SetCollector("price_card_expiry", sources.PriceCardExpiryFamilies)
@@ -662,6 +668,16 @@ func main() {
 	// remembered until the normal shutdown path owns the connected clients.
 	lifetime, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
+	if redisClient != nil && cfg.ControlPlane.URL != "" && cfg.ControlPlane.WebhookSecret != "" {
+		authoring := loggingplugin.NewAuthoringOutbox(redisClient.Redis(), redisPrefix,
+			loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.URL), cfg.ControlPlane.WebhookSecret)
+		loggingPlugin.SetAuthoringOutbox(authoring)
+		if metricsRegistry != nil {
+			metricsRegistry.SetCollector("authoring_outbox", authoring.Metrics)
+		}
+		go authoring.Run(lifetime)
+	}
+
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
 	srv.SetTelemetryDropSources(func() int64 { return loggingPlugin.Dropped() })

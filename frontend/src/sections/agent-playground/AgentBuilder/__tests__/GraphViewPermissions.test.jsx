@@ -36,6 +36,7 @@ vi.mock("../nodes", () => ({
   PromptNode: () => null,
   AgentNode: () => null,
   EvalNode: () => null,
+  HttpRequestNode: () => null,
 }));
 vi.mock("../edges", () => ({ AnimatedEdge: () => null }));
 vi.mock("../../components/ConfirmationDialog", () => ({

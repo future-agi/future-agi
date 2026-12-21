@@ -235,7 +235,28 @@ def _s3_endpoint_url():
     return f"{'https' if secure else 'http'}://{raw}"
 
 
+def _probe_bucket(client, bucket_name: str) -> bool:
+    try:
+        client.head_bucket(Bucket=bucket_name)
+    except ClientError as exc:
+        # An answer of any kind means the service is reachable, including the 404
+        # a fresh install gets: the bucket is created on the first upload.
+        code = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        return code is not None
+    return True
+
+
 def _object_storage_up() -> bool:
+    from tfc.utils.private_storage import (
+        PrivateStorageConfigurationError,
+        resolve_private_bucket,
+    )
+
+    try:
+        private_bucket = resolve_private_bucket(log_deprecation=False)
+    except PrivateStorageConfigurationError:
+        return False
+
     client = boto3.client(
         "s3",
         endpoint_url=_s3_endpoint_url(),
@@ -249,13 +270,10 @@ def _object_storage_up() -> bool:
             retries={"max_attempts": 0},
         ),
     )
-    try:
-        client.head_bucket(Bucket=settings.UPLOAD_BUCKET_NAME)
-    except ClientError as exc:
-        # An answer of any kind means the service is reachable, including the 404
-        # a fresh install gets: the bucket is created on the first upload.
-        code = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
-        return code is not None
+    if not _probe_bucket(client, settings.UPLOAD_BUCKET_NAME):
+        return False
+    if private_bucket and private_bucket != settings.UPLOAD_BUCKET_NAME:
+        return _probe_bucket(client, private_bucket)
     return True
 
 
