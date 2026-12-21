@@ -60,7 +60,7 @@ const EvaluationData = () => {
   const getPromptStreamUrl = usePromptStreamUrl();
   const activeSocketsRef = useRef({});
 
-  const { data: evaluationData } = useQuery({
+  const { data: evaluationData, dataUpdatedAt } = useQuery({
     queryKey: [
       "evaluations-workbench",
       showPrompts,
@@ -607,6 +607,9 @@ const EvaluationData = () => {
   }, [evaluationData, processColumnConfig, hasDeletableRow, handleDeleteRow]);
 
   useEffect(() => {
+    // Re-sync local rows whenever a refetch completes (dataUpdatedAt advances),
+    // even if React Query structural sharing keeps evaluationData ref identical.
+    void dataUpdatedAt;
     const next = processRowData(evaluationData);
     setRows((prev) => mergeUnsavedRows(next, prev));
     return () => {
@@ -617,7 +620,7 @@ const EvaluationData = () => {
         clearTimeout(rowFocusTimeoutRef.current);
       }
     };
-  }, [evaluationData, processRowData]);
+  }, [evaluationData, dataUpdatedAt, processRowData]);
 
   useEffect(() => {
     return () => {
