@@ -148,21 +148,29 @@ def test_sync_final_fallback_vertex_then_openai_by_modality(
     monkeypatch.setattr(LLM, "_update_cost", lambda self, *args, **kwargs: None)
 
     calls = {"n": 0}
+    # The product wraps the Vertex attempt in ``except Exception``, which also
+    # swallows an AssertionError raised by the stand-in below. Collect those and
+    # check them after the call so a wrong Vertex request still fails the test.
+    vertex_step_failures: list[AssertionError] = []
 
     def _fake_completion(**kwargs):
         calls["n"] += 1
         if calls["n"] == 1:
-            assert (
-                kwargs.get("model") == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
-            )
-            content = kwargs.get("messages", [{}])[0].get("content", [])
-            assert any(block.get("type") == "text" for block in content)
-            if modality == "image":
-                assert any(block.get("type") == "image_url" for block in content)
-            if modality == "audio":
-                assert any(block.get("type") == "image_url" for block in content)
-            if modality == "pdf":
-                assert any(block.get("type") == "file" for block in content)
+            try:
+                assert (
+                    kwargs.get("model")
+                    == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
+                )
+                content = kwargs.get("messages", [{}])[0].get("content", [])
+                assert any(block.get("type") == "text" for block in content)
+                if modality == "image":
+                    assert any(block.get("type") == "image_url" for block in content)
+                if modality == "audio":
+                    assert any(block.get("type") == "image_url" for block in content)
+                if modality == "pdf":
+                    assert any(block.get("type") == "file" for block in content)
+            except AssertionError as exc:
+                vertex_step_failures.append(exc)
             raise RuntimeError("vertex failed")
 
         assert kwargs.get("model") == ModelConfigs.OPENAI_GPT_5_1.model_name
@@ -186,6 +194,7 @@ def test_sync_final_fallback_vertex_then_openai_by_modality(
 
     out = llm._handle_final_fallback(messages=messages, payload={"messages": messages})
     assert out == "fallback ok"
+    assert not vertex_step_failures
 
 
 @pytest.mark.usefixtures("stub_provider_clients")
@@ -210,13 +219,19 @@ def test_async_final_fallback_vertex_then_openai_by_modality(
     monkeypatch.setattr(LLM, "_update_cost", lambda self, *args, **kwargs: None)
 
     calls = {"n": 0}
+    # See the sync test: the product swallows an AssertionError raised here.
+    vertex_step_failures: list[AssertionError] = []
 
     async def _fake_acompletion(**kwargs):
         calls["n"] += 1
         if calls["n"] == 1:
-            assert (
-                kwargs.get("model") == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
-            )
+            try:
+                assert (
+                    kwargs.get("model")
+                    == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
+                )
+            except AssertionError as exc:
+                vertex_step_failures.append(exc)
             raise RuntimeError("vertex failed")
 
         assert kwargs.get("model") == ModelConfigs.OPENAI_GPT_5_1.model_name
@@ -239,6 +254,7 @@ def test_async_final_fallback_vertex_then_openai_by_modality(
         )
     )
     assert out == "fallback ok"
+    assert not vertex_step_failures
 
 
 @pytest.mark.network
