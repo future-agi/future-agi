@@ -136,7 +136,9 @@ def eval_config_revision(eval_config: Any) -> str:
     """
     template = getattr(eval_config, "eval_template", None)
     payload: dict[str, Any] = {
-        "eval_template_id": _str_or_none(getattr(eval_config, "eval_template_id", None)),
+        "eval_template_id": _str_or_none(
+            getattr(eval_config, "eval_template_id", None)
+        ),
         "config": getattr(eval_config, "config", None),
         "mapping": getattr(eval_config, "mapping", None),
         "model": getattr(eval_config, "model", None),

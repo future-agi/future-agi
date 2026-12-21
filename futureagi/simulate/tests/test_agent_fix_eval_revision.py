@@ -96,12 +96,12 @@ def test_lacking_flags_calls_with_stale_evaluator_revision():
         (fresh_job, {cfg_id: fresh_row}),
     ]
 
-    assert selectors._lacking(
-        calls, [cfg_id], revisions={cfg_id: "rev-new"}
-    ) == {stale_job}
-    assert selectors._lacking(
-        calls, [cfg_id], revisions={cfg_id: "rev-old"}
-    ) == {fresh_job}
+    assert selectors._lacking(calls, [cfg_id], revisions={cfg_id: "rev-new"}) == {
+        stale_job
+    }
+    assert selectors._lacking(calls, [cfg_id], revisions={cfg_id: "rev-old"}) == {
+        fresh_job
+    }
 
 
 def test_eval_review_refuses_cross_revision_comparison_and_marks_incomplete():
@@ -133,9 +133,7 @@ def test_eval_review_refuses_cross_revision_comparison_and_marks_incomplete():
             selectors, "graded_check_runs", return_value=([base_run], [final_run])
         ),
         patch.object(selectors, "runnable_eval_config_ids", return_value=[cfg_id]),
-        patch.object(
-            selectors, "_graded_calls", side_effect=[base_calls, final_calls]
-        ),
+        patch.object(selectors, "_graded_calls", side_effect=[base_calls, final_calls]),
         patch.object(selectors.TestExecution.objects, "filter") as mock_te_filter,
         patch.object(selectors, "live_eval_specs", return_value={cfg_id: live}),
         patch.object(selectors, "_eval_trials", side_effect=fake_trials),
@@ -176,9 +174,7 @@ def test_eval_review_compares_arms_and_completes_when_revisions_match():
             selectors, "graded_check_runs", return_value=([base_run], [final_run])
         ),
         patch.object(selectors, "runnable_eval_config_ids", return_value=[cfg_id]),
-        patch.object(
-            selectors, "_graded_calls", side_effect=[base_calls, final_calls]
-        ),
+        patch.object(selectors, "_graded_calls", side_effect=[base_calls, final_calls]),
         patch.object(selectors.TestExecution.objects, "filter") as mock_te_filter,
         patch.object(selectors, "live_eval_specs", return_value={cfg_id: live}),
         patch.object(selectors, "_eval_trials", side_effect=fake_trials),

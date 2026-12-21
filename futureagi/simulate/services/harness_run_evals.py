@@ -898,7 +898,7 @@ def queue_evals_for_finished_calls(
                 ).eval_side
             )
             queued_here = False
-            for eval_config, config_id in zip(eval_configs, config_ids, strict=True):
+            for _eval_config, config_id in zip(eval_configs, config_ids, strict=True):
                 counts[config_id]["completed_calls"] += 1
                 # 1. A stored verdict is never re-graded from here. The task
                 #    would skip it again at run time, but counting it here is

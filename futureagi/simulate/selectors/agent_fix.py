@@ -3534,9 +3534,7 @@ def eval_review(fix_run: AgentFixRun) -> EvalReview:
             continue
         current_rev = revisions[config_id]
         chosen_rev = (
-            current_rev
-            if current_rev in matching_revs
-            else next(iter(matching_revs))
+            current_rev if current_rev in matching_revs else next(iter(matching_revs))
         )
         shared = (
             mine[config_id][chosen_rev].keys() & theirs[config_id][chosen_rev].keys()

@@ -65,7 +65,6 @@ from simulate.services.agent_fix_runs import cancel_check_run_workflow, close_fi
 from simulate.services.agent_fix_tree_counts import over_tree_limits
 from simulate.services.harness_evals import runnable_eval_configs
 from simulate.services.harness_run_evals import queue_evals_for_finished_calls
-from simulate.utils.verdicts import eval_config_revision
 from simulate.services.harness_usage import require_harness_call_usage
 from simulate.services.hosted_harness import (
     FIX_SIBLING_CANCEL_REASON,
@@ -82,6 +81,7 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
+from simulate.utils.verdicts import eval_config_revision
 from simulate.utils.websocket_notifications import (
     notify_epoch_update,
     schedule_epoch_update,
