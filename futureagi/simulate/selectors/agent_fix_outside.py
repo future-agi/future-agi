@@ -125,6 +125,7 @@ from simulate.services.harness_verify import (
     preview_required_held_back,
     read_held_back,
     require_held_back,
+    retry_on_deadlock,
 )
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.hosted_harness import HostedHarnessError
@@ -273,11 +274,15 @@ def read_then_mark(
     served = read(readable)
     if readable is None:
         return served
-    with transaction.atomic():
-        marked = cases_readable(request, environment)
-        if marked != readable:
-            served = read(marked)
-    return served
+
+    def _mark() -> _Served:
+        with transaction.atomic():
+            marked = cases_readable(request, environment)
+            if marked != readable:
+                return read(marked)
+            return served
+
+    return retry_on_deadlock(_mark)
 
 
 def import_readable(
@@ -309,16 +314,20 @@ def import_readable(
         traces = SessionTraces(environment.id)
     seen = frozenset(preview_required_held_back(environment).seen_keys)
     keys = _shown_keys(environment, evidence_import, seen, traces)
+
     # Marked only now, as before: first every case it may read, then the cases the
     # read shows.
-    with transaction.atomic():
-        marked = frozenset(require_held_back(environment).seen_keys)
-        if marked != seen:
-            # Changed since the preview, by another call: followed again with the
-            # cases marked; a refusal now rolls the marking back.
-            keys = _shown_keys(environment, evidence_import, marked, traces)
-        readable = frozenset(require_held_back(environment, keys).seen_keys)
-    return readable
+    def _mark() -> Readable:
+        with transaction.atomic():
+            marked = frozenset(require_held_back(environment).seen_keys)
+            marked_keys = keys
+            if marked != seen:
+                # Changed since the preview, by another call: followed again with the
+                # cases marked; a refusal now rolls the marking back.
+                marked_keys = _shown_keys(environment, evidence_import, marked, traces)
+            return frozenset(require_held_back(environment, marked_keys).seen_keys)
+
+    return retry_on_deadlock(_mark)
 
 
 def resolve_import_readable(

@@ -65,9 +65,13 @@ vi.mock(
   "src/sections/develop/AddRowDrawer/CreateSyntheticData/Summary/EachColumnSummary",
   () => ({ default: () => null }),
 );
-vi.mock("src/sections/develop/AddRowDrawer/CreateSyntheticData/common", () => ({
-  transformColumnPayload: (columns) => columns,
-}));
+vi.mock(
+  "src/sections/develop/AddRowDrawer/CreateSyntheticData/common",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    transformColumnPayload: (columns) => columns,
+  }),
+);
 
 import SyntheticSummaryDrawer from "../SyntheticSummaryDrawer";
 import { resetEditSyntheticStates, useEditSyntheticDataStore } from "../state";

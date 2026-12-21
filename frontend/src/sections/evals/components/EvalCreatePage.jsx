@@ -49,6 +49,7 @@ import { useCreateCompositeEval } from "../hooks/useCompositeEval";
 import FewShotExamples from "./FewShotExamples";
 import InstructionEditor from "./InstructionEditor";
 import LLMPromptEditor from "./LLMPromptEditor";
+import { deriveLlmInstructions } from "../utils/llmMessageInstructions";
 import OutputTypeConfig from "./OutputTypeConfig";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
@@ -655,9 +656,7 @@ function EvalCreateForm() {
         evalType === "code"
           ? undefined
           : evalType === "llm"
-            ? instructions ||
-              messages.find((m) => m.role === "system")?.content ||
-              undefined
+            ? deriveLlmInstructions(messages) || instructions || undefined
             : instructions || undefined,
       code: evalType === "code" ? code : undefined,
       code_language: evalType === "code" ? codeLanguage : undefined,
@@ -1359,8 +1358,7 @@ function EvalCreateForm() {
                         messages={messages}
                         onMessagesChange={(msgs) => {
                           setMessages(msgs);
-                          const sysMsg = msgs.find((m) => m.role === "system");
-                          if (sysMsg) setInstructions(sysMsg.content);
+                          setInstructions(deriveLlmInstructions(msgs));
                         }}
                         templateFormat={templateFormat}
                         onTemplateFormatChange={setTemplateFormat}
