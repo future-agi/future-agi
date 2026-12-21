@@ -3101,9 +3101,7 @@ def refuse_rejected_values(runtime: HarnessAgentVersionRuntime | None) -> None:
     )
 
 
-def _can_settle_definition(
-    definition: AgentDefinition | None, settled: str
-) -> bool:
+def _can_settle_definition(definition: AgentDefinition | None, settled: str) -> bool:
     Types = AgentDefinition.AgentTypeChoices
     provider = connector_provider(settled)
     return (
