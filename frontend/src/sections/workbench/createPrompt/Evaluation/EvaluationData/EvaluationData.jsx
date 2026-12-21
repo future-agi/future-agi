@@ -59,6 +59,7 @@ const EvaluationData = () => {
   const rowFocusTimeoutRef = useRef(null);
   const getPromptStreamUrl = usePromptStreamUrl();
   const activeSocketsRef = useRef({});
+  const optimisticEvalCellsRef = useRef(new Map());
 
   const { data: evaluationData, dataUpdatedAt } = useQuery({
     queryKey: [
@@ -363,9 +364,16 @@ const EvaluationData = () => {
       switch (originType) {
         case OriginTypes.EVALUATION: {
           const cellField = `${evalTemplateId}-${version}`;
+          const cellKey = `${index}:${cellField}`;
           // The grid has no sorting or filtering, so displayed row index matches rows[index].
           const previousCellValue =
             api?.getDisplayedRowAtIndex?.(index)?.data?.[cellField];
+          const optimisticEntry = {
+            rowIndex: index,
+            field: cellField,
+            settled: false,
+          };
+          optimisticEvalCellsRef.current.set(cellKey, optimisticEntry);
           setRows((prev) =>
             markEvaluationCellRunning(prev, index, evalTemplateId, version),
           );
@@ -376,7 +384,16 @@ const EvaluationData = () => {
               prompt_eval_config_ids: [evalTemplateId],
             },
             {
+              onSuccess: () => {
+                optimisticEntry.settled = true;
+              },
               onError: () => {
+                if (
+                  optimisticEvalCellsRef.current.get(cellKey) ===
+                  optimisticEntry
+                ) {
+                  optimisticEvalCellsRef.current.delete(cellKey);
+                }
                 setRows((prev) =>
                   restoreEvaluationCell(
                     prev,
@@ -607,9 +624,6 @@ const EvaluationData = () => {
   }, [evaluationData, processColumnConfig, hasDeletableRow, handleDeleteRow]);
 
   useEffect(() => {
-    // Re-sync local rows whenever a refetch completes (dataUpdatedAt advances),
-    // even if React Query structural sharing keeps evaluationData ref identical.
-    void dataUpdatedAt;
     const next = processRowData(evaluationData);
     setRows((prev) => mergeUnsavedRows(next, prev));
     return () => {
@@ -620,7 +634,47 @@ const EvaluationData = () => {
         clearTimeout(rowFocusTimeoutRef.current);
       }
     };
-  }, [evaluationData, dataUpdatedAt, processRowData]);
+  }, [evaluationData, processRowData]);
+
+  useEffect(() => {
+    // After a rerun POST settles, a deep-equal refetch advances dataUpdatedAt
+    // without changing evaluationData's reference. Patch only the settled
+    // optimistic cells so unrelated in-grid edits, streamed outputs, and
+    // still-in-flight optimistic Running cells are left untouched.
+    if (!evaluationData || optimisticEvalCellsRef.current.size === 0) {
+      return;
+    }
+    const settledEntries = [];
+    optimisticEvalCellsRef.current.forEach((entry, key) => {
+      if (entry.settled) {
+        settledEntries.push([key, entry]);
+      }
+    });
+    if (settledEntries.length === 0) {
+      return;
+    }
+    const next = processRowData(evaluationData);
+    settledEntries.forEach(([key]) => {
+      optimisticEvalCellsRef.current.delete(key);
+    });
+    setRows((prev) => {
+      if (!Array.isArray(prev) || prev.length === 0) return prev;
+      let changed = false;
+      const updated = prev.map((row, idx) => {
+        let nextRow = row;
+        for (const [, entry] of settledEntries) {
+          if (entry.rowIndex !== idx) continue;
+          const serverCell = next?.[idx]?.[entry.field];
+          if (nextRow?.[entry.field] !== serverCell) {
+            nextRow = { ...nextRow, [entry.field]: serverCell };
+            changed = true;
+          }
+        }
+        return nextRow;
+      });
+      return changed ? updated : prev;
+    });
+  }, [dataUpdatedAt, evaluationData, processRowData]);
 
   useEffect(() => {
     return () => {

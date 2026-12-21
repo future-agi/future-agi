@@ -198,7 +198,42 @@ const makeErrorPayload = () => ({
   },
 });
 
+const makeIdleNotStartedPayload = () => ({
+  data: {
+    result: {
+      variables: { topic: ["cats"] },
+      v1: {
+        model_detail: {},
+        messages: [],
+        output: ["Meow"],
+        eval_names: [{ id: "eval1", name: "Accuracy", reverse_output: false }],
+        eval_status: { eval1: "NotStarted" },
+        eval_output: {
+          eval1: [],
+        },
+      },
+    },
+  },
+});
+
 const clients = [];
+
+const tickMs = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const renderEvaluationData = () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  clients.push(client);
+  render(
+    <QueryClientProvider client={client}>
+      <ThemeProvider theme={createTheme()}>
+        <EvaluationData />
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
+  return client;
+};
 
 describe("EvaluationData optimistic Running cell reset on identical refetch", () => {
   beforeEach(() => {
@@ -225,18 +260,7 @@ describe("EvaluationData optimistic Running cell reset on identical refetch", ()
         }),
     );
 
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    clients.push(client);
-
-    render(
-      <QueryClientProvider client={client}>
-        <ThemeProvider theme={createTheme()}>
-          <EvaluationData />
-        </ThemeProvider>
-      </QueryClientProvider>,
-    );
+    renderEvaluationData();
 
     // Initial Error cell renders with a clickable Run evaluation button.
     await screen.findByTestId("eval-error");
@@ -251,6 +275,7 @@ describe("EvaluationData optimistic Running cell reset on identical refetch", ()
     ).not.toBeInTheDocument();
 
     // POST resolves -> invalidates query -> refetch returns deep-equal Error payload.
+    await tickMs();
     const callsBefore = h.get.mock.calls.length;
     resolvePost();
 
@@ -264,5 +289,94 @@ describe("EvaluationData optimistic Running cell reset on identical refetch", ()
     expect(
       screen.getByRole("button", { name: "Run evaluation" }),
     ).toBeEnabled();
+  });
+
+  it("does not revert edited variable cells when a deep-equal poll advances dataUpdatedAt", async () => {
+    h.get.mockImplementation(() => Promise.resolve(makeIdleNotStartedPayload()));
+    const client = renderEvaluationData();
+
+    await screen.findByRole("button", { name: "Run evaluation" });
+    expect(h.lastRowData[0].topic).toBe("cats");
+
+    // Simulate an in-place AG Grid variable edit on the saved row.
+    h.lastRowData[0].topic = "dogs";
+
+    await tickMs();
+    const callsBefore = h.get.mock.calls.length;
+    await client.refetchQueries({ queryKey: ["evaluations-workbench"] });
+    await waitFor(() => {
+      expect(h.get.mock.calls.length).toBeGreaterThan(callsBefore);
+    });
+
+    expect(h.lastRowData[0].topic).toBe("dogs");
+  });
+
+  it("does not reset streamed Output chunks when a deep-equal poll advances dataUpdatedAt", async () => {
+    h.get.mockImplementation(() => Promise.resolve(makeIdleNotStartedPayload()));
+    const client = renderEvaluationData();
+
+    await screen.findByRole("button", { name: "Run evaluation" });
+    expect(h.lastRowData[0]["Output-v1"]).toBe("Meow");
+
+    // Simulate resultSetter writing streamed output chunks via rowNode.setDataValue.
+    h.lastRowData[0]["Output-v1"] = "Meow streamed chunk";
+
+    await tickMs();
+    const callsBefore = h.get.mock.calls.length;
+    await client.refetchQueries({ queryKey: ["evaluations-workbench"] });
+    await waitFor(() => {
+      expect(h.get.mock.calls.length).toBeGreaterThan(callsBefore);
+    });
+
+    expect(h.lastRowData[0]["Output-v1"]).toBe("Meow streamed chunk");
+  });
+
+  it("keeps the optimistic Running cell when a deep-equal poll arrives before the rerun POST settles", async () => {
+    h.get.mockImplementation(() => Promise.resolve(makeIdleNotStartedPayload()));
+
+    let resolvePost;
+    h.runEvalFn.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePost = resolve;
+        }),
+    );
+
+    const client = renderEvaluationData();
+
+    const runBtn = await screen.findByRole("button", {
+      name: "Run evaluation",
+    });
+
+    // Click rerun -> cell enters optimistic Running state while POST is still pending.
+    fireEvent.click(runBtn);
+    await screen.findByTestId("running-skeleton");
+    expect(
+      screen.queryByRole("button", { name: "Run evaluation" }),
+    ).not.toBeInTheDocument();
+
+    // A 5s poll lands BEFORE the POST settles -> optimistic Running cell must stay intact.
+    await tickMs();
+    const callsBeforePoll = h.get.mock.calls.length;
+    await client.refetchQueries({ queryKey: ["evaluations-workbench"] });
+    await waitFor(() => {
+      expect(h.get.mock.calls.length).toBeGreaterThan(callsBeforePoll);
+    });
+
+    expect(screen.getByTestId("running-skeleton")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Run evaluation" }),
+    ).not.toBeInTheDocument();
+
+    // Once the POST settles and the post-settle refetch lands, ONLY that cell resyncs.
+    await tickMs();
+    const callsBeforeSettle = h.get.mock.calls.length;
+    resolvePost();
+    await waitFor(() => {
+      expect(h.get.mock.calls.length).toBeGreaterThan(callsBeforeSettle);
+    });
+
+    await screen.findByRole("button", { name: "Run evaluation" });
+    expect(screen.queryByTestId("running-skeleton")).not.toBeInTheDocument();
   });
 });
