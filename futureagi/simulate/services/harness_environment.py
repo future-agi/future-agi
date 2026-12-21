@@ -423,9 +423,12 @@ def _with_agent_type(
             ),
             # Any design object, even an empty one, owns its modality.
             When(payload__metadata__design__contains={}, then=Value(None)),
-            When(_voice_q(), then=Value(AGENT_TYPE_VOICE)),
-            When(_needs_computer_q(), then=Value(AGENT_TYPE_COMPUTER)),
-            When(_needs_browser_q(), then=Value(AGENT_TYPE_BROWSER)),
+            When(Q(list_connector__in=_VOICE_CONNECTORS), then=Value(AGENT_TYPE_VOICE)),
+            When(_payload_desktop_q(), then=Value(AGENT_TYPE_COMPUTER)),
+            When(_payload_browser_q(), then=Value(AGENT_TYPE_BROWSER)),
+            When(_contract_voice_q(), then=Value(AGENT_TYPE_VOICE)),
+            When(_contract_computer_q(), then=Value(AGENT_TYPE_COMPUTER)),
+            When(_contract_browser_q(), then=Value(AGENT_TYPE_BROWSER)),
             default=Value(AGENT_TYPE_CHAT),
             output_field=TextField(),
         )
@@ -946,7 +949,7 @@ def _normal_status_q(status: str, predicates: EnvironmentStatusPredicates | None
     return matches
 
 
-def _voice_q() -> Q:
+def _contract_voice_q() -> Q:
     snapshot_says_voice = (
         Q(list_snapshot_contract__isnull=False)
         & Q(list_snapshot_modality=AGENT_TYPE_VOICE)
@@ -958,9 +961,11 @@ def _voice_q() -> Q:
     contract_says_voice = (
         has_version_contract & Q(list_version_modality=AGENT_TYPE_VOICE)
     ) | (~has_version_contract & snapshot_says_voice)
-    return Q(list_connector__in=_VOICE_CONNECTORS) | (
-        Q(list_connector__in=("", "auto")) & contract_says_voice
-    )
+    return Q(list_connector__in=("", "auto")) & contract_says_voice
+
+
+def _voice_q() -> Q:
+    return Q(list_connector__in=_VOICE_CONNECTORS) | _contract_voice_q()
 
 
 # How the contract says an agent needs a browser or desktop/computer-use environment.
@@ -996,9 +1001,9 @@ def _payload_has_browser(payload: dict[str, Any] | None) -> bool:
     return detect_surface_kind(payload, is_payload=True) == "browser"
 
 
-def _needs_browser_q() -> Q:
-    """Whether the contract or surface payload says a row needs a browser."""
-    payload_browser = (
+def _payload_browser_q() -> Q:
+    """Whether the surface payload settings say a row needs a browser."""
+    return (
         Q(payload__metadata__surface_works_by="page")
         | Q(payload__metadata__browser_local_world=True)
         | (
@@ -1014,22 +1019,36 @@ def _needs_browser_q() -> Q:
             & ~Q(payload__browser__allowed_sites=[])
         )
     )
-    return _contract_contains_q(_NEEDS_BROWSER) | payload_browser
 
 
-def _needs_computer_q() -> Q:
-    """Whether the contract or surface payload says a row needs a desktop / computer-use environment."""
-    payload_desktop = Q(payload__metadata__surface_works_by="screen") | (
+def _contract_browser_q() -> Q:
+    """Whether the contract says a row needs a browser."""
+    return _contract_contains_q(_NEEDS_BROWSER)
+
+
+def _needs_browser_q() -> Q:
+    """Whether the contract or surface payload says a row needs a browser."""
+    return _contract_browser_q() | _payload_browser_q()
+
+
+def _payload_desktop_q() -> Q:
+    """Whether the surface payload settings say a row needs a desktop environment."""
+    return Q(payload__metadata__surface_works_by="screen") | (
         Q(payload__metadata__desktop_environment__isnull=False)
         & ~Q(payload__metadata__desktop_environment=False)
         & ~Q(payload__metadata__desktop_environment={})
         & ~Q(payload__metadata__desktop_environment__enabled=False)
     )
-    return (
-        _contract_contains_q(_NEEDS_DESKTOP)
-        | _contract_contains_q(_NEEDS_COMPUTER)
-        | payload_desktop
-    )
+
+
+def _contract_computer_q() -> Q:
+    """Whether the contract says a row needs a desktop / computer-use environment."""
+    return _contract_contains_q(_NEEDS_DESKTOP) | _contract_contains_q(_NEEDS_COMPUTER)
+
+
+def _needs_computer_q() -> Q:
+    """Whether the contract or surface payload says a row needs a desktop / computer-use environment."""
+    return _contract_computer_q() | _payload_desktop_q()
 
 
 def with_version_contract(
