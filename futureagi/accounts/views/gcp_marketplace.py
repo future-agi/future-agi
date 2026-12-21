@@ -20,6 +20,7 @@ from accounts.serializers.contracts import (
     GCPMarketplaceSignupRequestSerializer,
     GCPMarketplaceSignupResponseSerializer,
 )
+from accounts.utils import SIGNUP_DOMAIN_BLOCKED_MESSAGE
 from tfc.utils.api_contracts import validated_api_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -51,6 +52,7 @@ _SIGNUP_ERRORS = frozenset(
         "Marketplace account is not linked to an organization",
         "This Marketplace subscription already has an account",
         "An account with this email already exists",
+        SIGNUP_DOMAIN_BLOCKED_MESSAGE,
     }
 )
 _SIGNUP_FAILED = "Could not complete the marketplace sign-up."

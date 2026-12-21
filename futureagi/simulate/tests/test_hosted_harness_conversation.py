@@ -41,9 +41,23 @@ from simulate.services.hosted_harness_conversation import (
     serialize_conversation,
 )
 from simulate.tests.e2b_commands import E2BBackedSandbox
+from simulate.utils.websocket_notifications import notify_environment_update
 from tfc.ee_loader import has_ee
 
 BASE = "/simulate/api/harness/conversations"
+
+
+def _split_commit_callbacks(callbacks):
+    """Split commit callbacks into (Environment status publishes, the rest).
+
+    A conversation state change also publishes an Environment status update on
+    commit, so sandbox-stop assertions look only at the other callbacks.
+    """
+    publishes = [
+        cb for cb in callbacks if getattr(cb, "func", None) is notify_environment_update
+    ]
+    others = [cb for cb in callbacks if cb not in publishes]
+    return publishes, others
 
 
 class _Stops(list):
@@ -810,7 +824,10 @@ def test_builder_turn_billing_enqueues_durable_retry_on_transient_error(
     assert billed == []
     assert len(queued) == 1
     args, options = queued[0]
-    assert args == [str(conversation.id), ending]
+    lease = capability.lease
+    # The retry carries the lease that ran the turn, so it can tell a metered turn.
+    scope = f"lease:{lease.id}:{lease.fence_hash}"
+    assert args == [str(conversation.id), ending, scope]
     assert options["task_id"] == f"hosted-harness-builder-turn-bill-{command.id}"
     assert options["id_conflict_policy"] == WorkflowIDConflictPolicy.USE_EXISTING
 
@@ -2307,8 +2324,10 @@ def test_abandon_stops_the_sandbox_after_commit(
     assert command.state == HostedHarnessConversationMessage.State.FAILED
     assert lease.state == "expired"
     assert stops == []
-    assert len(callbacks) == 1
-    callbacks[0]()
+    publishes, stop_callbacks = _split_commit_callbacks(callbacks)
+    assert len(publishes) == 1
+    assert len(stop_callbacks) == 1
+    stop_callbacks[0]()
     assert stops == [(str(conversation.id), "sandbox")]
 
 
@@ -2404,8 +2423,10 @@ def test_abandon_stops_a_stale_starting_sandbox_with_a_real_ref(
 
     assert _lease_of(conversation).state == "expired"
     assert stops == []
-    assert len(callbacks) == 1
-    callbacks[0]()
+    publishes, stop_callbacks = _split_commit_callbacks(callbacks)
+    assert len(publishes) == 1
+    assert len(stop_callbacks) == 1
+    stop_callbacks[0]()
     assert stops == [(str(conversation.id), "sandbox-real")]
 
 
@@ -2819,9 +2840,11 @@ def test_dead_lease_reaper_respects_limit_warns_and_batches_stops_once(
     assert batch_calls == [
         [(str(conv_1.id), "sbx-limit-1"), (str(conv_2.id), "sbx-limit-2")]
     ]
-    assert len(callbacks) == 1
+    publishes, stop_callbacks = _split_commit_callbacks(callbacks)
+    assert len(publishes) == 2
+    assert len(stop_callbacks) == 1
     assert stops == []
-    callbacks[0]()
+    stop_callbacks[0]()
     assert stops == [(str(conv_1.id), "sbx-limit-1"), (str(conv_2.id), "sbx-limit-2")]
     warnings = [
         r for r in caplog.records if "dead_chat_lease_reaper_limit_reached" in r.message

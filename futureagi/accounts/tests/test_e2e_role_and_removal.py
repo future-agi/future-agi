@@ -13,6 +13,7 @@ Covers:
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
@@ -2965,11 +2966,50 @@ class TestWorkspaceAdminScope:
         # be read through row locks, the account row first, or a removal
         # that commits a moment later is still missed.
         sql = [query["sql"] for query in queries.captured_queries]
-        account_locks = _row_locks(queries, User)
-        membership_locks = _row_locks(queries, OrganizationMembership)
+        account_locks = _main_table_row_locks(queries, User)
+        membership_locks = _main_table_row_locks(queries, OrganizationMembership)
         assert account_locks, sql
         assert membership_locks, sql
         assert account_locks[0] < membership_locks[0], sql
+
+    # The caller's authority is read again under the locks
+
+    def test_scoped_org_remove_refuses_when_caller_demoted_before_locks(
+        self, ws_admin_client, organization, workspace, second_workspace, target
+    ):
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_VIEWER)
+        _add_ws_membership(
+            target, second_workspace, organization, Level.WORKSPACE_VIEWER
+        )
+        actor = ws_admin_client.handler._force_user
+
+        with _caller_demoted_before_locks(
+            "accounts.views.rbac_views", actor, workspace
+        ):
+            resp = ws_admin_client.delete(
+                ORG_REMOVE_URL, {"user_id": str(target.id)}, format="json"
+            )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        assert get_error_message("WS_ADMIN_REQUIRED") in str(resp.json())
+        assert self._ws_row(target, workspace).is_active is True
+        assert self._ws_row(target, second_workspace).is_active is True
+
+    def test_scoped_org_remove_still_removes_when_caller_keeps_authority(
+        self, ws_admin_client, organization, workspace, second_workspace, target
+    ):
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_VIEWER)
+        _add_ws_membership(
+            target, second_workspace, organization, Level.WORKSPACE_VIEWER
+        )
+
+        resp = ws_admin_client.delete(
+            ORG_REMOVE_URL, {"user_id": str(target.id)}, format="json"
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        assert self._ws_row(target, workspace).is_active is False
+        assert self._ws_row(target, second_workspace).is_active is True
 
     # Workspace-scoped remove
 
@@ -3452,6 +3492,31 @@ class TestWorkspaceAdminScope:
         assert (row.is_active, row.deleted) == (True, False)
         assert row.level == Level.WORKSPACE_ADMIN
 
+    def test_ws_member_delete_refuses_when_caller_demoted_before_locks(
+        self,
+        role_ws_admin,
+        role_ws_admin_client,
+        organization,
+        workspace,
+        second_workspace,
+        target,
+    ):
+        self._ws_row_with_role(target, workspace, organization, Level.WORKSPACE_VIEWER)
+        self._ws_row_with_role(
+            target, second_workspace, organization, Level.WORKSPACE_VIEWER
+        )
+
+        with _caller_demoted_before_locks(
+            "accounts.views.workspace", role_ws_admin, workspace
+        ):
+            resp = role_ws_admin_client.delete(
+                _ws_member_delete_url(workspace.id, target.id)
+            )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        assert self._ws_row(target, workspace).is_active is True
+        assert self._ws_row(target, second_workspace).is_active is True
+
     def test_ws_member_delete_counts_workspaces_after_taking_the_locks(
         self, role_ws_admin_client, organization, workspace, second_workspace, target
     ):
@@ -3547,6 +3612,20 @@ def _row_locks(queries, model):
     ]
 
 
+def _main_table_row_locks(queries, model):
+    """Positions of the captured statements whose locked rows are ``model``'s:
+    its table is the statement's main FROM table, so an account lock that
+    only reads the membership table in an EXISTS subquery is not counted as
+    a membership lock."""
+    table = f'"{model._meta.db_table}"'
+    return [
+        i
+        for i, query in enumerate(queries.captured_queries)
+        if ("FOR UPDATE" in query["sql"] or "FOR NO KEY UPDATE" in query["sql"])
+        and query["sql"].split(" FROM ", 1)[-1].startswith(table)
+    ]
+
+
 def _row_writes(queries, model):
     """Positions of the captured UPDATE statements on ``model``'s table."""
     prefix = f'UPDATE "{model._meta.db_table}"'
@@ -3561,36 +3640,73 @@ def _workspace_removal_lands_first(target, workspace):
     """Patch the lock helper the workspace member delete takes so that, just
     before the locks, ``target``'s row in ``workspace`` is turned off: what
     that route sees when another removal of the target commits first."""
-    from accounts.utils import lock_account_and_membership as real
+    from accounts.services.member_role_service import lock_member_role_rows as real
 
-    def _lock(org, target_user):
+    def _lock(**kwargs):
         WorkspaceMembership._base_manager.filter(
             user=target, workspace=workspace
         ).update(is_active=False)
-        return real(org, target_user)
+        return real(**kwargs)
 
     return patch(
-        "accounts.views.workspace.lock_account_and_membership",
+        "accounts.views.workspace.lock_member_role_rows",
         side_effect=_lock,
     )
 
 
+def _caller_demoted_before_locks(view_module, actor, workspace):
+    """Patch the lock helper ``view_module`` takes so that, just before the
+    locks, ``actor``'s Workspace Admin row in ``workspace`` is turned into a
+    Workspace Member row: what the route sees when an org Admin's demotion of
+    the caller commits after the permission check and before the locks."""
+    from accounts.services.member_role_service import lock_member_role_rows as real
+
+    def _lock(**kwargs):
+        WorkspaceMembership._base_manager.filter(
+            user=actor, workspace=workspace
+        ).update(
+            level=Level.WORKSPACE_MEMBER,
+            role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+        )
+        return real(**kwargs)
+
+    return patch(f"{view_module}.lock_member_role_rows", side_effect=_lock)
+
+
+@contextmanager
 def _org_removal_lands_first(target, organization):
-    """Patch the lock helper the scoped remove and reactivate take so that,
+    """Patch the lock helpers the scoped remove and reactivate take so that,
     just before the locks, ``target``'s org membership is turned off: what
     they see when an org Admin's removal of the target commits first."""
+    from accounts.services.member_role_service import (
+        lock_member_role_rows as real_rows,
+    )
     from accounts.utils import lock_account_and_membership as real
 
-    def _lock(org, target_user):
+    def _land_removal():
         OrganizationMembership._base_manager.filter(
             user=target, organization=organization
         ).update(is_active=False)
+
+    def _lock(org, target_user):
+        _land_removal()
         return real(org, target_user)
 
-    return patch(
-        "accounts.views.rbac_views.lock_account_and_membership",
-        side_effect=_lock,
-    )
+    def _lock_rows(**kwargs):
+        _land_removal()
+        return real_rows(**kwargs)
+
+    with (
+        patch(
+            "accounts.views.rbac_views.lock_account_and_membership",
+            side_effect=_lock,
+        ),
+        patch(
+            "accounts.views.rbac_views.lock_member_role_rows",
+            side_effect=_lock_rows,
+        ),
+    ):
+        yield
 
 
 # ===================================================================
@@ -5082,3 +5198,134 @@ class TestReinviteRaceWithAdminRoleUpdate:
         ws_row = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
         assert ws_row.deleted is False
         assert ws_row.level == Level.WORKSPACE_MEMBER
+
+
+# ===================================================================
+# Workspace level edits of someone who has not accepted yet
+# ===================================================================
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestPendingInviteWorkspaceLevelEdit:
+    """A standalone workspace level edit of a pending invitee changes the
+    invite they will accept, never brings back a workspace taken off it, and
+    never turns a seat on before they accept."""
+
+    @pytest.fixture
+    def revoked_workspace(self, organization, user):
+        return Workspace.objects.create(
+            name="Pending Revoked",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+
+    @pytest.fixture
+    def invitee(self, organization):
+        account = _make_user(
+            organization, "pending-ws-edit@futureagi.com", "Member", Level.MEMBER
+        )
+        OrganizationMembership._base_manager.filter(
+            user=account, organization=organization
+        ).update(is_active=False)
+        return account
+
+    def _seat(self, account, workspace, *, is_active, deleted, ws_level):
+        org_row = OrganizationMembership._base_manager.get(
+            user=account, organization=workspace.organization
+        )
+        return WorkspaceMembership._base_manager.create(
+            workspace=workspace,
+            user=account,
+            role=Level.to_ws_role(ws_level),
+            level=ws_level,
+            organization_membership=org_row,
+            is_active=is_active,
+            deleted=deleted,
+            deleted_at=timezone.now() if deleted else None,
+        )
+
+    def _invite(self, inviter, organization, invitee, workspace, ws_level):
+        return OrganizationInvite.objects.create(
+            organization=organization,
+            invited_by=inviter,
+            target_email=invitee.email,
+            level=Level.MEMBER,
+            status=InviteStatus.PENDING,
+            workspace_access=[{"workspace_id": str(workspace.id), "level": ws_level}],
+        )
+
+    def test_workspace_taken_off_the_invite_is_not_given_back(
+        self, user, organization, workspace, revoked_workspace, invitee
+    ):
+        self._seat(
+            invitee,
+            workspace,
+            is_active=False,
+            deleted=False,
+            ws_level=Level.WORKSPACE_VIEWER,
+        )
+        self._seat(
+            invitee,
+            revoked_workspace,
+            is_active=False,
+            deleted=True,
+            ws_level=Level.WORKSPACE_MEMBER,
+        )
+        invite = self._invite(
+            user, organization, invitee, workspace, Level.WORKSPACE_VIEWER
+        )
+
+        with pytest.raises(member_role_service.MemberRoleUpdateError) as exc_info:
+            member_role_service.update_member_role(
+                organization=organization,
+                actor=user,
+                target_user_id=invitee.id,
+                ws_level=Level.WORKSPACE_MEMBER,
+                workspace_id=revoked_workspace.id,
+            )
+
+        assert exc_info.value.code == "WS_MEMBER_NOT_FOUND"
+        revoked = WorkspaceMembership._base_manager.get(
+            user=invitee, workspace=revoked_workspace
+        )
+        assert (revoked.is_active, revoked.deleted) == (False, True)
+        invite.refresh_from_db()
+        assert invite.workspace_access == [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+        ]
+
+    def test_workspace_on_the_invite_changes_the_invite_not_an_active_seat(
+        self, user, organization, workspace, invitee
+    ):
+        self._seat(
+            invitee,
+            workspace,
+            is_active=False,
+            deleted=False,
+            ws_level=Level.WORKSPACE_VIEWER,
+        )
+        invite = self._invite(
+            user, organization, invitee, workspace, Level.WORKSPACE_VIEWER
+        )
+
+        changes = member_role_service.update_member_role(
+            organization=organization,
+            actor=user,
+            target_user_id=invitee.id,
+            ws_level=Level.WORKSPACE_MEMBER,
+            workspace_id=workspace.id,
+        )
+
+        assert changes["ws_level"] == {
+            "old": Level.WORKSPACE_VIEWER,
+            "new": Level.WORKSPACE_MEMBER,
+        }
+        invite.refresh_from_db()
+        assert invite.workspace_access == [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+        ]
+        seat = WorkspaceMembership._base_manager.get(user=invitee, workspace=workspace)
+        assert seat.is_active is False
+        assert seat.level == Level.WORKSPACE_MEMBER

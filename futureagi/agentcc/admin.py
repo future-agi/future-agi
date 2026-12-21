@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import uuid
 from collections.abc import Iterable
 from functools import partial
@@ -23,6 +24,7 @@ from agentcc.models import (
     AgentccEEVirtualServer,
     AgentccGuardrailFeedback,
     AgentccGuardrailPolicy,
+    AgentccManagedUpstreamKey,
     AgentccMCPCredential,
     AgentccMCPOAuthClient,
     AgentccOrgConfig,
@@ -59,7 +61,16 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
     list_display = ("name", "owner", "status", "key_prefix", "created_at")
     list_filter = ("status",)
     search_fields = ("name", "owner", "key_prefix")
-    readonly_fields = ("user", "organization", "workspace", "created_at", "updated_at")
+    # The database sets the versions (migration 0057).
+    readonly_fields = (
+        "user",
+        "organization",
+        "workspace",
+        "created_at",
+        "updated_at",
+        "sync_version",
+        "gateway_notified_version",
+    )
 
     def has_add_permission(self, request):
         # Keys are issued only through the creating person's session flow.
@@ -725,3 +736,92 @@ class ManagedToolPriceRateAdmin(admin.ModelAdmin):
     @admin.action(description="Set markup to 2500 bps (25%)")
     def action_set_markup_2500_bps(self, request, queryset):
         self._bulk_set_markup(request, queryset, 2500)
+
+
+class _ManagedVendorKeyAdminForm(forms.ModelForm):
+    plaintext_api_key = forms.CharField(
+        required=False,
+        widget=forms.PasswordInput(render_value=False),
+        label="API key (write-only)",
+        help_text=(
+            "Paste a new upstream API key to encrypt and store. Stored encrypted "
+            "via CredentialManager and never shown again."
+        ),
+    )
+
+    class Meta:
+        model = AgentccManagedUpstreamKey
+        exclude = ("encrypted_key", "key_hash")
+
+    def clean(self):
+        cleaned_data = super().clean() or {}
+        raw_key = cleaned_data.get("plaintext_api_key")
+        if raw_key:
+            self.instance.encrypted_key = encrypt_token(raw_key)
+            if not self.instance.key_hash:
+                self.instance.key_hash = hashlib.sha256(
+                    raw_key.encode("utf-8")
+                ).hexdigest()[:16]
+        elif not self.instance.encrypted_key:
+            self.add_error(
+                "plaintext_api_key",
+                "An upstream API key is required when creating a managed key.",
+            )
+        return cleaned_data
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        raw_key = self.cleaned_data.get("plaintext_api_key")
+        if raw_key:
+            instance.encrypted_key = encrypt_token(raw_key)
+            if not instance.key_hash:
+                instance.key_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[
+                    :16
+                ]
+        if commit:
+            instance.save()
+        return instance
+
+
+@admin.register(AgentccManagedUpstreamKey)
+class AgentccManagedUpstreamKeyAdmin(admin.ModelAdmin):
+    form = _ManagedVendorKeyAdminForm
+    list_display = (
+        "provider_id",
+        "organization",
+        "label",
+        "status",
+        "readiness_indicator",
+        "masked_key",
+        "limit_usd",
+        "rotated_at",
+        "created_at",
+    )
+    list_filter = ("status", "provider_id")
+    search_fields = ("provider_id", "label", "key_hash")
+    readonly_fields = (
+        "id",
+        "key_hash",
+        "readiness_indicator",
+        "masked_key",
+        "created_at",
+        "rotated_at",
+    )
+
+    @admin.display(description="Readiness")
+    def readiness_indicator(self, obj):
+        encrypted = bool(
+            isinstance(obj.encrypted_key, str)
+            and obj.encrypted_key.startswith(ENCRYPTED_PREFIX)
+        )
+        if obj.status == AgentccManagedUpstreamKey.Status.ACTIVE and encrypted:
+            return "Ready (Managed)"
+        return "Needs Key"
+
+    @admin.display(description="API Key")
+    def masked_key(self, obj):
+        if isinstance(obj.encrypted_key, str) and obj.encrypted_key.startswith(
+            ENCRYPTED_PREFIX
+        ):
+            return "•••••••• (encrypted)"
+        return "Not configured"
