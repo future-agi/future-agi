@@ -172,9 +172,7 @@ class TestEpochShipGuardWinner:
                 agent_version_id=winner_version.id,
             )
 
-    def test_set_production_enforces_winner_grading_gate(
-        self, organization, workspace
-    ):
+    def test_set_production_enforces_winner_grading_gate(self, organization, workspace):
         winner_version, _, _ = _make_winner(
             organization, workspace, state=AgentFixRun.State.READY
         )
