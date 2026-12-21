@@ -132,8 +132,7 @@ def parse_excluded_scenarios(raw: bytes) -> dict[str, PairExclusion]:
             scenario_key=key,
             name=str(item.get("name") or "").strip(),
             code=code or "scenario_excluded",
-            message=message
-            or f"{key} is excluded for this environment and suite pair",
+            message=message or f"{key} is excluded for this environment and suite pair",
             checks=tuple(str(one) for one in checks or ()),
             writes=tuple(str(one) for one in writes or ()),
         )
@@ -252,9 +251,7 @@ def _pair_archive_keys(
             candidates.append(key)
     default_env_id = getattr(environment, "environment_version_id", None)
     default_suite_id = getattr(environment, "suite_version_id", None)
-    is_default_pair = (
-        environment_version_id is None and suite_version_id is None
-    ) or (
+    is_default_pair = (environment_version_id is None and suite_version_id is None) or (
         environment_version_id == default_env_id
         and suite_version_id == default_suite_id
     )
@@ -333,10 +330,7 @@ def pair_excluded_keys(
         pins=pins,
     )
     return frozenset(
-        token
-        for key in exclusions
-        for token in (key, registration_key(key))
-        if token
+        token for key in exclusions for token in (key, registration_key(key)) if token
     )
 
 
@@ -354,14 +348,11 @@ def refuse_excluded_scenarios(
     if not exclusions:
         return
     ignored = frozenset(ignore)
-    refused = [
-        key for key in scenario_keys if key in exclusions and key not in ignored
-    ]
+    refused = [key for key in scenario_keys if key in exclusions and key not in ignored]
     if not refused:
         return
     reasons = "; ".join(
-        exclusions[key].message or f"{key} ({exclusions[key].code})"
-        for key in refused
+        exclusions[key].message or f"{key} ({exclusions[key].code})" for key in refused
     )
     raise HostedHarnessError(
         "scenario_excluded",

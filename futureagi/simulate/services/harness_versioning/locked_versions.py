@@ -551,10 +551,7 @@ def select_split(
     if scenario_keys:
         refuse_excluded_scenarios(scenario_keys, exclusions)
     excluded_keys = frozenset(
-        token
-        for key in exclusions
-        for token in (key, registration_key(key))
-        if token
+        token for key in exclusions for token in (key, registration_key(key)) if token
     )
     blocked = _blocked_members(
         members, production_bound(environment, pins) | excluded_keys

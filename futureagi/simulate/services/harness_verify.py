@@ -214,9 +214,7 @@ def _carried(
     seen = (set(chosen.seen_keys) if chosen is not None else set()).union(shown)
     excluded = _pair_excluded_keys(environment, environment.suite_version_id)
     keys = [
-        key
-        for key in _suite_keys(environment.suite_version_id)
-        if key not in excluded
+        key for key in _suite_keys(environment.suite_version_id) if key not in excluded
     ]
     new = [key for key in keys if key not in held and key not in seen]
     target = round(len(held.union(seen, new)) / HELD_BACK_SHARE)
