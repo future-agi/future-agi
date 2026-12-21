@@ -214,6 +214,7 @@ class CaseBundle:
     expected_outcome: ExpectedOutcomePart
     also_from: int
     duplicate_of: DuplicateOf | None
+    simulated: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -339,6 +340,59 @@ def is_production(evidence_import: EvidenceImport) -> bool:
     if is_declared(evidence_import):
         return evidence_import.declared_production
     return not is_simulated(evidence_import)
+
+
+def simulated_source_ids(
+    evidence_import: EvidenceImport,
+    evidence: Mapping[str, SourceEvidence | None],
+) -> frozenset[str]:
+    """Return ``source_id`` values whose calls originated from our simulator.
+
+    A voice provider's Observe project can hold both real production calls and
+    simulated calls placed against the same assistant.  Match each call's
+    provider call IDs (for example ``vapi.call_id`` / ``retell.call_id``)
+    against ``CallExecution`` records in the same organization.
+    """
+    if is_simulated(evidence_import):
+        return frozenset(evidence.keys())
+    if is_declared(evidence_import) or evidence_import.project is None:
+        return frozenset()
+    ids_by_source: dict[str, set[str]] = {}
+    all_candidate_ids: set[str] = set()
+    for source_id, source in evidence.items():
+        if source is None:
+            continue
+        candidates = set(source.provider_call_ids)
+        if evidence_import.source_kind == EvidenceImport.SourceKind.CALL:
+            candidates.add(source_id)
+        if candidates:
+            ids_by_source[source_id] = candidates
+            all_candidate_ids.update(candidates)
+    if not all_candidate_ids:
+        return frozenset()
+    from simulate.models import CallExecution
+
+    org_id = evidence_import.project.organization_id
+    matched_rows = CallExecution.no_workspace_objects.filter(
+        test_execution__run_test__organization_id=org_id,
+        deleted=False,
+    ).filter(
+        Q(service_provider_call_id__in=all_candidate_ids)
+        | Q(customer_call_id__in=all_candidate_ids)
+    ).values_list("service_provider_call_id", "customer_call_id")
+    matched_ids: set[str] = set()
+    for svc_id, cust_id in matched_rows:
+        if svc_id:
+            matched_ids.add(svc_id)
+        if cust_id:
+            matched_ids.add(cust_id)
+    if not matched_ids:
+        return frozenset()
+    return frozenset(
+        source_id
+        for source_id, candidates in ids_by_source.items()
+        if candidates & matched_ids
+    )
 
 
 def environment_evidence_import(
@@ -1136,6 +1190,7 @@ def import_bundle(
             else:
                 deferred_ids.add(case.source_id)
     transcript = is_transcript(evidence_import)
+    sim_ids = simulated_source_ids(evidence_import, current)
     case_bundles = tuple(
         _case(
             case,
@@ -1150,6 +1205,7 @@ def import_bundle(
                 repeated.get(case.duplicate_of_id) if case.duplicate_of_id else None
             ),
             deferred=case.parts is not None and case.source_id in deferred_ids,
+            simulated=case.source_id in sim_ids,
         )
         for case in cases
     )
@@ -1766,6 +1822,7 @@ def _case(
     also_from: int = 0,
     duplicate_of: DuplicateOf | None = None,
     deferred: bool = False,
+    simulated: bool | None = None,
 ) -> CaseBundle:
     """One case as the review shows it; ``stored`` is a transcript case's text and
     ``name`` what any other case is called (blank for an Observe source).
@@ -1801,6 +1858,7 @@ def _case(
                 ),
                 also_from=also_from,
                 duplicate_of=duplicate_of,
+                simulated=simulated,
             )
         # A drafted, blocked or added case keeps what became of it; only one
         # still waiting reads as unavailable. Its evidence is gone either way.
@@ -1838,6 +1896,7 @@ def _case(
             expected_outcome=ExpectedOutcomePart(status="missing", reason=reason),
             also_from=also_from,
             duplicate_of=duplicate_of,
+            simulated=simulated,
         )
     digest = evidence_digest(evidence)
     tools = _tools(evidence)
@@ -1881,6 +1940,7 @@ def _case(
         expected_outcome=expected,
         also_from=also_from,
         duplicate_of=duplicate_of,
+        simulated=simulated,
     )
 
 
@@ -2262,13 +2322,33 @@ def evidence_document(
         by_slot, _method, reason = _analysed_sources(cases, evidence)
         redacted = {slot: redact(text, hits) for slot, (text, hits) in by_slot.items()}
     lines = _document_head(evidence_import, reason)
+    sim_ids = simulated_source_ids(evidence_import, evidence)
+    present_ids = [case.source_id for case in cases if evidence.get(case.source_id) is not None]
+    mixed_provenance = (
+        not is_declared(evidence_import)
+        and not is_failing_case(evidence_import)
+        and any(sid in sim_ids for sid in present_ids)
+        and any(sid not in sim_ids for sid in present_ids)
+    )
+    if mixed_provenance:
+        lines.append(
+            "# This import mixes simulated and production calls; each case header "
+            "marks its provenance. Never write a simulated case as something a "
+            "customer did."
+        )
     for case in cases:
         source = evidence.get(case.source_id)
         if source is None:
             continue
         lines += [
             "",
-            _document_case(evidence_import, case, source),
+            _document_case(
+                evidence_import,
+                case,
+                source,
+                simulated=case.source_id in sim_ids,
+                mixed_provenance=mixed_provenance,
+            ),
             f"-- transcript: {_transcript(source).status}",
         ]
         for i, turn in enumerate(source.turns):
@@ -2394,7 +2474,12 @@ def _document_head(evidence_import: EvidenceImport, reason: str) -> list[str]:
 
 
 def _document_case(
-    evidence_import: EvidenceImport, case: EvidenceImportCase, source: SourceEvidence
+    evidence_import: EvidenceImport,
+    case: EvidenceImportCase,
+    source: SourceEvidence,
+    *,
+    simulated: bool = False,
+    mixed_provenance: bool = False,
 ) -> str:
     if is_failing_case(evidence_import):
         return (
@@ -2411,12 +2496,17 @@ def _document_case(
             f"traces {', '.join(source.trace_ids)}, "
             f"{source.started_at.isoformat()} to {source.ended_at.isoformat()})"
         )
+    provenance = ""
+    if mixed_provenance:
+        provenance = ", simulated" if simulated else ", production"
+    elif simulated and not is_simulated(evidence_import):
+        provenance = ", simulated"
     if source.started_at is None or source.ended_at is None:
         noun = source_noun(evidence_import.source_kind)
-        return f"== case {case.id} ({noun} {case.source_id})"
+        return f"== case {case.id} ({noun} {case.source_id}{provenance})"
     return (
-        f"== case {case.id} ({evidence_import.source_kind} {case.source_id}, "
-        f"traces {', '.join(source.trace_ids)}, "
+        f"== case {case.id} ({evidence_import.source_kind} {case.source_id}"
+        f"{provenance}, traces {', '.join(source.trace_ids)}, "
         f"{source.started_at.isoformat()} to {source.ended_at.isoformat()})"
     )
 

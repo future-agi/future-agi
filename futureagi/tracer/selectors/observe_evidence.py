@@ -125,6 +125,7 @@ class SourceEvidence:
     labels_truncated: bool = False
     expected: str | None = None
     expected_truncated: bool = False
+    provider_call_ids: tuple[str, ...] = ()
 
 
 def observe_evidence(
@@ -315,7 +316,43 @@ def _evidence(
         tool_calls=calls,
         tool_calls_truncated=calls_truncated,
         labels=labels,
+        provider_call_ids=_extract_provider_call_ids(roots),
     )
+
+
+_PROVIDER_CALL_ID_KEYS = (
+    "vapi.call_id",
+    "retell.call_id",
+    "provider_call_id",
+    "call.id",
+)
+
+
+def _extract_provider_call_ids(roots: list[CHSpan]) -> tuple[str, ...]:
+    """Extract non-empty voice provider call IDs from root span attributes."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for root in roots:
+        raw_attrs = getattr(root, "span_attributes", None)
+        if isinstance(raw_attrs, str):
+            try:
+                raw_attrs = json.loads(raw_attrs)
+            except ValueError:
+                raw_attrs = None
+        if not isinstance(raw_attrs, Mapping):
+            continue
+        candidates: list[Any] = [raw_attrs.get(k) for k in _PROVIDER_CALL_ID_KEYS]
+        for ns in ("vapi", "retell"):
+            nested = raw_attrs.get(ns)
+            if isinstance(nested, Mapping):
+                candidates.append(nested.get("call_id"))
+        for val in candidates:
+            if isinstance(val, str):
+                cleaned = val.strip()
+                if cleaned and cleaned not in seen:
+                    seen.add(cleaned)
+                    found.append(cleaned)
+    return tuple(found)
 
 
 _CHILD_SPAN_TYPES = frozenset({"llm", "agent", "chain"})
