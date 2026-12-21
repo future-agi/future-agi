@@ -350,6 +350,7 @@ def test_download_legacy_experiment_csv_excludes_other_experiment_eval_and_reaso
     )
     edt_a.columns.add(exp_a_out, exp_a_eval, exp_a_reason)
     exp_a.experiments_datasets.add(edt_a)
+    exp_a.user_eval_template_ids.add(metric)
 
     # Experiment B (legacy: snapshot_dataset=None) on the same shared base dataset
     exp_b_out = Column.no_workspace_objects.create(
@@ -383,6 +384,7 @@ def test_download_legacy_experiment_csv_excludes_other_experiment_eval_and_reaso
     )
     edt_b.columns.add(exp_b_out, exp_b_eval, exp_b_reason)
     exp_b.experiments_datasets.add(edt_b)
+    exp_b.user_eval_template_ids.add(metric)
 
     row = Row.no_workspace_objects.create(dataset=dataset, order=1)
     for col, val in [
