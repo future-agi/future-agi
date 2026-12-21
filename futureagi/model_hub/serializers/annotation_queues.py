@@ -1395,7 +1395,7 @@ class QueueExportRowSerializer(serializers.Serializer):
     # Keyed by eval metric name -> single eval entry or list when multiple exist.
     evals = serializers.DictField(child=JsonValueField())
     # Polymorphic across source types and content_unavailable markers.
-    source = JsonValueField(allow_null=True)
+    source = JsonValueField(allow_null=True)  # type: ignore[assignment]
 
 
 class QueueExportAnnotationsResponseSerializer(serializers.Serializer):
