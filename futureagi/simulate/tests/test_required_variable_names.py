@@ -1136,3 +1136,68 @@ def test_pass_from_creation_clears_inherited_choices_when_check_choices_is_none(
     assert _names(child) == ["CHECK_ONLY"]
     assert _runtime(child).required_variable_choices == []
     assert _payload(child)[REQUIRED_NAMES_FROM_PARENT] is False
+
+
+@pytest.mark.usefixtures("storage")
+def test_no_parent_connected_version_keeps_own_choices_at_first_reading(agent):
+    group = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
+    version = _connect(agent, required_names=[], required_choices=[group])
+    assert _names(version) is None
+    assert _runtime(version).parent_id is None
+    assert _runtime(version).required_variable_choices == [
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    ]
+
+    _store(version, agent, _contract("OTHER_NAME"))
+
+    assert _names(version) == ["OTHER_NAME"]
+    assert _runtime(version).required_variable_choices == [
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    ]
+
+
+@pytest.mark.usefixtures("storage")
+def test_no_parent_connected_version_keeps_own_choices_in_ensure_environment_agent(
+    agent, user, workspace, monkeypatch
+):
+    group = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
+    version = _connect(agent, required_names=[], required_choices=[group])
+    monkeypatch.setattr(
+        service, "create_agent_version", lambda *_args, **_kwargs: version
+    )
+
+    _create_environment(
+        user,
+        workspace,
+        CreationCheck(
+            report={},
+            required_variable_names=["CHECK_ONLY"],
+            required_variable_choices=None,
+        ),
+        "no-parent-keeps-own-choices",
+    )
+
+    assert _names(version) == ["CHECK_ONLY"]
+    assert _runtime(version).required_variable_choices == [
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    ]
+
+
+@pytest.mark.usefixtures("storage")
+def test_no_parent_connected_version_keeps_own_choices_in_pass_from_creation(agent):
+    group = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
+    version = _connect(agent, required_names=[], required_choices=[group])
+
+    service._pass_from_creation(
+        version,
+        CreationCheck(
+            report={"ok": True},
+            required_variable_names=["CHECK_ONLY"],
+            required_variable_choices=None,
+        ),
+    )
+
+    assert _names(version) == ["CHECK_ONLY"]
+    assert _runtime(version).required_variable_choices == [
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    ]

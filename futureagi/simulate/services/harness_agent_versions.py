@@ -543,6 +543,24 @@ def replaces_parent_required_names(
     return current is None or mark is True or (mark is None and pending)
 
 
+def replaces_parent_choices(
+    runtime: HarnessAgentVersionRuntime,
+    payload: Mapping[str, Any] | None,
+    *,
+    pending: bool,
+) -> bool:
+    """Whether a writer replaces inherited parent choices.
+
+    Unlike required variable names (where ``None`` means unknown), a no-parent
+    connected version can hold its own either-or choice groups alongside
+    ``required_variable_names=None`` at creation time; those choices must never
+    be replaced as if inherited from a parent.
+    """
+    mark = (payload or {}).get(REQUIRED_NAMES_FROM_PARENT)
+    has_parent = getattr(runtime, "parent_id", None) is not None
+    return mark is True or (mark is None and pending and has_parent)
+
+
 def merge_required_names(
     current: list[str] | None,
     payload: Mapping[str, Any] | None,
@@ -6178,8 +6196,8 @@ def _write_preflight_pass(
         "preflight_report": merged_report,
         "updated_at": now,
     }
-    replacing_parent = replaces_parent_required_names(
-        getattr(runtime, "required_variable_names", None),
+    replacing_parent_choices = replaces_parent_choices(
+        runtime,
         runtime.agent_payload,
         pending=True,
     )
@@ -6195,8 +6213,8 @@ def _write_preflight_pass(
             finished["agent_payload"] = own_payload
     if (
         required_variable_choices is not None
-        or (required_variable_names is not None and replacing_parent)
-    ) and (required_variable_choices or replacing_parent):
+        or (required_variable_names is not None and replacing_parent_choices)
+    ) and (required_variable_choices or replacing_parent_choices):
         finished["required_variable_choices"] = merged_choices(
             runtime,
             required_variable_choices or (),
@@ -6204,7 +6222,7 @@ def _write_preflight_pass(
                 "required_variable_names",
                 getattr(runtime, "required_variable_names", None),
             ),
-            replace=replacing_parent,
+            replace=replacing_parent_choices,
         )
     rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id)
     if only_if_pending:
@@ -6820,8 +6838,8 @@ def ensure_environment_agent(
     checked_required = getattr(check, "required_variable_names", None)
     if runtime.preflight_status == Status.PENDING and checked_required is not None:
         # A reading may have listed names already: the check adds its own, never erases.
-        replacing_parent = replaces_parent_required_names(
-            getattr(runtime, "required_variable_names", None),
+        replacing_parent_choices = replaces_parent_choices(
+            runtime,
             stored,
             pending=True,
         )
@@ -6836,12 +6854,12 @@ def ensure_environment_agent(
             stored = own_payload
             finished["agent_payload"] = stored
         checked_choices = check.required_variable_choices
-        if checked_choices or replacing_parent:
+        if checked_choices or replacing_parent_choices:
             finished["required_variable_choices"] = merged_choices(
                 runtime,
                 checked_choices or (),
                 required,
-                replace=replacing_parent,
+                replace=replacing_parent_choices,
             )
     updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         id=runtime.id

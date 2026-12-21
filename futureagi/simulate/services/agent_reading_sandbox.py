@@ -2141,7 +2141,7 @@ def _store_required_names(
         merge_required_names,
         merged_choices,
         reading_required_names,
-        replaces_parent_required_names,
+        replaces_parent_choices,
     )
 
     # Storing the document may have saved the payload (the prompt's own mark comes off),
@@ -2164,8 +2164,8 @@ def _store_required_names(
         )
         return
     pending = locked.preflight_status == Status.PENDING
-    replacing_parent = replaces_parent_required_names(
-        locked.required_variable_names,
+    replacing_parent_choices = replaces_parent_choices(
+        locked,
         locked.agent_payload,
         pending=pending,
     )
@@ -2181,8 +2181,10 @@ def _store_required_names(
     }
     if own_payload is not None:
         changes["agent_payload"] = own_payload
-    choices = merged_choices(locked, (), required, replace=replacing_parent)
-    if replacing_parent or choices != list(locked.required_variable_choices or ()):
+    choices = merged_choices(locked, (), required, replace=replacing_parent_choices)
+    if replacing_parent_choices or choices != list(
+        locked.required_variable_choices or ()
+    ):
         changes["required_variable_choices"] = choices
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=locked.id).update(
         **changes
