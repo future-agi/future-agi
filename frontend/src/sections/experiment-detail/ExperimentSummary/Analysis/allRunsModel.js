@@ -16,6 +16,7 @@ import { displayCost } from "./verdictItems";
 import { fmtPrice } from "./summaryPrice";
 import { ptsDelta, timeDeltaWords } from "src/sections/common/Runs/runNumbers";
 import { SUCCESS_RULE_TEXT } from "src/sections/common/Runs/successRule";
+import { toCsv } from "src/sections/common/export/writers";
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 
@@ -252,3 +253,53 @@ export function allRunsCatalog({ evals = [], maxTrials = 1, hasRank = false }) {
  */
 export const allRunsChartWord = (evalCount) =>
   Number(evalCount) >= 4 ? "Radar" : "Bars";
+
+/**
+ * Build an RFC 4180 CSV (with OWASP formula-injection neutralization via toCsv)
+ * for the Experiment Summary All Runs table.
+ */
+export function allRunsToCsv(
+  rows = [],
+  evals = [],
+  { hasRank = false, maxTrials = 1 } = {},
+) {
+  const columns = [
+    { key: "run", label: "Run" },
+    ...(hasRank ? [{ key: "rank", label: "Ranking" }] : []),
+    { key: "success_rate", label: "Success rate" },
+    ...(maxTrials > 1
+      ? [{ key: "reliable_rate", label: `Reliable on all ${maxTrials} tries` }]
+      : []),
+    { key: "cost_per_row", label: "Cost per task" },
+    { key: "p50_ms", label: "Time per task (ms)" },
+    { key: "pass_rate", label: "Passes every eval" },
+    { key: "errored_rows", label: "Errors" },
+    ...evals.map((m) => ({ key: `eval:${m.key}`, label: m.name })),
+    { key: "p99_ms", label: "Time p99 (ms)" },
+    { key: "avg_tokens", label: "Tokens per task" },
+    { key: "cost_total", label: "Total cost" },
+  ];
+
+  const dataRows = (rows ?? []).map((r) => {
+    const out = {
+      run: r.name || r.label || r.run_id || "",
+      rank: r.rank ?? "",
+      success_rate: isNum(r.success_rate) ? r.success_rate : "",
+      reliable_rate: isNum(r.reliable_rate) ? r.reliable_rate : "",
+      cost_per_row: isNum(r.cost_per_row) ? r.cost_per_row : "",
+      p50_ms: isNum(r.latency_p50_ms) ? r.latency_p50_ms : "",
+      pass_rate: isNum(r.pass_rate) ? r.pass_rate : "",
+      errored_rows: isNum(r.errored_rows) ? r.errored_rows : "",
+      p99_ms: isNum(r.latency_p99_ms) ? r.latency_p99_ms : "",
+      avg_tokens: isNum(r.avg_tokens) ? r.avg_tokens : "",
+      cost_total: isNum(r.cost_total) ? r.cost_total : "",
+    };
+    for (const m of evals ?? []) {
+      const entry = (m.per_run ?? []).find((p) => p.run_id === r.run_id);
+      out[`eval:${m.key}`] = isNum(entry?.value) ? entry.value : "";
+    }
+    return out;
+  });
+
+  return toCsv(dataRows, columns);
+}
