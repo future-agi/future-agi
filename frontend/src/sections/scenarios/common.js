@@ -1,3 +1,6 @@
+export const SCENARIOS_DOCS_URL =
+  "https://docs.futureagi.com/docs/environments/concepts/scenarios-and-trials";
+
 import { z } from "zod";
 import { AGENT_TYPES } from "../agents/constants";
 
