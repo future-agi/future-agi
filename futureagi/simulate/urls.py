@@ -22,6 +22,12 @@ from simulate.views.chat_simulation import (
     TestExecutionChatBatchView,
 )
 from simulate.views.debug_analysis import TestExecutionDebugAnalysisView
+from simulate.views.env_hub import (
+    EnvHubPublicEnvironmentDetailView,
+    EnvHubPublicEnvironmentListView,
+    EnvHubPublicEnvironmentReplaysView,
+    EnvHubPublicEnvironmentTasksView,
+)
 from simulate.views.harness_named_suites import HarnessNamedSuiteViewSet
 from simulate.views.harness_quality_review import (
     HarnessScenarioQualityReviewBulkView,
@@ -1286,5 +1292,29 @@ urlpatterns += [
         _RELEASE_PUBLISHING + "installs/",
         HarnessReleasePublishingViewSet.as_view({"get": "installs"}),
         name="harness-release-installs",
+    ),
+]
+
+_ENV_HUB_PUBLIC = "api/hub/public/"
+urlpatterns += [
+    path(
+        _ENV_HUB_PUBLIC + "environments/",
+        EnvHubPublicEnvironmentListView.as_view(),
+        name="env-hub-public-environments",
+    ),
+    path(
+        _ENV_HUB_PUBLIC + "environments/<str:handle>/<str:name>/",
+        EnvHubPublicEnvironmentDetailView.as_view(),
+        name="env-hub-public-environment-detail",
+    ),
+    path(
+        _ENV_HUB_PUBLIC + "environments/<str:handle>/<str:name>/tasks/",
+        EnvHubPublicEnvironmentTasksView.as_view(),
+        name="env-hub-public-environment-tasks",
+    ),
+    path(
+        _ENV_HUB_PUBLIC + "environments/<str:handle>/<str:name>/replays/",
+        EnvHubPublicEnvironmentReplaysView.as_view(),
+        name="env-hub-public-environment-replays",
     ),
 ]
