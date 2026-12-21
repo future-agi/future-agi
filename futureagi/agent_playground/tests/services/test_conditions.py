@@ -441,7 +441,7 @@ def test_jinja2_templating_supports_filters_and_control_expressions() -> None:
                 "template_format": "jinja2",
                 "conditions": [
                     {
-                        "left": "{{ A.items | length }}",
+                        "left": "{{ A.tags | length }}",
                         "operator": ">=",
                         "right": 3,
                     },
@@ -455,11 +455,11 @@ def test_jinja2_templating_supports_filters_and_control_expressions() -> None:
         ]
     }
     assert config_errors(config, strict=True) == []
-    assert conditions.config_references(config) == ["A.items", "A.role"]
+    assert conditions.config_references(config) == ["A.tags", "A.role"]
     assert (
-        select_branch(config, {"A.items": [1, 2, 3], "A.role": "admin"}) == "long_list"
+        select_branch(config, {"A.tags": [1, 2, 3], "A.role": "admin"}) == "long_list"
     )
-    assert select_branch(config, {"A.items": [1, 2], "A.role": "admin"}) == "else"
+    assert select_branch(config, {"A.tags": [1, 2], "A.role": "admin"}) == "else"
 
 
 @pytest.mark.unit
@@ -503,4 +503,5 @@ def test_jinja2_templating_is_sandboxed_and_validates_syntax() -> None:
             }
         ]
     }
-    assert select_branch(unsafe, {"A.x": "hello"}) == "else"
+    with pytest.raises(ValueError, match="Invalid Jinja2 template"):
+        select_branch(unsafe, {"A.x": "hello"})
