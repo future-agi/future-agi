@@ -546,8 +546,24 @@ class TestOnALockedPair:
     def test_live_relock_leaving_out_prior_test_case_keeps_it_held_back(
         self, environment
     ):
-        _lock(environment, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
-        lock_b = _lock(environment, test=[], train=[KEYS[1]])
+        first = _lock(environment, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+        lock_b = HarnessLockedVersion.no_workspace_objects.create(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+            label="2026.11.2",
+            locked_at=timezone.now(),
+            train_count=1,
+            test_count=0,
+        )
+        for member in HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=first, split="train"
+        ):
+            HarnessLockedVersionMember.no_workspace_objects.create(
+                locked_version=lock_b,
+                scenario_id=member.scenario_id,
+                split=member.split,
+            )
 
         chosen = ensure_held_back(environment)
 
