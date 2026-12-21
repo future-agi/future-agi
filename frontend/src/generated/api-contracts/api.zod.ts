@@ -175140,6 +175140,36 @@ export const TracerFeedIssuesOverviewListResponse = zod.object({
 });
 
 /**
+ * GET /tracer/feed/issues/{cluster_id}/rca-trace/
+ */
+export const TracerFeedIssuesRcaTraceListParams = zod.object({
+  cluster_id: zod.string(),
+});
+
+export const tracerFeedIssuesRcaTraceListResponseStatusDefault = true;
+
+export const TracerFeedIssuesRcaTraceListResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerFeedIssuesRcaTraceListResponseStatusDefault),
+  result: zod.object({
+    trace: zod.array(
+      zod.object({
+        type: zod.string().min(1),
+        text: zod.string().optional(),
+        call_id: zod.string().min(1).optional(),
+        tool: zod.string().min(1).optional(),
+        args: zod.looseObject({}).optional(),
+        result: zod.looseObject({}).optional(),
+        synthesis: zod.string().optional(),
+        fix: zod.string().optional(),
+        confidence: zod.string().min(1).optional(),
+      }),
+    ),
+  }),
+});
+
+/**
  * Resolve an old issue ID to its active redirect target.
  */
 export const TracerFeedIssuesRedirectListParams = zod.object({
