@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { render, screen, within } from "src/utils/test-utils";
 
 import StoredRuleDrawer from "../StoredRuleDrawer";
 
@@ -35,7 +35,8 @@ describe("a saved-only check's drawer names its action in words", () => {
   ])("reads a stored %s action as %s", async (stored, name) => {
     renderDrawer({ action: stored });
     const dialog = await screen.findByRole("dialog", { name: "PII detection" });
-    expect(dialog).toHaveTextContent(`Action: ${name}`);
-    expect(dialog).not.toHaveTextContent(`Action: ${stored}`);
+    // Action is a label/value detail row: the value cell reads the name.
+    const value = within(dialog).getByText("Action").nextElementSibling;
+    expect(value).toHaveTextContent(new RegExp(`^${name}$`));
   });
 });

@@ -128,6 +128,7 @@ function SubTabLabel({ label, badgeCount }) {
         <Chip
           component="span"
           size="small"
+          variant="outlined"
           color="warning"
           label={badgeCount}
           data-testid="approvals-pending-count"

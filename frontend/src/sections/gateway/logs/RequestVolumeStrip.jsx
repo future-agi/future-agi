@@ -187,6 +187,20 @@ export default function RequestVolumeStrip({ filters, now }) {
     [theme, okColor, errorColor, refusedColor, hasRefused, buckets, day, utc],
   );
 
+  const retryButton = (
+    <Button
+      variant="outlined"
+      color="inherit"
+      size="small"
+      onClick={() => {
+        if (oldest.isError) oldest.refetch?.();
+        if (isError) refetch?.();
+      }}
+    >
+      Try again
+    </Button>
+  );
+
   let body;
   if (none) {
     body = (
@@ -198,22 +212,7 @@ export default function RequestVolumeStrip({ filters, now }) {
     body = <Skeleton variant="rounded" height={CHART_HEIGHT} />;
   } else if ((isError || oldest.isError) && !displayed) {
     body = (
-      <Alert
-        severity="error"
-        action={
-          <Button
-            variant="outlined"
-            color="inherit"
-            size="small"
-            onClick={() => {
-              if (oldest.isError) oldest.refetch?.();
-              if (isError) refetch?.();
-            }}
-          >
-            Try again
-          </Button>
-        }
-      >
+      <Alert severity="error" action={retryButton}>
         Request volume could not be loaded.
       </Alert>
     );
@@ -295,7 +294,14 @@ export default function RequestVolumeStrip({ filters, now }) {
           {hasRefused && <LegendItem color={refusedColor} label="Refused" />}
         </Box>
       </Box>
-      {/* A refetch and stale data are reported once, above the table. */}
+      {/* The table reports only the logs read, so a failed volume refresh
+          says here that the chart shows the last successful load. */}
+      {(isError || oldest.isError) && displayed && (
+        <Alert severity="warning" action={retryButton} sx={{ mt: 0.5 }}>
+          Request volume could not be refreshed. Showing stale data from the
+          last successful load.
+        </Alert>
+      )}
       <Box sx={{ mt: 0.5 }}>{body}</Box>
     </Box>
   );

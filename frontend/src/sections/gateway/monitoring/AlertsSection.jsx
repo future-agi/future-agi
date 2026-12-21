@@ -110,8 +110,8 @@ function Clipped({ value, secondary }) {
 Clipped.propTypes = { value: PropTypes.node, secondary: PropTypes.bool };
 
 // One 32 px ⋯ menu holds a row's actions, in the grid and on phone cards.
-// Below Admin the trigger is disabled and its tooltip says why. Each item
-// keeps a full accessible name ("Delete rule x"); red stays on the confirm.
+// Below Admin the trigger is disabled and its tooltip says why. The trigger
+// names the row ("Actions for x"); red stays on the confirm.
 function CardActions({ name, items, canEdit }) {
   const [anchor, setAnchor] = useState(null);
   return (

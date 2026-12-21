@@ -6,16 +6,12 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import IconButton from "@mui/material/IconButton";
-import ListItemIcon from "@mui/material/ListItemIcon";
-import ListItemText from "@mui/material/ListItemText";
-import Menu from "@mui/material/Menu";
-import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 import ContentSkeleton from "src/components/content-skeleton";
-import Iconify from "src/components/iconify";
 
 import ConfirmDialog from "../components/ConfirmDialog";
 import EventTime from "../components/EventTime";
@@ -138,47 +134,41 @@ function ActiveCell({ data, context }) {
 }
 ActiveCell.propTypes = { data: PropTypes.object, context: PropTypes.object };
 
-// One ⋯ menu per row. Send test delivers one email to the alert's
-// recipients through its stored provider now, without spending its
-// cooldown; Edit and Delete change it (Delete asks first).
+// Send test delivers one email to the alert's recipients through its stored
+// provider now, without spending its cooldown; Edit and Delete change it
+// (Delete asks first).
 function RowActions({ data, context }) {
-  const [anchor, setAnchor] = useState(null);
-  const close = () => setAnchor(null);
-  const run = (fn) => () => {
-    close();
-    fn(data);
-  };
   return (
-    <Cell>
-      <IconButton
+    <Stack direction="row" gap={0.5} alignItems="center" sx={{ height: 1 }}>
+      <Button
         size="small"
-        aria-label={`Actions for ${data.name}`}
-        aria-haspopup="menu"
-        onClick={(event) => setAnchor(event.currentTarget)}
+        variant="outlined"
+        onClick={() => context.onTest(data)}
+        disabled={context.testing}
+        aria-label={`Send a test email for ${data.name}`}
+        sx={{ whiteSpace: "nowrap" }}
       >
-        <Iconify icon="solar:menu-dots-bold" width={16} />
-      </IconButton>
-      <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={close}>
-        <MenuItem onClick={run(context.onTest)} disabled={context.testing}>
-          <ListItemIcon>
-            <Iconify icon="solar:letter-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText>Send test</ListItemText>
-        </MenuItem>
-        <MenuItem onClick={run(context.onEdit)}>
-          <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText>Edit</ListItemText>
-        </MenuItem>
-        <MenuItem onClick={run(context.onDelete)}>
-          <ListItemIcon>
-            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText>Delete</ListItemText>
-        </MenuItem>
-      </Menu>
-    </Cell>
+        Send test
+      </Button>
+      <Tooltip title="Edit">
+        <IconButton
+          size="small"
+          aria-label={`Edit ${data.name}`}
+          onClick={() => context.onEdit(data)}
+        >
+          <Glyph name="edit" />
+        </IconButton>
+      </Tooltip>
+      <Tooltip title="Delete">
+        <IconButton
+          size="small"
+          aria-label={`Delete ${data.name}`}
+          onClick={() => context.onDelete(data)}
+        >
+          <Glyph name="delete" />
+        </IconButton>
+      </Tooltip>
+    </Stack>
   );
 }
 RowActions.propTypes = { data: PropTypes.object, context: PropTypes.object };
@@ -225,9 +215,8 @@ const COLUMNS = [
   {
     colId: "actions",
     headerName: "",
-    width: 56,
-    minWidth: 56,
-    maxWidth: 56,
+    minWidth: 200,
+    flex: 0.8,
     sortable: false,
     resizable: false,
     cellRenderer: RowActions,

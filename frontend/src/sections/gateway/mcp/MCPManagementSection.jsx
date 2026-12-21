@@ -123,6 +123,8 @@ function ApprovalsTabLabel({ count, label }) {
       <Chip
         component="span"
         size="small"
+        variant="outlined"
+        color="warning"
         aria-hidden="true"
         data-testid="approvals-pending-count"
         label={count}

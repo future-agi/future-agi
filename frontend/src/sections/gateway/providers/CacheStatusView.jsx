@@ -18,7 +18,6 @@ import { paths } from "src/routes/paths";
 import GatewayEmptyState from "../components/GatewayEmptyState";
 import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 import MetricStrip from "src/components/metric-strip";
-import { CACHE_CONFIG_KEY, CACHE_CONFIG_PATH_ENV } from "../utils/cacheSetup";
 import {
   gatewayCacheEnabled,
   notEnforcedReason,
@@ -53,16 +52,21 @@ const CacheOffState = ({ config }) => {
   const navigate = useNavigate();
   const reason = notEnforcedReason({ data: config }, "cache");
   return (
-    <GatewayEmptyState
-      icon="cache"
-      title="Response caching is off"
-      titleComponent="h2"
-      description={`This gateway does not run a response cache, so no request is answered from cache.${
-        reason ? ` Reason: ${reason.replace(/\.$/, "")}.` : ""
-      } To turn it on, set ${CACHE_CONFIG_KEY} in the gateway config file that ${CACHE_CONFIG_PATH_ENV} points to, then restart the gateway.`}
-      actionLabel="Open gateway settings"
-      onAction={() => navigate(paths.dashboard.gateway.settings)}
-    />
+    <Stack spacing={2}>
+      <GatewayCacheSetupNotice
+        gatewayCacheEnabled={gatewayCacheEnabled({ data: config })}
+      />
+      <GatewayEmptyState
+        icon="cache"
+        title="Response caching is off"
+        titleComponent="h2"
+        description={`This gateway does not run a response cache, so no request is answered from cache.${
+          reason ? ` Reason: ${reason.replace(/\.$/, "")}.` : ""
+        }`}
+        actionLabel="Open gateway settings"
+        onAction={() => navigate(paths.dashboard.gateway.settings)}
+      />
+    </Stack>
   );
 };
 

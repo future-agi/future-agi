@@ -254,7 +254,7 @@ describe("Composio-class ConnectForm — Instant Managed & OAuth Dual-Mode", () 
 
     expect(screen.getByTestId("connect-mode-selector")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "1-Click OAuth (Recommended)" }),
+      screen.getByRole("button", { name: "1-click OAuth (recommended)" }),
     ).toHaveAttribute("aria-pressed", "true");
     const oauthBtn = screen.getByRole("button", {
       name: "Sign in with GitHub",
@@ -408,7 +408,7 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
       screen.getByRole("button", { name: "Bring your own OAuth app" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "1-Click OAuth (Recommended)" }),
+      screen.queryByRole("button", { name: "1-click OAuth (recommended)" }),
     ).not.toBeInTheDocument();
 
     // A served OAuth card that omits connect.state === "ready" must NOT be

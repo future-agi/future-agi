@@ -168,6 +168,7 @@ function HubTabLabel({ icon, labelText, badgeCount }) {
         <Chip
           component="span"
           size="small"
+          variant="outlined"
           color="warning"
           label={badgeCount}
           data-testid="hub-approvals-badge"

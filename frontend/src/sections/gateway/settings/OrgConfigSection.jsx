@@ -418,6 +418,7 @@ export default function OrgConfigSection() {
                   : checkCount === 0
                     ? "Using defaults"
                     : undefined,
+                testId: "org-config-checks",
               },
               {
                 key: "routing",

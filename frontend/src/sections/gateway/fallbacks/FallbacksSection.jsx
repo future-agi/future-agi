@@ -30,7 +30,7 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import { LoadingButton } from "@mui/lab";
-import Iconify from "src/components/iconify";
+import SvgColor from "src/components/svg-color";
 import { visuallyHidden } from "@mui/utils";
 import { paths } from "src/routes/paths";
 import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
@@ -146,10 +146,11 @@ const ConfigSection = ({
               toggle();
             }}
           >
-            <Iconify
-              icon="solar:alt-arrow-down-linear"
-              width={16}
+            <SvgColor
+              src="/assets/icons/custom/lucide--chevron-down.svg"
               sx={{
+                width: 16,
+                height: 16,
                 color: "text.secondary",
                 transform: open ? "rotate(180deg)" : "none",
               }}

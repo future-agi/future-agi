@@ -10,6 +10,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import {
   Box,
   Button,
@@ -110,7 +111,7 @@ const MONO_CELL = {
 const ROW_ICON_BUTTON_SX = { width: 32, height: 32, borderRadius: "6px" };
 
 // A name or owner longer than its column wraps onto a second line inside the
-// 40px row; past two lines it ends in an ellipsis, and the whole value is on
+// two-line row (ROW_HEIGHT.twoLine); past two lines it ends in an ellipsis, and the whole value is on
 // hover.
 const TWO_LINE_SX = {
   display: "-webkit-box",
@@ -1025,6 +1026,8 @@ export default function KeyManagementSection() {
             context={gridContext}
             stateKey="gateway-api-keys"
             getRowId={(p) => p.data.id}
+            // Names wrap to two lines, and the row menu is a 32px control.
+            rowHeight={ROW_HEIGHT.twoLine}
             onRowClicked={(event) => {
               // A click on the row menu is not a click on the row.
               if (fromControl(event)) return;
