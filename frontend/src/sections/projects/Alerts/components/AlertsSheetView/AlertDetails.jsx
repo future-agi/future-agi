@@ -128,8 +128,8 @@ const ChevronIcon = () => {
     >
       <SvgColor
         sx={{
-          height: 12,
-          width: 12,
+          height: 11,
+          width: 11,
         }}
         src="/assets/icons/custom/lucide--chevron-right.svg"
       />

@@ -482,7 +482,7 @@ export default function EvalsStep({
                   disabled={!canEdit || needsScenarios || locked}
                   onClick={() => setPickerOpen(true)}
                   startIcon={
-                    <Iconify icon="solar:add-circle-linear" width={15} />
+                    <Iconify icon="solar:add-circle-linear" width={14} />
                   }
                 >
                   {EVALS_COPY.add}
@@ -557,7 +557,7 @@ export default function EvalsStep({
                     }
                     endIcon={
                       needsScenarios ? (
-                        <Iconify icon="solar:arrow-right-linear" width={15} />
+                        <Iconify icon="solar:arrow-right-linear" width={14} />
                       ) : null
                     }
                   >
@@ -589,7 +589,7 @@ export default function EvalsStep({
                     >
                       <Iconify
                         icon="solar:trash-bin-trash-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.subtitle" }}
                       />
                     </IconButton>
@@ -631,7 +631,7 @@ export default function EvalsStep({
                     >
                       <Iconify
                         icon="solar:pen-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.subtitle" }}
                       />
                     </IconButton>

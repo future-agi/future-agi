@@ -115,7 +115,7 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
                 <Iconify
                   icon="solar:copy-linear"
                   color="text.secondary"
-                  width={20}
+                  width={18}
                 />
               </IconButton>
             )}

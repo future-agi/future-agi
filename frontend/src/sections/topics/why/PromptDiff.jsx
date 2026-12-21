@@ -47,7 +47,7 @@ export default function PromptDiff({ lines, title = "" }) {
         >
           <Iconify
             icon="solar:notes-linear"
-            width={14}
+            width={13}
             aria-hidden
             sx={{ color: "text.tertiary", flexShrink: 0 }}
           />

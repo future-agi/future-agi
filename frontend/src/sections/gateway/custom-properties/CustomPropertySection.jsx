@@ -171,7 +171,7 @@ function RowActions({ data, context }) {
         onClick={() => onClick(data)}
         disabled={!allowed}
       >
-        <SvgColor src={icon} aria-hidden sx={{ width: 16, height: 16 }} />
+        <SvgColor src={icon} aria-hidden sx={{ width: 14, height: 14 }} />
       </IconButton>
     );
     return allowed ? (

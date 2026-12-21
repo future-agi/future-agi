@@ -78,7 +78,7 @@ const SessionConversation = ({ datasetId, row, source }) => {
           >
             <Iconify
               icon="solar:history-linear"
-              width={16}
+              width={14}
               sx={{ color: "amber.700", flexShrink: 0 }}
             />
             <Typography typography="s2">

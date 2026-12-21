@@ -105,7 +105,7 @@ function ClampedText({ text, query }) {
           {opened ? "Show less" : "Show the full result"}
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={12}
+            width={11}
             sx={{
               transform: opened ? "rotate(180deg)" : "none",
               transition: (t) => t.transitions.create("transform"),
@@ -382,7 +382,7 @@ export default function ChatTranscriptPane({
             "&:hover": { textDecoration: "underline" },
           }}
         >
-          <Iconify icon="solar:danger-triangle-linear" width={12} />
+          <Iconify icon="solar:danger-triangle-linear" width={11} />
           Error in log
         </ButtonBase>
       )}
@@ -422,7 +422,7 @@ export default function ChatTranscriptPane({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifer-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.subtitle" }}
                 />
               </InputAdornment>

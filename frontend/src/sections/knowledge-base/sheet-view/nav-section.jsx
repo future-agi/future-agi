@@ -76,8 +76,8 @@ export default function NavSection({
           startIcon={
             <Iconify
               icon="solar:alt-arrow-left-linear"
-              width="16px"
-              height="16px"
+              width="14px"
+              height="14px"
               sx={{ color: "text.primary" }}
             />
           }
@@ -116,8 +116,8 @@ export default function NavSection({
       <Stack direction={"row"} gap={theme.spacing(0.5)} alignItems={"center"}>
         <SvgColor
           sx={{
-            height: "16px",
-            width: "16px",
+            height: "14px",
+            width: "14px",
             color: "divider",
           }}
           src="/assets/icons/ic_reload.svg"

@@ -255,7 +255,7 @@ function Brief({ text }) {
           {opened ? BUILD_COPY.briefLess : BUILD_COPY.briefMore}
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={12}
+            width={11}
             sx={{
               transform: opened ? "rotate(180deg)" : "none",
               transition: (t) => t.transitions.create("transform"),

@@ -108,7 +108,7 @@ const CustomEvalDrawer = ({ onClose, onOptionClick }) => {
             justifyContent: "space-between",
           }}
         >
-          <Typography fontWeight={600} fontSize={"12px"} color="text.disabled">
+          <Typography fontWeight={600} fontSize={"11px"} color="text.disabled">
             Create from a custom eval
           </Typography>
           <Iconify

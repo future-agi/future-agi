@@ -22,7 +22,7 @@ import { PYTHON_DOCUMENTATION_URL } from "src/utils/constant";
 
 const StyledRadio = styled(Radio)(({ theme }) => ({
   "& .MuiSvgIcon-root": {
-    fontSize: 24,
+    fontSize: 22,
   },
   color: theme.palette.text.disabled,
   "&.Mui-checked": {
@@ -158,7 +158,7 @@ const OptionText = ({ title, subTitle }) => {
       <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start" }}>
         <Iconify
           icon="solar:info-circle-bold"
-          sx={{ width: "14px", flexShrink: 0 }}
+          sx={{ width: "13px", flexShrink: 0 }}
           color="text.secondary"
         />
         <Typography variant="caption" color="text.secondary">
@@ -182,7 +182,7 @@ const InfoBox = ({ title, text, externalLinkLabel, href }) => {
       sx={{ width: "100%", background: theme.palette.background.paper }}
       elevation={2}
     >
-      <Typography fontSize="12px" fontWeight={600} sx={{ padding: "18px" }}>
+      <Typography fontSize="11px" fontWeight={600} sx={{ padding: "18px" }}>
         {title}
       </Typography>
       <Divider />
@@ -203,7 +203,7 @@ const InfoBox = ({ title, text, externalLinkLabel, href }) => {
           sx={{ display: "flex", alignItems: "center", gap: 1 }}
         >
           {externalLinkLabel}{" "}
-          <Iconify icon="solar:arrow-right-up-linear" sx={{ width: "16px" }} />
+          <Iconify icon="solar:arrow-right-up-linear" sx={{ width: "14px" }} />
         </Link>
       </Box>
     </Paper>

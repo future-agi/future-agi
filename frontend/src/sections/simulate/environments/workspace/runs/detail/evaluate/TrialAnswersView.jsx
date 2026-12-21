@@ -263,7 +263,7 @@ export default function TrialAnswersView({
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:restart-linear" width={14} />}
+          startIcon={<Iconify icon="solar:restart-linear" width={13} />}
           onClick={onAskAgain}
           disabled={answering || !onAskAgain}
         >

@@ -73,7 +73,7 @@ const ANNOTATION_WORKSPACE_HIDDEN_VOICE_ACTION_IDS = ["queue", "tags"];
 function neutralChipSx(theme, height = 22) {
   return {
     height,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: 600,
     borderColor: "divider",
     bgcolor: "background.neutral",
@@ -392,7 +392,7 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
             size="small"
             variant="text"
             color="inherit"
-            startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+            startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
             onClick={() => setShowSession(false)}
             sx={{
               minWidth: 0,
@@ -403,7 +403,7 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
           <Divider orientation="vertical" flexItem sx={{ my: 0.5 }} />
           <Typography
             variant="body2"
-            sx={{ fontSize: 12, color: "text.secondary", fontWeight: 500 }}
+            sx={{ fontSize: 11, color: "text.secondary", fontWeight: 500 }}
           >
             Session
           </Typography>
@@ -599,7 +599,7 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
                     mt: 8,
                   }}
                 >
-                  <Typography variant="body2" fontSize={12}>
+                  <Typography variant="body2" fontSize={11}>
                     Select a span to view details
                   </Typography>
                 </Box>
@@ -1012,7 +1012,7 @@ function DocumentValue({ value }) {
   // Other documents — download link
   return (
     <Stack direction="row" spacing={1} alignItems="center">
-      <Iconify icon="solar:document-text-linear" width={20} />
+      <Iconify icon="solar:document-text-linear" width={18} />
       <Typography
         component="a"
         href={src}
@@ -1136,7 +1136,7 @@ function ContentSection({ title, children, dataType, copyValue }) {
             >
               <Iconify
                 icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-                width={14}
+                width={13}
                 sx={{ color: copied ? "success.main" : "text.disabled" }}
               />
             </IconButton>
@@ -1148,7 +1148,7 @@ function ContentSection({ title, children, dataType, copyValue }) {
           bgcolor: "background.neutral",
           borderRadius: "4px",
           p: 2,
-          fontSize: 12,
+          fontSize: 11,
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",
           maxHeight: 500,
@@ -1546,7 +1546,7 @@ function SessionContent({ content }) {
           {sessionMetadata.duration != null && (
             <Chip
               size="small"
-              icon={<Iconify icon="solar:clock-circle-linear" width={14} />}
+              icon={<Iconify icon="solar:clock-circle-linear" width={13} />}
               label={`Duration: ${formatMs(sessionMetadata.duration * 1000)}`}
               variant="outlined"
             />

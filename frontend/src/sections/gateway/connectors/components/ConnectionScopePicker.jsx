@@ -170,7 +170,7 @@ export default function ConnectionScopePicker({
                             ? "solar:lock-keyhole-bold"
                             : "solar:users-group-rounded-bold"
                         }
-                        width={14}
+                        width={13}
                       />
                     </Box>
                     <Typography
