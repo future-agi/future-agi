@@ -27,7 +27,10 @@ from temporalio.exceptions import ApplicationError
 from agentic_eval.core.utils.model_config import (
     ModelConfigs,
 )
-from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+    known_total_cost,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -173,11 +176,9 @@ def _usage_cost(cost: dict | None, **log_fields: Any) -> tuple[float, dict[str, 
     run on such a model, and the event says so instead of looking like a free
     call that was priced.
     """
-    cost = cost or {}
-    unknown = cost.get("total_cost") is None and cost.get("pricing_source") == "unknown"
     return (
         known_total_cost(cost, **log_fields),
-        {"pricing_source": "unknown"} if unknown else {},
+        {"pricing_source": "unknown"} if cost_is_unknown(cost) else {},
     )
 
 

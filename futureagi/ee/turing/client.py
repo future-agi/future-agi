@@ -14,6 +14,7 @@ import structlog
 
 from agentic_eval.core.llm.completion_result import is_blank
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 
 logger = structlog.get_logger(__name__)
 
@@ -154,9 +155,7 @@ class TuringClient:
             "total_tokens": self._usage["total_tokens"] + usage.get("total_tokens", 0),
         }
         cost = llm.cost or {}
-        if self._cost.get("pricing_source") == "unknown" or (
-            cost.get("total_cost") is None and cost.get("pricing_source") == "unknown"
-        ):
+        if cost_is_unknown(self._cost) or cost_is_unknown(cost):
             # A call with no known price makes the whole cost unknown, in any
             # order of calls, so a reader bills it as unknown and not as the
             # priced part.
