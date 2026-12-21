@@ -3925,7 +3925,6 @@ class AgentEvaluator:
         return None
 
 
-
 _T = TypeVar("_T")
 
 
@@ -3957,7 +3956,7 @@ def _run_async_bridge(
         close_old_connections()
         try:
             outcome.append(async_to_sync(coro_factory)())
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001
             error.append(exc)
         finally:
             close_old_connections()

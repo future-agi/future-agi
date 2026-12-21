@@ -15,15 +15,26 @@ from ee.evals.llm.agent_evaluator.evaluator import (
 
 
 def test_bridge_runs_directly_in_sync_context():
-    caller_tid = threading.get_ident()
-    observed: list[int] = []
+    marker: contextvars.ContextVar[str] = contextvars.ContextVar(
+        "sync_marker", default="unset"
+    )
+    observed: dict[str, object] = {}
 
     async def _sample() -> str:
-        observed.append(threading.get_ident())
+        observed["thread_name"] = threading.current_thread().name
+        observed["marker"] = marker.get()
         return "ok-sync"
 
-    assert _run_async_bridge(_sample) == "ok-sync"
-    assert observed == [caller_tid]
+    token = marker.set("sync-propagated")
+    try:
+        with patch("django.db.close_old_connections") as mock_close:
+            assert _run_async_bridge(_sample) == "ok-sync"
+    finally:
+        marker.reset(token)
+
+    assert observed["thread_name"] != "agent-eval-async-bridge"
+    assert observed["marker"] == "sync-propagated"
+    mock_close.assert_not_called()
 
 
 def test_bridge_isolates_when_event_loop_is_already_running():
@@ -32,10 +43,10 @@ def test_bridge_isolates_when_event_loop_is_already_running():
     )
     caller_tid = threading.get_ident()
     observed: dict[str, object] = {}
+    close_threads: list[str] = []
 
     async def _inner() -> str:
         observed["tid"] = threading.get_ident()
-        observed["thread_name"] = threading.current_thread().name
         observed["marker"] = marker.get()
         return "ok-running-loop"
 
@@ -46,13 +57,15 @@ def test_bridge_isolates_when_event_loop_is_already_running():
         finally:
             marker.reset(token)
 
-    with patch("django.db.close_old_connections") as mock_close:
+    with patch(
+        "django.db.close_old_connections",
+        side_effect=lambda: close_threads.append(threading.current_thread().name),
+    ):
         assert asyncio.run(_outer()) == "ok-running-loop"
 
     assert observed["tid"] != caller_tid
-    assert observed["thread_name"] == "agent-eval-async-bridge"
     assert observed["marker"] == "propagated"
-    assert mock_close.call_count == 2
+    assert close_threads == ["agent-eval-async-bridge", "agent-eval-async-bridge"]
 
 
 def test_bridge_propagates_timeout_and_cancels_inner_coroutine():
