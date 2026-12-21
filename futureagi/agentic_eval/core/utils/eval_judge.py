@@ -130,7 +130,14 @@ def compute_choices_failure(
         return str(s).strip().lower()
 
     if multi_choice and isinstance(result_value, list):
-        actual_list = [_norm(c) for c in result_value]
+        seen: set[str] = set()
+        actual_list: list[str] = []
+        for c in result_value:
+            norm = _norm(c)
+            if norm in seen:
+                continue
+            seen.add(norm)
+            actual_list.append(norm)
         if choice_scores:
             scores_lower = {_norm(k): v for k, v in choice_scores.items()}
             picked: list[float] = []

@@ -16,6 +16,7 @@ import ExpressionColumnForm from "src/sections/common/filters/ExpressionColumnFo
 import { gridColumnsFromConfig } from "src/sections/common/filters/gridDoorModel";
 import { useDevelopDetailContext } from "../../Context/DevelopDetailContext";
 import RerunScopeField from "../RerunScopeField";
+import { EXPRESSION_COLUMN_BODY } from "../rerunScope";
 import {
   errorText,
   expressionBody,
@@ -119,7 +120,13 @@ function ExpressionColumnBody({ datasetId, editId, onClose }) {
       initialExpr={initial.expr}
       submitLabel={editId ? "Save and re-run" : "Create column"}
     >
-      {editId ? <RerunScopeField value={scope} onChange={setScope} /> : null}
+      {editId ? (
+        <RerunScopeField
+          value={scope}
+          onChange={setScope}
+          definition={EXPRESSION_COLUMN_BODY}
+        />
+      ) : null}
     </ExpressionColumnForm>
   );
 }
