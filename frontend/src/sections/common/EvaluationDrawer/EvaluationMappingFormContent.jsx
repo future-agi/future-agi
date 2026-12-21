@@ -192,7 +192,7 @@ export default function EvaluationMappingFormContent({
               borderColor: "action.hover",
             }}
             startIcon={
-              <Iconify width={16}
+              <Iconify width={14}
                 icon="solar:alt-arrow-left-linear"
                 sx={{ marginRight: "-4px",
                   // background:'red',
@@ -322,7 +322,7 @@ export default function EvaluationMappingFormContent({
                 <TooltipForEvals selectedEvalItem={evalItem}>
                   <Typography
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       fontWeight: 500,
                       color: "primary.main",
                       whiteSpace: "nowrap",
@@ -348,7 +348,7 @@ export default function EvaluationMappingFormContent({
                         }}
                       >
                         <Iconify
-                          sx={{ height: 12, width: 12 }}
+                          sx={{ height: 11, width: 11 }}
                           icon="solar:close-linear"
                         />
                       </IconButton>
@@ -365,13 +365,13 @@ export default function EvaluationMappingFormContent({
                   gap: 0.5,
                   height: "18px",
 
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontWeight: 500,
                   color: "primary.main",
                 }}
               >
                 <Typography
-                  fontSize={12}
+                  fontSize={11}
                   onClick={() => setShowAll((prev) => !prev)}
                 >
                   {showAll ? "Show Less" : "Show More"}
@@ -388,8 +388,8 @@ export default function EvaluationMappingFormContent({
                         ? "solar:alt-arrow-up-linear"
                         : "solar:alt-arrow-down-linear"
                     }
-                    width={16}
-                    height={16}
+                    width={14}
+                    height={14}
                     sx={{ color: "primary.main" }}
                   />
                 </IconButton>
@@ -589,7 +589,7 @@ export default function EvaluationMappingFormContent({
                     });
                   }}
                 >
-                  <Iconify width={16}
+                  <Iconify width={14}
                     icon="solar:copy-linear"
                     sx={{ }}
                   />
@@ -638,8 +638,8 @@ export default function EvaluationMappingFormContent({
                   <Stack direction={"row"} flexDirection={"row"} gap={1}>
                     <SvgColor
                       sx={{
-                        height: 16,
-                        width: 16,
+                        height: 14,
+                        width: 14,
                       }}
                       src="/assets/icons/ic_column_mapping.svg"
                     />
@@ -809,7 +809,7 @@ export default function EvaluationMappingFormContent({
                       });
                     }}
                   >
-                    <Iconify width={16}
+                    <Iconify width={14}
                       icon="solar:copy-linear"
                       sx={{ }}
                     />
@@ -1053,7 +1053,7 @@ export default function EvaluationMappingFormContent({
               ? handleSubmit((formData) => onFormSave(formData, removedEvals))
               : undefined
           }
-          startIcon={<SvgColor width={20} src={"/assets/icons/ic_add.svg"} />}
+          startIcon={<SvgColor width={18} src={"/assets/icons/ic_add.svg"} />}
           variant="contained"
           color="primary"
         >

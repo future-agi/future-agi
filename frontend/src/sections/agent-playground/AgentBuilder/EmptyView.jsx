@@ -39,7 +39,7 @@ const Action = ({ anchorRef, iconSrc, label, sx = {}, onClick }) => {
       >
         <SvgColor
           src={iconSrc}
-          sx={{ width: 20, height: 20, bgcolor: "text.primary" }}
+          sx={{ width: 18, height: 18, bgcolor: "text.primary" }}
         />
       </Box>
       {label}

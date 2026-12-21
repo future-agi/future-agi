@@ -36,7 +36,7 @@ export const CustomCompareColumnHeader = (props) => {
             alignItems: "center",
           }}
         >
-          <Typography sx={{ fontSize: "12px", fontWeight: 500 }}>
+          <Typography sx={{ fontSize: "11px", fontWeight: 500 }}>
             {head}
           </Typography>
         </Box>
@@ -45,7 +45,7 @@ export const CustomCompareColumnHeader = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
-          sx={{ width: 20, height: 20, color: "info.main" }}
+          sx={{ width: 18, height: 18, color: "info.main" }}
         />
       );
     } else if (col?.origin_type === "evaluation") {
@@ -62,7 +62,7 @@ export const CustomCompareColumnHeader = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_optimize.svg`}
-          sx={{ width: 20, height: 20, color: "primary.main" }}
+          sx={{ width: 18, height: 18, color: "primary.main" }}
         />
       );
     } else if (col?.origin_type === "annotation_label") {
@@ -87,14 +87,14 @@ export const CustomCompareColumnHeader = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_image.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (col?.data_type === "audio") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_audio.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     }
@@ -112,7 +112,7 @@ export const CustomCompareColumnHeader = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={600} fontSize="12px" color={"text.secondary"}>
+        <Typography fontWeight={600} fontSize="11px" color={"text.secondary"}>
           {displayName}
         </Typography>
       </Box>

@@ -133,7 +133,7 @@ export default function ScreenshotFilmstrip({
             setFailed(false);
             retry();
           }}
-          sx={{ fontSize: 12, textDecoration: "underline" }}
+          sx={{ fontSize: 11, textDecoration: "underline" }}
         >
           Retry
         </ButtonBase>
@@ -235,7 +235,7 @@ export default function ScreenshotFilmstrip({
           disabled={index === 0}
           aria-label="Previous screenshot"
         >
-          <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+          <Iconify icon="solar:alt-arrow-left-linear" width={14} />
         </IconButton>
         <Stack
           direction="row"
@@ -256,7 +256,7 @@ export default function ScreenshotFilmstrip({
                   minWidth: 28,
                   height: 24,
                   px: 0.5,
-                  fontSize: 11,
+                  fontSize: 10,
                   borderRadius: "4px",
                   border: "1px solid",
                   borderColor: selected ? "text.primary" : "divider",
@@ -280,7 +280,7 @@ export default function ScreenshotFilmstrip({
           disabled={index === frames.length - 1}
           aria-label="Next screenshot"
         >
-          <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+          <Iconify icon="solar:alt-arrow-right-linear" width={14} />
         </IconButton>
       </Stack>
       <Typography variant="caption" color="text.secondary">

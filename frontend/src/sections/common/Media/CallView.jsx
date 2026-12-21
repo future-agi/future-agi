@@ -237,7 +237,7 @@ export default function CallView({
             disabled={!seekable.ready}
             download={`${call.call_id}-agent.wav`}
             startIcon={
-              <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              <Iconify icon="solar:download-minimalistic-linear" width={14} />
             }
             sx={{ typography: "s3" }}
           >
@@ -298,7 +298,7 @@ export default function CallView({
                 ? "solar:chat-round-line-linear"
                 : "solar:danger-triangle-linear"
             }
-            width={16}
+            width={14}
             sx={{ color: textOnly ? "text.disabled" : "warning.dark" }}
           />
           <Typography

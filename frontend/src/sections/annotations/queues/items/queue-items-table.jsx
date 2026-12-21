@@ -158,7 +158,7 @@ function StatusCellRenderer({ data }) {
           <Tooltip title={`Reserved by ${data.reserved_by_name || "someone"}`}>
             <Iconify
               icon="solar:lock-linear"
-              width={16}
+              width={14}
               sx={{ color: "warning.main" }}
             />
           </Tooltip>
@@ -291,7 +291,7 @@ function AssignedCellRenderer({ data, context }) {
               "& .MuiAvatar-root": {
                 width: 28,
                 height: 28,
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
               },
             }}
@@ -468,7 +468,7 @@ function CommentsCellRenderer({ data }) {
           <Chip
             size="small"
             variant="outlined"
-            icon={<Iconify icon="solar:chat-round-dots-bold" width={14} />}
+            icon={<Iconify icon="solar:chat-round-dots-bold" width={13} />}
             label={comments}
           />
         )}
@@ -477,7 +477,7 @@ function CommentsCellRenderer({ data }) {
             size="small"
             color="warning"
             variant="outlined"
-            icon={<Iconify icon="solar:flag-bold" width={14} />}
+            icon={<Iconify icon="solar:flag-bold" width={13} />}
             label={openFeedback}
           />
         )}
@@ -529,7 +529,7 @@ function ActionsCellRenderer({ data, context }) {
             "&:hover": { color: "error.main" },
           }}
         >
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </Tooltip>
     </Box>
@@ -820,7 +820,7 @@ export default function QueueItemsTable({
             alignItems: "center",
             py: 1.5,
             px: 2,
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             flexShrink: 0,
           }}

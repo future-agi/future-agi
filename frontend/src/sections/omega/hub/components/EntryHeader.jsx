@@ -239,7 +239,7 @@ function MoreMenu({ entry, version, downloadHref, isMaintainer, onReport }) {
           <Divider key="maintainer-divider" />,
           <ListSubheader
             key="maintainer"
-            sx={{ lineHeight: "28px", typography: "s3", fontWeight: 600 }}
+            sx={{ lineHeight: "25px", typography: "s3", fontWeight: 600 }}
           >
             Maintainer
           </ListSubheader>,

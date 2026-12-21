@@ -78,7 +78,7 @@ const RerunModal = ({
           }}
           size="small"
         >
-          <Iconify icon="solar:close-linear" width={16} height={16} />
+          <Iconify icon="solar:close-linear" width={14} height={14} />
         </IconButton>
       </DialogTitle>
       <DialogContent

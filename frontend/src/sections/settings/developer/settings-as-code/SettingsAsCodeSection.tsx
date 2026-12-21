@@ -269,7 +269,7 @@ export default function SettingsAsCodeSection() {
               variant="outlined"
               onClick={() => openPlan(pendingPlans[0].ref)}
               startIcon={
-                <Iconify icon="solar:document-text-linear" width={14} />
+                <Iconify icon="solar:document-text-linear" width={13} />
               }
             >
               Review a plan
@@ -291,7 +291,7 @@ export default function SettingsAsCodeSection() {
                 disabled={!canPlan || otherWorkspacesCount === 0}
                 onClick={() => setPromoteOpen(true)}
                 startIcon={
-                  <Iconify icon="solar:upload-minimalistic-linear" width={14} />
+                  <Iconify icon="solar:upload-minimalistic-linear" width={13} />
                 }
               >
                 Promote from…

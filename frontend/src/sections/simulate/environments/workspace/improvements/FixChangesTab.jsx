@@ -83,7 +83,7 @@ export default function FixChangesTab({ fix, candidateId }) {
         {patch && (
           <Button variant="outlined"
             size="small"
-            startIcon={<Iconify icon="solar:download-linear" width={16} />}
+            startIcon={<Iconify icon="solar:download-linear" width={14} />}
             onClick={() =>
               downloadText(patchFileName(fix.id, candidate.attempt), patch)
             }

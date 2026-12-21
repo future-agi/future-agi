@@ -208,7 +208,7 @@ function RefusalStatus({ status }) {
       title={title}
       sx={{
         typography: "s2",
-        lineHeight: "14px",
+        lineHeight: "13px",
         whiteSpace: "normal",
         minWidth: 0,
         overflow: "hidden",
