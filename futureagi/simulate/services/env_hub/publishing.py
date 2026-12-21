@@ -111,6 +111,10 @@ class UnpublishedReason(StrEnum):
     MISSING_SEALED_SUITE = "missing_sealed_suite"
 
 
+class ImmutableVersionReason(StrEnum):
+    VERSION_CONTENT_CHANGED = "version_content_changed"
+
+
 _SUITE_DATA_SOURCE_BY_CATALOG: Mapping[CatalogDataSource, SuiteDataSource] = (
     MappingProxyType(
         {
@@ -185,6 +189,7 @@ class SeedOfficialResult:
     unpublished: dict[str, str] = field(default_factory=dict)
     skipped_removed: list[str] = field(default_factory=list)
     skipped_quarantined: list[str] = field(default_factory=list)
+    skipped_immutable: dict[str, str] = field(default_factory=dict)
     data_sources: dict[str, SuiteDataSource | None] = field(default_factory=dict)
     task_counts: dict[str, int | None] = field(default_factory=dict)
 
@@ -782,6 +787,23 @@ def _check_release_ownership_for_publish(
             )
 
 
+def _sync_entry_latest_version(entry: EnvHubEntry) -> EnvHubVersion | None:
+    newest = (
+        EnvHubVersion.no_workspace_objects.filter(
+            entry=entry,
+            published_at__isnull=False,
+            yanked_at__isnull=True,
+        )
+        .order_by("-semver_key", "-published_at", "-id")
+        .first()
+    )
+    newest_id = newest.id if newest is not None else None
+    if entry.latest_version_id != newest_id:
+        entry.latest_version = newest
+        entry.save(update_fields=["latest_version", "updated_at"])
+    return newest
+
+
 @transaction.atomic
 def publish_version(
     version: EnvHubVersion,
@@ -849,20 +871,27 @@ def publish_version(
         )
         locked_version.save(update_fields=["published_at", "updated_at"])
 
-    newest = (
-        EnvHubVersion.no_workspace_objects.filter(
-            entry=entry,
-            published_at__isnull=False,
-            yanked_at__isnull=True,
-        )
-        .order_by("-semver_key", "-published_at", "-id")
-        .first()
-    )
-    newest_id = newest.id if newest is not None else None
-    if entry.latest_version_id != newest_id:
-        entry.latest_version = newest
-        entry.save(update_fields=["latest_version", "updated_at"])
+    _sync_entry_latest_version(entry)
+    version.published_at = locked_version.published_at
+    return locked_version
 
+
+@transaction.atomic
+def unpublish_version(version: EnvHubVersion) -> EnvHubVersion:
+    """Clear `published_at` and recompute `entry.latest_version` atomically."""
+    entry = EnvHubEntry.all_objects.select_for_update(of=("self",)).get(
+        pk=version.entry_id
+    )
+    locked_version = EnvHubVersion.all_objects.select_for_update(of=("self",)).get(
+        pk=version.pk
+    )
+    locked_version.entry = entry
+
+    if locked_version.published_at is not None:
+        locked_version.published_at = None
+        locked_version.save(update_fields=["published_at", "updated_at"])
+
+    _sync_entry_latest_version(entry)
     version.published_at = locked_version.published_at
     return locked_version
 
@@ -1063,6 +1092,37 @@ def _upsert_official_entry(
     return existing
 
 
+def _published_version_content_changed(
+    existing: EnvHubVersion,
+    suite_facts: SuiteFacts,
+) -> bool:
+    if existing.published_at is None:
+        return False
+    return (
+        bool(existing.environment_digest)
+        and suite_facts.environment_digest != existing.environment_digest
+    ) or (
+        bool(existing.suite_digest)
+        and suite_facts.suite_digest != existing.suite_digest
+    )
+
+
+def _withdraw_official_versions(
+    entry: EnvHubEntry,
+    row_version: str,
+    *,
+    refusal: UnpublishedReason,
+) -> None:
+    published_versions = EnvHubVersion.no_workspace_objects.filter(
+        entry=entry,
+        published_at__isnull=False,
+    )
+    if refusal == UnpublishedReason.MISSING_SEALED_SUITE:
+        published_versions = published_versions.filter(version=row_version)
+    for published_version in published_versions.order_by("id"):
+        unpublish_version(published_version)
+
+
 def _upsert_official_version(
     entry: EnvHubEntry,
     row: OfficialRow,
@@ -1070,13 +1130,26 @@ def _upsert_official_version(
     environment_release: HarnessEnvironmentRelease | None,
     suite_release: HarnessSuiteRelease | None,
     suite_facts: SuiteFacts,
-) -> EnvHubVersion | None:
+) -> tuple[EnvHubVersion | None, ImmutableVersionReason | None]:
     if (
         row.package_license is None
         or row.package_license.spdx in _UNKNOWN_SPDX_VALUES
         or row.answer_exposure is None
     ):
-        return None
+        return None, None
+
+    existing = (
+        EnvHubVersion.no_workspace_objects.select_for_update(of=("self",))
+        .filter(
+            entry=entry,
+            version=row.version,
+        )
+        .first()
+    )
+    if existing is not None and _published_version_content_changed(
+        existing, suite_facts
+    ):
+        return existing, ImmutableVersionReason.VERSION_CONTENT_CHANGED
 
     stored_licenses = _stored_licenses_for_row(row)
     decision = evaluate_licenses(
@@ -1107,15 +1180,14 @@ def _upsert_official_version(
         "suite_digest": suite_facts.suite_digest,
     }
 
-    existing = EnvHubVersion.no_workspace_objects.filter(
-        entry=entry,
-        version=row.version,
-    ).first()
     if existing is None:
-        return EnvHubVersion.objects.create(
-            entry=entry,
-            version=row.version,
-            **desired_fields,
+        return (
+            EnvHubVersion.objects.create(
+                entry=entry,
+                version=row.version,
+                **desired_fields,
+            ),
+            None,
         )
 
     changed_fields: list[str] = []
@@ -1125,7 +1197,7 @@ def _upsert_official_version(
             changed_fields.append(field_name)
     if changed_fields:
         existing.save(update_fields=[*changed_fields, "updated_at"])
-    return existing
+    return existing, None
 
 
 def seed_official(
@@ -1137,9 +1209,10 @@ def seed_official(
     """Idempotently seed official `@futureagi/*` Environment Hub rows from `env_hub_official.json`.
 
     Refuses to publish any row missing package licence, data licences, `answer_exposure`,
-    `confirmed_by`, `confirmed_on`, a sealed suite, or failing licence checks; preserves
-    `REMOVED` and `QUARANTINED` entries; reads `data_source` and `task_count` strictly from
-    sealed suites; and publishes exclusively via `publish_version()`.
+    `confirmed_by`, `confirmed_on`, a sealed suite, or failing licence checks (withdrawing any
+    previously published version that fails the gate); preserves `REMOVED` and `QUARANTINED`
+    entries and immutable published versions on digest drift; reads `data_source` and
+    `task_count` strictly from sealed suites; and publishes exclusively via `publish_version()`.
     """
     rows = load_official_manifest(
         manifest_path if manifest_path is not None else OFFICIAL_MANIFEST_PATH
@@ -1190,19 +1263,56 @@ def seed_official(
             entry = _upsert_official_entry(
                 official_publisher, row, existing=existing_entry
             )
-            version = _upsert_official_version(
+            if refusal is not None:
+                if existing_entry is not None:
+                    _withdraw_official_versions(entry, row.version, refusal=refusal)
+                _upsert_official_version(
+                    entry,
+                    row,
+                    environment_release=environment_release,
+                    suite_release=suite_release,
+                    suite_facts=suite_facts,
+                )
+                result.unpublished[row.name] = refusal.value
+                logger.info(
+                    "env_hub_official_row_unpublished",
+                    name=row.name,
+                    reason=refusal.value,
+                )
+                continue
+
+            version, immutable_reason = _upsert_official_version(
                 entry,
                 row,
                 environment_release=environment_release,
                 suite_release=suite_release,
                 suite_facts=suite_facts,
             )
-            if refusal is not None or version is None:
-                reason = (
-                    refusal.value
-                    if refusal is not None
-                    else UnpublishedReason.MISSING_PACKAGE_LICENSE.value
+            if immutable_reason is not None:
+                result.skipped_immutable[row.name] = immutable_reason.value
+                logger.warning(
+                    "env_hub_official_version_content_changed",
+                    name=row.name,
+                    version=row.version,
+                    reason=immutable_reason.value,
+                    stored_environment_digest=(
+                        version.environment_digest if version is not None else ""
+                    ),
+                    resolved_environment_digest=suite_facts.environment_digest,
+                    stored_suite_digest=(
+                        version.suite_digest if version is not None else ""
+                    ),
+                    resolved_suite_digest=suite_facts.suite_digest,
                 )
+                continue
+            if version is None:
+                if existing_entry is not None:
+                    _withdraw_official_versions(
+                        entry,
+                        row.version,
+                        refusal=UnpublishedReason.MISSING_PACKAGE_LICENSE,
+                    )
+                reason = UnpublishedReason.MISSING_PACKAGE_LICENSE.value
                 result.unpublished[row.name] = reason
                 logger.info(
                     "env_hub_official_row_unpublished",
@@ -1228,6 +1338,7 @@ __all__ = [
     "OFFICIAL_PUBLISHER_HANDLE",
     "OFFICIAL_PUBLISHER_WEBSITE",
     "EnvHubPublishError",
+    "ImmutableVersionReason",
     "OfficialLicenseRecord",
     "OfficialRow",
     "OfficialSourceKind",
@@ -1244,4 +1355,5 @@ __all__ = [
     "register_hub_release",
     "require_non_system_organization",
     "seed_official",
+    "unpublish_version",
 ]

@@ -59,6 +59,13 @@ class Command(BaseCommand):
                 f"{len(seeded.hub.unpublished)} unpublished, "
                 f"{len(seeded.hub.skipped_removed)} removed"
             )
+            if seeded.hub.skipped_immutable:
+                self.stderr.write(
+                    f"env hub official skipped immutable versions ({len(seeded.hub.skipped_immutable)}): "
+                    "bump version in env_hub_official.json"
+                )
+                for name, reason in seeded.hub.skipped_immutable.items():
+                    self.stderr.write(f"  {name}: {reason}")
         for name, reason in seeded.failed.items():
             self.stderr.write(f"  {name}: {reason}")
         if seeded.failed:
