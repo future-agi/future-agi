@@ -107,7 +107,7 @@ export const StepTile = forwardRef(function StepTile(
           }}
         >
           {done ? (
-            <Iconify icon="solar:check-read-linear" width={14} />
+            <Iconify icon="solar:check-read-linear" width={13} />
           ) : (
             String(n)
           )}
@@ -132,7 +132,7 @@ export const StepTile = forwardRef(function StepTile(
         {!unavailable && (
           <Iconify
             icon="solar:alt-arrow-right-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         )}
@@ -472,7 +472,7 @@ function GoalLine({ value, goal, onGoal }) {
               aria-label="Why this goal"
               sx={{ display: "inline-flex", color: "text.secondary" }}
             >
-              <Iconify icon="solar:info-circle-linear" width={14} />
+              <Iconify icon="solar:info-circle-linear" width={13} />
             </Box>
           </Tooltip>
         </>
@@ -555,7 +555,7 @@ export default function CloseLoop({
             aria-label="About the fix plan"
             sx={{ display: "inline-flex", color: "text.secondary" }}
           >
-            <Iconify icon="solar:info-circle-linear" width={14} />
+            <Iconify icon="solar:info-circle-linear" width={13} />
           </Box>
         </Tooltip>
         {showSteps && (

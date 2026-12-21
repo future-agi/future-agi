@@ -370,7 +370,7 @@ function MoreCitedMenu({ refs }) {
       >
         <ListSubheader
           disableSticky
-          sx={{ typography: "s3", lineHeight: "28px", color: "text.tertiary" }}
+          sx={{ typography: "s3", lineHeight: "25px", color: "text.tertiary" }}
         >
           {heading}
         </ListSubheader>

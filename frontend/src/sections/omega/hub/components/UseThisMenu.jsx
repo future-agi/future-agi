@@ -104,7 +104,7 @@ export default function UseThisMenu({
             {targets.flatMap((target) => [
               <ListSubheader
                 key={`${target.key}-h`}
-                sx={{ lineHeight: "28px", typography: "s3" }}
+                sx={{ lineHeight: "25px", typography: "s3" }}
               >
                 {target.group}
               </ListSubheader>,

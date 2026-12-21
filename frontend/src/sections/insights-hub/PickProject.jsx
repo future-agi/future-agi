@@ -280,7 +280,7 @@ function ProjectCards({ projects, tab, headlines, measuring = false }) {
                 },
               }}
             >
-              <Iconify icon="solar:info-circle-linear" width={14} />
+              <Iconify icon="solar:info-circle-linear" width={13} />
             </Box>
           </CustomTooltip>
         </Box>

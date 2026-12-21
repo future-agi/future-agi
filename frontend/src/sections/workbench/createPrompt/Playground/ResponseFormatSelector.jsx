@@ -20,8 +20,8 @@ const getIconForResponseFormat = (value) => {
       return (
         <SvgColor
           src="/assets/icons/prompt_outputs/ic_text.svg"
-          width={16}
-          height={16}
+          width={14}
+          height={14}
         />
       );
     case "json_object":
@@ -29,29 +29,29 @@ const getIconForResponseFormat = (value) => {
       return (
         <SvgColor
           src="/assets/icons/prompt_outputs/ic_json.svg"
-          width={16}
-          height={16}
+          width={14}
+          height={14}
         />
       );
     case "audio":
       return (
         <SvgColor
           src="/assets/icons/prompt_outputs/ic_audio.svg"
-          width={16}
-          height={16}
+          width={14}
+          height={14}
         />
       );
     case "image":
       return (
         <SvgColor
           src="/assets/icons/prompt_outputs/ic_image.svg"
-          width={16}
-          height={16}
+          width={14}
+          height={14}
         />
       );
     default:
       return (
-        <Iconify icon="solar:document-text-linear" width={16} height={16} />
+        <Iconify icon="solar:document-text-linear" width={14} height={14} />
       );
   }
 };
@@ -194,8 +194,8 @@ const ResponseFormatSelector = ({
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={16}
-          height={16}
+          width={14}
+          height={14}
           sx={{
             color: "text.secondary",
             transform: menuOpen ? "rotate(180deg)" : "none",
@@ -270,7 +270,7 @@ const ResponseFormatSelector = ({
                   color: "primary.main",
                 }}
               >
-                <Iconify icon="solar:add-linear" width={16} height={20} />
+                <Iconify icon="solar:add-linear" width={14} height={18} />
               </ListItemIcon>
               <ListItemText
                 primary="Create custom schema"

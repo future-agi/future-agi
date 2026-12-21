@@ -196,7 +196,7 @@ function ChangeCell({ change }) {
       >
         <Iconify
           icon={icon}
-          width={13}
+          width={12}
           sx={{
             color: strong
               ? theme.palette.text.primary
@@ -261,7 +261,7 @@ function cellValue(column, category, ctx) {
             >
               <Iconify
                 icon="solar:user-block-linear"
-                width={15}
+                width={14}
                 sx={{ color: "status.warning.fg" }}
                 aria-label="Mostly one user"
               />
@@ -328,7 +328,7 @@ function RowMenu({ category, run, reportId, tracking }) {
         aria-expanded={Boolean(anchor)}
         onClick={(event) => setAnchor(event.currentTarget)}
       >
-        <Iconify icon="solar:menu-dots-bold" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={16} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -442,7 +442,7 @@ function CategoryRow({
                   ? "solar:alt-arrow-down-linear"
                   : "solar:alt-arrow-right-linear"
               }
-              width={18}
+              width={16}
             />
           </IconButton>
         )}
@@ -510,7 +510,7 @@ function CategoryRow({
           <Iconify
             className="open-hint"
             icon="solar:arrow-right-up-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled", opacity: 0, flexShrink: 0 }}
           />
         </Stack>
@@ -570,7 +570,7 @@ function ColumnsMenu({ columns, prefs, onChange }) {
         size="small"
         variant="outlined"
         color="inherit"
-        startIcon={<Iconify icon="solar:columns-3-linear" width={16} />}
+        startIcon={<Iconify icon="solar:columns-3-linear" width={14} />}
         onClick={(event) => setAnchor(event.currentTarget)}
         aria-haspopup="menu"
       >

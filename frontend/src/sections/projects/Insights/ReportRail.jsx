@@ -229,7 +229,7 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
         }}
         sx={{ mt: -0.5, mr: -0.75, color: "text.secondary" }}
       >
-        <Iconify icon="solar:menu-dots-bold" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={16} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -254,7 +254,7 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:play-linear" width={18} />
+            <Iconify icon="solar:play-linear" width={16} />
           </ListItemIcon>
           <ListItemText>{active ? "Running…" : "Run now"}</ListItemText>
         </MenuItem>
@@ -266,7 +266,7 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={18} />
+            <Iconify icon="solar:pen-linear" width={16} />
           </ListItemIcon>
           <ListItemText>Rename</ListItemText>
         </MenuItem>
@@ -278,7 +278,7 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
           }}
         >
           <ListItemIcon sx={{ color: "inherit" }}>
-            <Iconify icon="solar:trash-bin-trash-linear" width={18} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
           </ListItemIcon>
           <ListItemText>Delete</ListItemText>
         </MenuItem>
@@ -618,7 +618,7 @@ function RailTemplates({ onNew }) {
           >
             <Iconify
               icon={template.icon}
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Typography variant="body2">{template.title}</Typography>
@@ -713,7 +713,7 @@ export default function ReportRail({
       >
         <Tooltip title="Show reports" placement="right" arrow>
           <IconButton size="small" aria-label="Show reports" onClick={onToggle}>
-            <Iconify icon="solar:double-alt-arrow-right-linear" width={18} />
+            <Iconify icon="solar:double-alt-arrow-right-linear" width={16} />
           </IconButton>
         </Tooltip>
         <Tooltip title="New report" placement="right" arrow>
@@ -722,7 +722,7 @@ export default function ReportRail({
             aria-label="New report"
             onClick={() => onNew()}
           >
-            <Iconify icon="solar:add-linear" width={18} />
+            <Iconify icon="solar:add-linear" width={16} />
           </IconButton>
         </Tooltip>
       </Stack>
@@ -757,7 +757,7 @@ export default function ReportRail({
           <Button
             size="small"
             {...NEW_REPORT_BUTTON[inHub ? "hub" : "observe"]}
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             onClick={() => onNew()}
           >
             New report
@@ -769,7 +769,7 @@ export default function ReportRail({
               onClick={onToggle}
               sx={{ color: "text.secondary" }}
             >
-              <Iconify icon="solar:double-alt-arrow-left-linear" width={18} />
+              <Iconify icon="solar:double-alt-arrow-left-linear" width={16} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -786,7 +786,7 @@ export default function ReportRail({
               InputProps={{
                 startAdornment: (
                   <InputAdornment position="start">
-                    <Iconify icon="solar:magnifer-linear" width={16} />
+                    <Iconify icon="solar:magnifer-linear" width={14} />
                   </InputAdornment>
                 ),
               }}

@@ -68,7 +68,7 @@ function Label({ children }) {
       color="text.secondary"
       component="h3"
       fontWeight="fontWeightMedium"
-      sx={{ display: "block", mb: 0.5, lineHeight: "18px" }}
+      sx={{ display: "block", mb: 0.5, lineHeight: "16px" }}
     >
       {children}
     </Typography>
@@ -454,7 +454,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
             {heading}
           </Typography>
           <IconButton aria-label="Close example" onClick={onClose} size="small">
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
         <Box sx={{ flex: 1, overflowY: "auto", px: 2.5, py: 2 }}>
@@ -503,7 +503,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                         {index > 0 && (
                           <Iconify
                             icon="solar:alt-arrow-right-linear"
-                            width={14}
+                            width={13}
                             sx={{ color: "text.disabled" }}
                           />
                         )}
@@ -769,7 +769,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
               variant="contained"
               color="primary"
               endIcon={
-                <Iconify icon="solar:arrow-right-up-linear" width={16} />
+                <Iconify icon="solar:arrow-right-up-linear" width={14} />
               }
               onClick={() => navigate(link.href)}
             >

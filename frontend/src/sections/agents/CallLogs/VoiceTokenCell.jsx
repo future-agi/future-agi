@@ -6,7 +6,7 @@ import { fShortenNumber } from "src/utils/format-number";
 
 const BreakdownTooltip = ({ promptTokens, completionTokens, totalTokens }) => (
   <Box sx={{ p: 0.5, minWidth: 160 }}>
-    <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 1 }}>
+    <Typography sx={{ fontSize: 11, fontWeight: 600, mb: 1 }}>
       Usage breakdown
     </Typography>
     <BRow
@@ -46,18 +46,18 @@ const BRow = ({ label, value, icon, bold }) => (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: bold ? 600 : 400,
           color: bold ? "inherit" : "text.secondary",
         }}
       >
         {label}
       </Typography>
-      {icon && <Iconify icon={icon} width={12} />}
+      {icon && <Iconify icon={icon} width={11} />}
     </Box>
     <Typography
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: bold ? 600 : 400,
         fontVariantNumeric: "tabular-nums",
       }}
@@ -99,7 +99,7 @@ const VoiceTokenCell = (params) => {
       <Typography
         variant="body2"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: "text.disabled",
           px: 1.5,
           width: "100%",
@@ -132,30 +132,30 @@ const VoiceTokenCell = (params) => {
             alignItems: "center",
             gap: 0.25,
             whiteSpace: "nowrap",
-            fontSize: 12,
+            fontSize: 11,
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          <Typography component="span" sx={{ fontSize: 12 }}>
+          <Typography component="span" sx={{ fontSize: 11 }}>
             {fShortenNumber(promptTokens)}
           </Typography>
           <Iconify
             icon="solar:arrow-down-linear"
-            width={12}
+            width={11}
             sx={{ color: "text.secondary" }}
           />
           <Box component="span" sx={{ mx: 0.25 }} />
-          <Typography component="span" sx={{ fontSize: 12 }}>
+          <Typography component="span" sx={{ fontSize: 11 }}>
             {fShortenNumber(completionTokens)}
           </Typography>
           <Iconify
             icon="solar:arrow-up-linear"
-            width={12}
+            width={11}
             sx={{ color: "text.secondary" }}
           />
           <Typography
             component="span"
-            sx={{ fontSize: 12, color: "text.secondary", ml: 0.5 }}
+            sx={{ fontSize: 11, color: "text.secondary", ml: 0.5 }}
           >
             (Σ {fShortenNumber(totalTokens)})
           </Typography>
@@ -164,7 +164,7 @@ const VoiceTokenCell = (params) => {
         <Typography
           variant="body2"
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontVariantNumeric: "tabular-nums",
             whiteSpace: "nowrap",
           }}
@@ -200,7 +200,7 @@ const VoiceTokenCell = (params) => {
           >
             <Iconify
               icon="solar:info-circle-linear"
-              width={14}
+              width={13}
               color="text.secondary"
             />
           </Box>

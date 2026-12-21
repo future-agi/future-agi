@@ -122,7 +122,7 @@ export default function LiveSplit({
         >
           {cutMiddle(label, TRIGGER_CUT)}
         </Typography>
-        <Iconify icon="solar:alt-arrow-down-linear" width={12} />
+        <Iconify icon="solar:alt-arrow-down-linear" width={11} />
       </ButtonBase>
       {value && clearable && (
         <IconButton
@@ -130,7 +130,7 @@ export default function LiveSplit({
           aria-label="Clear split"
           onClick={() => pick(null)}
         >
-          <Iconify width={14} icon="solar:close-linear" />
+          <Iconify width={13} icon="solar:close-linear" />
         </IconButton>
       )}
       {open && (

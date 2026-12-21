@@ -79,7 +79,7 @@ const ChoicesInput = ({
         <Typography variant="body2">
           {label || camelCaseToTitleCase(configKey)}
         </Typography>
-        <HelperText text={resolvedHelperText} sx={{ fontSize: "12px" }} />
+        <HelperText text={resolvedHelperText} sx={{ fontSize: "11px" }} />
       </Box>
       <Box
         sx={{
@@ -125,7 +125,7 @@ const ChoicesInput = ({
         >
           <Iconify
             icon="solar:add-linear"
-            sx={{ mr: theme.spacing(0.625), width: "16px", height: "16px" }}
+            sx={{ mr: theme.spacing(0.625), width: "14px", height: "14px" }}
           />
           Add Choice
         </Button>
@@ -154,8 +154,8 @@ const ChoicesInput = ({
                   <SvgColor
                     src="/assets/icons/ic_delete.svg"
                     sx={{
-                      width: 20,
-                      height: 20,
+                      width: 18,
+                      height: 18,
                       color: theme.palette.text.disabled,
                     }}
                   />

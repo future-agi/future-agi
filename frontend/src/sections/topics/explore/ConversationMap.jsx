@@ -223,7 +223,7 @@ function MapTimeline({
       >
         <Iconify
           icon={playing ? "solar:pause-linear" : "solar:play-linear"}
-          width={16}
+          width={14}
         />
       </IconButton>
       <Typography variant="s1" color="text.secondary" noWrap>
@@ -460,7 +460,7 @@ function ClusterPanel({
           )}
         </Stack>
         <IconButton size="small" aria-label="Close cluster" onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </Stack>
       <Stack {...row} justifyContent="space-between">
@@ -1780,7 +1780,7 @@ export function MapView({
             <Box
               component="span"
               aria-hidden="true"
-              sx={{ fontSize: 16, lineHeight: "18px", width: 18 }}
+              sx={{ fontSize: 14, lineHeight: "16px", width: 18 }}
             >
               −
             </Box>
@@ -1794,7 +1794,7 @@ export function MapView({
             <Box
               component="span"
               aria-hidden="true"
-              sx={{ fontSize: 16, lineHeight: "18px", width: 18 }}
+              sx={{ fontSize: 14, lineHeight: "16px", width: 18 }}
             >
               +
             </Box>
@@ -1809,7 +1809,7 @@ export function MapView({
           </Typography>
           <Tooltip arrow title={method}>
             <IconButton size="small" aria-label="How the map works">
-              <Iconify icon="solar:info-circle-linear" width={15} />
+              <Iconify icon="solar:info-circle-linear" width={14} />
             </IconButton>
           </Tooltip>
         </Stack>

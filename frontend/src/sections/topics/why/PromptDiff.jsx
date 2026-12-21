@@ -71,7 +71,7 @@ export default function PromptDiff({ lines, title = "", kind = "prompt" }) {
           >
             <Iconify
               icon={shown.icon}
-              width={14}
+              width={13}
               aria-hidden
               sx={{ color: "text.tertiary", flexShrink: 0 }}
             />

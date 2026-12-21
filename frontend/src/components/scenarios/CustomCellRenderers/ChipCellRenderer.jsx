@@ -94,7 +94,7 @@ const ChipCellRenderer = ({ value, data, colDef }) => {
         {config.icon && (
           <SvgColor
             src={config.icon}
-            sx={{ width: 16, height: 16, color: "text.primary" }}
+            sx={{ width: 14, height: 14, color: "text.primary" }}
           />
         )}
         <Typography typography="s3" fontWeight="fontWeightMedium">

@@ -774,7 +774,7 @@ export default function ChipPopover({
           <Stack direction="row" alignItems="flex-start" gap={0.75}>
             <Iconify
               icon={LANE_ICON[source.lane]}
-              width={14}
+              width={13}
               sx={{ flexShrink: 0, mt: "2px" }}
             />
             <Typography

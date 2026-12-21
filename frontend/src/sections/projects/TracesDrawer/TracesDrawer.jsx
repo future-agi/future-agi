@@ -361,7 +361,7 @@ const TracesDrawer = ({
                         : "N/A"}
                     </Typography>
                   }
-                  icon={<Iconify icon="solar:clock-circle-linear" width={14} />}
+                  icon={<Iconify icon="solar:clock-circle-linear" width={13} />}
                   sx={{
                     border: "1px solid",
                     borderColor: "divider",
@@ -478,7 +478,7 @@ const TracesDrawer = ({
                         User ID: {sessionMetadata.user_id}
                       </Typography>
                     }
-                    icon={<Iconify icon="solar:user-linear" width={14} />}
+                    icon={<Iconify icon="solar:user-linear" width={13} />}
                     sx={{
                       border: "1px solid",
                       borderColor: "divider",
@@ -515,7 +515,7 @@ const TracesDrawer = ({
               <Tab
                 icon={
                   <SvgColor
-                    sx={{ width: "16px" }}
+                    sx={{ width: "14px" }}
                     src={"/assets/icons/ic_message.svg"}
                   />
                 }
@@ -524,7 +524,7 @@ const TracesDrawer = ({
                 {...a11yProps(0)}
               />
               <Tab
-                icon={<Iconify icon="solar:chart-square-bold" width={16} />}
+                icon={<Iconify icon="solar:chart-square-bold" width={14} />}
                 iconPosition="start"
                 label="Evals"
                 {...a11yProps(1)}

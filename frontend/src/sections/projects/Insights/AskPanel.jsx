@@ -163,7 +163,7 @@ export function Answer({
       <Stack direction="row" spacing={1} alignItems="flex-start">
         <Iconify
           icon="solar:user-circle-linear"
-          width={18}
+          width={16}
           sx={{ color: "text.secondary", mt: "1px", flexShrink: 0 }}
         />
         <Typography variant="body2" fontWeight={600} sx={{ typography: "m3" }}>
@@ -494,7 +494,7 @@ export default function AskPanel({ run, lens }) {
                 aria-label="Hide answers"
                 onClick={() => setOpen(false)}
               >
-                <Iconify icon="solar:alt-arrow-down-linear" width={18} />
+                <Iconify icon="solar:alt-arrow-down-linear" width={16} />
               </IconButton>
             </Tooltip>
           </Stack>
@@ -594,7 +594,7 @@ export default function AskPanel({ run, lens }) {
             >
               <Iconify
                 icon="solar:magic-stick-3-linear"
-                width={18}
+                width={16}
                 sx={{ color: "primary.main" }}
               />
             </Box>
@@ -643,7 +643,7 @@ export default function AskPanel({ run, lens }) {
             disabled={!text.trim() || blocked}
             sx={{ flexShrink: 0 }}
           >
-            <Iconify icon="solar:round-arrow-up-bold" width={24} />
+            <Iconify icon="solar:round-arrow-up-bold" width={22} />
           </IconButton>
         </Stack>
       </Box>

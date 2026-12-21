@@ -115,7 +115,7 @@ export function Choice({
       }}
     >
       {icon ? (
-        <Iconify icon={icon} width={15} />
+        <Iconify icon={icon} width={14} />
       ) : (
         <Box
           component="span"
@@ -130,7 +130,7 @@ export function Choice({
       </Typography>
       <Iconify
         icon="solar:alt-arrow-down-linear"
-        width={12}
+        width={11}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
     </ButtonBase>
@@ -206,7 +206,7 @@ export function Choice({
                 sx={{
                   typography: "s3",
                   color: "text.secondary",
-                  lineHeight: "28px",
+                  lineHeight: "25px",
                   bgcolor: "transparent",
                 }}
               >
@@ -229,7 +229,7 @@ export function Choice({
             >
               {o.icon && (
                 <ListItemIcon>
-                  <Iconify icon={o.icon} width={16} />
+                  <Iconify icon={o.icon} width={14} />
                 </ListItemIcon>
               )}
               <Box
@@ -337,7 +337,7 @@ export function ScopeFilter({
     if (anchor) setOpened(true);
   }, [anchor]);
   const applied = rows.length;
-  const icon = <Iconify icon="solar:filter-linear" width={16} />;
+  const icon = <Iconify icon="solar:filter-linear" width={14} />;
   return (
     <>
       <ButtonBase

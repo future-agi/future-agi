@@ -98,7 +98,7 @@ export function Turn({ who, text, broke = false, label, reason }) {
     >
       <Iconify
         icon={who === "user" ? "solar:user-linear" : "solar:cpu-bolt-linear"}
-        width={14}
+        width={13}
         aria-hidden="true"
         sx={{ mt: 0.25, flexShrink: 0, color: "text.secondary" }}
       />
@@ -187,7 +187,7 @@ function MovedCard({ onUndo }) {
     >
       <Iconify
         icon="solar:check-circle-linear"
-        width={18}
+        width={16}
         aria-hidden="true"
         sx={{ color: "success.main", flexShrink: 0 }}
       />
@@ -264,7 +264,7 @@ function ConversationCard({ item, labels, open, canEdit, onRemove, brokeTip }) {
               "@media (hover: none)": { opacity: 1 },
             }}
           >
-            <Iconify icon="solar:close-linear" width={14} />
+            <Iconify icon="solar:close-linear" width={13} />
           </IconButton>
         </Tooltip>
       )}
@@ -482,7 +482,7 @@ export default function TopicConversations({
             <Button
               variant="text"
               size="small"
-              endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
+              endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
               {...(openAll
                 ? { component: RouterLink, to: openAll.to }
                 : { onClick: () => setAll(true) })}

@@ -182,7 +182,7 @@ function AskRow({ explanation, projectId, unit = "sessions" }) {
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magic-stick-3-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "primary.main" }}
                 />
               </InputAdornment>

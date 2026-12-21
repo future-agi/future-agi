@@ -366,8 +366,8 @@ const NewModelRenderWithParamsTool = ({
           buttonIcon={
             <Iconify
               icon="solar:graph-linear"
-              width="16px"
-              height="16px"
+              width="14px"
+              height="14px"
               sx={{
                 cursor: "pointer",
                 color: "text.primary",
@@ -436,8 +436,8 @@ const NewModelRenderWithParamsTool = ({
               >
                 <SvgColor
                   sx={{
-                    height: "20px",
-                    width: "20px",
+                    height: "18px",
+                    width: "18px",
                     color: "text.primary",
                   }}
                   src="/assets/prompt/slider-options.svg"
@@ -459,8 +459,8 @@ const NewModelRenderWithParamsTool = ({
               >
                 <SvgColor
                   sx={{
-                    height: "20px",
-                    width: "20px",
+                    height: "18px",
+                    width: "18px",
                     color: deleteIcon ? "text.primary" : "error.main",
                   }}
                   src={deleteIcon ?? "/assets/icons/ic_delete.svg"}
@@ -528,8 +528,8 @@ const NewModelRenderWithParamsTool = ({
                 >
                   <SvgColor
                     sx={{
-                      height: "16px",
-                      width: "16px",
+                      height: "14px",
+                      width: "14px",
                     }}
                     src={"/assets/icons/custom/lucide--chevron-down.svg"}
                   />

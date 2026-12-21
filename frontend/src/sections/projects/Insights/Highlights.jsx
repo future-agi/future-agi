@@ -269,7 +269,7 @@ function HubHighlights({ highlights: given }) {
               },
             }}
           >
-            <Iconify icon="solar:info-circle-linear" width={14} />
+            <Iconify icon="solar:info-circle-linear" width={13} />
           </Box>
         </Tooltip>
         <Box sx={{ flex: 1 }} />
@@ -325,7 +325,7 @@ export default function Highlights({ highlights }) {
             icon={
               open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
             }
-            width={16}
+            width={14}
           />
         }
         sx={{

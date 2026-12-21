@@ -570,7 +570,7 @@ const TraceDetailDrawerChild = ({
                             ? "text.primary"
                             : "divider"
                         }
-                        width={24}
+                        width={22}
                       />
                     </Button>
                     <Button
@@ -597,7 +597,7 @@ const TraceDetailDrawerChild = ({
                             ? "text.primary"
                             : "divider"
                         }
-                        width={24}
+                        width={22}
                       />
                     </Button>
                   </Box>
@@ -724,8 +724,8 @@ const TraceDetailDrawerChild = ({
                   >
                     <Iconify
                       icon="solar:chevrons-down-up-linear"
-                      width={16}
-                      height={16}
+                      width={14}
+                      height={14}
                       color="text.secondary"
                     />
                   </Box>
@@ -756,8 +756,8 @@ const TraceDetailDrawerChild = ({
                   <SvgColor
                     src="/icons/tracedetails/drawer-slide_icon.svg"
                     sx={{
-                      width: "12px",
-                      height: "12px",
+                      width: "11px",
+                      height: "11px",
                       color: "text.secondary",
                     }}
                   />

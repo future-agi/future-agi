@@ -28,7 +28,7 @@ const TranslateMenu = ({
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{ p: 0.5, color: "text.secondary" }}
         >
-          <Iconify icon="solar:globe-linear" width={15} />
+          <Iconify icon="solar:globe-linear" width={14} />
         </IconButton>
       </CustomTooltip>
       <Menu
@@ -37,7 +37,7 @@ const TranslateMenu = ({
         onClose={() => setAnchor(null)}
         MenuListProps={{ dense: true, "data-testid": "translate-menu" }}
       >
-        <ListSubheader sx={{ typography: "s3", lineHeight: "28px" }}>
+        <ListSubheader sx={{ typography: "s3", lineHeight: "25px" }}>
           Translate to
         </ListSubheader>
         {targets.map((t) => (

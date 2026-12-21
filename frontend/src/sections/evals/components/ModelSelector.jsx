@@ -292,7 +292,7 @@ const CHIP_STYLES = {
   },
 };
 
-const DELETE_ICON = <Iconify icon="solar:close-linear" width={12} />;
+const DELETE_ICON = <Iconify icon="solar:close-linear" width={11} />;
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -406,7 +406,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
         <Typography
           variant="caption"
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 600,
             textTransform: "none",
             color: "text.disabled",
@@ -425,7 +425,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
           onChange={(e) => setEditName(e.target.value)}
           sx={{
             mb: 1,
-            "& .MuiInputBase-root": { fontSize: "12px", height: 30 },
+            "& .MuiInputBase-root": { fontSize: "11px", height: 30 },
           }}
         />
         <TextField
@@ -436,7 +436,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
           placeholder="Summary criteria — e.g. 'Provide a concise 2-3 sentence summary focusing on accuracy issues and suggested fixes'"
           value={editCriteria}
           onChange={(e) => setEditCriteria(e.target.value)}
-          sx={{ mb: 1, "& .MuiInputBase-root": { fontSize: "12px" } }}
+          sx={{ mb: 1, "& .MuiInputBase-root": { fontSize: "11px" } }}
         />
         <Box sx={{ display: "flex", gap: 0.5, justifyContent: "flex-end" }}>
           <IconButton
@@ -448,7 +448,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
               setEditCriteria("");
             }}
           >
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
           <IconButton
             size="small"
@@ -458,7 +458,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
             }
             sx={{ color: "primary.main" }}
           >
-            <Iconify icon="solar:check-linear" width={16} />
+            <Iconify icon="solar:check-linear" width={14} />
           </IconButton>
         </Box>
       </Box>
@@ -474,7 +474,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
       >
         <Iconify
           icon={!activeSummary ? "solar:check-linear" : "mdi:blank"}
-          width={16}
+          width={14}
           sx={{
             color: !activeSummary ? "primary.main" : "transparent",
             flexShrink: 0,
@@ -483,14 +483,14 @@ function SummarySubmenu({ activeSummary, onSelect }) {
         <Box>
           <Typography
             variant="body2"
-            sx={{ fontSize: "12px", fontWeight: 500 }}
+            sx={{ fontSize: "11px", fontWeight: 500 }}
           >
             None
           </Typography>
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ fontSize: "12px" }}
+            sx={{ fontSize: "11px" }}
           >
             No summary — return raw evaluation output
           </Typography>
@@ -511,7 +511,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
           >
             <Iconify
               icon={isSelected ? "solar:check-linear" : "mdi:blank"}
-              width={16}
+              width={14}
               sx={{
                 color: isSelected ? "primary.main" : "transparent",
                 flexShrink: 0,
@@ -520,14 +520,14 @@ function SummarySubmenu({ activeSummary, onSelect }) {
             <Box>
               <Typography
                 variant="body2"
-                sx={{ fontSize: "12px", fontWeight: 500 }}
+                sx={{ fontSize: "11px", fontWeight: 500 }}
               >
                 {opt.label}
               </Typography>
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: "12px" }}
+                sx={{ fontSize: "11px" }}
               >
                 {opt.description}
               </Typography>
@@ -546,7 +546,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
               px: 1.5,
               py: 0.5,
               display: "block",
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               textTransform: "none",
               letterSpacing: "0.5px",
@@ -566,7 +566,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
               >
                 <Iconify
                   icon={isSelected ? "solar:check-linear" : "mdi:blank"}
-                  width={16}
+                  width={14}
                   sx={{
                     color: isSelected ? "primary.main" : "transparent",
                     flexShrink: 0,
@@ -576,7 +576,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
                   <Typography
                     variant="body2"
                     noWrap
-                    sx={{ fontSize: "12px", fontWeight: 500 }}
+                    sx={{ fontSize: "11px", fontWeight: 500 }}
                   >
                     {tmpl.name}
                   </Typography>
@@ -584,7 +584,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
                     variant="caption"
                     noWrap
                     color="text.secondary"
-                    sx={{ fontSize: "12px" }}
+                    sx={{ fontSize: "11px" }}
                   >
                     {tmpl.criteria}
                   </Typography>
@@ -599,7 +599,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
                   >
                     <Iconify
                       icon="solar:pen-linear"
-                      width={14}
+                      width={13}
                       sx={{ color: "text.disabled" }}
                     />
                   </IconButton>
@@ -612,7 +612,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
                   >
                     <Iconify
                       icon="solar:trash-bin-trash-linear"
-                      width={14}
+                      width={13}
                       sx={{ color: "text.disabled" }}
                     />
                   </IconButton>
@@ -631,12 +631,12 @@ function SummarySubmenu({ activeSummary, onSelect }) {
       >
         <Iconify
           icon="solar:add-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
         <Typography
           variant="body2"
-          sx={{ fontSize: "12px", color: "text.secondary" }}
+          sx={{ fontSize: "11px", color: "text.secondary" }}
         >
           Create custom template
         </Typography>
@@ -1106,18 +1106,18 @@ const ModelSelector = ({
         >
           <Iconify
             icon={currentMode.icon}
-            width={14}
+            width={13}
             sx={{ color: "text.secondary" }}
           />
           <Typography
             variant="body2"
-            sx={{ fontSize: "12px", fontWeight: 500 }}
+            sx={{ fontSize: "11px", fontWeight: 500 }}
           >
             {currentMode.label}
           </Typography>
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled" }}
           />
         </ButtonBase>
@@ -1151,13 +1151,13 @@ const ModelSelector = ({
       >
         <Typography
           variant="body2"
-          sx={{ fontSize: "12px", color: "text.secondary" }}
+          sx={{ fontSize: "11px", color: "text.secondary" }}
         >
           {modelDisplayName}
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.disabled" }}
         />
       </ButtonBase>
@@ -1176,7 +1176,7 @@ const ModelSelector = ({
             borderColor: "divider",
           }}
         >
-          <Iconify icon="solar:add-linear" width={14} />
+          <Iconify icon="solar:add-linear" width={13} />
         </IconButton>
       )}
 
@@ -1185,7 +1185,7 @@ const ModelSelector = ({
         <Chip
           size="small"
           icon={
-            <Iconify icon="solar:global-linear" width={12} sx={{ ml: 0.5 }} />
+            <Iconify icon="solar:global-linear" width={11} sx={{ ml: 0.5 }} />
           }
           label="Internet"
           disabled={isJevModel || disabled}
@@ -1264,13 +1264,13 @@ const ModelSelector = ({
           arrow
           title={
             <Box sx={{ py: 0.25 }}>
-              <Typography sx={{ fontSize: "12px", fontWeight: 600, mb: 0.5 }}>
+              <Typography sx={{ fontSize: "11px", fontWeight: 600, mb: 0.5 }}>
                 Knowledge Bases
               </Typography>
               {selectedKBs.map((kbId) => {
                 const kb = knowledgeBases.find((k) => k.id === kbId);
                 return (
-                  <Typography key={kbId} sx={{ fontSize: "12px" }}>
+                  <Typography key={kbId} sx={{ fontSize: "11px" }}>
                     • {kb?.name || "KB"}
                   </Typography>
                 );
@@ -1281,7 +1281,7 @@ const ModelSelector = ({
           <Chip
             size="small"
             icon={
-              <Iconify icon="solar:book-linear" width={12} sx={{ ml: 0.5 }} />
+              <Iconify icon="solar:book-linear" width={11} sx={{ ml: 0.5 }} />
             }
             label={`${selectedKBs.length} KB`}
             disabled={isJevModel || disabled}
@@ -1303,7 +1303,7 @@ const ModelSelector = ({
             arrow
             title={
               <Box sx={{ py: 0.25 }}>
-                <Typography sx={{ fontSize: "12px", fontWeight: 600, mb: 0.5 }}>
+                <Typography sx={{ fontSize: "11px", fontWeight: 600, mb: 0.5 }}>
                   Data Injection
                 </Typography>
                 {activeContextOptions
@@ -1311,7 +1311,7 @@ const ModelSelector = ({
                   .map((optVal) => {
                     const opt = CONTEXT_OPTIONS.find((c) => c.value === optVal);
                     return (
-                      <Typography key={optVal} sx={{ fontSize: "12px" }}>
+                      <Typography key={optVal} sx={{ fontSize: "11px" }}>
                         • {opt?.label || optVal}
                       </Typography>
                     );
@@ -1324,7 +1324,7 @@ const ModelSelector = ({
               icon={
                 <Iconify
                   icon="solar:layers-linear"
-                  width={12}
+                  width={11}
                   sx={{ ml: 0.5 }}
                 />
               }
@@ -1369,7 +1369,7 @@ const ModelSelector = ({
           >
             <Iconify
               icon={m.icon}
-              width={20}
+              width={18}
               sx={{
                 mr: 1.5,
                 color:
@@ -1379,14 +1379,14 @@ const ModelSelector = ({
             <Box sx={{ flex: 1 }}>
               <Typography
                 variant="body2"
-                sx={{ fontSize: "12px", fontWeight: 500 }}
+                sx={{ fontSize: "11px", fontWeight: 500 }}
               >
                 {m.label}
               </Typography>
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: "12px" }}
+                sx={{ fontSize: "11px" }}
               >
                 {isJevModel && m.value !== "quick"
                   ? `${typedModelName} runs in Quick mode only. Your previous mode is preserved.`
@@ -1396,7 +1396,7 @@ const ModelSelector = ({
             {m.value === effectiveMode && (
               <Iconify
                 icon="solar:check-linear"
-                width={16}
+                width={14}
                 sx={{ color: "primary.main", ml: 1 }}
               />
             )}
@@ -1445,7 +1445,7 @@ const ModelSelector = ({
         >
           <Iconify
             icon="solar:magnifer-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />
           <InputBase
@@ -1455,7 +1455,7 @@ const ModelSelector = ({
             inputProps={{ "aria-label": "Search models" }}
             value={modelSearch}
             onChange={(e) => setModelSearch(e.target.value)}
-            sx={{ fontSize: 12, "& input": { p: 0 } }}
+            sx={{ fontSize: 11, "& input": { p: 0 } }}
           />
         </Box>
 
@@ -1617,7 +1617,7 @@ const ModelSelector = ({
                 sx={{
                   py: 3,
                   textAlign: "center",
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.disabled",
                 }}
               >
@@ -1650,7 +1650,7 @@ const ModelSelector = ({
           >
             <Iconify
               icon="solar:global-linear"
-              width={16}
+              width={14}
               sx={{
                 mr: 1.5,
                 color: useInternet ? "primary.main" : "text.secondary",
@@ -1659,14 +1659,14 @@ const ModelSelector = ({
             <Box sx={{ flex: 1 }}>
               <Typography
                 variant="body2"
-                sx={{ fontSize: "12px", fontWeight: 500 }}
+                sx={{ fontSize: "11px", fontWeight: 500 }}
               >
                 Use Internet
               </Typography>
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: "12px" }}
+                sx={{ fontSize: "11px" }}
               >
                 {isJevModel
                   ? `${typedModelName} does not support internet access through this setting. Your selection is preserved.`
@@ -1753,20 +1753,20 @@ const ModelSelector = ({
               >
                 <Iconify
                   icon={item.icon}
-                  width={20}
+                  width={18}
                   sx={{ mr: 1.5, color: "text.secondary" }}
                 />
                 <Box sx={{ flex: 1 }}>
                   <Typography
                     variant="body2"
-                    sx={{ fontSize: "12px", fontWeight: 500 }}
+                    sx={{ fontSize: "11px", fontWeight: 500 }}
                   >
                     {item.label}
                   </Typography>
                   <Typography
                     variant="caption"
                     color="text.secondary"
-                    sx={{ fontSize: "12px" }}
+                    sx={{ fontSize: "11px" }}
                   >
                     {isJevModel
                       ? `${typedModelName} does not support ${item.key === "injection" ? "automatic context" : item.label.toLowerCase()}. Your selection is preserved.`
@@ -1775,7 +1775,7 @@ const ModelSelector = ({
                 </Box>
                 <Iconify
                   icon="solar:alt-arrow-right-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </MenuItem>
@@ -1806,11 +1806,11 @@ const ModelSelector = ({
                         startAdornment: (
                           <Iconify
                             icon="solar:magnifier-linear"
-                            width={16}
+                            width={14}
                             sx={{ mr: 0.5, color: "text.disabled" }}
                           />
                         ),
-                        sx: { fontSize: "12px", height: 30 },
+                        sx: { fontSize: "11px", height: 30 },
                       }}
                     />
                   </Box>
@@ -1840,14 +1840,14 @@ const ModelSelector = ({
                               : "text.disabled",
                           }}
                         />
-                        <Typography variant="body2" sx={{ fontSize: "12px" }}>
+                        <Typography variant="body2" sx={{ fontSize: "11px" }}>
                           {conn.name}
                         </Typography>
                       </Box>
                       {activeConnectorIds.includes(conn.id) && (
                         <Iconify
                           icon="solar:check-linear"
-                          width={16}
+                          width={14}
                           sx={{ color: "primary.main" }}
                         />
                       )}
@@ -1857,7 +1857,7 @@ const ModelSelector = ({
                   <MenuItem disabled sx={{ py: 1 }}>
                     <Typography
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         fontStyle: "italic",
                         color: "text.disabled",
                       }}
@@ -1879,10 +1879,10 @@ const ModelSelector = ({
                     >
                       <Iconify
                         icon="solar:settings-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.secondary" }}
                       />
-                      <Typography variant="body2" sx={{ fontSize: "12px" }}>
+                      <Typography variant="body2" sx={{ fontSize: "11px" }}>
                         Manage connectors
                       </Typography>
                     </MenuItem>
@@ -1927,7 +1927,7 @@ const ModelSelector = ({
                         startAdornment: (
                           <Iconify
                             icon="solar:magnifier-linear"
-                            width={14}
+                            width={13}
                             sx={{ mr: 0.5, color: "text.disabled" }}
                           />
                         ),
@@ -2030,7 +2030,7 @@ const ModelSelector = ({
                 ) : (
                   <Box sx={{ py: 2, px: 1.5, textAlign: "center" }}>
                     <Typography
-                      sx={{ fontSize: 12, color: "text.disabled", mb: 1 }}
+                      sx={{ fontSize: 11, color: "text.disabled", mb: 1 }}
                     >
                       {kbSearch ? "No matches" : "No knowledge bases yet"}
                     </Typography>
@@ -2039,7 +2039,7 @@ const ModelSelector = ({
                       icon={
                         <Iconify
                           icon="solar:arrow-right-up-linear"
-                          width={12}
+                          width={11}
                         />
                       }
                       label="Create in Knowledge Base"
@@ -2090,7 +2090,7 @@ const ModelSelector = ({
                     >
                       <Iconify
                         icon={opt.icon}
-                        width={16}
+                        width={14}
                         sx={{
                           color: isActive ? "primary.main" : "text.disabled",
                           flexShrink: 0,
@@ -2100,7 +2100,7 @@ const ModelSelector = ({
                         <Typography
                           variant="body2"
                           sx={{
-                            fontSize: "12px",
+                            fontSize: "11px",
                             fontWeight: isActive ? 600 : 400,
                           }}
                         >
@@ -2109,7 +2109,7 @@ const ModelSelector = ({
                         <Typography
                           variant="caption"
                           sx={{
-                            fontSize: "12px",
+                            fontSize: "11px",
                             color: "text.disabled",
                             lineHeight: 1.2,
                             display: "block",

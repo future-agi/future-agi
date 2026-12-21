@@ -31,7 +31,7 @@ export default function SuiteChip({
     >
       <Iconify
         icon="solar:folder-linear"
-        width={12}
+        width={11}
         sx={{
           color: suite.behind_latest ? "status.warning.fg" : "text.secondary",
           flexShrink: 0,

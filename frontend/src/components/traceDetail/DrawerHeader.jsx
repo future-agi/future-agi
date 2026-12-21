@@ -18,7 +18,7 @@ const HeaderButton = ({ icon, tooltip, onClick, disabled }) => (
         onClick={onClick}
         disabled={disabled}
       >
-        <Iconify icon={icon} width={16} sx={{ color: "text.primary" }} />
+        <Iconify icon={icon} width={14} sx={{ color: "text.primary" }} />
       </IconButton>
     </span>
   </Tooltip>
@@ -43,7 +43,7 @@ const NavButton = ({ icon, tooltip, onClick, disabled }) => (
         onClick={onClick}
         disabled={disabled}
       >
-        <Iconify icon={icon} width={16} sx={{ color: "text.primary" }} />
+        <Iconify icon={icon} width={14} sx={{ color: "text.primary" }} />
       </IconButton>
     </span>
   </Tooltip>
@@ -176,7 +176,7 @@ const DrawerHeader = ({
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 500,
               fontFamily: "'IBM Plex Sans', sans-serif",
               color: "text.primary",
@@ -188,7 +188,7 @@ const DrawerHeader = ({
           <Typography
             noWrap
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontFamily: "'IBM Plex Sans', sans-serif",
               color: "text.primary",
               whiteSpace: "nowrap",
@@ -205,7 +205,7 @@ const DrawerHeader = ({
             >
               <Iconify
                 icon="solar:copy-linear"
-                width={12}
+                width={11}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>
@@ -307,7 +307,7 @@ const DrawerHeader = ({
           >
             <Iconify
               icon="solar:close-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.primary" }}
             />
           </IconButton>

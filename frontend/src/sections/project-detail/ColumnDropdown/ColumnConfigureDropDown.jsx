@@ -78,7 +78,7 @@ const BulkSelectRow = ({ label, state, onToggle }) => (
         p: 0,
         width: 16,
         height: 16,
-        "& .MuiSvgIcon-root": { fontSize: 16 },
+        "& .MuiSvgIcon-root": { fontSize: 14 },
         "&.Mui-checked": { color: "primary.light" },
       }}
       inputProps={{ "aria-label": `Toggle ${label}` }}
@@ -87,8 +87,8 @@ const BulkSelectRow = ({ label, state, onToggle }) => (
       variant="body2"
       noWrap
       sx={{
-        fontSize: 12,
-        lineHeight: "22px",
+        fontSize: 11,
+        lineHeight: "20px",
         color: "text.primary",
         flex: 1,
         minWidth: 0,
@@ -152,7 +152,7 @@ const DraggableColumnRow = ({ id, name, checked, onChange, tip }) => {
           p: 0,
           width: 16,
           height: 16,
-          "& .MuiSvgIcon-root": { fontSize: 16 },
+          "& .MuiSvgIcon-root": { fontSize: 14 },
           "&.Mui-checked": { color: "primary.light" },
         }}
       />
@@ -171,14 +171,14 @@ const DraggableColumnRow = ({ id, name, checked, onChange, tip }) => {
           flexShrink: 0,
         }}
       >
-        <Iconify icon="solar:widget-4-linear" width={14} />
+        <Iconify icon="solar:widget-4-linear" width={13} />
       </Box>
       <Typography
         variant="body2"
         noWrap
         sx={{
-          fontSize: 12,
-          lineHeight: "22px",
+          fontSize: 11,
+          lineHeight: "20px",
           color: "text.primary",
           flex: 1,
           minWidth: 0,
@@ -311,7 +311,7 @@ const ColumnConfigureDropDown = ({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>
@@ -320,7 +320,7 @@ const ColumnConfigureDropDown = ({
           sx={{
             "& .MuiOutlinedInput-root": {
               height: 28,
-              fontSize: 12,
+              fontSize: 11,
               "& input": {
                 py: 0,
                 px: 0.5,
@@ -401,7 +401,7 @@ const ColumnConfigureDropDown = ({
             variant="body2"
             sx={{
               color: "text.disabled",
-              fontSize: 12,
+              fontSize: 11,
               textAlign: "center",
               py: 2,
             }}

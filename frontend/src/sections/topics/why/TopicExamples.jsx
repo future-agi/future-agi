@@ -120,7 +120,7 @@ export default function TopicExamples({ explanation, step }) {
                   {side === "before" ? "Before" : "After"}
                 </Typography>
                 {typeof tool === "string" && (
-                  <Box component="code" sx={{ fontSize: 12 }}>
+                  <Box component="code" sx={{ fontSize: 11 }}>
                     {tool}
                   </Box>
                 )}

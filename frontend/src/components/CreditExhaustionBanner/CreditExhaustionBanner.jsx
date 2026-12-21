@@ -44,7 +44,7 @@ export const CreditExhaustionBanner = ({
       icon={
         <Iconify
           icon="solar:wallet-money-bold"
-          sx={{ width: 20, height: 20 }}
+          sx={{ width: 18, height: 18 }}
         />
       }
       onClose={onDismiss}

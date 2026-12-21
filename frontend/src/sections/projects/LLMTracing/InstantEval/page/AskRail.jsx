@@ -466,12 +466,12 @@ export default function AskRail({
       >
         <Tooltip title={showLabel} placement="right" arrow>
           <IconButton size="small" aria-label={showLabel} onClick={onToggle}>
-            <Iconify icon="solar:double-alt-arrow-right-linear" width={18} />
+            <Iconify icon="solar:double-alt-arrow-right-linear" width={16} />
           </IconButton>
         </Tooltip>
         <Tooltip title="New question" placement="right" arrow>
           <IconButton size="small" aria-label="New question" onClick={onNew}>
-            <Iconify icon="solar:add-linear" width={18} />
+            <Iconify icon="solar:add-linear" width={16} />
           </IconButton>
         </Tooltip>
       </Stack>
@@ -512,7 +512,7 @@ export default function AskRail({
               size="small"
               variant="contained"
               color="primary"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={onNew}
             >
               New question
@@ -522,7 +522,7 @@ export default function AskRail({
               size="small"
               variant="outlined"
               color="primary"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={onNew}
             >
               New question
@@ -535,7 +535,7 @@ export default function AskRail({
               onClick={onToggle}
               sx={{ color: "text.secondary" }}
             >
-              <Iconify icon="solar:double-alt-arrow-left-linear" width={18} />
+              <Iconify icon="solar:double-alt-arrow-left-linear" width={16} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -551,7 +551,7 @@ export default function AskRail({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifer-linear"
-                  width={18}
+                  width={16}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>

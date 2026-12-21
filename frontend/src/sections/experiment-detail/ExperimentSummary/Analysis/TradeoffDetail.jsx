@@ -186,7 +186,7 @@ export function TradeoffDetail({
                           ? "solar:chart-2-linear"
                           : "solar:danger-triangle-linear"
                     }
-                    width={14}
+                    width={13}
                   />
                 }
                 label={c.text}

@@ -156,7 +156,7 @@ function SavedMark() {
           color: "text.secondary",
         }}
       >
-        <Iconify icon="solar:bookmark-bold" width={14} aria-hidden />
+        <Iconify icon="solar:bookmark-bold" width={13} aria-hidden />
       </Box>
     </Tooltip>
   );
@@ -188,7 +188,7 @@ function SaveButton({ onClick, label = "Explain a number" }) {
       variant="contained"
       color="primary"
       size="small"
-      startIcon={<Iconify icon="solar:add-linear" width={16} />}
+      startIcon={<Iconify icon="solar:add-linear" width={14} />}
       disabled={!canRun}
       onClick={canRun ? onClick : undefined}
     >
@@ -244,7 +244,7 @@ function Frame({ observeId, line, action, titleTip = "", children }) {
         size="small"
         aria-label={`Back to ${origin || home.label}`}
         color="inherit"
-        startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
+        startIcon={<Iconify icon="solar:arrow-left-linear" width={13} />}
         sx={{ px: 0, color: "text.secondary" }}
       >
         {origin || home.label}
@@ -670,7 +670,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
               <>
                 <Iconify
                   icon={icon}
-                  width={14}
+                  width={13}
                   sx={{ flexShrink: 0, color: "text.tertiary" }}
                 />
                 <Typography
@@ -787,7 +787,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
                 <Typography variant="s1" component="span" noWrap>
                   See why
                 </Typography>
-                <Iconify icon="solar:alt-arrow-right-linear" width={14} />
+                <Iconify icon="solar:alt-arrow-right-linear" width={13} />
               </Stack>
             </Stack>
           )}
@@ -848,7 +848,7 @@ function UnexplainedCard({
     >
       <Iconify
         icon={LANE_ICON[change.lane] ?? FALLBACK_ICON}
-        width={14}
+        width={13}
         sx={{ flexShrink: 0 }}
       />
       <Typography variant="s1" noWrap sx={{ minWidth: 0 }}>
@@ -962,7 +962,7 @@ function MoreMenu({ changes, onAllChanges, onExplain = null, onMark }) {
         data-testid="why-list-more"
         sx={OUTLINED_ICON}
       >
-        <Iconify icon="solar:menu-dots-bold" width={16} />
+        <Iconify icon="solar:menu-dots-bold" width={14} />
       </IconButton>
       <Menu
         open={Boolean(menuAnchor)}
@@ -983,7 +983,7 @@ function MoreMenu({ changes, onAllChanges, onExplain = null, onMark }) {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:history-linear" width={16} />
+              <Iconify icon="solar:history-linear" width={14} />
             </ListItemIcon>
             {`All changes (${changes.length})`}
           </MenuItem>
@@ -1002,7 +1002,7 @@ function MoreMenu({ changes, onAllChanges, onExplain = null, onMark }) {
             }
           >
             <ListItemIcon>
-              <Iconify icon="solar:add-linear" width={16} />
+              <Iconify icon="solar:add-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary="Explain a number"
@@ -1018,7 +1018,7 @@ function MoreMenu({ changes, onAllChanges, onExplain = null, onMark }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon={LANE_ICON.agent} width={16} />
+            <Iconify icon={LANE_ICON.agent} width={14} />
           </ListItemIcon>
           Mark a change
         </MenuItem>

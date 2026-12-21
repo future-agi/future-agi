@@ -86,7 +86,7 @@ function CategoryEditor({
               onClick={() => remove(index)}
               aria-label={`Remove ${category}`}
             >
-              <Iconify icon="solar:close-linear" width={16} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -174,7 +174,7 @@ function CategoryChips({
               aria-label={`Remove ${label}`}
               sx={{ display: "inline-flex" }}
             >
-              <Iconify icon="solar:close-linear" width={12} />
+              <Iconify icon="solar:close-linear" width={11} />
             </Box>
           }
         />
@@ -215,7 +215,7 @@ function CategoryChips({
             },
           }}
         >
-          <Iconify icon="solar:info-circle-linear" width={14} />
+          <Iconify icon="solar:info-circle-linear" width={13} />
         </Box>
       </Tooltip>
     </Stack>

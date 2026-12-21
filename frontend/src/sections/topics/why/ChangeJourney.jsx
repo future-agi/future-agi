@@ -482,7 +482,7 @@ export default function ChangeJourney({
             aria-label="How recovery is measured"
             sx={{ color: "text.disabled" }}
           >
-            <Iconify icon="solar:info-circle-linear" width={14} />
+            <Iconify icon="solar:info-circle-linear" width={13} />
           </IconButton>
         </Tooltip>
       </Stack>

@@ -301,7 +301,7 @@ const TopItem = forwardRef(function TopItem(
           {busy ? (
             <CircularProgress size={14} />
           ) : (
-            <Iconify icon={icon} width={16} />
+            <Iconify icon={icon} width={14} />
           )}
         </ListItemIcon>
         <ListItemText>{label}</ListItemText>
@@ -341,7 +341,7 @@ function Choice({
         {busy ? (
           <CircularProgress size={14} />
         ) : (
-          <Iconify icon={icon} width={16} />
+          <Iconify icon={icon} width={14} />
         )}
       </ListItemIcon>
       <ListItemText

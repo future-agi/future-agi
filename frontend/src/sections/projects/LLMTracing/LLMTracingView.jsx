@@ -386,7 +386,7 @@ const AgentVisualizationProjectScopePrompt = () => (
       color: "text.disabled",
     }}
   >
-    <Typography role="status" variant="body2" sx={{ fontSize: 12 }}>
+    <Typography role="status" variant="body2" sx={{ fontSize: 11 }}>
       Select a project filter to use agent visualizations
     </Typography>
   </Box>
@@ -499,7 +499,7 @@ const COMPARE_DATE_OPTIONS = [
 const comparePillSx = {
   textTransform: "none",
   fontWeight: 500,
-  fontSize: 12,
+  fontSize: 11,
   fontFamily: "'IBM Plex Sans', sans-serif",
   height: 26,
   border: "1px solid",
@@ -562,7 +562,7 @@ export const CompareGraphHeader = ({
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: text,
           };
@@ -570,13 +570,13 @@ export const CompareGraphHeader = ({
       >
         {compareType === "primary" ? "A" : "B"}
       </Box>
-      <Typography sx={{ fontSize: 12, fontWeight: 600 }}>{label}</Typography>
+      <Typography sx={{ fontSize: 11, fontWeight: 600 }}>{label}</Typography>
       <Button
         ref={dateButtonRef}
         variant="outlined"
         size="small"
-        startIcon={<Iconify icon="solar:calendar-linear" width={16} />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        startIcon={<Iconify icon="solar:calendar-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         onClick={(e) => setDateAnchor(e.currentTarget)}
         sx={comparePillSx}
       >
@@ -625,10 +625,10 @@ export const CompareGraphHeader = ({
           startIcon={
             hasActiveFilter ? (
               <Badge variant="dot" color="error" overlap="circular">
-                <Iconify icon="solar:filter-linear" width={16} />
+                <Iconify icon="solar:filter-linear" width={14} />
               </Badge>
             ) : (
-              <Iconify icon="solar:filter-linear" width={16} />
+              <Iconify icon="solar:filter-linear" width={14} />
             )
           }
           onClick={(e) => onFilterToggle(e)}
@@ -4107,7 +4107,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     {loading && latestActive ? (
                       <CircularProgress size={16} />
                     ) : (
-                      <Iconify width={20} icon="solar:refresh-linear" />
+                      <Iconify width={18} icon="solar:refresh-linear" />
                     )}
                   </Box>
 
@@ -4126,7 +4126,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       startIcon={
                         <SvgColor
                           src="/assets/icons/navbar/ic_get_started.svg"
-                          width={16}
+                          width={14}
                         />
                       }
                       onClick={() => {
@@ -4184,14 +4184,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       <Badge variant="dot" color="error" overlap="circular">
                         <SvgColor
                           src="/assets/icons/components/ic_newfilter.svg"
-                          width="20px"
+                          width="18px"
                           sx={{ color: "text.primary" }}
                         />
                       </Badge>
                     ) : (
                       <SvgColor
                         src="/assets/icons/components/ic_newfilter.svg"
-                        width="20px"
+                        width="18px"
                         sx={{ color: "text.primary" }}
                       />
                     )
@@ -4259,7 +4259,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                         color: text,
                       };
@@ -4299,7 +4299,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                         color: text,
                       };
@@ -4336,8 +4336,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                         src="/assets/icons/components/ic_newfilter.svg"
                         sx={{
                           color: "text.primary",
-                          width: "20px",
-                          height: "20px",
+                          width: "18px",
+                          height: "18px",
                         }}
                       />
                     </Badge>
@@ -4346,8 +4346,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       src="/assets/icons/components/ic_newfilter.svg"
                       sx={{
                         color: "text.primary",
-                        width: "20px",
-                        height: "20px",
+                        width: "18px",
+                        height: "18px",
                       }}
                     />
                   )}
@@ -5383,7 +5383,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   >
                     <SvgColor
                       src="/assets/icons/action_buttons/ic_column.svg"
-                      sx={{ height: "16px", width: "16px" }}
+                      sx={{ height: "14px", width: "14px" }}
                     />
                   </Button>
                   <Divider
@@ -5463,14 +5463,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                           !autoSizeAllCols ? (
                             <SvgColor
                               src="/assets/icons/ic_autosize_columns.svg"
-                              width={16}
-                              height={16}
+                              width={14}
+                              height={14}
                             />
                           ) : (
                             <SvgColor
                               src="/assets/icons/ic_reload.svg "
-                              width={16}
-                              height={16}
+                              width={14}
+                              height={14}
                             />
                           )
                         }
@@ -5515,8 +5515,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                           startIcon={
                             <Iconify
                               icon="solar:add-linear"
-                              width="16px"
-                              height="16px"
+                              width="14px"
+                              height="14px"
                             />
                           }
                           onClick={() => setOpenAddDataset(true)}

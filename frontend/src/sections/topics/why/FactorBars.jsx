@@ -65,7 +65,7 @@ export default function FactorBars({ model }) {
             aria-label="How to read the cost split"
             sx={{ p: 0.25, color: "text.secondary" }}
           >
-            <Iconify icon="solar:info-circle-linear" width={12} />
+            <Iconify icon="solar:info-circle-linear" width={11} />
           </IconButton>
         </Tooltip>
       </Stack>
@@ -118,7 +118,7 @@ export default function FactorBars({ model }) {
                   <Chip
                     size="small"
                     data-testid="why-factor-lane"
-                    icon={<Iconify icon={LANE_ICON[row.lane]} width={14} />}
+                    icon={<Iconify icon={LANE_ICON[row.lane]} width={13} />}
                     label={LANE_WORD[row.lane]}
                     sx={{ bgcolor: "background.muted" }}
                   />

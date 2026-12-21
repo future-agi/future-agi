@@ -137,7 +137,7 @@ function TopicNumbers({ topic, run }) {
               ...numbers,
               m: 0,
               mt: 0.5,
-              fontSize: 20,
+              fontSize: 18,
               fontWeight: 600,
               overflowWrap: "anywhere",
             }}
@@ -534,7 +534,7 @@ export function DetailChart({
                   ? "translateX(-100%)"
                   : "none",
                 maxWidth: { xs: "25vw", sm: "20vw" },
-                fontSize: 11,
+                fontSize: 10,
                 ...(onOpen && {
                   pointerEvents: "auto",
                   cursor: "pointer",

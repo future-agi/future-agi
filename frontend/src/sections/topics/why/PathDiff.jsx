@@ -112,7 +112,7 @@ function PathRow({ side, label, failing = false }) {
               <Iconify
                 aria-hidden
                 icon="solar:arrow-right-linear"
-                width={12}
+                width={11}
                 sx={{ color: "text.disabled" }}
               />
             )}
@@ -186,7 +186,7 @@ export default function PathDiff({
         startIcon={
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={14}
+            width={13}
             sx={{ transform: open ? "rotate(180deg)" : "none" }}
           />
         }

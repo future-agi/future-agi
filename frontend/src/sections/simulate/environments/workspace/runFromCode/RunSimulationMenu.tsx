@@ -120,8 +120,8 @@ export default function RunSimulationMenu({
             aria-haspopup="menu"
             aria-expanded={anchor ? "true" : undefined}
             onClick={(event) => setAnchor(event.currentTarget)}
-            startIcon={<Iconify icon="solar:play-bold" width={15} />}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+            startIcon={<Iconify icon="solar:play-bold" width={14} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
             sx={{ whiteSpace: "nowrap" }}
           >
             {WORKSPACE_COPY.run}
@@ -150,7 +150,7 @@ export default function RunSimulationMenu({
           >
             <Iconify
               icon={choice.icon}
-              width={16}
+              width={14}
               sx={{ mt: "2px", flexShrink: 0, color: "text.secondary" }}
             />
             <Box minWidth={0}>

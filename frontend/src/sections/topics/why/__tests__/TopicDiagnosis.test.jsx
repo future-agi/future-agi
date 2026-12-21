@@ -136,10 +136,10 @@ describe("Topic diagnosis", () => {
     expect(
       screen.getByRole("region", { name: "Topic evidence" }),
     ).toHaveTextContent("Prompt version");
-    // Its title matches the page's other section titles (14px, 600).
+    // Its title matches the page's other section titles (13px, 600).
     expect(
       screen.getByRole("heading", { name: "Inside this topic" }),
-    ).toHaveStyle({ fontSize: "14px", fontWeight: "600" });
+    ).toHaveStyle({ fontSize: "13px", fontWeight: "600" });
     expect(screen.getByRole("link", { name: "Open fix plan" })).toHaveAttribute(
       "href",
       "/dashboard/insights/p1/topics/want/refund?run=r1&action=fix",

@@ -113,7 +113,7 @@ function RuledOutRow({
       <Stack direction="row" alignItems="center" gap={1} sx={{ minHeight: 32 }}>
         <Iconify
           icon={LANE_ICON[row.lane] ?? "solar:info-circle-linear"}
-          width={14}
+          width={13}
           aria-hidden
           sx={{ color: "text.tertiary", flexShrink: 0 }}
         />
@@ -144,7 +144,7 @@ function RuledOutRow({
               {content}
               <Iconify
                 icon="solar:alt-arrow-down-linear"
-                width={14}
+                width={13}
                 aria-hidden
                 sx={{
                   color: "text.tertiary",

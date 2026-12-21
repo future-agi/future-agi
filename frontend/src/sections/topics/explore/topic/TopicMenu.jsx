@@ -59,7 +59,7 @@ function Item({
   const item = (
     <MenuItem {...other} disabled={disabled} onClick={onClick}>
       <ListItemIcon sx={danger ? { color: "error.main" } : undefined}>
-        <Iconify icon={icon} width={16} />
+        <Iconify icon={icon} width={14} />
       </ListItemIcon>
       <ListItemText
         primaryTypographyProps={danger ? { color: "error.main" } : undefined}
@@ -144,7 +144,7 @@ export default function TopicMenu({
           onClick={(event) => setAnchor(event.currentTarget)}
           sx={{ border: "1px solid", borderColor: "divider" }}
         >
-          <Iconify icon="solar:menu-dots-bold" width={16} />
+          <Iconify icon="solar:menu-dots-bold" width={14} />
         </IconButton>
       </Tooltip>
       <Menu

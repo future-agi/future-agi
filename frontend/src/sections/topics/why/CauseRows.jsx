@@ -207,7 +207,7 @@ function CauseRow({
       >
         <Iconify
           icon={LANE_ICON[lane] ?? "solar:info-circle-linear"}
-          width={16}
+          width={14}
           aria-hidden
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
@@ -238,7 +238,7 @@ function CauseRow({
               {name}
               <Iconify
                 icon="solar:alt-arrow-down-linear"
-                width={16}
+                width={14}
                 aria-hidden
                 sx={{
                   color: "text.tertiary",

@@ -68,8 +68,8 @@ export default function ViewSwitch({
           aria-haspopup="menu"
           data-view-menu={value}
           onClick={(e) => setAnchor(e.currentTarget)}
-          startIcon={<Iconify icon={cur.icon} width={15} />}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          startIcon={<Iconify icon={cur.icon} width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
           sx={{
             flexShrink: 0,
             typography: "s2",
@@ -109,7 +109,7 @@ export default function ViewSwitch({
                 }}
               >
                 <ListItemIcon>
-                  <Iconify icon={opt.icon} width={16} />
+                  <Iconify icon={opt.icon} width={14} />
                 </ListItemIcon>
                 <ListItemText
                   primaryTypographyProps={{ typography: "s2" }}
@@ -175,7 +175,7 @@ export default function ViewSwitch({
                   position: "relative",
                 }}
               >
-                <Iconify icon={opt.icon} width={15} />
+                <Iconify icon={opt.icon} width={14} />
                 {opt.label}
                 {dot ? (
                   <Box

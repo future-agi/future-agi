@@ -230,7 +230,7 @@ export default function InsightsView() {
         {cameFrom && (
           <Alert
             severity="info"
-            icon={<Iconify icon="solar:link-linear" width={16} />}
+            icon={<Iconify icon="solar:link-linear" width={14} />}
             action={
               cameFrom.href ? (
                 <Button

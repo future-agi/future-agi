@@ -122,7 +122,7 @@ export default function TopicRowMenu({
             "@media (hover: none)": { opacity: 1 },
           }}
         >
-          <Iconify icon="solar:menu-dots-bold" width={18} />
+          <Iconify icon="solar:menu-dots-bold" width={16} />
         </IconButton>
       </Tooltip>
       <Menu
@@ -133,7 +133,7 @@ export default function TopicRowMenu({
       >
         <MenuItem onClick={choose(onOpen)}>
           <ListItemIcon>
-            <Iconify icon="solar:arrow-right-linear" width={16} />
+            <Iconify icon="solar:arrow-right-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Open topic</ListItemText>
         </MenuItem>
@@ -156,7 +156,7 @@ export default function TopicRowMenu({
         {whyOn && (
           <MenuItem disabled={busy || empty} onClick={choose(onExplain)}>
             <ListItemIcon>
-              <Iconify icon="solar:document-text-linear" width={16} />
+              <Iconify icon="solar:document-text-linear" width={14} />
             </ListItemIcon>
             <ListItemText>
               {live ? "Explain change" : "Explain in Reports"}
@@ -177,7 +177,7 @@ export default function TopicRowMenu({
         )}
         <MenuItem disabled={busy || empty} onClick={choose(onCheck)}>
           <ListItemIcon>
-            <Iconify icon="solar:chat-round-line-linear" width={16} />
+            <Iconify icon="solar:chat-round-line-linear" width={14} />
           </ListItemIcon>
           <ListItemText>
             {live ? "Fix plan" : "Check every session"}

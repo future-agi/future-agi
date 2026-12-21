@@ -59,13 +59,13 @@ const horizontal = { direction: "row", alignItems: "center", gap: 1 };
 export const titleStyle = {
   typography: "m3",
   fontWeight: 600,
-  fontSize: 13,
+  fontSize: 12,
   lineHeight: 1.5,
 };
-const caption = { typography: "s1", fontSize: 11, color: "text.secondary" };
+const caption = { typography: "s1", fontSize: 10, color: "text.secondary" };
 const number = {
   fontWeight: 600,
-  fontSize: 20,
+  fontSize: 18,
   letterSpacing: "-.025em",
   lineHeight: 1.3,
 };
@@ -191,7 +191,7 @@ export function Delta({
               outlineColor: "border.focus",
             },
           }),
-          fontSize: 11,
+          fontSize: 10,
           fontWeight: 500,
           borderRadius: "4px",
           px: 0.75,
@@ -1145,7 +1145,7 @@ function CardMenu({ topic }) {
           onClick={(event) => setAnchor(event.currentTarget)}
           sx={{ color: "text.secondary" }}
         >
-          <Iconify icon="solar:menu-dots-bold" width={16} />
+          <Iconify icon="solar:menu-dots-bold" width={14} />
         </IconButton>
       </Tooltip>
       <Menu
@@ -1157,7 +1157,7 @@ function CardMenu({ topic }) {
       >
         <MenuItem onClick={copy}>
           <ListItemIcon>
-            <Iconify icon="solar:copy-linear" width={16} />
+            <Iconify icon="solar:copy-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Copy feature request</ListItemText>
         </MenuItem>
@@ -1196,7 +1196,7 @@ function SimulationResult({ tried }) {
       data-testid="card-simulation"
       sx={{ typography: "s1", color: "status.success.fg" }}
     >
-      <Iconify icon="solar:check-circle-linear" width={14} />
+      <Iconify icon="solar:check-circle-linear" width={13} />
       {simulationLine(tried)}
     </Stack>
   );
@@ -1525,7 +1525,7 @@ function Side({
           }}
         >
           Open topic
-          <Iconify icon="solar:arrow-right-linear" width={14} />
+          <Iconify icon="solar:arrow-right-linear" width={13} />
         </Stack>
       </ButtonBase>
       {planned && (
@@ -1544,7 +1544,7 @@ function Side({
               color="inherit"
               onClick={() => onFixPlan(topic)}
               aria-label={`Fix plan: ${topic.name}`}
-              endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+              endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
             >
               Fix plan
             </Button>
@@ -1559,7 +1559,7 @@ function Side({
               color="inherit"
               onClick={() => onFix(topic)}
               aria-label={`Simulate fix: ${topic.name}`}
-              startIcon={<Iconify icon="solar:play-linear" width={14} />}
+              startIcon={<Iconify icon="solar:play-linear" width={13} />}
             >
               Simulate fix
             </Button>
@@ -1618,7 +1618,7 @@ function Heading({ onMore }) {
         }}
       >
         More views
-        <Iconify icon="solar:arrow-down-linear" width={15} />
+        <Iconify icon="solar:arrow-down-linear" width={14} />
       </Link>
     </Stack>
   );
@@ -1906,7 +1906,7 @@ export default function TopicAttention({
               Math.abs(lead.measure.delta) > 1e-8 && (
                 <Box
                   sx={{
-                    fontSize: 15,
+                    fontSize: 14,
                     color: "text.secondary",
                     whiteSpace: "nowrap",
                   }}
@@ -2009,7 +2009,7 @@ export default function TopicAttention({
                     color="primary"
                     disabled={busy || !lead.sessions}
                     onClick={() => onFix(lead)}
-                    startIcon={<Iconify icon="solar:play-linear" width={15} />}
+                    startIcon={<Iconify icon="solar:play-linear" width={14} />}
                   >
                     Simulate fix
                   </Button>
@@ -2033,7 +2033,7 @@ export default function TopicAttention({
                     color="primary"
                     onClick={() => onFixPlan(lead)}
                     endIcon={
-                      <Iconify icon="solar:arrow-right-linear" width={15} />
+                      <Iconify icon="solar:arrow-right-linear" width={14} />
                     }
                   >
                     Fix plan
@@ -2062,7 +2062,7 @@ export default function TopicAttention({
                     variant={live ? "text" : "outlined"}
                     startIcon={
                       live ? undefined : (
-                        <Iconify icon="solar:graph-down-linear" width={15} />
+                        <Iconify icon="solar:graph-down-linear" width={14} />
                       )
                     }
                     onClick={() => onWhy(lead)}
@@ -2081,7 +2081,7 @@ export default function TopicAttention({
                 disabled={busy || !lead.sessions}
                 onClick={() => onExplain(lead)}
                 startIcon={
-                  <Iconify icon="solar:document-text-linear" width={16} />
+                  <Iconify icon="solar:document-text-linear" width={14} />
                 }
               >
                 Explain in Reports
@@ -2100,7 +2100,7 @@ export default function TopicAttention({
               size="small"
               color="inherit"
               onClick={() => onOpen(lead)}
-              endIcon={<Iconify icon="solar:arrow-right-linear" width={15} />}
+              endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
             >
               Open topic
             </Button>

@@ -1131,7 +1131,7 @@ function AttributePicker({ catalog, checked, defaults, onApply }) {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={12}
+          width={11}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       </ButtonBase>
@@ -1707,7 +1707,7 @@ function HurtView({ data, items, open, pairs, explain, sessionsOf, units }) {
           color="inherit"
           onClick={pairs.toggle}
           aria-expanded={pairs.open}
-          startIcon={<Iconify icon={arrow} width={14} />}
+          startIcon={<Iconify icon={arrow} width={13} />}
           sx={{ mt: 1 }}
         >
           {pairs.open ? "Hide all pairs" : "Show all pairs"}
@@ -2107,7 +2107,7 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
               aria-label="Why these are not ranked"
               sx={{ display: "inline-flex", color: "text.secondary" }}
             >
-              <Iconify icon="solar:info-circle-linear" width={14} />
+              <Iconify icon="solar:info-circle-linear" width={13} />
             </Box>
           </Tooltip>
         </Stack>
@@ -3466,7 +3466,7 @@ function EvalsActions({ scope, lead, open, waiting = false }) {
           size="small"
           variant="outlined"
           color="inherit"
-          startIcon={<Iconify icon="solar:magic-stick-3-linear" width={16} />}
+          startIcon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
           endIcon={denied ? <EnterpriseMark compact /> : undefined}
           onClick={ask}
           disabled={waiting}
@@ -3482,7 +3482,7 @@ function EvalsActions({ scope, lead, open, waiting = false }) {
       <Button
         size="small"
         color="inherit"
-        startIcon={<Iconify icon="solar:checklist-linear" width={16} />}
+        startIcon={<Iconify icon="solar:checklist-linear" width={14} />}
         onClick={() =>
           lead?.topic_id && open
             ? open(lead, "eval")
@@ -3575,7 +3575,7 @@ function ExploreMore({ view, scope, measureId, title }) {
           aria-expanded={Boolean(anchor)}
           onClick={(event) => setAnchor(event.currentTarget)}
         >
-          <Iconify icon="solar:menu-dots-bold" width={16} />
+          <Iconify icon="solar:menu-dots-bold" width={14} />
         </IconButton>
       </Tooltip>
       <Menu
@@ -3587,7 +3587,7 @@ function ExploreMore({ view, scope, measureId, title }) {
       >
         <MenuItem onClick={add} disabled={pending}>
           <ListItemIcon>
-            <Iconify icon="solar:add-square-linear" width={16} />
+            <Iconify icon="solar:add-square-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Add to dashboard</ListItemText>
         </MenuItem>
@@ -3723,7 +3723,7 @@ export default function LiveInsights({
               </Typography>
               <Iconify
                 icon="solar:info-circle-linear"
-                width={14}
+                width={13}
                 aria-hidden
                 sx={{ color: "text.disabled", flexShrink: 0 }}
               />

@@ -346,7 +346,7 @@ function Preview({ id, topics, measure, mapReady, mapClusters }) {
       data-testid={`tile-icon-${id}`}
       sx={{ display: "flex", alignItems: "center", height: H }}
     >
-      <Iconify width={28} icon={icons[id]} sx={{ color: "text.tertiary" }} />
+      <Iconify width={25} icon={icons[id]} sx={{ color: "text.tertiary" }} />
     </Box>
   );
   if (id === "moved") {
