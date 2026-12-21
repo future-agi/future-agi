@@ -36,7 +36,7 @@ def _make_call_evidence(source_id: str, provider_call_id: str) -> SourceEvidence
                 at=now,
             ),
             Turn(
-                role="assistant",
+                role="agent",
                 text="hi",
                 truncated=False,
                 trace_id=source_id,
