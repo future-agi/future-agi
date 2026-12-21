@@ -52,6 +52,7 @@ from agent_playground.tests.code_node_helpers import (  # noqa: F401
     sent,
     urlopen,
 )
+from agentic_eval.core_evals.fi_utils import sandbox
 from tfc.temporal.agent_playground.activities import _execute_node_standalone_sync
 
 CODE_EXECUTOR = Path(__file__).resolve().parents[3] / "code-executor" / "server.py"
