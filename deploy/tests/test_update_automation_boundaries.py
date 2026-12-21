@@ -2543,3 +2543,73 @@ class ScheduledManualSemanticsTests(UpdaterCase):
         self.assertEqual(record.call_count, 1)
         self.assertEqual(len(record.call_args.args), 2)
         self.assertEqual(record.call_args.kwargs, {})
+
+
+class GeneratedSecretRolloutGuardTests(unittest.TestCase):
+    """before_rollout after an env commit that also wrote generated secrets (pepper, executor token).
+
+    A key the commit added cannot be overlaid back to unset when a service reads the whole env file, so
+    the guard compares the committed model with the intent's exact prediction instead of the source's.
+    """
+
+    def setUp(self):
+        import hashlib
+        import tempfile
+        from types import SimpleNamespace
+        from deploy.update import orchestrator
+        self.orchestrator = orchestrator
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.env = Path(directory.name) / '.env'
+        self.env.write_bytes(b"FUTURE_AGI_VERSION=v1.54.0\nFI_API_SECRET_PEPPER='" + b'a' * 64 + b"'\n")
+        after = hashlib.sha256(self.env.read_bytes()).hexdigest()
+        self.fresh = mock.Mock()
+        self.guard = object.__new__(orchestrator.ScheduledGuard)
+        self.guard.prepared = SimpleNamespace(binding=None, manifest={}, raw_manifest=b'', config_fingerprint='source',
+                                              profile_fingerprint='profile', deployment_fingerprint='deployment')
+        self.intent = SimpleNamespace(expected_env_sha256=after, expected_config_fingerprint='predicted')
+        self.guard.automatic = SimpleNamespace(authorization=None, intent=self.intent)
+        self.guard.approved_env_sha256 = 'b' * 64
+        self.engine = SimpleNamespace(
+            installation=SimpleNamespace(fresh=lambda: self.fresh), _env_path=lambda: self.env,
+            active_record={'env_recovery': {'before_sha256': 'b' * 64, 'after_sha256': after},
+                           'found_values': {'FUTURE_AGI_VERSION': 'v1.53.0'}},
+            _pending_pepper_found={'FI_API_SECRET_PEPPER': None, 'FI_API_SECRET_PEPPERS_RETIRED': None},
+            _pending_executor_token_found=None)
+        for name in ('check_binding', 'check_deployment'):
+            patcher = mock.patch.object(orchestrator, name)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch('deploy.update.envfile.check_commit', return_value='accepted')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def fresh_with(self, config):
+        with mock.patch.object(self.orchestrator, 'fingerprints', return_value=(config, 'profile', 'deployment')):
+            return self.guard._fresh(self.engine, 'before_rollout')
+
+    def test_the_committed_model_must_equal_the_intents_prediction(self):
+        self.assertIs(self.fresh_with('predicted'), self.fresh)
+        # Pins only, after the intent check: the generated secrets are not overlaid away.
+        self.fresh.overlay_env.assert_called_once_with({'FUTURE_AGI_VERSION': 'v1.53.0'})
+        for config in ('source', 'other'):
+            with self.subTest(config=config), self.assertRaises(self.orchestrator.GuardRefused):
+                self.fresh_with(config)
+
+    def test_no_intent_or_another_postimage_refuses(self):
+        self.guard.automatic = None
+        with self.assertRaises(self.orchestrator.GuardRefused) as refused:
+            self.fresh_with('predicted')
+        self.assertEqual(refused.exception.reason_code, ReasonCode.ENV_CONFLICT)
+        self.guard.automatic = mock.Mock(authorization=None, intent=mock.Mock(
+            expected_env_sha256='c' * 64, expected_config_fingerprint='predicted'))
+        with self.assertRaises(self.orchestrator.GuardRefused) as refused:
+            self.fresh_with('predicted')
+        self.assertEqual(refused.exception.reason_code, ReasonCode.ENV_CONFLICT)
+
+    def test_a_pin_only_commit_still_normalizes_back_to_the_source(self):
+        self.engine._pending_pepper_found = None
+        self.assertIs(self.fresh_with('source'), self.fresh)
+        self.fresh.overlay_env.assert_called_once_with({'FUTURE_AGI_VERSION': 'v1.53.0'})
+        with self.assertRaises(self.orchestrator.GuardRefused):
+            self.fresh_with('predicted')

@@ -280,6 +280,23 @@ resolve_standalone_worker_mode() {
 # AGENTCC_GOMEMLIMIT defaults to 768MiB (256MiB starved GC during gateway startup).
 # FI_COLLECTOR_GOMEMLIMIT defaults to 512MiB and may be raised on larger hosts
 # together with FI_INGEST_BUDGET_MIB / FI_INSERT_CONCURRENCY for higher throughput.
+# Resolve Standalone Redis bind address. Base docker-compose.yml keeps Redis
+# strictly on loopback (127.0.0.1); deploy/docker-compose.omega.standalone.yml
+# sets REDIS_BIND=0.0.0.0 so the omega-gateway sidecar can reach Django's
+# revocation feed over the private Compose network, always requiring REDIS_PASSWORD.
+resolve_standalone_redis_bind() {
+  REDIS_BIND="${REDIS_BIND:-127.0.0.1}"
+  case "$REDIS_BIND" in
+    127.0.0.1|0.0.0.0) ;;
+    *)
+      fail "REDIS_BIND must be 127.0.0.1 or 0.0.0.0, got '${REDIS_BIND}'" ;;
+  esac
+  if [ "$REDIS_BIND" != "127.0.0.1" ] && [ -z "${REDIS_PASSWORD:-}" ]; then
+    fail "REDIS_BIND=${REDIS_BIND} requires a non-empty REDIS_PASSWORD"
+  fi
+  export REDIS_BIND
+}
+
 resolve_standalone_memory_limits() {
   local name val
   export AGENTCC_GOMEMLIMIT="${AGENTCC_GOMEMLIMIT:-768MiB}"
@@ -507,6 +524,7 @@ if [ "$(id -u)" = 0 ]; then
       hand_over_data /data "$STANDALONE_UID" "$STANDALONE_GID"
       stage_secret agentcc.yaml "$STANDALONE_UID" "$STANDALONE_GID"
       stage_secret vertex.json "$STANDALONE_UID" "$STANDALONE_GID"
+      stage_secret omega-host-events-secrets.json "$STANDALONE_UID" "$STANDALONE_GID"
       if id -u objects >/dev/null 2>&1; then
         start_isolated_objects
       fi
@@ -644,10 +662,11 @@ case "$REDIS_PASSWORD" in
   *[!A-Za-z0-9._~-]*)
     fail "REDIS_PASSWORD may only contain letters, digits and . _ ~ - (it is part of the Redis URLs)" ;;
 esac
+resolve_standalone_redis_bind
 (
   umask 077
   cat > /etc/futureagi/secrets/redis.conf <<EOF
-bind 127.0.0.1
+bind ${REDIS_BIND}
 port 6379
 save ""
 appendonly no
@@ -784,6 +803,13 @@ else
   unset GOOGLE_APPLICATION_CREDENTIALS
 fi
 export STANDALONE_VERTEX_CREDENTIALS
+if [ "${OMEGA_HOST_EVENTS_SECRETS_FILE:-}" = "$STANDALONE_SECRETS_DIR/omega-host-events-secrets.json" ]; then
+  OMEGA_HOST_EVENTS_SECRETS_FILE=$(secret_path omega-host-events-secrets.json)
+  if [ "$RUN_AS_ROOT" != "true" ]; then
+    require_readable_mount "$OMEGA_HOST_EVENTS_SECRETS_FILE" OMEGA_HOST_EVENTS_SECRETS_FILE
+  fi
+  export OMEGA_HOST_EVENTS_SECRETS_FILE
+fi
 
 # The gateway posts its request logs to the API with this shared secret. Both
 # run in this container, so without one in .env, a random one for this start

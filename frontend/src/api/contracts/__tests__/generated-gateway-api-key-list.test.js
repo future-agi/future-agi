@@ -38,6 +38,10 @@ describe("GET /agentcc/api-keys/", () => {
     { allowed_models: {} },
     { allowed_models: [1] },
     { allowed_providers: [null] },
+    { previous_key_prefix: null },
+    { previous_key_expires_at: "soon" },
+    { previous_secret_active: "yes" },
+    { secret_rotated_at: 0 },
   ])("rejects invalid key fields %j", (fields) => {
     expect(
       AgentccApiKeysListResponse.safeParse({

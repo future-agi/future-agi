@@ -23,6 +23,9 @@ flows/annotations/catalog-score-lifecycle.parts.ts	factory extraContext=browser	
 flows/annotations/catalog-score-lifecycle.spec.ts	binding browser,page,request,actor,probe	1	backendRequestContext
 flows/annotations/digest-email-links.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/annotations/digest-email-links.spec.ts	send request.post expiredSnooze	1	reviewed first-hop expression
+flows/annotations/queue-export.spec.ts	factory anonymous=browser	1	browser; not an API context
+flows/annotations/queue-export.spec.ts	factory secondContext=browser	1	browser; not an API context
+flows/annotations/queue-export.spec.ts	factory secondRequest=pwRequest	1	ApiClient
 flows/annotations/session-score-lifecycle.spec.ts	binding browser,request,scopeActors:scopes,scopeProbe:probe	1	backendRequestContext
 flows/auth/email-unsubscribe-guards.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/auth/email-unsubscribe-guards.spec.ts	send request.post link	1	reviewed first-hop expression
@@ -84,6 +87,7 @@ flows/evals/link-destinations.spec.ts	send req.get `${url}/requests`	2	reviewed 
 flows/evals/recalculate-task-result.spec.ts	factory req=request	1	collector
 flows/evals/task-filter-submit.spec.ts	factory req=request	1	collector
 flows/evals/task-usage-trace-drawer.spec.ts	factory req=request	1	collector
+flows/evals/version-test-mapping.spec.ts	factory req=request	1	collector
 flows/gateway/guardrail-rule-beside-policy.spec.ts	factory accounts=request	1	ApiClient
 flows/gateway/guardrail-rule-beside-policy.spec.ts	factory context=browser	1	browser; not an API context
 flows/gateway/key-guardrail-policy-builtins.parts.ts	factory gateway=request	1	gateway → mock-LLM
@@ -95,6 +99,8 @@ flows/gateway/key-guardrail-policy.spec.ts	factory gateway=request	1	gateway →
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.get '/-/orgs/configs'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/chat/completions'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/responses'	1	reviewed first-hop expression
+flows/gateway/key-secret-rotation.spec.ts	factory gateway=request	1	gateway → mock-LLM
+flows/gateway/key-secret-rotation.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
 flows/gateway/notification-channel-edit-and-test.spec.ts	factory accounts=request	1	ApiClient
 flows/gateway/notification-channel-edit-and-test.spec.ts	factory context=browser	1	browser; not an API context
 flows/gateway/notification-channel-edit-and-test.spec.ts	factory gateway=request	1	gateway admin config read
@@ -142,6 +148,7 @@ flows/observe/copilot-agent-usage-timing.spec.ts	binding page,request,actor,prob
 flows/observe/custom-date-picker-future-dates.spec.ts	factory req=request	1	collector
 flows/observe/eval-count-tiles.spec.ts	factory req=request	1	collector
 flows/observe/graph-metric-scoping.spec.ts	factory req=request	1	collector
+flows/observe/input-output-search.spec.ts	factory req=request	1	collector
 flows/observe/insights-new-report.spec.ts	factory req=request	1	collector
 flows/observe/list-pagination-boundaries.spec.ts	factory req=request	3	collector
 flows/observe/list-pagination-interaction.spec.ts	factory req=request	2	collector
