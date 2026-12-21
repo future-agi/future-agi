@@ -991,6 +991,39 @@ def test_error_analysis_without_a_root_in_the_project_marks_the_run_failed(
         deep_analysis_state.clear(trace_id)
 
 
+class _CappedIdsReader(_ScopeRecordingReader):
+    """Records ``ids_by_project`` like its parent, plus the server execution
+    cap in force for the read (None when the read carries no cap), or raises
+    ``error`` from the read."""
+
+    def __init__(self, result=(), error=None):
+        super().__init__(result)
+        self.caps: list[int | None] = []
+        self._error = error
+
+    def ids_by_project(self, *args, **kwargs):
+        from tracer.services.clickhouse.application_read_policy import (
+            _application_read_execution_cap_ms,
+        )
+
+        self.caps.append(_application_read_execution_cap_ms.get())
+        self.calls.append(("ids_by_project", args, kwargs))
+        if self._error is not None:
+            raise self._error
+        return list(self._result)
+
+
+def _run_evaluation_post(auth_client, custom_eval_config, version):
+    return auth_client.post(
+        "/tracer/custom-eval-config/run_evaluation/",
+        {
+            "custom_eval_config_id": str(custom_eval_config.id),
+            "project_version_id": str(version.id),
+        },
+        format="json",
+    )
+
+
 @pytest.mark.django_db
 def test_run_evaluation_fan_out_reads_each_span_in_the_versions_project(
     monkeypatch, auth_client, organization, workspace, custom_eval_config
@@ -1017,19 +1050,14 @@ def test_run_evaluation_fan_out_reads_each_span_in_the_versions_project(
         ],
     )
     # An id-only read: the fan-out needs no span content.
-    reader = _ScopeRecordingReader(result=["span-1"])
+    reader = _CappedIdsReader(result=["span-1"])
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-    delay = Mock()
-    monkeypatch.setattr(view_module.evaluate_observation_span, "delay", delay)
-
-    response = auth_client.post(
-        "/tracer/custom-eval-config/run_evaluation/",
-        {
-            "custom_eval_config_id": str(custom_eval_config.id),
-            "project_version_id": str(version.id),
-        },
-        format="json",
+    apply_async = Mock()
+    monkeypatch.setattr(
+        view_module.evaluate_observation_span, "apply_async", apply_async
     )
+
+    response = _run_evaluation_post(auth_client, custom_eval_config, version)
 
     assert response.status_code == 200, response.data
     assert reader.calls[0][0] == "ids_by_project"
@@ -1037,7 +1065,214 @@ def test_run_evaluation_fan_out_reads_each_span_in_the_versions_project(
     assert reader.calls[0][2] == {
         "project_version_id": str(version.id),
         "observation_type": "llm",
+        # One past the cap, so an oversized version is refused unread.
+        "limit": view_module._run_evaluation_limits()[0] + 1,
     }
-    delay.assert_called_once_with(
-        "span-1", custom_eval_config.id, project_id=str(other.id)
+    # The id read runs under the interactive wall as its server cap.
+    assert reader.caps == [view_module._run_evaluation_read_cap_ms()]
+    # Each start carries a deadline, so a stuck start cannot hold the request.
+    apply_async.assert_called_once_with(
+        args=("span-1", custom_eval_config.id),
+        kwargs={"project_id": str(other.id)},
+        dispatch_timeout_seconds=view_module.RUN_EVALUATION_DISPATCH_TIMEOUT_SECONDS,
     )
+
+
+def test_ids_by_project_limit_bounds_the_read():
+    """``limit`` adds a parameterised LIMIT; without it the SQL is unchanged."""
+    client = _RecordingClient(rows=[("span-1",), ("span-2",)])
+    reader = _reader(client)
+
+    assert reader.ids_by_project(OWN, project_version_id="pv-1", limit=3) == [
+        "span-1",
+        "span-2",
+    ]
+    sql, params, _ = client.calls[-1]
+    assert sql.endswith("ORDER BY start_time, id LIMIT %(lim)s")
+    assert params["lim"] == 3
+
+    reader.ids_by_project(OWN, project_version_id="pv-1")
+    sql, params, _ = client.calls[-1]
+    assert sql.endswith("ORDER BY start_time, id")
+    assert "lim" not in params
+
+
+def test_ids_by_project_non_positive_limit_reads_nothing():
+    client = _RecordingClient(rows=[("span-1",)])
+    assert _reader(client).ids_by_project(OWN, limit=0) == []
+    assert client.calls == []
+
+
+def _run_evaluation_setup(organization, workspace, custom_eval_config):
+    from tracer.models.project import Project
+    from tracer.models.project_version import ProjectVersion
+
+    other = Project.objects.create(
+        name="Version project",
+        organization=organization,
+        workspace=workspace,
+        model_type=custom_eval_config.project.model_type,
+        trace_type="observe",
+    )
+    return ProjectVersion.objects.create(
+        project=other,
+        name="v",
+        version="v1",
+        eval_tags=[
+            {"custom_eval_config_id": str(custom_eval_config.id), "value": "LLM"}
+        ],
+    )
+
+
+@pytest.mark.django_db
+def test_run_evaluation_over_the_cap_is_refused_before_any_delete(
+    monkeypatch, auth_client, organization, workspace, custom_eval_config
+):
+    """A version with more spans than the cap gets a 400 naming the cap; no
+    previous result is deleted and nothing is queued."""
+    from tracer.views import custom_eval_config as view_module
+
+    version = _run_evaluation_setup(organization, workspace, custom_eval_config)
+    monkeypatch.setattr(view_module, "RUN_EVALUATION_MAX_SPANS", 2)
+    # Three ids: what LIMIT 3 returns for a version with more spans.
+    reader = _CappedIdsReader(result=["span-1", "span-2", "span-3"])
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    soft_delete = Mock()
+    monkeypatch.setattr(view_module, "soft_delete_eval_results", soft_delete)
+    apply_async = Mock()
+    monkeypatch.setattr(
+        view_module.evaluate_observation_span, "apply_async", apply_async
+    )
+
+    response = _run_evaluation_post(auth_client, custom_eval_config, version)
+
+    assert response.status_code == 400, response.content
+    assert "more than 2" in json.dumps(response.json())
+    assert reader.calls[0][2]["limit"] == 3
+    soft_delete.assert_not_called()
+    apply_async.assert_not_called()
+
+
+def _record_deletes_and_queues(monkeypatch, view_module, custom_eval_config):
+    """Replace the soft-delete and the dispatch with recorders; returns the
+    shared ordered list of ``("delete", ids)`` and ``("queue", span_id)``."""
+    events = []
+    # The filter's kwargs stand in for the queryset, so the test sees which
+    # ids each soft-delete covered.
+    monkeypatch.setattr(
+        view_module,
+        "EvalLogger",
+        SimpleNamespace(objects=SimpleNamespace(filter=lambda **kw: kw)),
+    )
+
+    def soft_delete(results):
+        assert results["custom_eval_config"] == custom_eval_config
+        events.append(("delete", list(results["observation_span_id__in"])))
+        return 0
+
+    monkeypatch.setattr(view_module, "soft_delete_eval_results", soft_delete)
+    monkeypatch.setattr(
+        view_module.evaluate_observation_span,
+        "apply_async",
+        lambda args=(), kwargs=None, **_o: events.append(("queue", args[0])),
+    )
+    return events
+
+
+@pytest.mark.django_db
+def test_run_evaluation_exactly_at_the_cap_runs_every_span(
+    monkeypatch, auth_client, organization, workspace, custom_eval_config
+):
+    """A version with exactly the cap's number of spans is not refused: every
+    span's previous result is deleted and every span is queued."""
+    from tracer.views import custom_eval_config as view_module
+
+    version = _run_evaluation_setup(organization, workspace, custom_eval_config)
+    monkeypatch.setattr(view_module, "RUN_EVALUATION_MAX_SPANS", 2)
+    # Two ids: LIMIT 3 found no third span.
+    reader = _CappedIdsReader(result=["span-1", "span-2"])
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    events = _record_deletes_and_queues(monkeypatch, view_module, custom_eval_config)
+
+    response = _run_evaluation_post(auth_client, custom_eval_config, version)
+
+    assert response.status_code == 200, response.content
+    assert reader.calls[0][2]["limit"] == 3
+    assert events == [
+        ("delete", ["span-1", "span-2"]),
+        ("queue", "span-1"),
+        ("queue", "span-2"),
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("kind", ["timeout", "network"])
+def test_run_evaluation_span_read_failure_is_a_clean_503_before_any_delete(
+    monkeypatch, auth_client, organization, workspace, custom_eval_config, kind
+):
+    """A read the server cap stops (or a ClickHouse outage) answers 503 with
+    a fixed message: no ClickHouse text, no delete, nothing queued."""
+    from clickhouse_driver.errors import ErrorCodes
+    from clickhouse_driver.errors import NetworkError as DriverNetworkError
+    from clickhouse_driver.errors import ServerException as DriverServerException
+
+    from tracer.views import custom_eval_config as view_module
+
+    leaky = "Code: 159. DB::Exception: SELECT id FROM spans FINAL secret-42"
+    if kind == "timeout":
+        error = DriverServerException(leaky, code=ErrorCodes.TIMEOUT_EXCEEDED)
+        expected = view_module.RUN_EVALUATION_READ_TIMED_OUT
+    else:
+        error = DriverNetworkError(leaky)
+        expected = view_module.RUN_EVALUATION_READ_UNAVAILABLE
+    version = _run_evaluation_setup(organization, workspace, custom_eval_config)
+    reader = _CappedIdsReader(error=error)
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    soft_delete = Mock()
+    monkeypatch.setattr(view_module, "soft_delete_eval_results", soft_delete)
+    apply_async = Mock()
+    monkeypatch.setattr(
+        view_module.evaluate_observation_span, "apply_async", apply_async
+    )
+
+    response = _run_evaluation_post(auth_client, custom_eval_config, version)
+
+    assert response.status_code == 503, response.content
+    body = json.dumps(response.json())
+    assert expected in body
+    for fragment in ("Code:", "DB::", "secret-42", "spans FINAL"):
+        assert fragment not in body
+    # The read that failed ran under the server cap.
+    assert reader.caps == [view_module._run_evaluation_read_cap_ms()]
+    soft_delete.assert_not_called()
+    apply_async.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_run_evaluation_deletes_then_dispatches_each_batch(
+    monkeypatch, auth_client, organization, workspace, custom_eval_config
+):
+    """Within the cap, each batch's previous results are deleted before that
+    batch is queued, and every span is queued once."""
+    from tracer.views import custom_eval_config as view_module
+
+    version = _run_evaluation_setup(organization, workspace, custom_eval_config)
+    monkeypatch.setattr(view_module, "RUN_EVALUATION_BATCH_SIZE", 2)
+    span_ids = [f"span-{i}" for i in range(5)]
+    reader = _CappedIdsReader(result=span_ids)
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    events = _record_deletes_and_queues(monkeypatch, view_module, custom_eval_config)
+
+    response = _run_evaluation_post(auth_client, custom_eval_config, version)
+
+    assert response.status_code == 200, response.data
+    assert events == [
+        ("delete", ["span-0", "span-1"]),
+        ("queue", "span-0"),
+        ("queue", "span-1"),
+        ("delete", ["span-2", "span-3"]),
+        ("queue", "span-2"),
+        ("queue", "span-3"),
+        ("delete", ["span-4"]),
+        ("queue", "span-4"),
+    ]

@@ -24,6 +24,7 @@ class AgentConfigurationSnapshot(BaseModel):
     model: str | None = None
     model_details: dict | None = None
     agent_type: str | None = None
+    websocket_url: str | None = None
     livekit_url: str | None = None
     livekit_agent_name: str | None = None
     livekit_config_json: dict | None = None

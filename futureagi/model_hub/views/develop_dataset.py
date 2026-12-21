@@ -71,7 +71,6 @@ from agentic_eval.core_evals.fi_utils.custom_code_pause import (
     PAUSED_MESSAGE,
     custom_code_paused,
 )
-from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from analytics.utils import (
     MixpanelEvents,
@@ -275,6 +274,7 @@ from model_hub.services.derived_variable_service import (
     rename_derived_variables_in_run_prompter,
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
+from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
 from model_hub.types import ConversionResult
@@ -3311,22 +3311,17 @@ class GetDatasetTableView(APIView):
                         if status == StatusType.COMPLETED.value:
                             if column_config_only:
                                 # Use DB aggregation instead of per-cell Python loop
-                                agg = (
-                                    Cell.objects.filter(
-                                        column=column,
-                                        deleted=False,
-                                    )
-                                    .exclude(
-                                        status=CellStatus.ERROR.value,
-                                    )
-                                    .aggregate(
-                                        cell_count=Count("id"),
-                                        total_prompt_tokens=Sum("prompt_tokens"),
-                                        total_completion_tokens=Sum(
-                                            "completion_tokens"
-                                        ),
-                                        total_response_time=Sum("response_time"),
-                                    )
+                                cells = Cell.objects.filter(
+                                    column=column,
+                                    deleted=False,
+                                ).exclude(
+                                    status=CellStatus.ERROR.value,
+                                )
+                                agg = cells.aggregate(
+                                    cell_count=Count("id"),
+                                    total_prompt_tokens=Sum("prompt_tokens"),
+                                    total_completion_tokens=Sum("completion_tokens"),
+                                    total_response_time=Sum("response_time"),
                                 )
                                 cell_count = agg["cell_count"] or 0
                                 if cell_count:
@@ -3337,16 +3332,15 @@ class GetDatasetTableView(APIView):
                                     total_response = agg["total_response_time"] or 0
                                     total_tokens = total_prompt + total_completion
 
-                                    # Single cost calculation on totals (pricing is linear)
-                                    cost_calculation = calculate_total_cost(
+                                    # Each cell at the rates in force when it
+                                    # was last run.
+                                    total_cost = run_prompt_cells_cost(
+                                        cells,
                                         model_name,
-                                        {
+                                        totals={
                                             "prompt_tokens": total_prompt,
                                             "completion_tokens": total_completion,
                                         },
-                                    )
-                                    total_cost = (
-                                        cost_calculation.get("total_cost", 0) or 0
                                     )
 
                                     metadata["average_latency"] = (
@@ -17261,14 +17255,18 @@ class GetCompareEvalsListView(APIView):
 
             user_evals = user_evals.filter(normalize_search_for_name(search_text))
 
-        # Count occurrences of eval names across datasets
-        eval_name_count = defaultdict(int)
+        # Track distinct datasets per eval name so duplicate metric rows or
+        # repeated dataset_ids do not drop shared evaluations from the list.
+        unique_dataset_ids = set(dataset_ids)
+        eval_datasets_by_name = defaultdict(set)
         for eval in user_evals:
-            eval_name_count[eval.name] += 1
+            eval_datasets_by_name[eval.name].add(str(eval.dataset_id))
 
-        # Identify eval names present in all datasets
+        # Identify eval names present in all requested datasets
         common_eval_names = {
-            name for name, count in eval_name_count.items() if count == len(dataset_ids)
+            name
+            for name, ds_ids in eval_datasets_by_name.items()
+            if unique_dataset_ids.issubset(ds_ids)
         }
 
         # Filter evaluations to only those with common names (in memory)
