@@ -303,15 +303,17 @@ const ExistingDatasetModal = ({
   ]);
 
   const prevSourceRef = useRef(selectedValue);
+  const checkboxHandleRef = useRef(checkboxHandle);
+  checkboxHandleRef.current = checkboxHandle;
 
   useEffect(() => {
-    const sourceChanged = prevSourceRef.current !== selectedValue;
-    prevSourceRef.current = selectedValue;
-
     if (!selectedDatasetColumn?.length) {
       setSelectedDatasetColumns([]);
       return;
     }
+
+    const sourceChanged = prevSourceRef.current !== selectedValue;
+    prevSourceRef.current = selectedValue;
 
     const mergedTargets = mergeTargetDatasetColumns(
       currentDatasetColumns || [],
@@ -327,20 +329,22 @@ const ExistingDatasetModal = ({
       }),
     );
 
-    setCheckboxHandle((prev) => {
-      const next = {};
-      selectedDatasetColumn.forEach((col) => {
-        next[col.name] =
-          !sourceChanged && prev[col.name] !== undefined ? prev[col.name] : true;
-      });
-      setSelectedDatasetColumns(
-        selectedDatasetColumn.map((col) => ({
-          ...col,
-          checked: next[col.name],
-        })),
-      );
-      return next;
+    const prevCheckboxes = checkboxHandleRef.current || {};
+    const nextCheckboxes = {};
+    selectedDatasetColumn.forEach((col) => {
+      nextCheckboxes[col.name] =
+        !sourceChanged && prevCheckboxes[col.name] !== undefined
+          ? prevCheckboxes[col.name]
+          : true;
     });
+    checkboxHandleRef.current = nextCheckboxes;
+    setCheckboxHandle(nextCheckboxes);
+    setSelectedDatasetColumns(
+      selectedDatasetColumn.map((col) => ({
+        ...col,
+        checked: nextCheckboxes[col.name],
+      })),
+    );
   }, [
     currentDatasetColumns,
     dataset,

@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   datasets: [
     { datasetId: "target-ds", name: "Target dataset" },
     { datasetId: "source-ds", name: "Source dataset" },
+    { datasetId: "source-ds-b", name: "Source dataset B" },
   ],
   columns: {
     "target-ds": [
@@ -149,6 +150,11 @@ describe("ExistingDatasetModal fresh columns and preserved mappings", () => {
       { id: "t-1", name: "Prompt" },
       { id: "t-2", name: "Custom Target" },
     ];
+    h.columns["source-ds"] = [
+      { id: "s-1", name: "Prompt" },
+      { id: "s-2", name: "Notes" },
+    ];
+    delete h.columns["source-ds-b"];
   });
 
   it("refetches target columns on reopen and displays renamed column headerName", async () => {
@@ -228,6 +234,172 @@ describe("ExistingDatasetModal fresh columns and preserved mappings", () => {
     await waitFor(() => {
       expect(getByTestId("options-Prompt").textContent).toContain("Brand New");
       expect(getByTestId("value-Prompt").textContent).toBe("t-2");
+    });
+  });
+
+  it("resets to name-match defaults when switching to an uncached source dataset whose columns arrive later", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { getByTestId, rerender } = render(
+      <QueryClientProvider client={client}>
+        <ExistingDatasetModal
+          open={true}
+          onClose={vi.fn()}
+          refreshGrid={vi.fn()}
+          datasetId="target-ds"
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(getByTestId("select-value"), {
+      target: { value: "source-ds" },
+    });
+    await waitFor(() => {
+      expect(getByTestId("value-Prompt").textContent).toBe("t-1");
+    });
+
+    // Manually remap Prompt -> t-2 on source-ds.
+    fireEvent.click(getByTestId("map-Prompt-to-t2"));
+    await waitFor(() => {
+      expect(getByTestId("value-Prompt").textContent).toBe("t-2");
+    });
+
+    // Switch to uncached source-ds-b (data is undefined on render 1).
+    h.columns["source-ds-b"] = undefined;
+    fireEvent.change(getByTestId("select-value"), {
+      target: { value: "source-ds-b" },
+    });
+
+    // Deliver source-ds-b columns on a subsequent render.
+    h.columns["source-ds-b"] = [{ id: "sb-1", name: "Prompt" }];
+    rerender(
+      <QueryClientProvider client={client}>
+        <ExistingDatasetModal
+          open={true}
+          onClose={vi.fn()}
+          refreshGrid={vi.fn()}
+          datasetId="target-ds"
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(getByTestId("value-Prompt").textContent).toBe("t-1");
+    });
+  });
+
+  it("creates a target column, refetches target columns, prefers the server name, and clears newColumnData on close", async () => {
+    const onClose = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { getByTestId, getByPlaceholderText, getByRole, rerender } = render(
+      <QueryClientProvider client={client}>
+        <ExistingDatasetModal
+          open={true}
+          onClose={onClose}
+          refreshGrid={vi.fn()}
+          datasetId="target-ds"
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(getByTestId("select-value"), {
+      target: { value: "source-ds" },
+    });
+    await waitFor(() => {
+      expect(getByTestId("create-for-Notes")).toBeInTheDocument();
+    });
+
+    h.refetchTarget.mockClear();
+    h.postMock.mockResolvedValueOnce({
+      data: {
+        result: {
+          data: [{ id: "t-created", name: "Created Notes" }],
+        },
+      },
+    });
+
+    fireEvent.click(getByTestId("create-for-Notes"));
+    fireEvent.change(getByPlaceholderText("Enter column name"), {
+      target: { value: "Created Notes" },
+    });
+    fireEvent.click(getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(h.refetchTarget).toHaveBeenCalled();
+      expect(getByTestId("value-Notes").textContent).toBe("t-created");
+      expect(getByTestId("options-Notes").textContent).toContain("Created Notes");
+    });
+
+    // Server returns the created column id under a renamed name; server name wins.
+    h.columns["target-ds"] = [
+      { id: "t-1", name: "Prompt" },
+      { id: "t-2", name: "Custom Target" },
+      { id: "t-created", name: "Server Renamed Notes" },
+    ];
+    rerender(
+      <QueryClientProvider client={client}>
+        <ExistingDatasetModal
+          open={true}
+          onClose={onClose}
+          refreshGrid={vi.fn()}
+          datasetId="target-ds"
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(getByTestId("options-Notes").textContent).toContain(
+        "Server Renamed Notes",
+      );
+      expect(getByTestId("options-Notes").textContent).not.toContain(
+        "Created Notes",
+      );
+    });
+
+    // Close modal (confirming dirty close) and reopen without t-created on server:
+    // newColumnData must have been cleared on close.
+    h.columns["target-ds"] = [
+      { id: "t-1", name: "Prompt" },
+      { id: "t-2", name: "Custom Target" },
+    ];
+    fireEvent.click(getByRole("button", { name: "Cancel" }));
+    fireEvent.click(getByRole("button", { name: "Confirm" }));
+    expect(onClose).toHaveBeenCalled();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <ExistingDatasetModal
+          open={false}
+          onClose={onClose}
+          refreshGrid={vi.fn()}
+          datasetId="target-ds"
+        />
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={client}>
+        <ExistingDatasetModal
+          open={true}
+          onClose={onClose}
+          refreshGrid={vi.fn()}
+          datasetId="target-ds"
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(getByTestId("select-value"), {
+      target: { value: "source-ds" },
+    });
+    await waitFor(() => {
+      expect(getByTestId("options-Notes").textContent).not.toContain(
+        "Created Notes",
+      );
+      expect(getByTestId("options-Notes").textContent).not.toContain(
+        "Server Renamed Notes",
+      );
     });
   });
 });

@@ -144,6 +144,47 @@ describe("getExistingDatasetConfigValues", () => {
       },
     });
   });
+
+  it("preserves skipValue and valid target ids on refetch, and re-matches invalid target ids", () => {
+    expect(
+      getExistingDatasetConfigValues(sourceColumns, {
+        isAddingToExistingDataset: true,
+        targetColumns: [
+          { id: "target-1", name: "Column 1" },
+          { id: "target-2", name: "Column 2" },
+          { id: "target-alt", name: "Other" },
+        ],
+        existingMapping: {
+          "Column 1": "__skip__",
+          "Column 2": "target-alt",
+          "Source only": "deleted-target-id",
+        },
+        skipValue: "__skip__",
+      }),
+    ).toEqual({
+      mapping: {
+        "Column 1": "__skip__",
+        "Column 2": "target-alt",
+        "Source only": "",
+      },
+    });
+
+    expect(
+      getExistingDatasetConfigValues(
+        [{ id: "source-1", name: "Column 1" }],
+        {
+          isAddingToExistingDataset: true,
+          targetColumns: [{ id: "target-1", name: "Column 1" }],
+          existingMapping: { "Column 1": "deleted-target-id" },
+          skipValue: "__skip__",
+        },
+      ),
+    ).toEqual({
+      mapping: {
+        "Column 1": "target-1",
+      },
+    });
+  });
 });
 
 describe("mergeTargetDatasetColumns", () => {
