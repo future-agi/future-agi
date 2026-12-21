@@ -18,7 +18,9 @@ def test_chat_completion_missing_usage_raises_value_error_without_retry():
         create = client.return_value.chat.completions.create
         create.return_value = SimpleNamespace(choices=[choice], usage=None)
         service = OpenAiService("test-key")
-        with pytest.raises(ValueError, match="OpenAI chat_completion returned no usage"):
+        with pytest.raises(
+            ValueError, match="OpenAI chat_completion returned no usage"
+        ):
             service.chat_completion(messages=[], model="gpt-4o")
     create.assert_called_once()
 
