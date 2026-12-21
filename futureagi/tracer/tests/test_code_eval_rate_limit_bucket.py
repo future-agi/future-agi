@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from tfc.constants.api_calls import APICallTypeChoices
-from tracer.services.eval_tasks.run_entry import _check_usage_limit
+from tracer.services.eval_tasks.run_entry import _usage_refusal
 from tracer.utils.eval import _tracer_eval_api_call_type
 
 
@@ -55,7 +55,9 @@ def test_eval_task_usage_limit_checks_code_evaluator_bucket():
     mock_check = MagicMock(return_value=SimpleNamespace(allowed=True))
 
     with patch("ee.usage.services.metering.check_usage", mock_check):
-        result = _check_usage_limit(config, project)
+        result = _usage_refusal(config, project)
 
     assert result is None
-    mock_check.assert_called_once_with("org-123", APICallTypeChoices.CODE_EVALUATOR.value)
+    mock_check.assert_called_once_with(
+        "org-123", APICallTypeChoices.CODE_EVALUATOR.value
+    )

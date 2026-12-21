@@ -2454,11 +2454,13 @@ def _tracer_eval_api_call_type(
     """
     if _is_code_eval_template(template):
         return APICallTypeChoices.CODE_EVALUATOR.value
-    return _get_api_call_type(
-        model,
-        template=template,
-        runtime_config=runtime_config,
-        mappings=mappings,
+    return str(
+        _get_api_call_type(
+            model,
+            template=template,
+            runtime_config=runtime_config,
+            mappings=mappings,
+        )
     )
 
 
