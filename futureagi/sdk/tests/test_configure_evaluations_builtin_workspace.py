@@ -8,7 +8,7 @@ from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from accounts.models import Workspace, WorkspaceMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.tests.legacy_org_helpers import (
     key_headers,
     org_with_workspace,
