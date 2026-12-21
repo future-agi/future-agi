@@ -102,3 +102,12 @@ class TestFiNativeNormalize:
         }
         result = adapter.normalize(attrs)
         assert result["input.mime_type"] == "text/plain"
+
+    def test_deeply_nested_legacy_fi_llm_input_does_not_raise(self, adapter):
+        attrs = {
+            "fi.span.kind": "CHAIN",
+            "fi.llm.input": "[" * 700 + "1" + "]" * 700,
+        }
+        result = adapter.normalize(attrs)
+        assert result["gen_ai.trace.source"] == "traceai"
+        assert result["gen_ai.span.kind"] == "CHAIN"

@@ -37,8 +37,11 @@ class FiNativeAdapter(BaseTraceAdapter):
         ):
             fi_val = attributes.get(fi_key)
             if fi_val is not None and attributes.get(f"{std_key}.value") is None:
-                parsed = parse_json_attr(fi_val)
-                set_io_value(attributes, std_key, parsed)
+                try:
+                    set_io_value(attributes, std_key, parse_json_attr(fi_val))
+                except (ValueError, TypeError, RecursionError):
+                    attributes.pop(f"{std_key}.value", None)
+                    attributes.pop(f"{std_key}.mime_type", None)
 
         # Ensure mime_type is populated when value exists without mime_type
         for prefix in ("input", "output"):
