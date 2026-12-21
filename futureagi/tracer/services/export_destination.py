@@ -202,7 +202,7 @@ class StorageExportDestination(ExportDestination):
 
         bucket = self._bucket(path)
         client = get_storage_client()
-        statement = {
+        statement: dict[str, Any] = {
             "Effect": "Deny",
             "Principal": "*",
             "Action": ["s3:GetObject"],
