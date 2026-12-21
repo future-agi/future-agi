@@ -52,6 +52,9 @@ VERIFY_LOCKED_VERSION_KEY = "held_back_locked_version_id"
 # A verify run's payload metadata key: how many of the lock's test split it left out
 # because a coding agent had read them before the lock.
 VERIFY_READ_LEFT_OUT_KEY = "held_back_read_left_out"
+# A verify run's payload metadata key: total held-back cases available before capping
+# to one run's execution cap, set only when the held-back set exceeded that cap.
+VERIFY_HELD_BACK_TOTAL_KEY = "held_back_total_cases"
 # A verify that ended in one of these may be followed by another of the same version;
 # the partial unique constraint on verify runs leaves them out too.
 VERIFY_RETRYABLE_STATES = (
@@ -389,6 +392,15 @@ CAUSE_WORDS = {
     FailureCause.VOICE_TRANSPORT_UNSUPPORTED: (
         "This agent's voice transport isn't one we can connect to yet. "
         "Changing the repo won't fix this today."
+    ),
+    FailureCause.VOICE_AGENT_NEVER_ANSWERED: (
+        "Stopped — the voice agent never answered the call. "
+        "Check that the voice endpoint is reachable and answers incoming calls, "
+        "then run it again."
+    ),
+    FailureCause.VOICE_AGENT_NEVER_SPOKE: (
+        "Stopped — the voice agent connected but never spoke. "
+        "Check that the agent greets or responds on the call, then run it again."
     ),
     FailureCause.TOOL_NOT_BOUND: (
         "We couldn't connect your agent's tools to the test world. "

@@ -398,7 +398,11 @@ describe("TrialAnswersView", () => {
         error: new Error("network error"),
       },
     });
-    await user.click(screen.getByText("Asked for the order number first.").closest("tr"));
+    // c1 and c3 both answered "Resolved" to the first question.
+    for (const why of screen.getAllByText("Because Resolved")) {
+      await user.click(why.closest("tr"));
+    }
     expect(onOpenCall).toHaveBeenCalledWith("c1");
+    expect(onOpenCall).toHaveBeenCalledWith("c3");
   });
 });
