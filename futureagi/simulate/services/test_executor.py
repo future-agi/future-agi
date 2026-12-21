@@ -505,29 +505,6 @@ def _is_uuid(value) -> bool:
 PROMPT_CHAT_ACTIVITY_TIMEOUT = 1800
 
 
-def _bound_eval_transcript(text: str, *, max_chars: int | None = None) -> str:
-    """Bound an evaluation transcript to ``max_chars`` while keeping opening and end.
-
-    Defaults to ``harness_call_context.MAX_TRANSCRIPT_CHARS`` (40,000 chars) so
-    long conversations stay within the per-eval cost hold and judge context window.
-    """
-    if not text:
-        return text
-    if max_chars is None:
-        from simulate.services.harness_call_context import MAX_TRANSCRIPT_CHARS
-
-        max_chars = MAX_TRANSCRIPT_CHARS
-    if max_chars <= 0 or len(text) <= max_chars:
-        return text
-    marker = "\n... [transcript truncated to fit evaluation budget] ...\n"
-    if max_chars <= len(marker) + 2:
-        return text[:max_chars]
-    remaining = max_chars - len(marker)
-    head_len = remaining // 2
-    tail_len = remaining - head_len
-    return f"{text[:head_len]}{marker}{text[-tail_len:]}"
-
-
 def _empty_call_log_summary(reason: str) -> dict:
     return {
         "total_entries": 0,
@@ -617,6 +594,7 @@ from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.temporal.activities.xl import (
     PATH_MISSING,
     TRANSCRIPT_DOT_ALIASES,
+    _bound_eval_transcript,
     assert_recording_slot_available,
     build_simulation_context_map,
     hosted_assistant_recording,

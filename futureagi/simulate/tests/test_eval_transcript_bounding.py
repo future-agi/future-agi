@@ -9,6 +9,7 @@ import pytest
 from simulate.models import CallExecution
 from simulate.services.harness_call_context import MAX_TRANSCRIPT_CHARS
 from simulate.services.test_executor import TestExecutor, _bound_eval_transcript
+from simulate.temporal.activities.xl import _build_transcript_data
 
 
 @pytest.mark.unit
@@ -69,3 +70,52 @@ class TestBoundEvalTranscript:
         assert len(data["user_chat_transcript"]) <= MAX_TRANSCRIPT_CHARS
         assert "TURN_0:" in data["transcript"]
         assert "TURN_39:" in data["transcript"]
+
+    def test_build_transcript_data_bounds_long_transcript_and_matches_executor(
+        self,
+    ) -> None:
+        long_turn = "x" * 2_000
+        messages = [
+            SimpleNamespace(role="user", messages=[f"TURN_{i}: {long_turn}"])
+            for i in range(40)
+        ]
+
+        class _QuerySet:
+            def all(self):
+                return self
+
+            def order_by(self, *_args):
+                return self
+
+            def exists(self):
+                return True
+
+            def __iter__(self):
+                return iter(messages)
+
+        call_execution = SimpleNamespace(
+            id="call-2",
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            recording_url="",
+            stereo_recording_url="",
+            chat_messages=_QuerySet(),
+            call_metadata={},
+            test_execution_id=None,
+            provider_call_data={},
+        )
+
+        temporal_data = _build_transcript_data(call_execution)
+        executor_data = TestExecutor.__new__(TestExecutor)._get_call_transcript_data(
+            call_execution
+        )
+
+        assert len(temporal_data["transcript"]) <= MAX_TRANSCRIPT_CHARS
+        assert len(temporal_data["user_chat_transcript"]) <= MAX_TRANSCRIPT_CHARS
+        assert "TURN_0:" in temporal_data["transcript"]
+        assert "TURN_39:" in temporal_data["transcript"]
+        assert "TURN_20:" not in temporal_data["transcript"]
+        assert temporal_data["transcript"] == executor_data["transcript"]
+        assert (
+            temporal_data["user_chat_transcript"]
+            == executor_data["user_chat_transcript"]
+        )
