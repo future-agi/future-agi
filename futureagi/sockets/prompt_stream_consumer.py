@@ -554,9 +554,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             ),
         )
 
-    async def execute_improve_prompt_async(
-        self, content, improve_id, *, resolved=None
-    ):
+    async def execute_improve_prompt_async(self, content, improve_id, *, resolved=None):
         correlation = {"improve_id": improve_id}
 
         async def run(workspace, org_id):
