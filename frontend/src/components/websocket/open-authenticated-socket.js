@@ -69,6 +69,7 @@ export function authProtocols(
 // How often a socket waiting for the tab's account checks for it. Writes to
 // sessionStorage in the same tab send no event, so it checks on a timer.
 export const ACCOUNT_WAIT_INTERVAL_MS = 100;
+export const ACCOUNT_WAIT_TIMEOUT_MS = 15_000;
 
 const CONNECTING = 0;
 const CLOSED = 3;
@@ -98,6 +99,10 @@ class SocketAwaitingAccount {
       () => this._openOnceAccountKnown(),
       ACCOUNT_WAIT_INTERVAL_MS,
     );
+    this._waitTimer = setTimeout(
+      () => this._timeoutWait(),
+      ACCOUNT_WAIT_TIMEOUT_MS,
+    );
   }
 
   get readyState() {
@@ -124,18 +129,34 @@ class SocketAwaitingAccount {
     this._socket.send(data);
   }
 
-  close(code, reason) {
+  close(code = 1000, reason = "") {
     if (this._socket) {
       this._socket.close(code, reason);
       return;
     }
+    if (this._closedBeforeOpen) return;
     this._closedBeforeOpen = true;
     clearInterval(this._timer);
+    clearTimeout(this._waitTimer);
+    this._dispatch("close", { code, reason, wasClean: true });
+  }
+
+  _timeoutWait() {
+    if (this._socket || this._closedBeforeOpen) return;
+    this._closedBeforeOpen = true;
+    clearInterval(this._timer);
+    clearTimeout(this._waitTimer);
+    this._dispatch("close", {
+      code: 1006,
+      reason: "Account wait timed out",
+      wasClean: false,
+    });
   }
 
   _openOnceAccountKnown() {
     if (this._closedBeforeOpen || !tabAccountId()) return;
     clearInterval(this._timer);
+    clearTimeout(this._waitTimer);
     const socket = new WebSocket(this.url, authProtocols(this._token));
     this._socket = socket;
     EVENT_TYPES.forEach((type) => {

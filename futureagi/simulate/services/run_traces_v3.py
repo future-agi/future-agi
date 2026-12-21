@@ -211,22 +211,23 @@ def _job_scope_params(source: RunTracesSource) -> dict[str, Any]:
     }
 
 
-# A trace belongs to the call named on its earliest span that names one.
+_HAS_CALL_MARK = f"notEmpty({cols.ATTRS_STRING}[%(call_mark_key)s])"
+
+# A trace belongs to the call named on its earliest span that names a non-empty one.
 _CALL_OF_TRACE = (
     f"argMinIf({cols.ATTRS_STRING}[%(call_mark_key)s], start_time, "
-    f"mapContains({cols.ATTRS_STRING}, %(call_mark_key)s)) AS call_execution_id"
+    f"{_HAS_CALL_MARK}) AS call_execution_id"
 )
 
 
 def _span_call_columns() -> str:
-    """A span's call, over its copies: whether a copy names one, the greater id when two
-    copies name two, and when its marked copies start. An unmarked copy's start is not
-    the mark's."""
-    marked = f"mapContains({cols.ATTRS_STRING}, %(call_mark_key)s)"
+    """A span's call, over its copies: whether a copy names a non-empty one, the greater
+    id when two copies name two, and when its marked copies start. An unmarked copy or an
+    empty mark is not the mark's."""
     return (
-        f"max({marked}) AS names_call, "
+        f"max({_HAS_CALL_MARK}) AS names_call, "
         f"max({cols.ATTRS_STRING}[%(call_mark_key)s]) AS span_call, "
-        f"minIf(start_time, {marked}) AS marked_start"
+        f"minIf(start_time, {_HAS_CALL_MARK}) AS marked_start"
     )
 
 

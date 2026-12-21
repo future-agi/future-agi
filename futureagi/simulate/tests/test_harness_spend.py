@@ -600,3 +600,277 @@ def test_an_oversized_ledger_is_never_read_past_its_limit(organization, monkeypa
     ]
     assert all(one.count == _GUEST_RECORD_MAX_BYTES + 1 for one in reads)
     assert _spend(job)["total_usd"] == 0.42
+
+
+def test_snapshot_regressed_detects_equal_dollar_reset_on_unpriced_turns_and_tokens():
+    from simulate.services.hosted_harness_gateway import _snapshot_regressed
+
+    kept_unpriced = {
+        "total_usd": 0.0,
+        "unpriced_turns": 2,
+        "stages": [
+            {
+                "stage": "build",
+                "tokens_in": 400,
+                "tokens_out": 120,
+                "tokens_cached": 50,
+                "usd": 0.0,
+                "turns": 2,
+            }
+        ],
+    }
+    reset_unpriced = {
+        "total_usd": 0.0,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "build",
+                "tokens_in": 500,
+                "tokens_out": 150,
+                "tokens_cached": 60,
+                "usd": 0.0,
+                "turns": 2,
+            }
+        ],
+    }
+    assert _snapshot_regressed(reset_unpriced, kept_unpriced) is True
+
+    same_read = {
+        "total_usd": 0.0,
+        "unpriced_turns": 2,
+        "stages": [
+            {
+                "stage": "build",
+                "tokens_in": 400,
+                "tokens_out": 120,
+                "tokens_cached": 50,
+                "usd": 0.0,
+                "turns": 2,
+            }
+        ],
+    }
+    assert _snapshot_regressed(same_read, kept_unpriced) is False
+
+    grown_read = {
+        "total_usd": 0.0,
+        "unpriced_turns": 3,
+        "stages": [
+            {
+                "stage": "build",
+                "tokens_in": 600,
+                "tokens_out": 200,
+                "tokens_cached": 50,
+                "usd": 0.0,
+                "turns": 3,
+            }
+        ],
+    }
+    assert _snapshot_regressed(grown_read, kept_unpriced) is False
+
+
+@pytest.mark.parametrize(
+    ("counter", "lower_value"),
+    [
+        ("tokens_in", 100),
+        ("tokens_out", 40),
+        ("tokens_cached", 10),
+    ],
+)
+def test_snapshot_regressed_detects_equal_dollar_token_counter_drop(
+    counter, lower_value
+):
+    from simulate.services.hosted_harness_gateway import _snapshot_regressed
+
+    kept = {
+        "total_usd": 0.5,
+        "unpriced_turns": 2,
+        "stages": [
+            {
+                "stage": "build",
+                "tokens_in": 400,
+                "tokens_out": 120,
+                "tokens_cached": 50,
+                "usd": 0.5,
+                "turns": 2,
+            }
+        ],
+    }
+    regressed_stage = {**kept["stages"][0], counter: lower_value}
+    regressed = {**kept, "stages": [regressed_stage]}
+    assert _snapshot_regressed(regressed, kept) is True
+
+
+@pytest.mark.django_db
+def test_record_harness_spend_archives_equal_total_resets(organization):
+    # (a) Equal $0 total with unpriced_turns 2 -> 0 and the same non-empty stage
+    # list (even with higher tokens on the second read) archives prior snapshot.
+    job_unpriced = _job(organization)
+    first_unpriced = {
+        "total_usd": 0.0,
+        "unpriced_turns": 2,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 400,
+                "tokens_out": 120,
+                "tokens_cached": 0,
+                "usd": 0.0,
+                "turns": 2,
+            }
+        ],
+    }
+    second_unpriced = {
+        "total_usd": 0.0,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 600,
+                "tokens_out": 180,
+                "tokens_cached": 20,
+                "usd": 0.0,
+                "turns": 2,
+            }
+        ],
+    }
+    _record_harness_spend(job_unpriced, cli=first_unpriced)
+    _record_harness_spend(job_unpriced, cli=second_unpriced)
+    spend_unpriced = _spend(job_unpriced)
+    assert spend_unpriced["total_usd"] == 0.0
+    assert spend_unpriced["unpriced_turns"] == 2
+    assert spend_unpriced["attempts"]["1"]["completed_sources"]["cli"] == [
+        first_unpriced
+    ]
+
+    # (b) Equal $0.50 total with tokens_in drop archives prior snapshot and sums totals.
+    job_tokens, _ = create_hosted_job(
+        organization,
+        _payload(metadata={}),
+        idempotency_key="harness-spend-tokens-drop",
+    )
+    first_tokens = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 500,
+                "tokens_out": 100,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 3,
+            }
+        ],
+    }
+    second_tokens = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 100,
+                "tokens_out": 100,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 3,
+            }
+        ],
+    }
+    _record_harness_spend(job_tokens, cli=first_tokens)
+    _record_harness_spend(job_tokens, cli=second_tokens)
+    spend_tokens = _spend(job_tokens)
+    assert spend_tokens["total_usd"] == 1.0
+    assert spend_tokens["attempts"]["1"]["completed_sources"]["cli"] == [first_tokens]
+    assert spend_tokens["attempts"]["1"]["stages"] == [
+        {
+            "stage": "understand-agent",
+            "tokens_in": 500,
+            "tokens_out": 100,
+            "tokens_cached": 0,
+            "usd": 0.5,
+            "turns": 3,
+        },
+        {
+            "stage": "understand-agent#r1",
+            "tokens_in": 100,
+            "tokens_out": 100,
+            "tokens_cached": 0,
+            "usd": 0.5,
+            "turns": 3,
+        },
+    ]
+
+    # (c) Isolated missing-stage-only case (same total_usd and same unpriced_turns).
+    job_missing, _ = create_hosted_job(
+        organization,
+        _payload(metadata={}),
+        idempotency_key="harness-spend-missing-stage",
+    )
+    first_missing = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 300,
+                "tokens_out": 80,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 2,
+            }
+        ],
+    }
+    second_missing = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "generate-world",
+                "tokens_in": 300,
+                "tokens_out": 80,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 2,
+            }
+        ],
+    }
+    _record_harness_spend(job_missing, cli=first_missing)
+    _record_harness_spend(job_missing, cli=second_missing)
+    spend_missing = _spend(job_missing)
+    assert spend_missing["total_usd"] == 1.0
+    assert spend_missing["attempts"]["1"]["completed_sources"]["cli"] == [first_missing]
+
+
+def test_snapshot_regressed_handles_overflow_int_without_raising():
+    """Oversized integer stage counters must not raise OverflowError on float()."""
+    from simulate.services.hosted_harness_gateway import _snapshot_regressed
+
+    kept = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 100,
+                "tokens_out": 50,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 1,
+            }
+        ],
+    }
+    fresh_huge = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 10**400,
+                "tokens_out": 50,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 1,
+            }
+        ],
+    }
+    assert _snapshot_regressed(fresh_huge, kept) is False

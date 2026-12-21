@@ -72,7 +72,7 @@ func IsGatewayToolRefusal(err error) bool {
 }
 
 func (r *Retryer) ShouldRetry(err error) bool {
-	if err == nil || DispatchRejection(err) != nil || IsHopSkipped(err) || models.IsProviderBusy(err) || IsGatewayToolRefusal(err) {
+	if err == nil || DispatchRejection(err) != nil || IsHopSkipped(err) || models.IsProviderBusy(err) || models.IsGatewayRateLimit(err) || IsGatewayToolRefusal(err) {
 		return false
 	}
 
