@@ -328,13 +328,11 @@ export default function useShareLink({
 
   const allLinksExpired = useMemo(() => {
     if (!Array.isArray(links) || links.length === 0) return false;
-    return links.every(
-      (l) =>
-        Boolean(l?.is_active) &&
-        !l?.revoked_at &&
-        Boolean(l?.expires_at) &&
-        !isLinkActive(l),
-    );
+    return links.every((l) => {
+      if (!l?.is_active || l?.revoked_at || !l?.expires_at) return false;
+      const parsed = Date.parse(l.expires_at);
+      return Number.isFinite(parsed) && parsed <= Date.now();
+    });
   }, [links]);
 
   const loading = linksLoading || creating || verifying;
