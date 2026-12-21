@@ -354,9 +354,7 @@ async def launch_hosted_harness_job(
         cause: dict[str, Any] = {
             "code": exc.code,
             "message": exc.message,
-            "domain": "infrastructure"
-            if exc.retryable
-            else _refusal_domain(exc.code),
+            "domain": "infrastructure" if exc.retryable else _refusal_domain(exc.code),
             "retryable": exc.retryable,
         }
         if exc.code == "source_archive_too_large" and exc.details:
