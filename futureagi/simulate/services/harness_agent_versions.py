@@ -264,11 +264,16 @@ def version_credential_names(runtime: HarnessAgentVersionRuntime) -> list[str]:
 def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[str]:
     """Names the reading lists as required that the version has no value for. None
     known (no reading's list) is none missing: not knowing is not a warning."""
-    if runtime is None or runtime.required_variable_names is None:
+    if runtime is None or getattr(runtime, "required_variable_names", None) is None:
         return []
     held = set(version_credential_names(runtime))
     return sorted(
-        set(filter_user_environment_names(runtime.required_variable_names or [])) - held
+        set(
+            filter_user_environment_names(
+                getattr(runtime, "required_variable_names", None) or []
+            )
+        )
+        - held
     )
 
 
@@ -284,7 +289,7 @@ def missing_required_choices(
 def stored_choices(runtime: HarnessAgentVersionRuntime) -> list[list[str]]:
     return user_env_choices(
         runtime.required_variable_choices or (),
-        runtime.required_variable_names or (),
+        getattr(runtime, "required_variable_names", None) or (),
     )
 
 
@@ -558,10 +563,11 @@ def merged_choices(
     runtime: HarnessAgentVersionRuntime,
     choices: Iterable[Iterable[str]],
     required: Iterable[str] | None,
+    *,
+    replace: bool = False,
 ) -> list[list[str]]:
-    return user_env_choices(
-        [*(runtime.required_variable_choices or []), *choices], required or ()
-    )
+    existing = () if replace else (runtime.required_variable_choices or ())
+    return user_env_choices([*existing, *choices], required or ())
 
 
 _RUN_AGENT_FIELDS = ("connector", "mode", "call_direction", "target_speaks_first")
@@ -1853,7 +1859,7 @@ def create_agent_version(
         names = secret_set.names()
         if (
             parent_runtime is not None
-            and parent_runtime.required_variable_names is not None
+            and getattr(parent_runtime, "required_variable_names", None) is not None
         ):
             payload[REQUIRED_NAMES_FROM_PARENT] = True
         seeded = (
@@ -1902,7 +1908,7 @@ def create_agent_version(
             credential_names_hash=hashing.credential_names_hash(names),
             credential_names=names,
             required_variable_names=(
-                copy.deepcopy(parent_runtime.required_variable_names)
+                copy.deepcopy(getattr(parent_runtime, "required_variable_names", None))
                 if parent_runtime is not None
                 else seeded
             ),
@@ -6259,9 +6265,15 @@ def _write_preflight_pass(
         "preflight_report": merged_report,
         "updated_at": now,
     }
+    mark = (runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT)
+    replacing_parent = (
+        getattr(runtime, "required_variable_names", None) is None
+        or mark is True
+        or mark is None
+    )
     if required_variable_names is not None:
         required, own_payload = merge_required_names(
-            runtime.required_variable_names,
+            getattr(runtime, "required_variable_names", None),
             dict(runtime.agent_payload or {}),
             required_variable_names,
             pending=True,
@@ -6269,11 +6281,17 @@ def _write_preflight_pass(
         finished["required_variable_names"] = required
         if own_payload is not None:
             finished["agent_payload"] = own_payload
-    if required_variable_choices:
+    if required_variable_choices is not None and (
+        required_variable_choices or replacing_parent
+    ):
         finished["required_variable_choices"] = merged_choices(
             runtime,
             required_variable_choices,
-            finished.get("required_variable_names", runtime.required_variable_names),
+            finished.get(
+                "required_variable_names",
+                getattr(runtime, "required_variable_names", None),
+            ),
+            replace=replacing_parent,
         )
     rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id)
     if only_if_pending:
@@ -6303,7 +6321,7 @@ def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
     _write_preflight_pass(
         runtime,
         report=check.report,
-        required_variable_names=check.required_variable_names,
+        required_variable_names=getattr(check, "required_variable_names", None),
         required_variable_choices=check.required_variable_choices,
     )
     make_production(version, only_if_none=True)
@@ -6407,7 +6425,7 @@ def _bind_source_agent(
         connector=connector,
     )
     if connected.created:
-        if check.required_variable_names is None:
+        if getattr(check, "required_variable_names", None) is None:
             raise HostedHarnessError(
                 "agent_not_found",
                 "The connected agent of this repository was removed; build again",
@@ -6886,15 +6904,13 @@ def ensure_environment_agent(
             preflighted_at=now,
             preflight_report=merged_report,
         )
-    if (
-        runtime.preflight_status == Status.PENDING
-        and check.required_variable_names is not None
-    ):
+    checked_required = getattr(check, "required_variable_names", None)
+    if runtime.preflight_status == Status.PENDING and checked_required is not None:
         # A reading may have listed names already: the check adds its own, never erases.
         required, own_payload = merge_required_names(
-            runtime.required_variable_names,
+            getattr(runtime, "required_variable_names", None),
             stored,
-            check.required_variable_names,
+            checked_required,
             pending=True,
         )
         finished["required_variable_names"] = required
