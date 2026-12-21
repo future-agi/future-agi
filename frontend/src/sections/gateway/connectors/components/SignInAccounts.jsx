@@ -298,7 +298,7 @@ export default function SignInAccounts({
               <Button
                 size="small"
                 variant="outlined"
-                color="warning"
+                color="inherit"
                 disabled={disconnect.isPending}
                 onClick={retry}
               >
@@ -390,7 +390,7 @@ export default function SignInAccounts({
                   <Button
                     size="small"
                     variant="outlined"
-                    color="error"
+                    color="inherit"
                     aria-label={`Disconnect ${account.label}`}
                     disabled={
                       (account.mine === true && !ownCurrent) ||
@@ -425,6 +425,7 @@ export default function SignInAccounts({
             : "Disconnect"
         }
         isLoading={disconnect.isPending}
+        confirmColor="error"
       />
     </Box>
   );

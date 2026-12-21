@@ -745,12 +745,13 @@ function TryToolPanel({
           severity="error"
           action={
             <Button
-              variant="contained"
-              color="primary"
+              variant="outlined"
+              color="inherit"
+              size="small"
               sx={buttonTarget}
               onClick={() => refetch()}
             >
-              Retry
+              Try again
             </Button>
           }
         >
@@ -762,8 +763,9 @@ function TryToolPanel({
           severity="info"
           action={
             <Button
-              variant="contained"
-              color="primary"
+              variant="outlined"
+              color="inherit"
+              size="small"
               sx={buttonTarget}
               onClick={() => refetch()}
             >
@@ -952,7 +954,7 @@ function TryToolPanel({
                 underline="always"
                 sx={runnerLink}
               >
-                MCP &gt; Virtual servers
+                Virtual servers in MCP
               </Link>
               .
             </Typography>
@@ -1061,8 +1063,8 @@ function AccountToolsPanel({
           <Box sx={{ mt: 0.5 }}>
             <Button
               size="small"
-              variant="contained"
-              color="primary"
+              variant="outlined"
+              color="inherit"
               disabled={startingSignIn}
               aria-busy={startingSignIn}
               onClick={onSignIn}
@@ -1084,11 +1086,11 @@ function AccountToolsPanel({
         <Box sx={{ mt: 0.5 }}>
           <Button
             size="small"
-            variant="contained"
-            color="primary"
+            variant="outlined"
+            color="inherit"
             onClick={() => refetch()}
           >
-            Retry
+            Try again
           </Button>
         </Box>
       </Alert>
@@ -1281,8 +1283,7 @@ function ToolSection({
               ref={disclosure}
               size="small"
               sx={buttonTarget}
-              variant="contained"
-              color="primary"
+              variant="outlined"
               aria-controls={panelId}
               aria-expanded={open}
               onClick={() => {

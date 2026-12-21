@@ -668,18 +668,23 @@ function OAuthSetup({
             {setup.isError && (
               <Typography typography="s2">{LOAD_FAILED}</Typography>
             )}
-            <Button
-              variant="contained"
-              color="primary"
-              onClick={() => checkSetup()}
-            >
+            <Button variant="outlined" onClick={() => checkSetup()}>
               Check again
             </Button>
           </>
         ) : setup.isError && !isSaving ? (
           <Alert
             severity="error"
-            action={<Button onClick={() => checkSetup()}>Retry</Button>}
+            action={
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                onClick={() => checkSetup()}
+              >
+                Try again
+              </Button>
+            }
           >
             {LOAD_FAILED}
           </Alert>
@@ -715,11 +720,7 @@ function OAuthSetup({
                     Gateway confirmation is not available here.
                   </Typography>
                 ) : (
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    onClick={() => checkSetup(true)}
-                  >
+                  <Button variant="outlined" onClick={() => checkSetup(true)}>
                     Check again
                   </Button>
                 )}

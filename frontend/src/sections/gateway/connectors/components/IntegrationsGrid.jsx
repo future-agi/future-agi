@@ -16,6 +16,7 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { alpha, useTheme } from "@mui/material/styles";
 
 import { RouterLink } from "src/routes/components";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import { paths } from "src/routes/paths";
 
 import { GatewayGrid, GatewayStatusChip } from "../../components/frame";
@@ -502,7 +503,7 @@ function ConnectorCard({
           <Box sx={{ minWidth: 0, flex: 1 }}>
             <Typography
               typography="s1"
-              fontWeight={600}
+              fontWeight="fontWeightMedium"
               color="text.primary"
               noWrap
             >
@@ -590,11 +591,7 @@ function ConnectorCard({
           {description}
         </Typography>
         {data[MATCH_REASON] && (
-          <Typography
-            typography="s3"
-            color="primary.main"
-            sx={{ mt: 0.5, fontWeight: 500 }}
-          >
+          <Typography typography="s3" color="text.secondary" sx={{ mt: 0.5 }}>
             {data[MATCH_REASON]}
           </Typography>
         )}
@@ -633,7 +630,7 @@ function ConnectorCard({
                   <Box sx={{ minWidth: 0, flex: 1 }}>
                     <Typography
                       typography="s3"
-                      fontWeight={600}
+                      fontWeight="fontWeightMedium"
                       color="text.primary"
                       noWrap
                     >
@@ -717,7 +714,7 @@ function ConnectorCard({
           {(connected || isAppConnected(data)) && (
             <Button
               size="small"
-              variant="text"
+              variant="outlined"
               color="inherit"
               component={RouterLink}
               href={`${paths.dashboard.gateway.connectors}?hub=calls&sub=analytics&connector_id=${encodeURIComponent(data.id)}`}
@@ -730,14 +727,14 @@ function ConnectorCard({
                   onOpenUsage(data);
                 }
               }}
-              sx={{ flexShrink: 0, whiteSpace: "nowrap", px: 0.5, minWidth: 0 }}
+              sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             >
-              Usage &amp; Logs
+              Usage and logs
             </Button>
           )}
           <Button
             size="small"
-            variant={action.text === "Connect" ? "outlined" : "text"}
+            variant="outlined"
             color="primary"
             aria-label={action.label}
             data-app-action
@@ -745,11 +742,6 @@ function ConnectorCard({
               event.stopPropagation();
               onOpen(data);
             }}
-            endIcon={
-              action.text !== "Connect" ? (
-                <GatewayIcon name="arrowRight" size={14} aria-hidden />
-              ) : undefined
-            }
             sx={{
               flexShrink: 0,
               whiteSpace: "nowrap",
@@ -882,7 +874,6 @@ function NarrowAppRow({ data, action, canCustomServer, onOpen }) {
             data-catalog-app={data.id}
             aria-label={action.label}
             onClick={() => onOpen(data)}
-            endIcon={<GatewayIcon name="arrowRight" size={14} aria-hidden />}
             sx={{
               ...CONTROL,
               ...WRAP_TEXT,
@@ -1448,7 +1439,7 @@ export default function IntegrationsGrid({
     columnDefs,
     defaultColDef: query ? SEARCH_COLUMNS : BROWSE_COLUMNS,
     getRowId: rowId,
-    rowHeight: 56,
+    rowHeight: ROW_HEIGHT.twoLine,
     onRowClicked: openRow,
     rowStyle: ROW_STYLE,
     tooltipShowMode: "whenTruncated",
@@ -1559,7 +1550,11 @@ export default function IntegrationsGrid({
       >
         {featuredRows.length > 0 && (
           <>
-            <Typography component="h2" typography="s1" fontWeight={600}>
+            <Typography
+              component="h2"
+              typography="s1"
+              fontWeight="fontWeightMedium"
+            >
               Featured apps
             </Typography>
             {renderCards(featuredRows)}
@@ -1567,7 +1562,7 @@ export default function IntegrationsGrid({
               <Typography
                 component="h2"
                 typography="s1"
-                fontWeight={600}
+                fontWeight="fontWeightMedium"
                 sx={{ mt: 1 }}
               >
                 All other apps

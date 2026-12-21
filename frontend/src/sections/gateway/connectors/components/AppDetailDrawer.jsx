@@ -283,7 +283,12 @@ function Details({
             <Box
               component="span"
               data-testid="drawer-managed-pricing"
-              sx={{ display: "inline-flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}
+              sx={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 0.75,
+                flexWrap: "wrap",
+              }}
             >
               <span>{managedPriceLabel}</span>
               {managedPricing?.free_on_failure && (
@@ -397,9 +402,9 @@ function CopyConnectorLink({ appId, label, variant = "text" }) {
   return (
     <Box
       sx={{
-        mt: variant === "contained" ? 1 : 0,
+        mt: variant !== "text" ? 1 : 0,
         display: "flex",
-        gap: variant === "contained" ? 1 : 0.75,
+        gap: variant !== "text" ? 1 : 0.75,
         alignItems: "center",
         flexWrap: "wrap",
         minWidth: 0,
@@ -411,7 +416,7 @@ function CopyConnectorLink({ appId, label, variant = "text" }) {
         color="primary"
         onClick={copy}
         sx={
-          variant === "contained"
+          variant !== "text"
             ? touchTarget
             : {
                 minWidth: 44,
@@ -488,7 +493,7 @@ function AdminNeeded({ app, facts = [], shared, absent, needsKey }) {
         key={app.id}
         appId={app.id}
         label="Copy link for an admin"
-        variant="contained"
+        variant="outlined"
       />
     </Alert>
   );
@@ -510,9 +515,7 @@ function Title({ app }) {
       sx={{ display: "inline-flex", alignItems: "center", gap: 1.5 }}
     >
       <AppLogo app={app} size={36} />
-      {/* The drawer's title size (m2) at semibold, larger than the m3 the
-          shared drawer header gives a plain title. */}
-      <Typography component="span" typography="m2" fontWeight={600}>
+      <Typography component="span" typography="m3">
         {app.name}
       </Typography>
     </Box>
@@ -1789,7 +1792,7 @@ export default function AppDetailDrawer({
       onClose={closeDrawer}
       paperRef={paperRef}
       returnLabel={returnLabel}
-      width={560}
+      width={640}
       title={app ? <Title app={app} /> : ""}
       subtitle={
         app?.vendor?.name && app.vendor.name !== app.name
@@ -1965,10 +1968,7 @@ export default function AppDetailDrawer({
                 connected={Boolean(overviewServer) || comingSoon}
               />
               {comingSoon ? (
-                <GatewayStatusChip
-                  tone="neutral"
-                  label={heldBadgeLabel(app)}
-                />
+                <GatewayStatusChip tone="neutral" label={heldBadgeLabel(app)} />
               ) : (
                 <AppStatusChip
                   status={overviewStatus}
@@ -1995,7 +1995,9 @@ export default function AppDetailDrawer({
                     variant="outlined"
                     component={RouterLink}
                     href={`${paths.dashboard.gateway.connectors}?hub=calls&sub=analytics&connector_id=${encodeURIComponent(app.id)}`}
-                    startIcon={<Iconify icon="solar:chart-2-linear" width={13} />}
+                    startIcon={
+                      <Iconify icon="solar:chart-2-linear" width={13} />
+                    }
                     data-testid={`drawer-connector-usage-btn-${app.id}`}
                     onClick={(event) => {
                       if (onOpenUsage) {
@@ -2004,7 +2006,7 @@ export default function AppDetailDrawer({
                       }
                     }}
                   >
-                    Usage &amp; Logs
+                    Usage and logs
                   </Button>
                 </>
               )}
@@ -2113,7 +2115,7 @@ export default function AppDetailDrawer({
                       <Box sx={{ minWidth: 0, flex: 1 }}>
                         <Typography
                           typography="s2"
-                          fontWeight={600}
+                          fontWeight="fontWeightMedium"
                           color="text.primary"
                         >
                           {method.name}
@@ -2426,7 +2428,14 @@ export default function AppDetailDrawer({
               <Alert
                 severity="error"
                 action={
-                  <Button onClick={() => oauthSetup.refetch()}>Retry</Button>
+                  <Button
+                    variant="outlined"
+                    color="inherit"
+                    size="small"
+                    onClick={() => oauthSetup.refetch()}
+                  >
+                    Try again
+                  </Button>
                 }
               >
                 Sign-in setup could not be checked.
@@ -2436,8 +2445,7 @@ export default function AppDetailDrawer({
               <Box>
                 <Button
                   size="small"
-                  variant="contained"
-                  color="primary"
+                  variant="outlined"
                   disabled={oauthSetup.isFetching}
                   sx={touchTarget}
                   onClick={() => oauthSetup.refetch()}
@@ -2613,8 +2621,11 @@ export default function AppDetailDrawer({
               }
             />
           )}
-          {oauthSignInReleased && canConnect && ownApp.offer && editing && (
-            ownApp.offer.required || ownApp.current ? (
+          {oauthSignInReleased &&
+            canConnect &&
+            ownApp.offer &&
+            editing &&
+            (ownApp.offer.required || ownApp.current ? (
               <OwnOAuthApp app={app} ownApp={ownApp} />
             ) : (
               <Box
@@ -2638,14 +2649,13 @@ export default function AppDetailDrawer({
                     "&:hover": { color: "text.primary" },
                   }}
                 >
-                  Use your own OAuth app (Custom Client ID &amp; Secret)
+                  Use your own OAuth app (custom client ID and secret)
                 </Box>
                 <Box sx={{ mt: 1.5 }}>
                   <OwnOAuthApp app={app} ownApp={ownApp} />
                 </Box>
               </Box>
-            )
-          )}
+            ))}
           {(overviewProvider || overviewServer) && (
             <>
               <Divider />
@@ -2765,14 +2775,7 @@ export default function AppDetailDrawer({
   );
 }
 
-function HeldNextStep({
-  step,
-  calendar,
-  onOpenApp,
-  customAllowed,
-  removalAvailable,
-  member,
-}) {
+function HeldNextStep({ step, calendar, onOpenApp, customAllowed, member }) {
   const alternatives = onOpenApp ? step?.instead || [] : [];
   const hasGuidance = Boolean(step?.text);
   if (!alternatives.length && !customAllowed && !hasGuidance) return null;
@@ -2816,30 +2819,17 @@ function HeldNextStep({
           An Owner or Admin can connect an alternative.
         </Typography>
       )}
-      {alternatives.map((target, index) =>
-        index === 0 && !removalAvailable ? (
-          <Button
-            key={target.id}
-            size="small"
-            variant="contained"
-            color="primary"
-            sx={touchTarget}
-            onClick={() => onOpenApp(target)}
-          >
-            View {target.name}
-          </Button>
-        ) : (
-          <Button
-            key={target.id}
-            size="small"
-            variant="text"
-            sx={touchTarget}
-            onClick={() => onOpenApp(target)}
-          >
-            View {target.name}
-          </Button>
-        ),
-      )}
+      {alternatives.map((target) => (
+        <Button
+          key={target.id}
+          size="small"
+          variant="outlined"
+          sx={touchTarget}
+          onClick={() => onOpenApp(target)}
+        >
+          View {target.name}
+        </Button>
+      ))}
       {customAllowed && (
         <>
           <Link

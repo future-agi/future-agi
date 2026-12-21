@@ -64,25 +64,10 @@ export default function ConnectorsOffLine({
         >
           <Button
             size="small"
-            variant="contained"
-            color="primary"
+            variant="outlined"
+            color="inherit"
             onClick={copy}
-            sx={(theme) => ({
-              minHeight: "44px",
-              minWidth: "44px",
-              maxWidth: "100%",
-              overflowWrap: "anywhere",
-              "&:focus-visible, &.Mui-focusVisible": {
-                outline: "2px solid",
-                outlineColor: "border.focus",
-                outlineOffset: 2,
-              },
-              ...(theme.palette.mode === "dark" && {
-                bgcolor: "text.primary",
-                color: "background.paper",
-                "&:hover": { bgcolor: "grey.300" },
-              }),
-            })}
+            sx={{ maxWidth: "100%", overflowWrap: "anywhere" }}
           >
             Copy link for an admin
           </Button>

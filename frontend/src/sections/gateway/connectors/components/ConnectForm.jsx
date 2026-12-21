@@ -979,15 +979,15 @@ export default function ConnectForm({
               data-testid="connect-mode-oauth"
             >
               {isOneClickOAuthProvider(oauthProvider)
-                ? "1-Click OAuth (Recommended)"
-                : "Bring Your Own OAuth App"}
+                ? "1-click OAuth (recommended)"
+                : "Bring your own OAuth app"}
             </ToggleButton>
             <ToggleButton
               value={byoApiKeyProvider.id}
               disabled={lockInputs || Boolean(attempt)}
               data-testid="connect-mode-apikey"
             >
-              API Key / Token
+              API key or token
             </ToggleButton>
           </ToggleButtonGroup>
         </Box>
@@ -1212,11 +1212,7 @@ export default function ConnectForm({
                   </Typography>
                 )}
                 {showIssue && (
-                  <Typography
-                    role="alert"
-                    typography="s2"
-                    color="error.main"
-                  >
+                  <Typography role="alert" typography="s2" color="error.main">
                     {issue}
                   </Typography>
                 )}
@@ -1303,9 +1299,7 @@ export default function ConnectForm({
       {isUnreadyManaged ? (
         <Alert severity="info" data-testid="managed-unavailable-panel">
           {`Future AGI platform-managed credentials for ${app.name} are not configured on this deployment.`}
-          {byoApiKeyProvider
-            ? " Connect using your own API key instead."
-            : ""}
+          {byoApiKeyProvider ? " Connect using your own API key instead." : ""}
         </Alert>
       ) : isManaged ? (
         <Box
@@ -1563,7 +1557,7 @@ export default function ConnectForm({
               ? "Enabling…"
               : turnsOn
                 ? CONNECT_AND_TURN_ON
-                : "Enable Instantly — Managed by Future AGI"
+                : "Enable with managed key"
             : isUnreadyManaged
               ? "Managed key unavailable"
               : signIn
@@ -1603,7 +1597,7 @@ export default function ConnectForm({
             disabled={lockInputs || Boolean(attempt)}
             onClick={() => onProvider(managedProvider.id)}
           >
-            Use Instant Managed (no API key)
+            Use managed key
           </Button>
         )}
       </Stack>

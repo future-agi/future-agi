@@ -466,17 +466,8 @@ function ToolFacts({
                     <Chip
                       size="small"
                       variant="outlined"
-                      color={access === "Write" ? "warning" : "default"}
                       label={access}
-                      sx={(theme) => ({
-                        typography: "s3",
-                        ...(access === "Write" && {
-                          bgcolor: theme.palette.status?.warning?.bg,
-                          color: theme.palette.status?.warning?.fg,
-                          borderColor: theme.palette.status?.warning?.border,
-                          fontWeight: 500,
-                        }),
-                      })}
+                      sx={{ typography: "s3" }}
                     />
                   )}
                   {chip && !refused && (

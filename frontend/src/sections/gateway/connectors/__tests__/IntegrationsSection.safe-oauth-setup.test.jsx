@@ -787,7 +787,7 @@ it.each([8, 3])(
     expect(
       await screen.findByText("Sign-in setup could not be checked."),
     ).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Checking sign-in setup…")).toBeVisible();
     expect(reads).toBe(2);
     await act(() => nextRead.resolve(setupResult()));

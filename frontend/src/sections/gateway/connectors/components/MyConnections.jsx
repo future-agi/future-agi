@@ -506,8 +506,7 @@ export default function MyConnections({
                     {offerConnect && (
                       <Button
                         size="small"
-                        variant="contained"
-                        color="primary"
+                        variant="outlined"
                         aria-label={
                           afterRemoval
                             ? signInActionLabel(labelOf(id))
@@ -589,6 +588,7 @@ export default function MyConnections({
         }
         message={confirming ? OWN_DISCONNECT_SCOPE : ""}
         confirmLabel="Disconnect your account"
+        confirmColor="error"
         isLoading={disconnect.isPending}
       />
     </Box>
