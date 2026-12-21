@@ -1872,6 +1872,7 @@ const AddProviderDialog = ({
                       )
                     }
                     disabled={modelsLoading}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() =>
                       doFetchModels({
                         providerName:
@@ -1891,6 +1892,7 @@ const AddProviderDialog = ({
                 )}
                 {modelOptions.length > 0 && (
                   <Button
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={handleSelectAll}
                     disabled={modelsLoading || selectScope.length === 0}
                   >

@@ -2692,4 +2692,34 @@ describe("AddProviderDialog provider limit bounds", () => {
     const { config } = updateMutate.mock.calls[0][0];
     expect(config.models).toEqual(["gpt-4o-mini"]);
   });
+
+  it("does not commit search text when clicking Select N matching or Refresh models", async () => {
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) =>
+        opts?.onSuccess?.({ models: ["gpt-4o", "gpt-4o-mini", "o3"] }),
+      ),
+    );
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-valid");
+    await screen.findByText("(3 available)", {}, { timeout: DEBOUNCED_WAIT });
+
+    const combobox = screen.getByRole("combobox", { name: /Model ID/i });
+    await userEvent.type(combobox, "gpt");
+
+    // Clicking Refresh models while searching must not commit "gpt" as a chip.
+    await userEvent.click(screen.getByTestId("refresh-provider-models-btn"));
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("button", { name: "gpt" })).toBeNull();
+    expect(combobox).toHaveValue("gpt");
+
+    // Clicking "Select 2 matching" selects only the matching models, not "gpt" or "o3".
+    await userEvent.click(
+      screen.getByRole("button", { name: "Select 2 matching" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["gpt-4o", "gpt-4o-mini"]);
+  });
 });
