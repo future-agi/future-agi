@@ -75,19 +75,29 @@ def live_session_trace_ids(project, session_id: str, limit: int) -> list[str]:
         ).values_list("id", flat=True)[:limit]
     }
     if collector_tombstones.clickhouse_reads_enabled():
-        result = V2AnalyticsQueryService().execute_ch_query(
-            _SESSION_TRACES_SQL,
-            {
-                "project_id": str(project.id),
-                "public_session_id": str(session_id),
-                "public_limit": int(limit),
-            },
-            timeout_ms=collector_tombstones._READ_TIMEOUT_MS,
-            settings={"max_threads": 1},
-            server_execution_cap_ms=READ_CAP_MS,
-        )
-        found.update(str(row["trace_id"]) for row in result.data or [])
+        found.update(clickhouse_session_trace_ids(project.id, session_id, limit))
     return sorted(found)[:limit]
+
+
+def clickhouse_session_trace_ids(project_id, session_id: str, limit: int) -> list[str]:
+    """Up to ``limit`` trace ids with a live ClickHouse span in the session.
+
+    The ClickHouse half of ``live_session_trace_ids``, by project id, so a
+    worker holding only ids (the session delete's tombstone task) reads the
+    same membership as the public session delete. Raises what the read raises.
+    """
+    result = V2AnalyticsQueryService().execute_ch_query(
+        _SESSION_TRACES_SQL,
+        {
+            "project_id": str(project_id),
+            "public_session_id": str(session_id),
+            "public_limit": int(limit),
+        },
+        timeout_ms=collector_tombstones._READ_TIMEOUT_MS,
+        settings={"max_threads": 1},
+        server_execution_cap_ms=READ_CAP_MS,
+    )
+    return [str(row["trace_id"]) for row in result.data or []]
 
 
 def live_span_total(project, trace_ids: list[str]) -> int:
@@ -133,6 +143,7 @@ __all__ = [
     "CHUNK",
     "MAX_SESSION_TRACES",
     "READ_CAP_MS",
+    "clickhouse_session_trace_ids",
     "live_session_trace_ids",
     "live_span_total",
     "max_session_spans",

@@ -367,3 +367,33 @@ def test_cleanup_checks_trace_identity_not_only_span_id(
     assert not AttachmentOutbox.objects.filter(event="erase").exists()
     # Read-time check still has the exact authoritative source identity.
     assert media.response(r, method="HEAD").status_code == 404
+
+
+def test_recent_deleted_overlay_ids_are_the_projects_newest_markers():
+    from tracer.services.attachments.session_deletion import (
+        recent_deleted_overlay_session_ids,
+    )
+
+    project, other = uuid.uuid4(), uuid.uuid4()
+    now = timezone.now()
+    older, newer, live, foreign = (uuid.uuid4() for _ in range(4))
+    TraceSessionOverlay._base_manager.create(
+        project_id=project,
+        trace_session_id=older,
+        deleted=True,
+        deleted_at=now - timedelta(hours=1),
+    )
+    TraceSessionOverlay._base_manager.create(
+        project_id=project, trace_session_id=newer, deleted=True, deleted_at=now
+    )
+    TraceSessionOverlay._base_manager.create(
+        project_id=project, trace_session_id=live, bookmarked=True
+    )
+    TraceSessionOverlay._base_manager.create(
+        project_id=other, trace_session_id=foreign, deleted=True, deleted_at=now
+    )
+
+    assert recent_deleted_overlay_session_ids(project) == [str(newer), str(older)]
+    # Bounded: the newest deletions win.
+    assert recent_deleted_overlay_session_ids(project, limit=1) == [str(newer)]
+    assert recent_deleted_overlay_session_ids(uuid.uuid4()) == []
