@@ -84,8 +84,8 @@ const AgentDetailsView = () => {
               startIcon={
                 <Iconify
                   icon="solar:alt-arrow-left-linear"
-                  width={16}
-                  height={16}
+                  width={14}
+                  height={14}
                   color={"text.primary"}
                 />
               }
@@ -110,7 +110,7 @@ const AgentDetailsView = () => {
             startIcon={
               <SvgColor
                 src="/assets/icons/ic_add.svg"
-                width="16px"
+                width="14px"
                 sx={{ bgcolor: "primary.main" }}
               />
             }

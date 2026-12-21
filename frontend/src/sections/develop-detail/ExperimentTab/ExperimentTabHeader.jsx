@@ -555,7 +555,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
                         }}
                         sx={{ mr: -0.75 }}
                       >
-                        <Iconify icon="solar:close-linear" width={16} />
+                        <Iconify icon="solar:close-linear" width={14} />
                       </IconButton>
                     </CustomTooltip>
                   </InputAdornment>
@@ -602,7 +602,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
                 bgcolor: "primary.main",
                 color: "primary.contrastText",
                 typography: "s3",
-                lineHeight: "18px",
+                lineHeight: "16px",
                 textAlign: "center",
                 fontVariantNumeric: "tabular-nums",
               }}
@@ -630,7 +630,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
         deleteIcon={
           <Iconify
             icon="solar:close-linear"
-            width={14}
+            width={13}
             aria-label={`Remove the ${versionLabel} filter`}
           />
         }

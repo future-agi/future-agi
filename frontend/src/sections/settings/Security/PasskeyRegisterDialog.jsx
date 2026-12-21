@@ -160,8 +160,8 @@ const PasskeyRegisterDialog = ({ open, onClose, onSuccess }) => {
               <Iconify
                 icon="mdi:fingerprint"
                 sx={{
-                  width: "48px",
-                  height: "48px",
+                  width: "43px",
+                  height: "43px",
                   color: "primary.main",
                 }}
               />

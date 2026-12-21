@@ -14,12 +14,12 @@ export function autocomplete(theme) {
         root: {
           // MUI drops the typing space to 0 on hover and focus, so a field full of tags jumps a row; it keeps 30px.
           [`&.${autocompleteClasses.focused} .${autocompleteClasses.input}, &:hover .${autocompleteClasses.input}`]:
-            { minWidth: 30 },
+            { minWidth: 28 },
           [`& span.${autocompleteClasses.tag}`]: {
             ...theme.typography.subtitle2,
-            height: 24,
-            minWidth: 24,
-            lineHeight: "24px",
+            height: 22,
+            minWidth: 22,
+            lineHeight: "22px",
             textAlign: "center",
             padding: theme.spacing(0, 0.75),
             color: theme.palette.text.secondary,
@@ -39,8 +39,8 @@ export function autocomplete(theme) {
         },
         endAdornment: {
           [`& .${svgIconClasses.root}`]: {
-            width: 18,
-            height: 18,
+            width: 16,
+            height: 16,
           },
         },
       },

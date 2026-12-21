@@ -153,7 +153,7 @@ export default function RunCostSection({
                 cursor: "help",
               }}
             >
-              <Iconify icon="solar:info-circle-linear" width={14} />
+              <Iconify icon="solar:info-circle-linear" width={13} />
             </Box>
           </Tooltip>
         </Stack>

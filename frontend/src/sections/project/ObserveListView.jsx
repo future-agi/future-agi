@@ -1,4 +1,7 @@
-import { ROW_HEIGHT } from "src/theme/sizes";
+import {
+  CLASSIC_ROW_HEIGHT,
+  withClassicDensity,
+} from "src/theme/classic-density";
 import { Alert, Box, Button, Chip, Typography, useTheme } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import { formatDistanceToNow, differenceInHours } from "date-fns";
@@ -365,7 +368,7 @@ const ObserveListView = forwardRef(
           }
           getRowId={(row) => row.id}
           enableSelection
-          rowHeight={ROW_HEIGHT.default}
+          rowHeight={CLASSIC_ROW_HEIGHT.default}
           emptyMessage={isError ? "" : EMPTY_MESSAGE}
         />
         <DataTablePagination
@@ -394,4 +397,5 @@ ObserveListView.propTypes = {
   filters: PropTypes.array,
 };
 
-export default ObserveListView;
+// The projects list keeps its pre-density look (8px spacing, original sizes).
+export default withClassicDensity(ObserveListView);

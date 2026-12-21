@@ -111,8 +111,8 @@ export default function RecordedOnly({
               <SvgColor
                 src="/assets/icons/custom/lucide--chevron-down.svg"
                 sx={{
-                  width: 16,
-                  height: 16,
+                  width: 14,
+                  height: 14,
                   color: "text.secondary",
                   transform: open ? "rotate(180deg)" : "none",
                 }}

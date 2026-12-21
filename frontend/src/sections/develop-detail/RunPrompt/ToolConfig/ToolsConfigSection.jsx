@@ -137,7 +137,7 @@ const ToolsConfigSection = ({
                 }}
                 startIcon={
                   <SvgColor
-                    width={20}
+                    width={18}
                     sx={{
                       color: "text.secondary",
                     }}

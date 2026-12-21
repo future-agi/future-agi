@@ -429,7 +429,7 @@ const TaskDetailPage = () => {
         >
           <Iconify
             icon="solar:clipboard-remove-linear"
-            width={42}
+            width={38}
             sx={{ color: "text.disabled" }}
           />
           <Box>
@@ -454,7 +454,7 @@ const TaskDetailPage = () => {
               variant="contained"
               size="small"
               onClick={() => navigate("/dashboard/tasks")}
-              startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
+              startIcon={<Iconify icon="solar:arrow-left-linear" width={13} />}
             >
               Back to Tasks
             </Button>
@@ -484,7 +484,7 @@ const TaskDetailPage = () => {
           variant="outlined"
           size="small"
           onClick={() => navigate(linkedTraceSource.path)}
-          startIcon={<Iconify icon="solar:map-point-wave-linear" width={14} />}
+          startIcon={<Iconify icon="solar:map-point-wave-linear" width={13} />}
         >
           {linkedTraceSource.label}
         </Button>
@@ -502,7 +502,7 @@ const TaskDetailPage = () => {
               disabled={!canEditTask}
               onClick={() => pauseTask()}
               startIcon={
-                <Iconify icon="solar:pause-circle-linear" width={14} />
+                <Iconify icon="solar:pause-circle-linear" width={13} />
               }
             >
               Pause
@@ -522,7 +522,7 @@ const TaskDetailPage = () => {
               size="small"
               disabled={!canEditTask}
               onClick={() => resumeTask(taskId)}
-              startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
+              startIcon={<Iconify icon="solar:play-circle-linear" width={13} />}
             >
               Resume
             </Button>
@@ -541,7 +541,7 @@ const TaskDetailPage = () => {
             onClick={() => openConfirm("rerun")}
             loading={isUpdating}
             disabled={!!rerunBlockedReason}
-            startIcon={<Iconify icon="solar:restart-linear" width={14} />}
+            startIcon={<Iconify icon="solar:restart-linear" width={13} />}
           >
             Re-run
           </LoadingButton>
@@ -553,7 +553,7 @@ const TaskDetailPage = () => {
         size="small"
         onClick={popover.onOpen}
         loading={isDuplicating}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
       >
         Actions
       </LoadingButton>
@@ -568,7 +568,7 @@ const TaskDetailPage = () => {
           onClick={handleOpenDuplicateDialog}
           disabled={!canEditTask || isDuplicating}
         >
-          <Iconify icon="solar:copy-linear" width={16} />
+          <Iconify icon="solar:copy-linear" width={14} />
           Duplicate
         </MenuItem>
       </CustomPopover>
@@ -641,7 +641,7 @@ const TaskDetailPage = () => {
                   <Box
                     sx={{ display: "flex", alignItems: "center", gap: 0.75 }}
                   >
-                    <Iconify icon={t.icon} width={14} />
+                    <Iconify icon={t.icon} width={13} />
                     {t.label}
                   </Box>
                 }
@@ -722,7 +722,7 @@ const TaskDetailPage = () => {
               loading={testState.isTesting}
               disabled={!testState.canTest || !canEditTask}
               onClick={() => previewRef.current?.runTest()}
-              startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
+              startIcon={<Iconify icon="solar:play-circle-linear" width={13} />}
             >
               Test on this row
             </LoadingButton>

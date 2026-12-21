@@ -287,7 +287,7 @@ const CustomAudioDialog = ({ open, onClose, selectedModel, onSuccess }) => {
             }}
           >
             <SvgColor
-              sx={{ height: 36, width: 36, color: "primary.contrastText" }}
+              sx={{ height: 32, width: 32, color: "primary.contrastText" }}
               src={"/assets/icons/ic_tick.svg"}
             />
           </Box>

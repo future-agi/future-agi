@@ -27,7 +27,7 @@ const FIELD_SX = {
   "& .MuiInputBase-root": {
     height: 32,
     borderRadius: "6px",
-    fontSize: 13,
+    fontSize: 12,
     pr: 0.5,
   },
   "& .MuiInputBase-input": { py: 0, px: 1.25, height: 32 },
@@ -50,7 +50,7 @@ const FIELD_SX = {
     color: "text.disabled",
     "&:hover": { color: "text.secondary" },
   },
-  "& .MuiFormHelperText-root": { mx: 0, mt: 0.5, fontSize: 12 },
+  "& .MuiFormHelperText-root": { mx: 0, mt: 0.5, fontSize: 11 },
 };
 
 // An outline calendar drawn at 16 px in the text's muted colour. The theme's
@@ -145,7 +145,7 @@ export default function GatewayDateTimeField({
         sx={{
           display: "block",
           mb: 0.5,
-          fontSize: 13,
+          fontSize: 12,
           fontWeight: 500,
           color: "text.primary",
         }}

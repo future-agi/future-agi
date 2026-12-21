@@ -248,10 +248,10 @@ const MessageCard = ({ message, position }) => {
           bgcolor: style.bg,
         }}
       >
-        <Iconify icon={style.icon} width={14} sx={{ color: style.color }} />
+        <Iconify icon={style.icon} width={13} sx={{ color: style.color }} />
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: style.color,
             textTransform: "capitalize",
@@ -260,14 +260,14 @@ const MessageCard = ({ message, position }) => {
           {role}
         </Typography>
         {name && (
-          <Typography sx={{ fontSize: 12, color: style.color, opacity: 0.7 }}>
+          <Typography sx={{ fontSize: 11, color: style.color, opacity: 0.7 }}>
             : {name}
           </Typography>
         )}
         {toolCallId && (
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.disabled",
               ml: "auto",
               fontFamily: "monospace",
@@ -285,22 +285,22 @@ const MessageCard = ({ message, position }) => {
           py: 1,
           // Message text at the UI default (12/18), like the rest of the
           // drawer; markdown blocks inherit it rather than the 13px body.
-          fontSize: 12,
-          lineHeight: "18px",
+          fontSize: 11,
+          lineHeight: "16px",
           color: "text.primary",
           "& p, & li, & td, & th": {
             fontSize: "inherit",
             lineHeight: "inherit",
           },
           "& p": { m: 0 },
-          "& pre": { whiteSpace: "pre-wrap", fontSize: 12 },
+          "& pre": { whiteSpace: "pre-wrap", fontSize: 11 },
         }}
       >
         {textContent ? (
           <Markdown>{textContent}</Markdown>
         ) : (
           <Typography
-            sx={{ fontSize: 12, color: "text.disabled", fontStyle: "italic" }}
+            sx={{ fontSize: 11, color: "text.disabled", fontStyle: "italic" }}
           >
             (empty)
           </Typography>
@@ -456,16 +456,16 @@ const ChatMessageView = ({
             >
               <Iconify
                 icon="solar:brain-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary" }}
               />
               <Typography
-                sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
+                sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}
               >
                 {model}
               </Typography>
               {provider && (
-                <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+                <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
                   ({provider})
                 </Typography>
               )}
@@ -477,37 +477,37 @@ const ChatMessageView = ({
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 0.25,
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.secondary",
               }}
             >
               {promptTokens ? (
                 <>
-                  <Typography component="span" sx={{ fontSize: 12 }}>
+                  <Typography component="span" sx={{ fontSize: 11 }}>
                     {promptTokens.toLocaleString()}
                   </Typography>
                   <Iconify
                     icon="solar:arrow-down-linear"
-                    width={12}
+                    width={11}
                     sx={{ color: "text.secondary" }}
                   />
                   <Box component="span" sx={{ mx: 0.25 }}>
                     {" "}
                   </Box>
-                  <Typography component="span" sx={{ fontSize: 12 }}>
+                  <Typography component="span" sx={{ fontSize: 11 }}>
                     {(completionTokens || 0).toLocaleString()}
                   </Typography>
                   <Iconify
                     icon="solar:arrow-up-linear"
-                    width={12}
+                    width={11}
                     sx={{ color: "text.secondary" }}
                   />
-                  <Typography component="span" sx={{ fontSize: 12, ml: 0.5 }}>
+                  <Typography component="span" sx={{ fontSize: 11, ml: 0.5 }}>
                     (Σ {(totalTokens || 0).toLocaleString()})
                   </Typography>
                 </>
               ) : (
-                <Typography component="span" sx={{ fontSize: 12 }}>
+                <Typography component="span" sx={{ fontSize: 11 }}>
                   {(totalTokens || 0).toLocaleString()} tokens
                 </Typography>
               )}

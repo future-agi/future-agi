@@ -52,7 +52,7 @@ export default function ForkMenu({ onDelete, onOpenBuildLog, buildLogMeta }) {
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{ color: "text.subtitle" }}
         >
-          <Iconify icon="solar:menu-dots-bold" width={18} />
+          <Iconify icon="solar:menu-dots-bold" width={16} />
         </IconButton>
       </CustomTooltip>
       <Menu
@@ -70,7 +70,7 @@ export default function ForkMenu({ onDelete, onOpenBuildLog, buildLogMeta }) {
           >
             <Iconify
               icon="solar:document-text-linear"
-              width={16}
+              width={14}
               sx={{ mt: "2px", flexShrink: 0, color: "text.secondary" }}
             />
             <Box flex={1} minWidth={0}>
@@ -115,7 +115,7 @@ export default function ForkMenu({ onDelete, onOpenBuildLog, buildLogMeta }) {
         <MenuItem onClick={fork} sx={{ alignItems: "flex-start", gap: 1.25, py: 1 }}>
           <Iconify
             icon="solar:copy-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.subtitle", mt: "2px", flexShrink: 0 }}
           />
           <Box minWidth={0}>
@@ -138,7 +138,7 @@ export default function ForkMenu({ onDelete, onOpenBuildLog, buildLogMeta }) {
             >
               <Iconify
                 icon="solar:trash-bin-trash-linear"
-                width={16}
+                width={14}
                 sx={{ mt: "2px", flexShrink: 0, color: "text.secondary" }}
               />
               <Box minWidth={0}>

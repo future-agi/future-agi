@@ -59,7 +59,7 @@ function AppTile({ app, on, onToggle }) {
       <Stack direction="row" alignItems="center" spacing={1}>
         <Iconify
           icon={on ? "solar:check-circle-bold" : "solar:circle-linear"}
-          width={14}
+          width={13}
           sx={{ color: on ? "text.primary" : "text.secondary", flexShrink: 0 }}
         />
         <AppMark app={app} />
@@ -152,7 +152,7 @@ export default function SandboxForm() {
             >
               <Iconify
                 icon="solar:magnifer-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary" }}
               />
               <InputBase
@@ -260,7 +260,7 @@ export default function SandboxForm() {
                 disabled={!canContinue}
                 onClick={() => uiOnlyToast("setting up a SaaS sandbox")}
                 startIcon={
-                  <Iconify icon="solar:play-circle-linear" width={14} />
+                  <Iconify icon="solar:play-circle-linear" width={13} />
                 }
                 sx={BTN_SX}
               >

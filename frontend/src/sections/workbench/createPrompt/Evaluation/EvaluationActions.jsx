@@ -88,7 +88,7 @@ const EvaluationActions = () => {
           color="primary"
           disabled={!RolePermission.PROMPTS[PERMISSIONS.UPDATE][role]}
           startIcon={
-            <SvgColor width={16}
+            <SvgColor width={14}
               src="/assets/icons/action_buttons/ic_add.svg"
               color="primary.main"
               sx={{ }}

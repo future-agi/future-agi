@@ -44,7 +44,7 @@ const EnumCellRenderer = ({
               borderRadius: 0.75,
               typography: "s3",
               fontWeight: 500,
-              lineHeight: "20px",
+              lineHeight: "18px",
               whiteSpace: "nowrap",
               overflow: "hidden",
               textOverflow: "ellipsis",

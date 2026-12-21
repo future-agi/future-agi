@@ -447,7 +447,7 @@ export default function PromptMessageRow({
             onClick={handleAddMessage}
             size="small"
             startIcon={
-              <SvgColor src="/assets/icons/components/ic_add.svg" width={16} />
+              <SvgColor src="/assets/icons/components/ic_add.svg" width={14} />
             }
             sx={{
               borderColor: "divider",
