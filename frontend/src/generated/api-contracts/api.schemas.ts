@@ -46542,6 +46542,8 @@ export interface ALKSimulateProvisionPersonaApi {
   /** @maxLength 255 */
   name?: string;
   /** @maxLength 255 */
+  scenario_key?: string;
+  /** @maxLength 255 */
   scenario_name?: string;
   /** @maxLength 255 */
   role?: string;
