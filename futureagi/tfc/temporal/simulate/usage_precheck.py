@@ -7,9 +7,10 @@ inside an ``async def`` hands this helper to a worker thread (``otel_sync_to_asy
 with ``thread_sensitive=False``); the plain functions the activities already hand
 to a thread call it directly.
 
-Nothing here catches broadly. A fault in the code or its configuration leaves the
-helper and fails the activity where someone will see it. Only the named
-infrastructure errors below let a run go on, and each is logged as an error.
+Nothing here catches an error from the check. A fault in the code or its
+configuration, and an outage of a store the check reads (Redis, Postgres), leave
+the helper and fail the activity, which Temporal retries. The only thing caught is
+a missing enterprise module, which means there is no limit to check.
 """
 
 from __future__ import annotations
@@ -20,14 +21,8 @@ from dataclasses import dataclass
 
 import structlog
 from django.conf import settings
-from django.db import InterfaceError, OperationalError
-from redis.exceptions import RedisError
 
 logger = structlog.get_logger(__name__)
-
-# A store the usage check reads is down: Redis (counters, caches) or Postgres
-# (the plan, the balance, on a cold cache). These let a run through, logged.
-INFRASTRUCTURE_ERRORS = (RedisError, OperationalError, InterfaceError)
 
 
 @dataclass(frozen=True)
@@ -78,18 +73,7 @@ def check_synthetic_data_usage(
         )
         return ALLOWED
 
-    try:
-        result = check_usage(
-            organization_id, BillingEventType.SYNTHETIC_DATA_GENERATION
-        )
-    except INFRASTRUCTURE_ERRORS:
-        logger.error(
-            "usage_precheck_infrastructure_error",
-            activity=activity,
-            organization_id=organization_id,
-            exc_info=True,
-        )
-        return ALLOWED
+    result = check_usage(organization_id, BillingEventType.SYNTHETIC_DATA_GENERATION)
 
     if result.allowed:
         return ALLOWED

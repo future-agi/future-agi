@@ -859,6 +859,29 @@ async def persist_column_cells_activity(
         )
 
 
+def _end_refused_columns(dataset_id: str, column_ids: list[str]) -> None:
+    """End the new columns and their cells after the usage check refused them.
+
+    The view creates them as Running before it starts the workflow, and a refusal
+    stops the activity before the task that would end them. A database error in
+    one step is logged and does not stop the other.
+    """
+    from django.db import Error as DjangoDBError
+
+    from simulate.tasks.scenario_tasks import _end_running_cells
+
+    try:
+        _end_running_cells(dataset_id, column_ids)
+    except DjangoDBError:
+        logger.exception("usage_refusal_cleanup_failed", step="end the new cells")
+    try:
+        Column.objects.filter(
+            id__in=column_ids, status=StatusType.RUNNING.value
+        ).update(status=StatusType.FAILED.value)
+    except DjangoDBError:
+        logger.exception("usage_refusal_cleanup_failed", step="fail the new columns")
+
+
 @activity.defn
 async def add_scenario_columns_activity(
     input: AddScenarioColumnsInput,
@@ -895,6 +918,11 @@ async def add_scenario_columns_activity(
             observe=observe_new_sites(),
         )
         if not usage_check.allowed:
+            # The view made the new columns and their cells Running; nothing else
+            # will end them now
+            await otel_sync_to_async(_end_refused_columns, thread_sensitive=False)(
+                input.dataset_id, input.column_ids
+            )
             raise ApplicationError(usage_check.reason, non_retryable=True)
 
         async with Heartbeater() as heartbeater:

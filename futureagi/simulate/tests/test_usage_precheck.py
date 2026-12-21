@@ -21,12 +21,19 @@ import pytest
 import structlog
 import structlog.testing
 from django.core.exceptions import SynchronousOnlyOperation
-from django.db import OperationalError
+from django.db import InterfaceError, OperationalError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
 from accounts.models import Organization
+from model_hub.models.choices import (
+    CellStatus,
+    DatasetSourceChoices,
+    SourceChoices,
+    StatusType,
+)
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from simulate.models import Scenarios
 from tfc.temporal.simulate import activities, usage_precheck
 from tfc.temporal.simulate.types import (
@@ -137,26 +144,21 @@ class TestTheHelper:
         [
             RedisConnectionError("redis is down"),
             OperationalError("the database is down"),
+            InterfaceError("the connection is closed"),
         ],
     )
-    def test_a_named_outage_lets_the_run_through_and_is_logged(
+    def test_an_outage_of_a_store_fails_the_check_and_is_not_swallowed(
         self, monkeypatch, outage
     ):
+        """No fail-open: the activity fails and Temporal retries it."""
+
         def check(*_):
             raise outage
 
         _install_usage_modules(monkeypatch, check)
 
-        with structlog.testing.capture_logs() as logs:
-            decision = usage_precheck.check_synthetic_data_usage("a", "org-1")
-
-        assert decision.allowed
-        errors = [
-            e for e in logs if e["event"] == "usage_precheck_infrastructure_error"
-        ]
-        assert len(errors) == 1
-        assert errors[0]["organization_id"] == "org-1"
-        assert errors[0]["log_level"] == "error"
+        with pytest.raises(type(outage)):
+            usage_precheck.check_synthetic_data_usage("a", "org-1")
 
     @pytest.mark.parametrize(
         "fault",
@@ -272,6 +274,189 @@ class TestTheAsyncActivities:
             columns_info=[{"name": "extra", "data_type": "text"}],
             column_ids=[str(uuid.uuid4())],
         )
+
+    @pytest.fixture
+    def half_made_columns(self, organization, workspace, user, scenario):
+        """What the view leaves behind: new columns Running, with running cells."""
+        dataset = Dataset.no_workspace_objects.create(
+            name="Usage pre-check dataset",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            source=DatasetSourceChoices.SCENARIO.value,
+        )
+        old = Column.objects.create(
+            dataset=dataset,
+            name="input",
+            data_type="text",
+            source=SourceChoices.OTHERS.value,
+            status=StatusType.COMPLETED.value,
+        )
+        new = [
+            Column.objects.create(
+                dataset=dataset,
+                name=name,
+                data_type="text",
+                source=SourceChoices.OTHERS.value,
+                status=StatusType.RUNNING.value,
+            )
+            for name in ("tone", "locale")
+        ]
+        rows = [Row.objects.create(dataset=dataset, order=i) for i in range(2)]
+        for row in rows:
+            Cell.objects.create(
+                dataset=dataset,
+                column=old,
+                row=row,
+                value="kept",
+                status=CellStatus.PASS.value,
+            )
+            for column in new:
+                Cell.objects.create(
+                    dataset=dataset,
+                    column=column,
+                    row=row,
+                    value=None,
+                    status=CellStatus.RUNNING.value,
+                )
+        scenario.dataset = dataset
+        scenario.save()
+        return SimpleNamespace(
+            dataset=dataset,
+            old=old,
+            new=new,
+            input=AddScenarioColumnsInput(
+                dataset_id=str(dataset.id),
+                scenario_id=str(scenario.id),
+                columns_info=[{"name": c.name, "data_type": "text"} for c in new],
+                column_ids=[str(c.id) for c in new],
+            ),
+        )
+
+    def test_a_refusal_ends_the_new_columns_and_their_cells(
+        self, monkeypatch, settings, half_made_columns
+    ):
+        settings.SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = True
+        _install_usage_modules(monkeypatch, lambda *_: _refuse("Over limit"))
+        task = MagicMock()
+        monkeypatch.setattr(
+            "simulate.tasks.scenario_tasks.add_scenario_columns_task", task
+        )
+        data = half_made_columns
+
+        with pytest.raises(ApplicationError):
+            _run_activity(activities.add_scenario_columns_activity, data.input)
+
+        task.assert_not_called()
+        assert set(
+            Column.objects.filter(id__in=[c.id for c in data.new]).values_list(
+                "status", flat=True
+            )
+        ) == {StatusType.FAILED.value}
+        new_cells = Cell.objects.filter(column__in=data.new)
+        assert new_cells.count() == 2 * 2
+        assert set(new_cells.values_list("status", flat=True)) == {
+            CellStatus.ERROR.value
+        }
+        # Nothing is left running, and what was there before is untouched
+        assert not Column.objects.filter(
+            dataset=data.dataset, status=StatusType.RUNNING.value
+        ).exists()
+        assert not Cell.objects.filter(
+            dataset=data.dataset, status=CellStatus.RUNNING.value
+        ).exists()
+        assert Column.objects.get(id=data.old.id).status == StatusType.COMPLETED.value
+        assert set(
+            Cell.objects.filter(column=data.old).values_list("status", flat=True)
+        ) == {CellStatus.PASS.value}
+
+    def test_a_refusal_keeps_a_cell_the_workflow_already_filled(
+        self, monkeypatch, settings, half_made_columns
+    ):
+        settings.SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = True
+        _install_usage_modules(monkeypatch, lambda *_: _refuse("Over limit"))
+        data = half_made_columns
+        filled = Cell.objects.filter(column=data.new[0]).first()
+        filled.value = "generated"
+        filled.status = CellStatus.PASS.value
+        filled.save()
+
+        with pytest.raises(ApplicationError):
+            _run_activity(activities.add_scenario_columns_activity, data.input)
+
+        filled.refresh_from_db()
+        assert (filled.value, filled.status) == ("generated", CellStatus.PASS.value)
+
+    def test_a_cleanup_database_error_does_not_replace_the_refusal(
+        self, monkeypatch, settings, half_made_columns
+    ):
+        settings.SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = True
+        _install_usage_modules(monkeypatch, lambda *_: _refuse("Over limit"))
+        monkeypatch.setattr(
+            "simulate.tasks.scenario_tasks._end_running_cells",
+            MagicMock(side_effect=OperationalError("stale connection")),
+        )
+        data = half_made_columns
+
+        with structlog.testing.capture_logs() as logs:
+            with pytest.raises(ApplicationError) as refused:
+                _run_activity(activities.add_scenario_columns_activity, data.input)
+
+        assert "Over limit" in str(refused.value)
+        assert [e["event"] for e in logs if "cleanup" in e["event"]] == [
+            "usage_refusal_cleanup_failed"
+        ]
+        # The next step still ran
+        assert set(
+            Column.objects.filter(id__in=[c.id for c in data.new]).values_list(
+                "status", flat=True
+            )
+        ) == {StatusType.FAILED.value}
+
+    def test_observing_leaves_the_new_columns_and_cells_to_the_task(
+        self, monkeypatch, settings, half_made_columns
+    ):
+        settings.SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = False
+        _install_usage_modules(monkeypatch, lambda *_: _refuse("Over limit"))
+        task = MagicMock()
+        monkeypatch.setattr(
+            "simulate.tasks.scenario_tasks.add_scenario_columns_task", task
+        )
+        data = half_made_columns
+
+        _run_activity(activities.add_scenario_columns_activity, data.input)
+
+        task.assert_called_once()
+        assert set(
+            Column.objects.filter(id__in=[c.id for c in data.new]).values_list(
+                "status", flat=True
+            )
+        ) == {StatusType.RUNNING.value}
+        assert (
+            Cell.objects.filter(
+                column__in=data.new, status=CellStatus.RUNNING.value
+            ).count()
+            == 2 * 2
+        )
+
+    def test_a_store_outage_fails_adding_columns(
+        self, monkeypatch, settings, add_columns_input
+    ):
+        settings.SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = False
+
+        def check(*_):
+            raise RedisConnectionError("redis is down")
+
+        _install_usage_modules(monkeypatch, check)
+        task = MagicMock()
+        monkeypatch.setattr(
+            "simulate.tasks.scenario_tasks.add_scenario_columns_task", task
+        )
+
+        with pytest.raises(RedisConnectionError):
+            _run_activity(activities.add_scenario_columns_activity, add_columns_input)
+
+        task.assert_not_called()
 
     def test_adding_columns_over_the_limit_is_refused_when_enforced(
         self, monkeypatch, settings, organization, add_columns_input
@@ -461,7 +646,7 @@ class TestTheActivitiesFile:
                         f"{fn.name} calls the usage check on the event loop"
                     )
 
-    def test_the_helper_catches_only_the_named_errors(self):
+    def test_the_helper_catches_nothing_but_a_missing_enterprise_module(self):
         tree = ast.parse(Path(usage_precheck.__file__).read_text())
         handlers = [n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler)]
 
@@ -475,4 +660,4 @@ class TestTheActivitiesFile:
 
         assert "Exception" not in names
         assert "BaseException" not in names
-        assert set(names) == {"ImportError", "INFRASTRUCTURE_ERRORS"}
+        assert set(names) == {"ImportError"}
