@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from functools import wraps
 
@@ -452,6 +452,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         sort_direction = self.request.query_params.get("sort_direction", "desc")
         sort_query = get_sort_query(sort_by, sort_direction)
         return queryset.order_by(sort_query)
+
+    def update(self, request, *args, **kwargs):
+        if isinstance(request.data, Mapping) and "tags" in request.data:
+            return self._gm.bad_request(
+                "Use PATCH /tracer/project/{id}/tags/ to update project tags."
+            )
+        return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
         """Refuse a reserved name; invalidate the PII cache on a metadata change
