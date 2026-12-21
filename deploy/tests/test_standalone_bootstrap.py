@@ -63,6 +63,7 @@ FIRST_BOOT = [
     "post_migrate hook",
     "command migrate",
     "command seed_system_evals",
+    "command seed_system_personas",
     "command seed_ready_environments",
     "phase clickhouse",
     "clickhouse native schema",
