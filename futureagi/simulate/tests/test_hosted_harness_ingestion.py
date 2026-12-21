@@ -540,7 +540,13 @@ def test_ingested_voice_call_duration_follows_start_and_end_times(
         "sub_goals": [],
         "evaluations": [],
     }
-    with patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"):
+    with (
+        patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
+        patch(
+            "simulate.services.hosted_harness_ingestion.receipt_call_times",
+            return_value=(None, None),
+        ),
+    ):
         ingestion._apply_receipt_to_call(reg, fallback_body)
 
     call.refresh_from_db()
