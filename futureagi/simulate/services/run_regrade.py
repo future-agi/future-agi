@@ -154,6 +154,20 @@ class RegradeRefused(Exception):
     """An eval the platform can't grade was asked for. Nothing was written."""
 
 
+NO_COMPLETED_CALL_MESSAGE = "Nothing to grade again: no call in this run completed."
+
+
+class RegradeRunNotCompleted(Exception):
+    """The run is not COMPLETED, so evaluations cannot be re-run on it."""
+
+    def __init__(self, status_value):
+        super().__init__(
+            "Evals can be re-run only on a run that completed. "
+            f"This run is {status_value}."
+        )
+        self.status = status_value
+
+
 class RegradeNoCalls(Exception):
     """The chosen runs have no calls to grade. Nothing was written."""
 
@@ -213,6 +227,46 @@ def regrade_still_finishing(execution_ids, *, harness_run):
         .exists()
     ):
         raise RegradeStillFinishing()
+
+
+def preflight_harness_regrade(
+    test_execution: TestExecution,
+    *,
+    evals_per_call: int = 0,
+    organization_id: Any = None,
+) -> None:
+    """Run read-only readiness checks for re-grading one harness run.
+
+    Called before an edit is saved so a refusal writes nothing. Checks the
+    harness job first because teardown commits the job and run together,
+    ensuring the status read immediately after reflects teardown's final state.
+
+    With ``evals_per_call`` set, also checks the run's credit headroom the way
+    ``regrade_run_evals`` does (``HostedHarnessError`` 409
+    ``run_limit_reached``), so a run at its credit limit refuses before the
+    edit is saved instead of after.
+    """
+    regrade_still_finishing([str(test_execution.id)], harness_run=True)
+
+    # Read after the job check, for the teardown reason it gives.
+    test_execution.refresh_from_db(fields=["status", "execution_metadata"])
+    if test_execution.status != TestExecution.ExecutionStatus.COMPLETED:
+        raise RegradeRunNotCompleted(test_execution.status)
+
+    completed_calls = CallExecution.objects.filter(
+        test_execution=test_execution,
+        status=CallExecution.CallStatus.COMPLETED,
+    ).count()
+    if not completed_calls:
+        raise RegradeNoCompletedCall(NO_COMPLETED_CALL_MESSAGE)
+
+    if evals_per_call > 0:
+        assert_run_credit_budget_available(
+            test_execution,
+            test_execution,
+            queued_eval_units=completed_calls * evals_per_call,
+            organization_id=organization_id,
+        )
 
 
 def regrade_drift_for_execution(
@@ -322,6 +376,7 @@ def regrade_run_evals(
     enable_tool_evaluation=None,
     replaced_by=None,
     artifact_level=None,
+    definitions=None,
 ):
     """Mark the runs evaluating and queue one grading job for all their calls.
 
@@ -407,9 +462,7 @@ def regrade_run_evals(
     ]
     if without_a_completed_call:
         if len(execution_ids) == 1:
-            raise RegradeNoCompletedCall(
-                "Nothing to grade again: no call in this run completed."
-            )
+            raise RegradeNoCompletedCall(NO_COMPLETED_CALL_MESSAGE)
         missing = len(without_a_completed_call)
         shown = ", ".join(without_a_completed_call[:3])
         if missing > 3:
@@ -584,6 +637,7 @@ def regrade_run_evals(
             organization_id=run_test.organization_id,
             workspace_id=run_test.workspace_id,
             replaced_by=replaced_by,
+            definitions=definitions,
         )
         logger.info(
             f"Bulk updated eval_started flag and initialized eval_outputs for "

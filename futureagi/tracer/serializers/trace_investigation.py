@@ -423,6 +423,11 @@ class SimulationEvidenceEvaluationSerializer(serializers.Serializer):
     value = serializers.CharField(allow_null=True, allow_blank=True)
     passed = serializers.BooleanField(allow_null=True)
     reason = serializers.CharField(allow_null=True, allow_blank=True)
+    # An authored sub-goal check or a separate eval; sent only once the worker
+    # reads it.
+    category = serializers.ChoiceField(
+        choices=("sub_goal", "evaluation"), required=False
+    )
 
 
 class SimulationEvidenceToolSerializer(serializers.Serializer):

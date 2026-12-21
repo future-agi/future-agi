@@ -61,9 +61,9 @@ def default_size_observer(registration, policy, clock):
     return StandaloneStateObserver(registration, timeout=policy.probe_timeout_seconds, clock=clock)
 
 
-def default_renderer(installation, raw):
+def default_renderer(installation, raw, *, extra_env_changes=None):
     from .standalone_state import fingerprint_for_env
-    return fingerprint_for_env(installation, raw)
+    return fingerprint_for_env(installation, raw, extra_env_changes=extra_env_changes)
 
 
 @dataclass(frozen=True)
@@ -461,9 +461,15 @@ class AutomaticLifecycle:
             pending = getattr(engine, attr, None)
             if pending:
                 extra_env_changes.update(pending)
+        # The renderer must accept exactly the non-pin values the env commit writes with the pins: the real
+        # standalone renderer refuses every other non-pin change. Injected two-argument renderers keep working.
+        if extra_env_changes:
+            render = lambda raw: self.render_config(engine.installation, raw, extra_env_changes=extra_env_changes)
+        else:
+            render = lambda raw: self.render_config(engine.installation, raw)
         intent = self.baseline.prepare_success(guard.attempt, expected_head=self.head.identity,
             run_id=engine.active_record['run_id'], target=self.target, observation=observation,
-            backup_raw=guard.proof.raw, render_config=lambda raw: self.render_config(engine.installation, raw),
+            backup_raw=guard.proof.raw, render_config=render,
             backup_max_age_seconds=engine.settings.automation_policy.backup_max_age_seconds,
             cold_hold=self.cold_hold, backup_seal=self.backup_seal,
             extra_env_changes=extra_env_changes or None)

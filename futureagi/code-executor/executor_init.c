@@ -47,6 +47,7 @@ int main(void) {
         setting("CODE_EXECUTOR_INTERNAL_CIDRS", ""),
         setting("CODE_EXECUTOR_MAX_PROCESSES", "64"),
         setting("CODE_EXECUTOR_ALLOW_NETWORK", ""),
+        setting("CODE_EVAL_EXTRA_MODULES", ""),
         /* server.py reads and removes them; no run's environment gets them. */
         setting("CODE_EXECUTOR_API_TOKEN", ""),
         setting("CODE_EXECUTOR_API_TOKEN_FILE", ""), NULL,
