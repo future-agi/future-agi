@@ -630,6 +630,9 @@ class TestVerify:
         _proved_on(
             environment, environment.environment_version, environment.suite_version
         )
+        HarnessSuiteValidation.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id
+        ).update(job=None)
         all_held_back = _suite_keys(environment)[:4]
         _hold(environment, all_held_back)
         settings.HARNESS_MAX_EXECUTIONS_PER_RUN = 2
