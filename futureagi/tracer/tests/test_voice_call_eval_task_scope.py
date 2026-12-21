@@ -17,6 +17,11 @@ from tracer.utils.eval_tasks import parsing_evaltask_filters, process_eval_task
 pytestmark = pytest.mark.django_db
 
 
+@pytest.fixture(autouse=True)
+def _allow_legacy_dispatcher_for_unit_scope_tests(monkeypatch):
+    monkeypatch.setattr(eval_tasks_mod, "_bridge_retired_dispatcher", lambda _t: False)
+
+
 def test_parsing_evaltask_filters_binds_time_field():
     window = ["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"]
     q_default, _ = parsing_evaltask_filters(
