@@ -195,6 +195,25 @@ def _resolve_preview_examples_for_run(
     return sanitized
 
 
+def _resolve_test_output_type(config: Any, template: Any) -> str:
+    """Resolve the configured output format for ``test=True`` evaluation runs."""
+    if isinstance(config, dict):
+        top_output = config.get("output")
+        if isinstance(top_output, str) and top_output:
+            return top_output
+        nested_config = config.get("config")
+        if isinstance(nested_config, dict):
+            nested_output = nested_config.get("output")
+            if isinstance(nested_output, str) and nested_output:
+                return nested_output
+    template_config = getattr(template, "config", None)
+    if isinstance(template_config, dict):
+        template_output = template_config.get("output")
+        if isinstance(template_output, str) and template_output:
+            return template_output
+    return "choices"
+
+
 def _canonical_playground_output(
     value, response, template, api_call_log_row, *, ran_working_copy=False
 ):
@@ -787,7 +806,7 @@ def run_eval_func(
             "output": (
                 template.config.get("output", "score")
                 if not kwargs.get("test", False)
-                else config.get("output", "choices")
+                else _resolve_test_output_type(config, template)
             ),
         }
         if partial_input_warning:
