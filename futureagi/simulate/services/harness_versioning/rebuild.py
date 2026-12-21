@@ -684,14 +684,18 @@ def _conversation_moved_on(
         payload__command_message_id=command_key,
     ).exists():
         return True
-    if (
-        conversation.messages.filter(
-            role=Message.Role.USER,
-            state=Message.State.DELIVERED,
-        )
-        .exclude(id=command_id)
-        .exists()
-    ):
+    withdrawn_sequence = (
+        conversation.messages.filter(id=command_id)
+        .values_list("sequence", flat=True)
+        .first()
+    )
+    delivered_qs = conversation.messages.filter(
+        role=Message.Role.USER,
+        state=Message.State.DELIVERED,
+    ).exclude(id=command_id)
+    if withdrawn_sequence is not None:
+        delivered_qs = delivered_qs.filter(sequence__gt=withdrawn_sequence)
+    if delivered_qs.exists():
         return True
     latest_turn = (
         HostedHarnessConversationEvent.no_workspace_objects.filter(
@@ -705,7 +709,21 @@ def _conversation_moved_on(
         latest_payload = latest_turn.payload or {}
         latest_command = str(latest_payload.get("command_message_id") or "")
         if latest_command and latest_command != command_key:
-            return True
+            if withdrawn_sequence is None:
+                return True
+            try:
+                latest_command_sequence = (
+                    conversation.messages.filter(id=latest_command)
+                    .values_list("sequence", flat=True)
+                    .first()
+                )
+            except (TypeError, ValueError):
+                latest_command_sequence = None
+            if (
+                latest_command_sequence is None
+                or latest_command_sequence > withdrawn_sequence
+            ):
+                return True
     return False
 
 

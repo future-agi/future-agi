@@ -1520,6 +1520,57 @@ class TestWhatAFixLeavesBehind:
         assert conversation.active_invocation_id == "inv-user-newer"
         assert conversation.state == HostedHarnessConversation.State.RESPONDING
 
+    def test_hand_back_ignores_earlier_delivered_user_message_and_turn_started(
+        self, environment, user
+    ):
+        from simulate.models import (
+            HostedHarnessConversation,
+            HostedHarnessConversationEvent,
+        )
+        from simulate.services.harness_versioning.rebuild import hand_back_chat
+        from simulate.services.hosted_harness_conversation import enqueue_message
+
+        conversation, earlier_command, _ = enqueue_message(
+            environment,
+            content="earlier user message",
+            client_request_id="user-earlier-turn",
+        )
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            id=earlier_command.id
+        ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        HostedHarnessConversationEvent.no_workspace_objects.create(
+            conversation=conversation,
+            sequence=1,
+            kind="turn_started",
+            payload={"command_message_id": str(earlier_command.id)},
+        )
+
+        _, variations_command, _ = enqueue_message(
+            environment,
+            content="variations turn after earlier delivered message",
+            client_request_id="variations-after-earlier",
+        )
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            id=variations_command.id
+        ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        active_lease = _lease(conversation)
+        HostedHarnessConversation.no_workspace_objects.filter(
+            id=conversation.id
+        ).update(
+            state=HostedHarnessConversation.State.RESPONDING,
+            active_invocation_id="inv-variations-current",
+        )
+
+        handed = hand_back_chat(
+            str(environment.id),
+            command_id=str(variations_command.id),
+            invocation_id="inv-variations-current",
+        )
+
+        assert handed is not None
+        active_lease.refresh_from_db()
+        assert active_lease.state == HostedHarnessConversationLease.State.EXPIRED
+
     def test_hand_back_leaves_newer_invocation_alone_even_without_turn_completed(
         self, environment, fix_run
     ):
