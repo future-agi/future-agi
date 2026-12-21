@@ -71,7 +71,7 @@ function StatusBar({ statusBreakdown, total }) {
               {pct > 10 && (
                 <Typography
                   variant="caption"
-                  sx={{ color: "common.white", fontSize: 12 }}
+                  sx={{ color: "common.white", fontSize: 11 }}
                 >
                   {count}
                 </Typography>
@@ -179,7 +179,7 @@ function LabelDistribution({ labelDistribution }) {
                   >
                     <Typography
                       variant="body2"
-                      sx={{ minWidth: 120, fontSize: 12 }}
+                      sx={{ minWidth: 120, fontSize: 11 }}
                     >
                       {formatLabelValue(val)}
                     </Typography>
@@ -340,7 +340,7 @@ export default function QueueAnalyticsTab({ queueId }) {
           loadingPosition="start"
           disabled={Boolean(exporting)}
           startIcon={
-            <Iconify icon="solar:download-minimalistic-linear" width={16} />
+            <Iconify icon="solar:download-minimalistic-linear" width={14} />
           }
           onClick={() => handleExport("json")}
         >
@@ -353,7 +353,7 @@ export default function QueueAnalyticsTab({ queueId }) {
           loadingPosition="start"
           disabled={Boolean(exporting)}
           startIcon={
-            <Iconify icon="solar:download-minimalistic-linear" width={16} />
+            <Iconify icon="solar:download-minimalistic-linear" width={14} />
           }
           onClick={() => handleExport("csv")}
         >

@@ -83,8 +83,8 @@ export default function PromptTTSInput({
               <IconButton size="small" onClick={onDelete}>
                 <SvgColor
                   sx={{
-                    height: "24px",
-                    width: "24px",
+                    height: "22px",
+                    width: "22px",
                   }}
                   src="/assets/icons/ic_close.svg"
                 />
@@ -185,8 +185,8 @@ export default function PromptTTSInput({
           >
             <SvgColor
               sx={{
-                height: "16px",
-                width: "16px",
+                height: "14px",
+                width: "14px",
                 bgcolor: "text.secondary",
               }}
               src="/assets/icons/ic_maximize.svg"

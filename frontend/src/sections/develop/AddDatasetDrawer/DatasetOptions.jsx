@@ -128,7 +128,7 @@ const DatasetOptions = ({
           aria-label={`${docsLabel ?? "Docs"} (opens in a new tab)`}
         >
           {docsLabel ?? "Docs"}
-          <Iconify icon="solar:arrow-right-up-linear" width={12} />
+          <Iconify icon="solar:arrow-right-up-linear" width={11} />
         </Link>
       )}
       {/* A card with a docs link ends on the link; the hover chevron would
@@ -137,7 +137,7 @@ const DatasetOptions = ({
         <Iconify
           className="opt-chevron"
           icon="solar:alt-arrow-right-linear"
-          width={18}
+          width={16}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       )}

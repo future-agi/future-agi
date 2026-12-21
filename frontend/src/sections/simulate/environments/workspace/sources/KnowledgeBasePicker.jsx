@@ -170,7 +170,7 @@ function KnowledgeBaseList({ query, search, onOpen }) {
             {ready ? (
               <Iconify
                 icon="solar:alt-arrow-right-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.tertiary" }}
               />
             ) : (
@@ -356,7 +356,7 @@ export default function KnowledgeBasePicker({ envId, open, onClose, onPick }) {
                 onClick={() => openKb(null)}
                 sx={{ ml: -0.75 }}
               >
-                <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={16} />
               </IconButton>
             )}
             <Typography
@@ -371,7 +371,7 @@ export default function KnowledgeBasePicker({ envId, open, onClose, onPick }) {
                 aria-label={kb ? "Refresh files" : "Refresh Knowledge bases"}
                 onClick={() => query.refetch()}
               >
-                <Iconify icon="solar:refresh-linear" width={16} />
+                <Iconify icon="solar:refresh-linear" width={14} />
               </IconButton>
             </Tooltip>
           </Stack>
@@ -405,7 +405,7 @@ export default function KnowledgeBasePicker({ envId, open, onClose, onPick }) {
           >
             <Iconify
               icon="solar:magnifer-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.tertiary" }}
             />
             <InputBase

@@ -164,7 +164,7 @@ function FoldedGroup({
         >
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={14}
+            width={13}
             sx={{
               color: "text.secondary",
               flexShrink: 0,
@@ -196,7 +196,7 @@ function FoldedGroup({
             size="small"
             color="inherit"
             onClick={onFix}
-            endIcon={<Iconify icon="solar:arrow-up-linear" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-up-linear" width={13} />}
             sx={{
               flexShrink: 0,
               px: 1,

@@ -157,7 +157,7 @@ const ActionButton = ({ title, icon, onClick, disabled, color }) => (
           color: color ?? "text.secondary",
         }}
       >
-        <Iconify icon={icon} width={14} />
+        <Iconify icon={icon} width={13} />
       </IconButton>
     </span>
   </CustomTooltip>

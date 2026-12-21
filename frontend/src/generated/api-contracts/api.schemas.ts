@@ -15547,6 +15547,7 @@ export interface DatasetColumnDetailItemApi {
   /** @minLength 1 */
   name: string;
   data_type?: string;
+  source?: string;
 }
 
 export interface DatasetColumnDetailResultApi {
@@ -63799,6 +63800,8 @@ export interface ScenarioCreateRequestApi {
   name: string;
   description?: string;
   dataset_id?: string;
+  /** Optional list of source dataset column IDs to import when kind is 'dataset'. If omitted, all eligible columns are imported. */
+  selected_column_ids?: string[];
   kind?: ScenarioCreateRequestApiKind;
   /** @minLength 1 */
   script_url?: string;

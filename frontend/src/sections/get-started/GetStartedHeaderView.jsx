@@ -51,8 +51,8 @@ const GetStartedHeaderView = ({ setShowDemoModal: _setShowDemoModal }) => {
           <SvgColor
             src={`/assets/icons/action_buttons/ic_play.svg`}
             sx={{
-              width: 16,
-              height: 16,
+              width: 14,
+              height: 14,
               color: "primary.main",
             }}
           />

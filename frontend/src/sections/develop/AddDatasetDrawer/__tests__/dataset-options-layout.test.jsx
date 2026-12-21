@@ -30,7 +30,7 @@ describe("New dataset options", () => {
     const img = container.querySelector("img");
     expect(img).toHaveAttribute("src", "/icons/datasets/hugging_face.svg");
     expect(img).toHaveAttribute("width", String(dsSize.icon.lg));
-    expect(dsSize.icon.lg).toBe(20);
+    expect(dsSize.icon.lg).toBe(18);
   });
 
   it("a card with a docs link ends on the link", () => {

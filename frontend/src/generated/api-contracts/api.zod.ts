@@ -29354,6 +29354,7 @@ export const ModelHubDatasetColumnsReadResponse = zod.object({
         id: zod.guid(),
         name: zod.string().min(1),
         data_type: zod.string().optional(),
+        source: zod.string().optional(),
       }),
     ),
   }),
@@ -143881,6 +143882,12 @@ export const SimulateScenariosCreateCreateBody = zod.object({
   name: zod.string().min(1).max(simulateScenariosCreateCreateBodyNameMax),
   description: zod.string().optional(),
   dataset_id: zod.guid().optional(),
+  selected_column_ids: zod
+    .array(zod.guid())
+    .optional()
+    .describe(
+      "Optional list of source dataset column IDs to import when kind is 'dataset'. If omitted, all eligible columns are imported.",
+    ),
   kind: zod
     .enum(["graph", "script", "dataset"])
     .default(simulateScenariosCreateCreateBodyKindDefault),

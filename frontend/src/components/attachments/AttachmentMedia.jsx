@@ -105,7 +105,7 @@ export default function AttachmentMedia({ projectId, request, item, label }) {
         size="small"
         color="inherit"
         variant="outlined"
-        startIcon={<Iconify icon="solar:play-linear" width={14} />}
+        startIcon={<Iconify icon="solar:play-linear" width={13} />}
         onClick={() => setRequested(true)}
         aria-label={`Load ${noun}: ${label}`}
         sx={{ alignSelf: "flex-start" }}
@@ -240,7 +240,7 @@ export function AttachmentFile({ projectId, request, item, label }) {
     >
       <Iconify
         icon={isPdf ? "solar:document-text-linear" : "solar:file-text-linear"}
-        width={18}
+        width={16}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Stack sx={{ minWidth: 0, flex: 1 }}>
@@ -262,7 +262,7 @@ export function AttachmentFile({ projectId, request, item, label }) {
         variant="outlined"
         disabled={blocked || (requested && status === "loading")}
         startIcon={
-          <Iconify icon="solar:download-minimalistic-linear" width={14} />
+          <Iconify icon="solar:download-minimalistic-linear" width={13} />
         }
         onClick={() => (requested ? retry() : setRequested(true))}
         aria-label={`Download ${label}`}
