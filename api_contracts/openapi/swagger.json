@@ -217208,6 +217208,16 @@
                 "config": {
                     "title": "Config",
                     "type": "object"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "failed",
+                        "failed_only"
+                    ],
+                    "default": "all"
                 }
             }
         },
@@ -299011,6 +299021,11 @@
             "properties": {
                 "name": {
                     "title": "Name",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "scenario_key": {
+                    "title": "Scenario key",
                     "type": "string",
                     "maxLength": 255
                 },

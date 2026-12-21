@@ -14967,10 +14967,20 @@ export interface OperationConfigResponseApi {
 
 export type RerunOperationRequestApiConfig = { [key: string]: unknown };
 
+export type RerunOperationRequestApiScope =
+  (typeof RerunOperationRequestApiScope)[keyof typeof RerunOperationRequestApiScope];
+
+export const RerunOperationRequestApiScope = {
+  all: "all",
+  failed: "failed",
+  failed_only: "failed_only",
+} as const;
+
 export interface RerunOperationRequestApi {
   /** @minLength 1 */
   operation_type: string;
   config?: RerunOperationRequestApiConfig;
+  scope?: RerunOperationRequestApiScope;
 }
 
 export interface RerunOperationResultApi {
@@ -46514,6 +46524,8 @@ export type ALKSimulateProvisionPersonaApiPersona = { [key: string]: unknown };
 export interface ALKSimulateProvisionPersonaApi {
   /** @maxLength 255 */
   name?: string;
+  /** @maxLength 255 */
+  scenario_key?: string;
   /** @maxLength 255 */
   scenario_name?: string;
   /** @maxLength 255 */
