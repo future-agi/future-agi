@@ -103,10 +103,12 @@ def span_ch_off(span_ch, monkeypatch):
 def tombstones(monkeypatch):
     """Record the tombstone tasks a delete queues (``queued``) and any
     ``collector_tombstones`` read made outside a task (``pages``): a commit
-    callback queues the task and reads nothing from ClickHouse itself."""
+    callback queues the task and reads nothing from ClickHouse itself.
+    Session tombstone tasks (collector traces of a deleted session) are
+    recorded apart, in ``session_queued``."""
     from tracer.tasks import span_tombstones
 
-    record = SimpleNamespace(pages=[], queued=[])
+    record = SimpleNamespace(pages=[], queued=[], session_queued=[])
 
     def page(project_id, trace_ids, *, limit):
         record.pages.append((project_id, list(trace_ids), limit))
@@ -115,9 +117,15 @@ def tombstones(monkeypatch):
     def queue(args, **kwargs):
         record.queued.append((args[0], list(args[1])))
 
+    def queue_session(args, **kwargs):
+        record.session_queued.append((args[0], list(args[1])))
+
     monkeypatch.setattr(collector_tombstones, "tombstone_spans", page)
     monkeypatch.setattr(
         span_tombstones.tombstone_trace_spans_task, "apply_async", queue
+    )
+    monkeypatch.setattr(
+        span_tombstones.tombstone_session_spans_task, "apply_async", queue_session
     )
     return record
 
@@ -1328,11 +1336,214 @@ def test_session_delete_asks_for_no_tombstone_with_the_span_flag_off(
     from tracer.views.trace_session import _soft_delete_trace_session_tree
 
     monkeypatch.setattr(session_deletion, "sweep_deleted_sessions", lambda **kw: 0)
+    # ClickHouse is configured: even so the PG session delete writes no
+    # ClickHouse tombstone of any kind while the span flag is off.
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
     _pg_span(observe_project, trace=session_trace)
     with django_capture_on_commit_callbacks(execute=True):
         _soft_delete_trace_session_tree([trace_session])
     assert Trace.all_objects.get(id=session_trace.id).deleted
     assert tombstones.pages == tombstones.queued == []
+    assert tombstones.session_queued == []
+
+
+@pytest.mark.django_db
+def test_pg_session_delete_queues_no_session_tombstone_task_with_the_span_flag_on(
+    observe_project,
+    trace_session,
+    session_trace,
+    span_ch,
+    tombstones,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    # The PG session path keeps dev's per-trace task only; the session task
+    # would re-read and re-tombstone the same mirrored traces.
+    from tracer.services.attachments import session_deletion
+    from tracer.views.trace_session import _soft_delete_trace_session_tree
+
+    monkeypatch.setattr(session_deletion, "sweep_deleted_sessions", lambda **kw: 0)
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    _pg_span(observe_project, trace=session_trace)
+    with django_capture_on_commit_callbacks(execute=True):
+        _soft_delete_trace_session_tree([trace_session])
+    assert tombstones.queued == [(str(observe_project.id), [str(session_trace.id)])]
+    assert tombstones.session_queued == []
+
+
+@pytest.mark.django_db
+def test_ch_only_session_delete_queues_its_collector_traces_after_commit(
+    observe_project,
+    span_ch_off,
+    tombstones,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    from tracer.services.attachments import session_deletion
+    from tracer.views import trace_session as view
+
+    survivor = str(uuid.uuid4())
+    monkeypatch.setattr(session_deletion, "sweep_deleted_sessions", lambda **kw: 0)
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(
+        view,
+        "_resolve_ch_session_fields",
+        lambda *args: {
+            "project_id": str(observe_project.id),
+            "canonical_session_id": survivor,
+            "external_session_id": "customer-session",
+        },
+    )
+    target = view.TraceSessionView()
+    target.kwargs = {"pk": str(uuid.uuid4())}
+    with django_capture_on_commit_callbacks(execute=True):
+        assert target._destroy_ch_only_session(SimpleNamespace()).status_code == 204
+    # Keyed by the survivor id; the task widens it to the remap group.
+    assert tombstones.session_queued == [(str(observe_project.id), [survivor])]
+    assert tombstones.pages == tombstones.queued == []
+
+
+@pytest.mark.django_db
+def test_no_session_tombstone_is_queued_without_clickhouse(
+    tombstones, django_capture_on_commit_callbacks, monkeypatch
+):
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: False)
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        span_writer.retire_session_spans_on_commit(PROJECT, ["s1"])
+    assert callbacks == []
+    assert tombstones.session_queued == []
+
+
+@pytest.mark.django_db
+def test_a_session_tombstone_task_that_cannot_be_queued_is_logged(
+    tombstones, django_capture_on_commit_callbacks, monkeypatch
+):
+    from tracer.tasks import span_tombstones
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("temporal unavailable")
+
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(
+        span_tombstones.tombstone_session_spans_task, "apply_async", refuse
+    )
+    with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
+        span_writer.retire_session_spans_on_commit(PROJECT, ["s1", "", "s1"])
+    (event,) = [e for e in logs if e["event"] == "session_span_tombstone_not_queued"]
+    assert (event["n_sessions"], event["error_type"]) == (1, "RuntimeError")
+
+
+def _session_pages(monkeypatch, groups, pages, closed=None):
+    """Fake the remap read and the membership pages of the session task.
+    Each reader the task closes is appended to ``closed`` when it is given."""
+    import tracer.services.clickhouse.v2 as v2
+    from tracer.services.public_query import session_traces
+
+    reads: list[tuple] = []
+    tombstoned: list[list[str]] = []
+
+    class _Reader:
+        # ``with`` looks ``__enter__``/``__exit__`` up on the type.
+        def remap_groups(self, table, ids):
+            return dict(groups)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            if closed is not None:
+                closed.append(self)
+
+    monkeypatch.setattr(v2, "get_reader", _Reader)
+
+    def read(project_id, session_id, limit):
+        reads.append((project_id, session_id, limit))
+        queue = pages.get(session_id) or [[]]
+        return queue.pop(0) if len(queue) > 1 else queue[0]
+
+    def tombstone(project_id, trace_ids):
+        tombstoned.append(list(trace_ids))
+        return len(trace_ids)
+
+    monkeypatch.setattr(session_traces, "clickhouse_session_trace_ids", read)
+    monkeypatch.setattr(span_writer, "tombstone_trace_spans", tombstone)
+    return reads, tombstoned
+
+
+def test_the_session_tombstone_task_pages_through_the_whole_remap_group(
+    monkeypatch,
+):
+    from tracer.tasks.span_tombstones import tombstone_session_spans_task
+
+    monkeypatch.setattr(span_writer, "_TOMBSTONE_TASK_TRACES", 2)
+    closed: list = []
+    reads, tombstoned = _session_pages(
+        monkeypatch,
+        # "s-new" is an alias of the deleted survivor "s-old"; "s-other"
+        # belongs to another group and is never read.
+        {"s-new": "s-old", "s-old": "s-old", "s-other": "s-x"},
+        {"s-new": [["t2", "t1"], ["t3"]], "s-old": [[]]},
+        closed=closed,
+    )
+    assert tombstone_session_spans_task._original_func(PROJECT, ["s-old"]) == 3
+    assert tombstoned == [["t1", "t2"], ["t3"]]
+    assert [session for _, session, _ in reads] == ["s-new", "s-new", "s-old"]
+    assert {limit for _, _, limit in reads} == {2}
+    # The remap reader's client is closed, not left open on the worker.
+    assert len(closed) == 1
+
+
+def test_a_session_page_that_does_not_shrink_is_retried(monkeypatch):
+    from tracer.tasks.span_tombstones import tombstone_session_spans_task
+
+    monkeypatch.setattr(span_writer, "_TOMBSTONE_TASK_TRACES", 2)
+    _, tombstoned = _session_pages(
+        monkeypatch, {}, {"s1": [["t1", "t2"], ["t1", "t2"]]}
+    )
+    with capture_logs() as logs, pytest.raises(RuntimeError) as raised:
+        tombstone_session_spans_task._original_func(PROJECT, ["s1"])
+    # The tombstones may lag; the worker retries instead of looping on them.
+    assert tombstoned == [["t1", "t2"]]
+    assert raised.value.__cause__ is None
+    (event,) = [e for e in logs if e["event"] == "session_span_tombstone_failed"]
+    assert (event["n_sessions"], event["n_spans"]) == (1, 2)
+
+
+def test_a_session_still_full_after_its_page_budget_is_retried(monkeypatch):
+    from tracer.tasks.span_tombstones import tombstone_session_spans_task
+
+    monkeypatch.setattr(span_writer, "_TOMBSTONE_TASK_TRACES", 1)
+    monkeypatch.setattr(span_writer, "_SESSION_TOMBSTONE_PAGES", 2)
+    _, tombstoned = _session_pages(monkeypatch, {}, {"s1": [["t1"], ["t2"], ["t3"]]})
+    with pytest.raises(RuntimeError):
+        tombstone_session_spans_task._original_func(PROJECT, ["s1"])
+    # What was done stays done; the retry reads only what is still live.
+    assert tombstoned == [["t1"], ["t2"]]
+
+
+def test_a_failed_session_tombstone_task_raises_without_the_error_text(
+    monkeypatch,
+):
+    from tracer.services.public_query import session_traces
+    from tracer.tasks.span_tombstones import tombstone_session_spans_task
+
+    _session_pages(monkeypatch, {}, {})
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("private span text")
+
+    monkeypatch.setattr(session_traces, "clickhouse_session_trace_ids", refuse)
+    with pytest.raises(RuntimeError) as raised:
+        tombstone_session_spans_task._original_func(PROJECT, ["s1"])
+    assert "private span text" not in str(raised.value)
+    assert raised.value.__cause__ is None
+
+
+def test_the_session_tombstone_task_is_registered_with_the_worker():
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
+    from tracer.tasks.span_tombstones import tombstone_session_spans_task
+
+    assert _ACTIVITY_REGISTRY[tombstone_session_spans_task.name]["queue"] == "tasks_s"
 
 
 @pytest.mark.django_db
