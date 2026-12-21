@@ -1965,8 +1965,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                         is_draft=True,
                                         prompt_config_snapshot=prompt_updates[0],
                                         variable_names=(
-                                            variable_names
-                                            or execution.variable_names
+                                            variable_names or execution.variable_names
                                         ),
                                         placeholders=(
                                             placeholders or execution.placeholders
