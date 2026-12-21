@@ -3,10 +3,10 @@ import { flowAnnotation } from '../../lib/flow-meta';
 
 const INVITE_ACCEPT_PATH = '/accounts/organization/invite/accept/';
 
-test('AUTH-E2E-027: Existing-user invite accept endpoint fails closed for unauthenticated callers', {
+test('AUTH-E2E-028: Existing-user invite accept endpoint fails closed for unauthenticated callers', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'AUTH-E2E-027',
+    id: 'AUTH-E2E-028',
     area: 'auth',
     userGoal: 'Ensure GET and POST /accounts/organization/invite/accept/ require authentication and fail closed on unauthenticated or malformed invite acceptance requests.',
     steps: [
