@@ -458,6 +458,50 @@ def coding_agent_failure_message(failure: Mapping[str, Any]) -> str:
 
 
 _VALIDATION_LOCATION = re.compile(r"ValidationError: ([\w.*-]+): ([a-z_]+)\b")
+_BARE_ERROR_CLASS = re.compile(
+    r"^(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*"
+    r"(?:Error|Exception|Warning|Fault):?\s*$"
+)
+_TRAILING_BARE_ERROR_CLASS = re.compile(
+    r"(?:^|[\s:;.-]+)(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*"
+    r"(?:Error|Exception|Warning|Fault):\s*$"
+)
+_STAGE_LABELS = {
+    "provisioning": "provisioning the environment",
+    "installing_dependencies": "installing dependencies",
+    "generating_environment": "building the environment",
+    "building_environment": "building the environment",
+    "generating_scenarios": "generating scenarios",
+    "validating_scenarios": "validating scenarios",
+    "validating_environment": "validating the environment",
+    "running": "running the agent",
+}
+
+
+def _clean_failure_detail(message: str) -> str:
+    """Strip bare exception class names (such as ``BundleAuthorError:``) with no detail."""
+    cleaned = message.strip()
+    if not cleaned or _BARE_ERROR_CLASS.match(cleaned):
+        return ""
+    cleaned = _TRAILING_BARE_ERROR_CLASS.sub("", cleaned).strip(" :;-")
+    if not cleaned or _BARE_ERROR_CLASS.match(cleaned):
+        return ""
+    return cleaned
+
+
+def _stage_label(failure: Mapping[str, Any]) -> str | None:
+    stage = str(failure.get("stage") or "").strip().lower()
+    return _STAGE_LABELS.get(stage)
+
+
+def _is_retryable_platform_failure(failure: Mapping[str, Any]) -> bool:
+    return (
+        failure.get("retryable") is True
+        or (
+            failure.get("domain") == "infrastructure"
+            and failure.get("retryable") is not False
+        )
+    )
 
 
 def person_failure_message(
@@ -495,15 +539,35 @@ def person_failure_message(
             else:
                 remedy = f"Check the {location} field in the job"
             return f"{remedy} before building the environment ({location}: {reason})."
+    stage_name = _stage_label(failure)
     if failure_cause(failure) is None:
         if failure.get("code") == START_TIMEOUT_CODE:
             return START_TIMEOUT_LINE
         if has_plain_words(failure):
+            if stage_name:
+                return (
+                    f"Stopped while {stage_name} — a temporary platform issue "
+                    "occurred. Run it again; it doesn't count against the agent."
+                )
             return (
                 "Stopped — an issue occurred while running this. Run it again; "
                 "it doesn't count against the agent."
             )
-        return str(failure.get("message") or "")
+        cleaned = _clean_failure_detail(str(failure.get("message") or ""))
+        label = _FAILURE_LABELS.get(str(failure.get("code") or ""))
+        if not cleaned or cleaned == label:
+            if stage_name:
+                if _is_retryable_platform_failure(failure):
+                    return (
+                        f"Build failed while {stage_name} due to a temporary "
+                        "platform issue. Run it again; it doesn't count against "
+                        "your agent."
+                    )
+                return (
+                    f"Build failed while {stage_name}. Check your agent "
+                    "configuration and logs, then try again."
+                )
+        return cleaned
     words = coding_agent_failure_message(failure)
     message = str(failure.get("message") or "")
     label = _FAILURE_LABELS.get(str(failure.get("code") or ""))
@@ -511,6 +575,14 @@ def person_failure_message(
         message = message[len(label) + 2 :]
     elif message == label:
         message = ""
+    message = _clean_failure_detail(message)
+    if not message and failure_cause(failure) == UNKNOWN_FAILURE_CAUSE and stage_name:
+        if _is_retryable_platform_failure(failure):
+            return (
+                f"Failed while {stage_name} due to a temporary platform issue. "
+                "Run it again; it doesn't count against the agent."
+            )
+        return f"Failed while {stage_name}. {words}"
     return f"{words} {message}" if message else words
 
 
