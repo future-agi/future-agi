@@ -1324,7 +1324,7 @@ class _FakeWorkflowRuntime:
     return. Every activity call is recorded by its Temporal name.
     """
 
-    def __init__(self, batch, continue_as_new_suggested=False):
+    def __init__(self, batch, continue_as_new_suggested=False, drop=None):
         import datetime as dt
 
         from tfc.temporal.backfill import minimal_backfill as mb
@@ -1334,6 +1334,9 @@ class _FakeWorkflowRuntime:
         self.calls: list[str] = []
         self.now = dt.datetime(2026, 12, 21, tzinfo=dt.UTC)
         self.continue_as_new_suggested = continue_as_new_suggested
+        # What the drop activity raises once Temporal has used up its retries.
+        self.drop = drop
+        self.drop_kwargs: list[dict] = []
 
     def install(self, monkeypatch):
         wf = self.mb.workflow
@@ -1342,6 +1345,9 @@ class _FakeWorkflowRuntime:
             name = getattr(fn, "__temporal_activity_definition", None)
             self.calls.append(name.name if name else fn.__name__)
             if fn is self.mb.drop_observability_mapping:
+                self.drop_kwargs.append(kwargs)
+                if self.drop is not None:
+                    raise self.drop
                 return None
             if isinstance(self.batch, BaseException):
                 raise self.batch
@@ -1423,3 +1429,54 @@ async def test_proof_gate_failure_drops_the_staging_table_once(monkeypatch):
     with pytest.raises(RuntimeError, match="Proof gate failed"):
         await VapiMinimalBackfillWorkflow().run(inp)
     assert runtime.calls.count("vapi-drop-observability-mapping") == 1
+
+
+@pytest.mark.asyncio
+async def test_drop_that_keeps_failing_ends_the_run_with_its_own_error(monkeypatch):
+    """A drop that fails on every attempt (ClickHouse down) must not keep the run open.
+
+    The drop runs under a bounded retry policy; once Temporal gives up it raises
+    an ActivityError, and the run still ends with the batch's own error.
+    """
+    from temporalio.common import RetryState
+    from temporalio.exceptions import ActivityError, ApplicationError
+
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    batch_error = ApplicationError("batch failed")
+    drop_gave_up = ActivityError(
+        "activity error",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="worker",
+        activity_type="vapi-drop-observability-mapping",
+        activity_id="2",
+        retry_state=RetryState.MAXIMUM_ATTEMPTS_REACHED,
+    )
+    runtime = _FakeWorkflowRuntime(batch_error, drop=drop_gave_up).install(
+        monkeypatch
+    )
+    with pytest.raises(ApplicationError) as raised:
+        await VapiMinimalBackfillWorkflow().run(_observability_input())
+    assert raised.value is batch_error
+    assert runtime.calls == [
+        "vapi-observability-backfill-batch",
+        "vapi-drop-observability-mapping",
+    ]
+    (drop_options,) = runtime.drop_kwargs
+    policy = drop_options["retry_policy"]
+    assert policy is mb.DROP_MAPPING_RETRY_POLICY
+    assert 1 <= policy.maximum_attempts <= 10
+    assert drop_options["start_to_close_timeout"] is not None
+
+
+def test_every_drop_call_uses_the_bounded_retry_policy():
+    """Each staging-table drop in the workflow is bounded, not only the failure path."""
+    import inspect
+
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    source = inspect.getsource(mb.VapiMinimalBackfillWorkflow)
+    drop_calls = source.count("drop_observability_mapping,")
+    assert drop_calls >= 1
+    assert source.count("retry_policy=DROP_MAPPING_RETRY_POLICY") == drop_calls
