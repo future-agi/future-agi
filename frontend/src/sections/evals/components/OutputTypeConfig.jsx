@@ -114,8 +114,8 @@ const OutputTypeConfig = ({
           >
             <Iconify
               icon="solar:info-circle-bold"
-              width={14}
-              height={14}
+              width={13}
+              height={13}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
             <Typography variant="caption" color="text.secondary">
@@ -219,7 +219,7 @@ const OutputTypeConfig = ({
                     placeholder="Choice name"
                     sx={{
                       flex: 1,
-                      "& .MuiInputBase-root": { fontSize: "12px", height: 30 },
+                      "& .MuiInputBase-root": { fontSize: "11px", height: 30 },
                     }}
                   />
                   <Typography
@@ -260,7 +260,7 @@ const OutputTypeConfig = ({
                     onClick={() => handleRemoveChoice(label)}
                     disabled={disabled}
                   >
-                    <Iconify icon="solar:trash-bin-trash-bold" width={16} />
+                    <Iconify icon="solar:trash-bin-trash-bold" width={14} />
                   </IconButton>
                 </Box>
               ))}
@@ -269,7 +269,7 @@ const OutputTypeConfig = ({
               <Button
                 size="small"
                 color="primary"
-                startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={13} />}
                 onClick={() => handleAddEmptyRow(0.5)}
                 disabled={disabled}
                 sx={{
@@ -364,7 +364,7 @@ const OutputTypeConfig = ({
                   placeholder="Choice name"
                   sx={{
                     flex: 1,
-                    "& .MuiInputBase-root": { fontSize: "12px", height: 30 },
+                    "& .MuiInputBase-root": { fontSize: "11px", height: 30 },
                   }}
                 />
                 <Typography
@@ -385,7 +385,7 @@ const OutputTypeConfig = ({
                       [label]: map[e.target.value] ?? 0.5,
                     });
                   }}
-                  sx={{ minWidth: 120, fontSize: "12px", height: 30 }}
+                  sx={{ minWidth: 120, fontSize: "11px", height: 30 }}
                   renderValue={(val) => (
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                       <Box
@@ -450,7 +450,7 @@ const OutputTypeConfig = ({
                   onClick={() => handleRemoveChoice(label)}
                   disabled={disabled}
                 >
-                  <Iconify icon="solar:trash-bin-trash-bold" width={16} />
+                  <Iconify icon="solar:trash-bin-trash-bold" width={14} />
                 </IconButton>
               </Box>
             );
@@ -468,7 +468,7 @@ const OutputTypeConfig = ({
             <Button
               size="small"
               color="primary"
-              startIcon={<Iconify icon="solar:add-linear" width={14} />}
+              startIcon={<Iconify icon="solar:add-linear" width={13} />}
               onClick={() => handleAddEmptyRow(0.5)}
               disabled={disabled}
             >

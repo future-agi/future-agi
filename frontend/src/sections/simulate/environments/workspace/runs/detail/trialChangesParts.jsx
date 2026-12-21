@@ -40,7 +40,7 @@ export function Section({ title, count, caption, hint, children, ...rest }) {
                 alignSelf: "center",
               }}
             >
-              <Iconify icon="solar:info-circle-linear" width={14} />
+              <Iconify icon="solar:info-circle-linear" width={13} />
             </Box>
           </Tooltip>
         )}
@@ -159,7 +159,7 @@ export function Callout({ tone = "warning", title, lines, testId }) {
               ? "solar:danger-circle-linear"
               : "solar:info-circle-linear"
           }
-          width={16}
+          width={14}
           sx={{ color: `${tone}.dark`, flexShrink: 0 }}
         />
         <Typography

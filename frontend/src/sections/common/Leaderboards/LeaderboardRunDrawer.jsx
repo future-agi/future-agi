@@ -224,7 +224,7 @@ export default function LeaderboardRunDrawer({
               data-testid="leaderboard-run-drawer-close"
               onClick={onClose}
             >
-              <Iconify icon="solar:close-circle-linear" width={18} />
+              <Iconify icon="solar:close-circle-linear" width={16} />
             </IconButton>
           </Stack>
           <Stack gap={0.5}>
@@ -376,7 +376,7 @@ export default function LeaderboardRunDrawer({
             onClick={openFull}
             variant="outlined"
             data-testid="leaderboard-run-open-full"
-            endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={16} />}
+            endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
           >
             Open full results
           </Button>

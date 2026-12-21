@@ -446,6 +446,7 @@ class GraphBuilder:
         port_map: dict[tuple[int, str], Port] = {}
 
         for idx, node_spec in enumerate(self._nodes):
+            template = None
             if node_spec.node_type == NodeType.SUBGRAPH:
                 node = Node.no_workspace_objects.create(
                     graph_version=version,
@@ -512,11 +513,17 @@ class GraphBuilder:
                 port_map[(idx, key)] = port
 
             # Create output ports
+            # A STRICT-mode output (the seeded llm_prompt template has one,
+            # "response") only allows the keys its template defines, so the
+            # port key is the logical name there; DYNAMIC outputs use "custom".
+            strict_outputs = (
+                template is not None and template.output_mode == PortMode.STRICT
+            )
             for key in node_spec.output_keys:
                 ref_port = child_boundary_ports.get((key, "output"))
                 port = Port(
                     node=node,
-                    key="custom",
+                    key=key if strict_outputs else "custom",
                     display_name=key,
                     direction=PortDirection.OUTPUT,
                     data_schema={},

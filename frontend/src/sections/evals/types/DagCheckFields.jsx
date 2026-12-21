@@ -13,7 +13,7 @@ import {
 } from "@mui/material";
 import { CHECK_TYPES } from "src/sections/common/EvalTypes/dagModel";
 
-const fieldSx = { "& .MuiInputBase-root": { fontSize: "13px" } };
+const fieldSx = { "& .MuiInputBase-root": { fontSize: "12px" } };
 
 export default function DagCheckFields({ node, onCheck, disabled }) {
   const c = node.check ?? {};

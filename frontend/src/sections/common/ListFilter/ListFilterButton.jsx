@@ -242,7 +242,7 @@ export default function ListFilterButton({
           size="small"
           color="inherit"
           disabled={disabled}
-          startIcon={<Iconify icon="solar:filter-linear" width={16} />}
+          startIcon={<Iconify icon="solar:filter-linear" width={14} />}
           onClick={(e) => {
             setDraft(filters ?? []);
             setAnchor(e.currentTarget);
@@ -359,7 +359,7 @@ export default function ListFilterButton({
                       aria-label="Remove condition"
                       onClick={() => commit(removeAt(draft, i))}
                     >
-                      <Iconify icon="solar:close-linear" width={16} />
+                      <Iconify icon="solar:close-linear" width={14} />
                     </IconButton>
                   </Stack>
                   {field?.significant && (
@@ -396,7 +396,7 @@ export default function ListFilterButton({
           >
             <Button
               size="small"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={() => setDraft([...draft, newCondition(fields[0])])}
             >
               Add a condition

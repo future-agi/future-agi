@@ -95,7 +95,7 @@ const FromCodeCard = ({
       icon={
         <Iconify
           icon="solar:code-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
       }
@@ -165,7 +165,7 @@ const MyCodeCard = ({
       icon={
         <Iconify
           icon="solar:code-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
       }
@@ -276,7 +276,7 @@ const UploadResultsCard = ({
   return (
     <RunCardShell
       icon={
-        <Iconify icon="solar:upload-linear" width={16} sx={{ color: "text.secondary" }} />
+        <Iconify icon="solar:upload-linear" width={14} sx={{ color: "text.secondary" }} />
       }
       letters={letters}
       title="Upload results"
@@ -309,7 +309,7 @@ const UploadResultsCard = ({
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:upload-linear" width={14} />}
+            startIcon={<Iconify icon="solar:upload-linear" width={13} />}
             onClick={() => fileInputRef.current?.click()}
             disabled={uploadRun.isPending || Boolean(created)}
           >

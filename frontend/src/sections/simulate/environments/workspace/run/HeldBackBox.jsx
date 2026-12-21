@@ -81,7 +81,7 @@ function Reason({ reason, open, onToggle, onFix }) {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={14}
+          width={13}
           sx={chevronSx(open)}
         />
       </ButtonBase>
@@ -154,7 +154,7 @@ function Reason({ reason, open, onToggle, onFix }) {
                   variant="outlined"
                   onClick={() => onFix(reason.area)}
                   endIcon={
-                    <Iconify icon="solar:arrow-down-linear" width={14} />
+                    <Iconify icon="solar:arrow-down-linear" width={13} />
                   }
                 >
                   {READY_TO_RUN_COPY.areas[reason.area] || reason.area}
@@ -279,7 +279,7 @@ export default function HeldBackBox({
                 }}
               >
                 {COPY.howToFix}
-                <Iconify icon="solar:arrow-down-linear" width={12} />
+                <Iconify icon="solar:arrow-down-linear" width={11} />
               </ButtonBase>
             ) : null
           }

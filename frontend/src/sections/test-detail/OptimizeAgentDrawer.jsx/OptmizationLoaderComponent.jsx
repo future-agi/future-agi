@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import React from "react";
 import { ShowComponent } from "src/components/show";
 import { AgentPromptOptimizerStatus } from "../FixMyAgentDrawer/common";
+import { withClassicDensity } from "src/theme/classic-density";
 
 const OptmizationLoaderComponent = ({
   optimizationStatus = "unknown",
@@ -252,4 +253,5 @@ OptmizationLoaderComponent.propTypes = {
   reason: PropTypes.string,
 };
 
-export default OptmizationLoaderComponent;
+// Loading states keep their pre-density look (8px spacing).
+export default withClassicDensity(OptmizationLoaderComponent);

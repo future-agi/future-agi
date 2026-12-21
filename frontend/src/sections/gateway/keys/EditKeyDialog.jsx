@@ -33,7 +33,7 @@ import { keyDisplayName, keyPrefixLabel } from "./key-format";
 // date and time field: single-line inputs at 32, the access lists at least 32
 // (their chips wrap onto more lines).
 const FIELDS_SX = {
-  "& .MuiInputBase-root": { minHeight: 32, fontSize: 13 },
+  "& .MuiInputBase-root": { minHeight: 32, fontSize: 12 },
   "& .MuiInputBase-root:not(.MuiAutocomplete-inputRoot)": { height: 32 },
   "& .MuiInputBase-root:not(.MuiAutocomplete-inputRoot) .MuiInputBase-input": {
     py: 0,

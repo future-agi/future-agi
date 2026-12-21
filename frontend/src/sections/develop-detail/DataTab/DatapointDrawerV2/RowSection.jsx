@@ -40,7 +40,7 @@ const RowSection = ({
         >
           <Iconify
             icon={open ? "solar:alt-arrow-down-bold" : "solar:alt-arrow-right-bold"}
-            width={16}
+            width={14}
             sx={{ color: "text.disabled" }}
           />
           <Typography typography="s1" fontWeight="fontWeightSemiBold">

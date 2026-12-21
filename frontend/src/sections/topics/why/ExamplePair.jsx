@@ -233,7 +233,7 @@ function Side({ which, side, first, failed, href, onChangedLine }) {
                     gap: 0.5,
                   }}
                 >
-                  <Iconify icon="solar:notes-linear" width={14} aria-hidden />
+                  <Iconify icon="solar:notes-linear" width={13} aria-hidden />
                   Changed line
                 </Link>
               )}

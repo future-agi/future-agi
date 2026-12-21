@@ -326,7 +326,7 @@ export default function DesignReview({
                         startIcon={
                           <Iconify
                             icon="solar:check-circle-linear"
-                            width={14}
+                            width={13}
                           />
                         }
                       >
@@ -369,7 +369,7 @@ export default function DesignReview({
         >
           <Iconify
             icon="solar:danger-triangle-linear"
-            width={16}
+            width={14}
             sx={{ color: "status.warning.fg", flexShrink: 0 }}
           />
           <Typography sx={{ typography: "s1", color: "text.primary", flex: 1 }}>
@@ -410,7 +410,7 @@ export default function DesignReview({
                 variant="outlined"
                 onClick={() => setAdding(true)}
                 startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={14} />
+                  <Iconify icon="solar:add-circle-linear" width={13} />
                 }
                 sx={{
                   color: "text.primary",
