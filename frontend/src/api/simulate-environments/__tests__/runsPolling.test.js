@@ -5,6 +5,7 @@ import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import axios from "src/utils/axios";
+import { MIN_FALLBACK_POLL_MS } from "src/hooks/useEnvironmentStatusSocket";
 import {
   ACTIVE_INDEX_POLL_MS,
   ACTIVE_RUN_POLL_MAX_MS,
@@ -372,10 +373,11 @@ describe("runs filter index incremental polling and backoff", () => {
     vi.useFakeTimers();
     const env = { id: "env-1", platform: { runTestId: "rt-1" } };
 
+    // With no live socket the page falls back to a backed-off poll:
     // Poll 1 (initial): 2 passed
-    // Poll 2 (+2000ms): unchanged (2 passed) -> backs off to 4000ms
-    // Poll 3 (+4000ms): progress advances (5 passed) -> resets backoff to 2000ms
-    // Poll 4 (+2000ms): settles to COMPLETED -> polling stops
+    // Poll 2 (+5000ms): unchanged (2 passed) -> backs off to 10000ms
+    // Poll 3 (+10000ms): progress advances (5 passed) -> resets backoff to 5000ms
+    // Poll 4 (+5000ms): settles to COMPLETED -> polling stops
     axios.get
       .mockResolvedValueOnce({
         data: {
@@ -416,33 +418,33 @@ describe("runs filter index incremental polling and backoff", () => {
     });
     expect(axios.get).toHaveBeenCalledTimes(1);
 
-    // First poll fires at ACTIVE_RUN_POLL_MIN_MS (2000ms)
+    // First poll fires at MIN_FALLBACK_POLL_MS (5000ms)
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(ACTIVE_RUN_POLL_MIN_MS);
+      await vi.advanceTimersByTimeAsync(MIN_FALLBACK_POLL_MS);
     });
     expect(axios.get).toHaveBeenCalledTimes(2);
 
-    // Unchanged response -> backed off to 4000ms, so 2000ms is NOT enough
+    // Unchanged response -> backed off to 10000ms, so 5000ms is NOT enough
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(ACTIVE_RUN_POLL_MIN_MS);
+      await vi.advanceTimersByTimeAsync(MIN_FALLBACK_POLL_MS);
     });
     expect(axios.get).toHaveBeenCalledTimes(2);
 
-    // Remaining 2000ms triggers poll 3 (total 4000ms since poll 2)
+    // Remaining 5000ms triggers poll 3 (total 10000ms since poll 2)
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(ACTIVE_RUN_POLL_MIN_MS);
+      await vi.advanceTimersByTimeAsync(MIN_FALLBACK_POLL_MS);
     });
     expect(axios.get).toHaveBeenCalledTimes(3);
 
-    // Poll 3 advanced outcome_passed 2 -> 5, resetting interval back to 2000ms
+    // Poll 3 advanced outcome_passed 2 -> 5, resetting interval back to 5000ms
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(ACTIVE_RUN_POLL_MIN_MS);
+      await vi.advanceTimersByTimeAsync(MIN_FALLBACK_POLL_MS);
     });
     expect(axios.get).toHaveBeenCalledTimes(4);
 
-    // Poll 4 settled to COMPLETED -> no further polls even after max interval
+    // Poll 4 settled to COMPLETED -> no further polls even after a long wait
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(ACTIVE_RUN_POLL_MAX_MS * 2);
+      await vi.advanceTimersByTimeAsync(MIN_FALLBACK_POLL_MS * 12);
     });
     expect(axios.get).toHaveBeenCalledTimes(4);
 

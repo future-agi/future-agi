@@ -41,6 +41,9 @@ Renders nothing when the values are consistent.
 {{- if and (eq $v.temporal.mode "external") (not $v.temporal.external.address) -}}
 {{- $errors = append $errors "temporal.external.address is required: the Temporal frontend host:port (or set temporal.mode=bundled)" -}}
 {{- end -}}
+{{- if and $v.objectStorage.privateBucket (eq (lower ($v.objectStorage.privateBucket | toString | trim)) (lower ($v.objectStorage.bucket | toString | trim))) -}}
+{{- $errors = append $errors "objectStorage.privateBucket must differ from objectStorage.bucket" -}}
+{{- end -}}
 {{- if eq $v.objectStorage.mode "external" -}}
 {{- if not (has $v.objectStorage.backend (list "s3" "gcs" "minio")) -}}
 {{- $errors = append $errors (printf "objectStorage.backend must be s3, gcs or minio (got %q)" $v.objectStorage.backend) -}}
@@ -50,6 +53,9 @@ Renders nothing when the values are consistent.
 {{- end -}}
 {{- if and (eq $v.objectStorage.backend "minio") (not $v.objectStorage.external.endpoint) -}}
 {{- $errors = append $errors "objectStorage.external.endpoint is required with objectStorage.backend=minio" -}}
+{{- end -}}
+{{- if and (eq $v.objectStorage.backend "gcs") (not ($v.objectStorage.privateBucket | toString | trim)) (not (has (lower (trim (toString (dig "extraEnv" "ALLOW_INSECURE_GCS_SINGLE_BUCKET" "" $v.config)))) (list "1" "true" "yes" "on"))) -}}
+{{- $errors = append $errors "objectStorage.privateBucket is required with objectStorage.backend=gcs: GCS cannot deny anonymous reads by prefix on a public upload bucket" -}}
 {{- end -}}
 {{- end -}}
 {{- if not (has $v.config.envType (list "production" "local")) -}}

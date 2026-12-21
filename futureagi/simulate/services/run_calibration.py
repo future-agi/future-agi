@@ -45,10 +45,13 @@ REVISION_FIELDS = ("template_id", "config", "mapping", "model")
 class CalibrationRefused(Exception):
     """The calibration request cannot be applied; nothing was changed."""
 
-    def __init__(self, message: str, status_code: int = 400):
+    def __init__(
+        self, message: str, status_code: int = 400, *, code: str | None = None
+    ):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+        self.code = code
 
 
 def require_finished(test_execution: TestExecution) -> None:
@@ -195,6 +198,12 @@ def run_agreement(
     grader's stored verdict on that call. Not-applicable verdicts are counted
     apart, and so are labels on calls the grader holds no readable verdict for.
     """
+    from simulate.services.eval_config_edit import (
+        harness_column_refusal,
+        is_harness_managed,
+    )
+    from simulate.services.harness_evals import is_harness_run_test
+
     overrides = list_overrides(test_execution, grader_key)
     by_grader: dict[str, list[RunVerdictOverride]] = defaultdict(list)
     for override in overrides:
@@ -208,6 +217,7 @@ def run_agreement(
             id__in={override.call_execution_id for override in overrides}
         ).values_list("id", "eval_outputs")
     )
+    harness_run: bool | None = None
     report = []
     for key in keys:
         config = configs.get(key)
@@ -223,12 +233,20 @@ def run_agreement(
                 None,
             )
             name = sample.get("name") if isinstance(sample, dict) else None
+        regradable = config is not None
+        if regradable and is_harness_managed(config):
+            if harness_run is None:
+                harness_run = is_harness_run_test(test_execution.run_test_id)
+            regradable = (
+                harness_column_refusal(config, harness_run=harness_run, bare_rerun=True)
+                is None
+            )
         report.append(
             {
                 "grader_key": key,
                 "name": name or key,
                 "eval_config_id": str(config.id) if config else None,
-                "regradable": config is not None,
+                "regradable": regradable,
                 "labelled_calls": len(grouped.labelled_calls),
                 "not_applicable": grouped.not_applicable,
                 "unscored": grouped.unscored,
@@ -316,13 +334,17 @@ def regrade_labelled_calls(
     config endpoint applies. Every verdict replaced is kept, as other re-grades keep them.
     """
     from simulate.services.eval_config_edit import (
+        HARNESS_RESULT_COLUMN,
         EvalConfigEditRefused,
+        harness_column_refusal,
+        is_harness_managed,
         update_eval_config,
     )
     from simulate.services.eval_result_store import question_definition
     from simulate.services.harness_evals import (
         EvalSelectionRefused,
         harness_artifact_level,
+        is_harness_run_test,
         require_recording_if_mapped,
     )
     from simulate.services.run_regrade import pend_evals
@@ -345,6 +367,15 @@ def regrade_labelled_calls(
     definition_before_edit = question_definition(config)
     requested = revision or {}
     edits = {key: requested[key] for key in REVISION_FIELDS if key in requested}
+    if is_harness_managed(config):
+        harness_run = (
+            False if edits else is_harness_run_test(test_execution.run_test_id)
+        )
+        refusal = harness_column_refusal(
+            config, harness_run=harness_run, bare_rerun=not edits
+        )
+        if refusal is not None:
+            raise CalibrationRefused(refusal, 409, code=HARNESS_RESULT_COLUMN)
     if edits:
         artifact_level = harness_artifact_level(test_execution.run_test_id)
 

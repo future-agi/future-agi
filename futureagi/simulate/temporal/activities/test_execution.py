@@ -952,6 +952,11 @@ async def finalize_test_execution(input: FinalizeInput) -> None:
                         locked.execution_metadata = metadata
                         update_fields.append("execution_metadata")
                     locked.save(update_fields=update_fields)
+                    from simulate.utils.websocket_notifications import (
+                        schedule_test_execution_update,
+                    )
+
+                    schedule_test_execution_update(locked.id, state=locked.status)
                     return True, active_wf, claim_active
 
             owned, active_wf, claim_active = await sync_to_async(
@@ -1017,6 +1022,15 @@ async def finalize_test_execution(input: FinalizeInput) -> None:
                     await TestExecution.objects.filter(id=test_execution.id).aupdate(
                         picked_up_by_executor=False
                     )
+                else:
+                    from simulate.utils.websocket_notifications import (
+                        schedule_test_execution_update,
+                    )
+
+                    await sync_to_async(schedule_test_execution_update)(
+                        test_execution.id,
+                        state=test_execution.status,
+                    )
             else:
                 await test_execution.asave(
                     update_fields=[
@@ -1026,6 +1040,14 @@ async def finalize_test_execution(input: FinalizeInput) -> None:
                         "completed_at",
                         "picked_up_by_executor",
                     ]
+                )
+                from simulate.utils.websocket_notifications import (
+                    schedule_test_execution_update,
+                )
+
+                await sync_to_async(schedule_test_execution_update)(
+                    test_execution.id,
+                    state=test_execution.status,
                 )
 
         try:
@@ -1070,10 +1092,20 @@ async def update_test_execution_counts(
     try:
         from simulate.models.test_execution import TestExecution
 
-        await TestExecution.objects.filter(id=test_execution_id).aupdate(
+        rows = TestExecution.objects.filter(id=test_execution_id).exclude(
             completed_calls=completed_calls,
             failed_calls=failed_calls,
         )
+        updated = await rows.aupdate(
+            completed_calls=completed_calls,
+            failed_calls=failed_calls,
+        )
+        if updated:
+            from simulate.utils.websocket_notifications import (
+                schedule_test_execution_update,
+            )
+
+            await sync_to_async(schedule_test_execution_update)(test_execution_id)
 
     except Exception as e:
         activity.logger.error(f"Failed to update test execution counts: {str(e)}")
@@ -1133,9 +1165,18 @@ async def cancel_pending_calls(
             # Still update TestExecution status to CANCELLED
             from simulate.models.test_execution import TestExecution
 
-            await TestExecution.objects.filter(
+            updated = await TestExecution.objects.filter(
                 id=input.test_execution_id,
             ).aupdate(status=TestExecution.ExecutionStatus.CANCELLED)
+            if updated:
+                from simulate.utils.websocket_notifications import (
+                    schedule_test_execution_update,
+                )
+
+                await sync_to_async(schedule_test_execution_update)(
+                    input.test_execution_id,
+                    state=TestExecution.ExecutionStatus.CANCELLED,
+                )
             return CancelPendingCallsOutput(cancelled_count=0)
 
         # Bulk update CallExecution records
@@ -1193,9 +1234,18 @@ async def cancel_pending_calls(
         # Update TestExecution status to CANCELLED
         from simulate.models.test_execution import TestExecution
 
-        await TestExecution.objects.filter(
+        updated = await TestExecution.objects.filter(
             id=input.test_execution_id,
         ).aupdate(status=TestExecution.ExecutionStatus.CANCELLED)
+        if updated:
+            from simulate.utils.websocket_notifications import (
+                schedule_test_execution_update,
+            )
+
+            await sync_to_async(schedule_test_execution_update)(
+                input.test_execution_id,
+                state=TestExecution.ExecutionStatus.CANCELLED,
+            )
 
         activity.logger.info(
             f"Cancelled {cancelled_count} calls for test_execution={input.test_execution_id}"

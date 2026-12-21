@@ -12,7 +12,7 @@ import {
   PORT_DIRECTION,
 } from "../utils/constants";
 import { parseVersionResponse } from "../utils/versionPayloadUtils";
-import { resolveResponsePortSchema } from "../AgentBuilder/NodeDrawer/nodeFormUtils";
+import { getPromptResponseDataSchema } from "../utils/promptPortUtils";
 import _ from "lodash";
 import { useWorkflowRunStore } from "./workflow-run-store";
 
@@ -410,7 +410,17 @@ export const useAgentPlaygroundStore = create(
                 prompt_template_id: config?.prompt_template_id ?? null,
                 prompt_version_id: null,
               }
-            : {};
+            : type === NODE_TYPES.HTTP_REQUEST
+              ? {
+                  method: config?.method ?? "GET",
+                  url: config?.url ?? "",
+                  headers: config?.headers ?? {},
+                  body: config?.body ?? null,
+                  auth: config?.auth ?? { type: "none" },
+                  timeout: config?.timeout ?? 30,
+                  retries: config?.retries ?? 0,
+                }
+              : {};
 
         // Caller-provided config is transient — only for form population, not persisted
         const initialConfig =
@@ -425,7 +435,7 @@ export const useAgentPlaygroundStore = create(
                 key: PORT_KEYS.RESPONSE,
                 display_name: generateOutputLabel(nodes),
                 direction: PORT_DIRECTION.OUTPUT,
-                data_schema: resolveResponsePortSchema(config?.modelConfig),
+                data_schema: getPromptResponseDataSchema(config),
                 required: true,
               },
             ];
