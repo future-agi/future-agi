@@ -66,6 +66,7 @@ import FewShotExamplesEditor, {
   partitionFewShotItems,
 } from "./FewShotExamplesEditor";
 import CodeEvalEditor from "./CodeEvalEditor";
+import { isEvalTemplateReadOnly } from "src/sections/common/EvalPicker/evalReadOnly";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
 import {
@@ -1871,7 +1872,7 @@ const EvalDetailPage = () => {
                       markDirty();
                     }}
                     datasetColumns={datasetColumns}
-                    disabled={isSystemEval}
+                    disabled={isEvalTemplateReadOnly(evalData)}
                   />
                 )}
 

@@ -35,6 +35,7 @@ import { canonicalEntries, copyToClipboard } from "src/utils/utils";
 import { fDateTimeLocal } from "src/utils/format-time";
 import { ROW_TYPE_LABELS } from "src/utils/constants";
 import { executeEvalForRow } from "src/sections/evals/utils/evalExecution";
+import { extractTaskEvalCodeParams } from "src/sections/common/EvalPicker/evalReadOnly";
 import {
   resolvePath,
   sortSpansForMapping,
@@ -1268,12 +1269,14 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
           Object.keys(diFlags).length > 0
             ? { run_config: { data_injection: diFlags } }
             : {};
+        const codeParams = extractTaskEvalCodeParams(evalItem);
         const result = await executeEvalForRow({
           evalItem,
           rowType,
           currentRow,
           spanDetail,
           mapping: evalItem?.mapping || {},
+          codeParams,
           singleEvalConfigExtras: configExtras,
           compositeConfigExtras: configExtras,
         });
