@@ -7,6 +7,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.organization_membership import OrganizationMembership
+from model_hub.models.ai_model import AIModel
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
@@ -26,6 +27,16 @@ def _make_request(method, path, *, user, organization, workspace, data=None):
     return request
 
 
+def _init_view(raw_request, *, action: str):
+    view = ProjectVersionView()
+    view.action_map = {raw_request.method.lower(): action}
+    view.kwargs = {}
+    view.format_kwarg = None
+    drf_request = view.initialize_request(raw_request)
+    view.request = drf_request
+    return view, drf_request
+
+
 @pytest.mark.django_db
 def test_soft_deleted_parent_project_hides_versions_from_queryset_and_actions(
     organization, user, workspace
@@ -34,6 +45,8 @@ def test_soft_deleted_parent_project_hides_versions_from_queryset_and_actions(
         name="deleted-parent-proj",
         organization=organization,
         workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
         deleted=True,
     )
     version = ProjectVersion.no_workspace_objects.create(
@@ -43,13 +56,14 @@ def test_soft_deleted_parent_project_hides_versions_from_queryset_and_actions(
         name="live-parent-proj",
         organization=organization,
         workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
         deleted=False,
     )
     live_version = ProjectVersion.no_workspace_objects.create(
         project=live_project, name="live-version", version="v1", config=[]
     )
 
-    view = ProjectVersionView()
     raw_get = _make_request(
         "get",
         "/tracer/project-versions/",
@@ -57,9 +71,7 @@ def test_soft_deleted_parent_project_hides_versions_from_queryset_and_actions(
         organization=organization,
         workspace=workspace,
     )
-    view.request = view.initialize_request(raw_get)
-    view.kwargs = {}
-    view.format_kwarg = None
+    view, _ = _init_view(raw_get, action="list")
 
     assert not view.get_queryset().filter(id=version.id).exists()
     assert view.get_queryset().filter(id=live_version.id).exists()
@@ -72,9 +84,8 @@ def test_soft_deleted_parent_project_hides_versions_from_queryset_and_actions(
         workspace=workspace,
         data={"project_version_id": str(version.id), "visibility": {}},
     )
-    drf_cfg = view.initialize_request(raw_cfg)
-    view.request = drf_cfg
-    resp = view.update_project_version_config(drf_cfg)
+    cfg_view, drf_cfg = _init_view(raw_cfg, action="update_project_version_config")
+    resp = cfg_view.update_project_version_config(drf_cfg)
     assert resp.status_code == 400
     assert "Project version not found" in str(resp.data)
 
@@ -86,9 +97,10 @@ def test_soft_deleted_parent_project_hides_versions_from_queryset_and_actions(
         workspace=workspace,
         data={"project_version_id": str(live_version.id), "visibility": {}},
     )
-    drf_live_cfg = view.initialize_request(raw_live_cfg)
-    view.request = drf_live_cfg
-    live_resp = view.update_project_version_config(drf_live_cfg)
+    live_cfg_view, drf_live_cfg = _init_view(
+        raw_live_cfg, action="update_project_version_config"
+    )
+    live_resp = live_cfg_view.update_project_version_config(drf_live_cfg)
     assert live_resp.status_code == 200
 
 
@@ -97,13 +109,16 @@ def test_missing_request_organization_fails_closed_even_with_legacy_user_org(
     organization, user, workspace
 ):
     project = Project.no_workspace_objects.create(
-        name="live-proj", organization=organization, workspace=workspace
+        name="live-proj",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
     )
     version = ProjectVersion.no_workspace_objects.create(
         project=project, name="v1-run", version="v1"
     )
 
-    view = ProjectVersionView()
     raw_request = _make_request(
         "get",
         "/tracer/project-versions/",
@@ -111,10 +126,7 @@ def test_missing_request_organization_fails_closed_even_with_legacy_user_org(
         organization=None,
         workspace=workspace,
     )
-    drf_request = view.initialize_request(raw_request)
-    view.request = drf_request
-    view.kwargs = {}
-    view.format_kwarg = None
+    view, drf_request = _init_view(raw_request, action="list")
 
     assert not view.get_queryset().filter(id=version.id).exists()
 
@@ -144,9 +156,6 @@ def test_mutating_actions_without_workspace_require_org_wide_authority(
         workspace=None,
     )
     for action in ("create", "update_project_version_config", "add_annotations"):
-        view = ProjectVersionView()
-        view.action = action
-        drf_request = view.initialize_request(raw_request)
-        view.request = drf_request
+        view, drf_request = _init_view(raw_request, action=action)
         with pytest.raises(PermissionDenied):
             view.check_permissions(drf_request)
