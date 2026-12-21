@@ -871,6 +871,7 @@ class TestVerifyApi:
         self, monkeypatch
     ):
         from types import SimpleNamespace
+
         from simulate.pydantic_schemas.agent_fix import HELD_BACK_VERIFIED_MIN
         from simulate.selectors.held_back import verify_result
 
