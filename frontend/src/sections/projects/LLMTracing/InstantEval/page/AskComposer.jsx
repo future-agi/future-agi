@@ -684,7 +684,14 @@ function ScopeCard({
               )}
             </Typography>
           ) : (
-            <Stack direction="row" spacing={1} alignItems="center">
+            // Keep the 18px slot the loading skeleton above holds, so the
+            // composer below does not move up when the count lands.
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={{ minHeight: 18 }}
+            >
               <Typography
                 variant="body2"
                 sx={{
