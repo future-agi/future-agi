@@ -414,7 +414,7 @@ export function parseVersionResponse(apiData) {
 /**
  * Map API node type to XYFlow node type.
  */
-function mapApiTypeToNodeType(apiNode) {
+export function mapApiTypeToNodeType(apiNode) {
   if (apiNode.type === API_NODE_TYPES.SUBGRAPH) {
     return NODE_TYPES.AGENT;
   }

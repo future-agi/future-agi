@@ -163,6 +163,9 @@ export function canonicalNodeBody(
   return body;
 }
 
+const templateNameOf = (node) =>
+  node.node_template_name ?? node.nodeTemplateName ?? null;
+
 export function toGraphSnapshot(source = {}) {
   return {
     nodes: source.nodes || [],
@@ -286,48 +289,61 @@ export function describeConfigChange(previousConfig, currentConfig) {
   return `Config changed: ${listed}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
-function describeUpdated(previousBody, currentBody) {
-  const prevPrompt = JSON.stringify(
-    sortKeys(previousBody.prompt_template || null),
-  );
-  const nextPrompt = JSON.stringify(
-    sortKeys(currentBody.prompt_template || null),
-  );
-  if (prevPrompt !== nextPrompt) {
-    const prevMessages = JSON.stringify(
-      sortKeys(previousBody.prompt_template?.messages || []),
-    );
-    const nextMessages = JSON.stringify(
-      sortKeys(currentBody.prompt_template?.messages || []),
-    );
-    if (prevMessages !== nextMessages) {
-      return "Prompt instructions changed";
+const jsonOf = (value) => JSON.stringify(sortKeys(value ?? null));
+
+/** Every kind of change between two bodies of one node, most relevant first. */
+function listUpdatedChanges(previousBody, currentBody) {
+  const changes = [];
+  const prevPrompt = previousBody.prompt_template || null;
+  const nextPrompt = currentBody.prompt_template || null;
+  if (jsonOf(prevPrompt) !== jsonOf(nextPrompt)) {
+    if (
+      jsonOf(prevPrompt?.messages || []) !== jsonOf(nextPrompt?.messages || [])
+    ) {
+      changes.push("Prompt instructions changed");
     }
-    const prevModel = previousBody.prompt_template?.model;
-    const nextModel = currentBody.prompt_template?.model;
-    if (prevModel !== nextModel) {
-      return "Model changed";
+    if (prevPrompt?.model !== nextPrompt?.model) changes.push("Model changed");
+    const settings = (prompt) => {
+      const { messages, model, ...rest } = prompt || {};
+      return rest;
+    };
+    if (jsonOf(settings(prevPrompt)) !== jsonOf(settings(nextPrompt))) {
+      changes.push("Model settings changed");
     }
-    return "Model settings changed";
   }
   if (previousBody.type !== currentBody.type) {
-    return "Node type changed";
+    changes.push("Node type changed");
   }
   const configSummary = describeConfigChange(
     previousBody.config,
     currentBody.config,
   );
-  if (configSummary) return configSummary;
-  if (
-    JSON.stringify(sortKeys(previousBody.ports || [])) !==
-    JSON.stringify(sortKeys(currentBody.ports || []))
-  ) {
-    return "Ports changed";
+  if (configSummary) changes.push(configSummary);
+  if (jsonOf(previousBody.ports || []) !== jsonOf(currentBody.ports || [])) {
+    changes.push("Ports changed");
   }
   if (previousBody.ref_graph_version_id !== currentBody.ref_graph_version_id) {
-    return "Referenced agent version changed";
+    changes.push("Referenced agent version changed");
   }
-  return "Node configuration changed";
+  return changes;
+}
+
+/** The per-change list a changelog row expands to. */
+export function listChanges(
+  status,
+  previousBody,
+  currentBody,
+  routesChanged = false,
+) {
+  const connections = routesChanged ? ["Connections changed"] : [];
+  switch (status) {
+    case CHANGE_STATUS.UPDATED:
+      return [...listUpdatedChanges(previousBody, currentBody), ...connections];
+    case CHANGE_STATUS.REROUTED:
+      return ["Connections changed"];
+    default:
+      return [];
+  }
 }
 
 export function describeChange(status, previousBody, currentBody) {
@@ -341,7 +357,10 @@ export function describeChange(status, previousBody, currentBody) {
     case CHANGE_STATUS.UNCHANGED:
       return "No changes";
     case CHANGE_STATUS.UPDATED:
-      return describeUpdated(previousBody, currentBody);
+      return (
+        listUpdatedChanges(previousBody, currentBody)[0] ||
+        "Node configuration changed"
+      );
     default:
       return "Node configuration changed";
   }
@@ -546,8 +565,10 @@ export function classifySaveChanges({
         id: node.id,
         name: nodeName(node),
         type: node.type || null,
+        nodeTemplateName: templateNameOf(node),
         status: CHANGE_STATUS.CREATED,
         description: describeChange(CHANGE_STATUS.CREATED),
+        changes: [],
         occurredAt: occurredAt.current || null,
         previousBody: null,
         currentBody: body,
@@ -577,8 +598,10 @@ export function classifySaveChanges({
         id: nextNode.id,
         name: nodeName(nextNode),
         type: nextNode.type || currentBody.type,
+        nodeTemplateName: templateNameOf(nextNode),
         status,
         description: describeChange(status, previousBody, currentBody),
+        changes: listChanges(status, previousBody, currentBody, routesChanged),
         occurredAt:
           status === CHANGE_STATUS.UNCHANGED
             ? occurredAt.previous || null
@@ -598,8 +621,10 @@ export function classifySaveChanges({
         id: node.id,
         name: nodeName(node),
         type: node.type || null,
+        nodeTemplateName: templateNameOf(node),
         status: CHANGE_STATUS.DELETED,
         description: describeChange(CHANGE_STATUS.DELETED),
+        changes: [],
         occurredAt: occurredAt.previous || null,
         previousBody: body,
         currentBody: null,

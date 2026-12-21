@@ -447,6 +447,71 @@ describe("prompt settings", () => {
   });
 });
 
+describe("per-change list", () => {
+  it("lists every change of an updated node, its summary first", () => {
+    const previous = snapshot(
+      [
+        node("a", "P", {
+          prompt_template: {
+            model: "gpt-4",
+            messages: [{ role: "system", content: "old" }],
+            temperature: 0.2,
+          },
+        }),
+        node("b", "Q"),
+      ],
+      [{ source_node_id: "a", target_node_id: "b" }],
+    );
+    const current = snapshot([
+      node("a2", "P", {
+        prompt_template: {
+          model: "gpt-5",
+          messages: [{ role: "system", content: "new" }],
+          temperature: 0.7,
+        },
+      }),
+      node("b2", "Q"),
+    ]);
+    const result = classifySaveChanges({
+      previousSnapshot: previous,
+      currentSnapshot: current,
+    });
+    const p = result.entries.find((entry) => entry.name === "P");
+    expect(p.changes).toEqual([
+      "Prompt instructions changed",
+      "Model changed",
+      "Model settings changed",
+      "Connections changed",
+    ]);
+    expect(p.description).toBe(p.changes[0]);
+    const q = result.entries.find((entry) => entry.name === "Q");
+    expect(q.status).toBe(CHANGE_STATUS.REROUTED);
+    expect(q.changes).toEqual(["Connections changed"]);
+  });
+
+  it("gives created, deleted and unchanged nodes no change list", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([node("a", "Kept"), node("b", "Gone")]),
+      currentSnapshot: snapshot([node("a2", "Kept"), node("c", "New")]),
+    });
+    result.entries.forEach((entry) => expect(entry.changes).toEqual([]));
+  });
+
+  it("carries the node template name for the row icon", () => {
+    const http = {
+      ...node("h", "Fetch"),
+      prompt_template: undefined,
+      node_template_name: "http_request",
+      config: { url: "https://example.com" },
+    };
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([]),
+      currentSnapshot: snapshot([http]),
+    });
+    expect(result.entries[0].nodeTemplateName).toBe("http_request");
+  });
+});
+
 describe("describeConfigChange", () => {
   it("returns null for equal configs", () => {
     expect(describeConfigChange({ a: 1 }, { a: 1 })).toBeNull();

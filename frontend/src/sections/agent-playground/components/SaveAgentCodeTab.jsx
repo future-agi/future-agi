@@ -36,9 +36,11 @@ function DiffPane({ title, lines, testId }) {
           borderBottom: "1px solid",
           borderColor: "divider",
           fontWeight: 600,
+          color: "text.secondary",
+          letterSpacing: 0.5,
         }}
       >
-        {title}
+        {title.toUpperCase()}
       </Typography>
       <Box
         component="pre"

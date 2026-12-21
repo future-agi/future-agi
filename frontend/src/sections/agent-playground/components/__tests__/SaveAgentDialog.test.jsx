@@ -291,10 +291,67 @@ describe("SaveAgentDialog changelog", () => {
     renderDialog();
     expect(
       screen.getByTestId("save-changelog-row-Prompt node"),
-    ).toHaveTextContent(`Version created ${fToNow("2026-01-02T00:00:00Z")}`);
+    ).toHaveTextContent(fToNow("2026-01-02T00:00:00Z"));
     expect(
       screen.getByTestId("save-changelog-row-Research Agent"),
-    ).toHaveTextContent(`Version created ${fToNow("2025-01-01T00:00:00Z")}`);
+    ).toHaveTextContent(fToNow("2025-01-01T00:00:00Z"));
+    expect(
+      screen.getByTitle(`Version created ${fToNow("2026-01-02T00:00:00Z")}`),
+    ).toBeInTheDocument();
+  });
+
+  it("expands an updated row to its list of changes", () => {
+    renderDialog();
+    expect(
+      screen.queryByTestId("save-changelog-changes-Prompt node"),
+    ).not.toBeInTheDocument();
+    const toggle = screen.getByTestId("save-changelog-toggle-Prompt node");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByTestId("save-changelog-changes-Prompt node"),
+    ).toHaveTextContent("Prompt instructions changed");
+    expect(
+      screen.queryByTestId("save-changelog-toggle-Research Agent"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows each row's node-type icon", () => {
+    mockDetails["draft-1"] = {
+      ...mockDetails["draft-1"],
+      nodes: [
+        ...mockDetails["draft-1"].nodes,
+        {
+          id: "n-http",
+          name: "Fetch weather",
+          type: "atomic",
+          node_template_name: "http_request",
+          config: { url: "https://example.com" },
+        },
+      ],
+    };
+    renderDialog();
+    expect(
+      screen.getByTestId("save-changelog-icon-Fetch weather"),
+    ).toHaveAttribute("data-node-type", NODE_TYPES.HTTP_REQUEST);
+    expect(
+      screen.getByTestId("save-changelog-icon-Research Agent"),
+    ).toHaveAttribute("data-node-type", NODE_TYPES.AGENT);
+    expect(
+      screen.getByTestId("save-changelog-icon-Prompt node"),
+    ).toHaveAttribute("data-node-type", NODE_TYPES.LLM_PROMPT);
+  });
+
+  it("titles the code columns as in the design", () => {
+    renderDialog();
+    fireEvent.click(screen.getByTestId("save-agent-tab-code"));
+    expect(screen.getByTestId("save-code-original")).toHaveTextContent(
+      "ORIGINAL DEFINITION",
+    );
+    expect(screen.getByTestId("save-code-modified")).toHaveTextContent(
+      "MODIFIED (CURRENT DRAFT)",
+    );
   });
 
   it("shows a connections row for a connection-only change", () => {
