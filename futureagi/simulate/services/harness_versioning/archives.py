@@ -13,6 +13,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
+from typing import IO
 import tarfile
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -133,7 +134,7 @@ def _member_path(name: str) -> str:
 
 
 def read_archive(
-    body: bytes,
+    body: bytes | IO[bytes],
     *,
     max_inflated_bytes: int | None = None,
     forbidden_roots: tuple[str, ...] = (),
@@ -146,7 +147,12 @@ def read_archive(
     files: dict[str, bytes] = {}
     inflated = 0
     try:
-        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
+        stream = (
+            io.BytesIO(body)
+            if isinstance(body, (bytes, bytearray, memoryview))
+            else body
+        )
+        with tarfile.open(fileobj=stream, mode="r:gz") as archive:
             for path, member in _regular_members(
                 archive, forbidden_roots=forbidden_roots
             ):
