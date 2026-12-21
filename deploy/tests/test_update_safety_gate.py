@@ -487,7 +487,7 @@ class ClickHouseRegistryTests(unittest.TestCase):
         target = self.root / self.path
         blob = target.read_bytes() if target.exists() else None
         if risks is None:
-            derived = gate.clickhouse_statement_risks(blob) if gate.source_blob(self.path, blob) else []
+            derived = gate.clickhouse_statement_risks(blob, path=self.path) if gate.source_blob(self.path, blob) else []
             risks = derived or [{'table': 'clickhouse:spans', 'risk_class': 'clickhouse_change'}]
             if not any('table' in r for r in risks):
                 risks = [{**r, 'table': 'clickhouse:spans'} for r in risks]
@@ -776,10 +776,41 @@ class ClickHouseRegistryTests(unittest.TestCase):
         ])
         self.assertEqual(len(self.check()), 1)
 
+    def test_clickhouse_statement_risks_ignores_docstrings_postgres_and_non_literal_qualified_names(self):
+        py_src = (
+            '"""Module docstring mentioning CREATE TABLE in replicated mode and\n'
+            'CREATE TABLE target and delete from\n'
+            'organization_id in prose.\n'
+            '"""\n'
+            'PG_DDL = f"CREATE TABLE IF NOT EXISTS public.{OUTBOX} (seq bigserial PRIMARY KEY)"\n'
+            'def run(pg, ch, table):\n'
+            '    """Docstring: CREATE TABLE statement has an engine."""\n'
+            '    pg.execute(f"DELETE FROM {OUTBOX} WHERE seq = ANY(%s)", (ids,))\n'
+            '    ch.execute(f"CREATE TABLE IF NOT EXISTS default.{table} (id UInt64) ENGINE = MergeTree")\n'
+            '    ch.execute(f"CREATE TABLE IF NOT EXISTS {db}.spans (id UInt64) ENGINE = MergeTree")\n'
+            '    ch.execute("CREATE MATERIALIZED VIEW IF NOT EXISTS default.`spans_mv` AS SELECT 1")\n'
+        ).encode()
+        risks = gate.clickhouse_statement_risks(py_src, path="product/cdc.py")
+        tables = {r["table"] for r in risks if "table" in r}
+        classes = {r["risk_class"] for r in risks}
+        self.assertEqual(tables, {"clickhouse:spans", "clickhouse:spans_mv"})
+        self.assertEqual(classes, {"clickhouse_change"})
+
     def test_current_clickhouse_review_register_remains_valid(self):
+        reg = registry()
         reviews = gate.document(ROOT / 'deploy/update/clickhouse-change-reviews.json')
-        entries = gate.review_rows(reviews, registry(), 'deploy/update/clickhouse-change-reviews.json')
+        entries = gate.review_rows(reviews, reg, 'deploy/update/clickhouse-change-reviews.json')
         self.assertGreater(len(entries), 0)
+        for rel, row in entries.items():
+            blob = (ROOT / rel).read_bytes() if (ROOT / rel).is_file() else None
+            if gate.source_blob(rel, blob):
+                with self.subTest(path=rel):
+                    gate.validate_declaration(
+                        row['declaration'],
+                        gate.clickhouse_statement_risks(blob, path=rel),
+                        reg,
+                        rel,
+                    )
 
     def test_repository_inventory_covers_literal_statements_not_readonly_client_sources(self):
         sources = gate.document(ROOT / 'deploy/update/clickhouse-sources.json')
