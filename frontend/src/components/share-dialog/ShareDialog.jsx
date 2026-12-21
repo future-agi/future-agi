@@ -24,6 +24,10 @@ import {
 import useDialogGeneration from "./useDialogGeneration";
 import useShareLink from "./useShareLink";
 import useShareAccess from "./useShareAccess";
+import useShareExpiry, {
+  EXPIRY_PRESETS,
+  formatExpiryLabel,
+} from "./useShareExpiry";
 import useCopyLink from "./useCopyLink";
 
 /* ── AccessOption ─────────────────────────────── */
@@ -144,6 +148,13 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
     refetch: link.refetch,
     generation,
   });
+  const expiry = useShareExpiry({
+    shareLink: link.shareLink,
+    linksUpdatedAt: link.linksUpdatedAt,
+    linkBlocked: link.blocked,
+    refetch: link.refetch,
+    generation,
+  });
   const { shareLink, loading } = link;
   const shareLinkReady = access.ready;
   const linkId = shareLink?.id;
@@ -180,8 +191,12 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
     generation,
   });
 
-  const notice = link.notice || access.notice;
-  const handleRetry = () => link.retry(access.clearUnknown);
+  const notice = link.notice || access.notice || expiry.notice;
+  const handleRetry = () =>
+    link.retry(() => {
+      access.clearUnknown();
+      expiry.clearUnknown();
+    });
 
   const addAccessMutation = useAddSharedLinkAccess();
   const removeAccessMutation = useRemoveSharedLinkAccess();
@@ -514,6 +529,18 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             </Stack>
           )}
 
+          {resourceType !== "trace" && !shareLink && link.canCreateFresh && (
+            <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={aclBusy}
+                onClick={() => link.createFresh()}
+              >
+                Create new link
+              </Button>
+            </Stack>
+          )}
           {resourceType === "trace" && (
             <Stack spacing={1} sx={{ mb: 2 }}>
               {shareLink && !shareUrl && (
@@ -624,6 +651,64 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               disabled={!shareLinkReady}
               onClick={() => access.changeMode("restricted")}
             />
+          </Stack>
+
+          {/* ── Link Expiration ───────────────── */}
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            spacing={1.5}
+            sx={{ mb: 2 }}
+          >
+            <Box>
+              <Typography
+                sx={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "text.disabled",
+                  textTransform: "none",
+                  letterSpacing: "0.5px",
+                }}
+              >
+                Link expiration
+              </Typography>
+              <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+                {expiry.pending
+                  ? "Updating…"
+                  : formatExpiryLabel(expiry.confirmedExpiresAt)}
+              </Typography>
+            </Box>
+            <TextField
+              select
+              size="small"
+              value={expiry.selectedValue}
+              disabled={!shareLinkReady || !expiry.ready}
+              onChange={(e) => expiry.changeExpiry(e.target.value)}
+              SelectProps={{
+                native: true,
+                inputProps: { "aria-label": "Link expiration" },
+              }}
+              sx={{
+                minWidth: 140,
+                "& .MuiInputBase-root": {
+                  fontSize: 12,
+                  borderRadius: "8px",
+                  bgcolor: "background.paper",
+                },
+              }}
+            >
+              {expiry.selectedValue === "custom" && (
+                <option value="custom" disabled>
+                  {formatExpiryLabel(expiry.confirmedExpiresAt)}
+                </option>
+              )}
+              {EXPIRY_PRESETS.map((preset) => (
+                <option key={preset.value} value={preset.value}>
+                  {preset.label}
+                </option>
+              ))}
+            </TextField>
           </Stack>
 
           {/* ── Invite People ─────────────────── */}

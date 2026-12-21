@@ -155,6 +155,8 @@ const OutputCard = ({
     : (column.origin_type ?? column.originType) === "conditional"
       ? "Re-running individual conditional cells is not supported. Existing values remain readable."
       : null;
+  const isRunPromptOrigin =
+    (column.origin_type ?? column.originType) === "run_prompt";
   const footer = outputFooter(cell);
   const expected =
     expectedOptions.find((e) => e.column.id === compareWithId) ??
@@ -275,6 +277,24 @@ const OutputCard = ({
                   : "Completed"}
             </Box>
           </Typography>
+          {canEdit &&
+            !rerunOff &&
+            isRunPromptOrigin &&
+            status !== "error" &&
+            status !== "running" &&
+            onRerun && (
+              <Button
+                size="small"
+                variant="text"
+                disabled={rerunning}
+                onClick={() => onRerun(column)}
+                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+                aria-label={`Re-run ${column.name}`}
+                sx={{ typography: "s2", py: 0, minWidth: 0 }}
+              >
+                {rerunning ? "Re-running…" : "Re-run"}
+              </Button>
+            )}
           {onToggleExpanded && (
             <OutlineToggle
               open={expanded !== false}

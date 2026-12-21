@@ -25,6 +25,7 @@ export const SourceType = {
 export const ScenarioTypeWiseDefaultValues = {
   [CreateScenarioType.DATASET]: {
     datasetId: "",
+    selectedColumnIds: undefined,
   },
   [CreateScenarioType.SCRIPT]: {
     scriptUrl: "",
@@ -114,6 +115,10 @@ export const CreateScenarioValidationSchema = z
       kind: z.literal(CreateScenarioType.DATASET),
       config: z.object({
         datasetId: z.string().min(1, "Dataset is required"),
+        selectedColumnIds: z
+          .array(z.string())
+          .min(1, "Select at least one column")
+          .optional(),
       }),
     }),
     z.object({

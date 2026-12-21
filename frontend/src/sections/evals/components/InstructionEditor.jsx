@@ -277,6 +277,7 @@ const InstructionEditor = ({
   openModelMenuSignal = 0,
   outputType,
   choiceCount,
+  excludeModels = null,
   label = "Instructions",
   templateFormat = "mustache",
   onTemplateFormatChange,
@@ -1026,6 +1027,7 @@ const InstructionEditor = ({
               openModelMenuSignal={openModelMenuSignal}
               outputType={outputType}
               choiceCount={choiceCount}
+              excludeModels={excludeModels}
             />
           </Box>
           {!aiOpen && (

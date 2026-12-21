@@ -7,30 +7,29 @@ import React, {
   useRef,
 } from "react";
 import PropTypes from "prop-types";
-import { defineDataType, JsonViewer } from "@textea/json-viewer";
+import * as TexteaJsonViewer from "@textea/json-viewer";
 import { Box, Button, Stack, TextField, useTheme } from "@mui/material";
 import { Icon } from "@iconify/react";
+import { JSON_MEDIA_VALUE_TYPES } from "src/components/custom-json-viewer/jsonMediaValueTypes";
 import EditJson from "./EditJson";
 
-const MiniImageRender = ({ value }) => (
-  <img
-    width={150}
-    src={value}
-    alt="Base64 Preview"
-    style={{ display: "inline-block" }}
-  />
-);
+const optionalExport = (mod, key) =>
+  Object.keys(mod).includes(key) ? mod[key] : undefined;
 
-MiniImageRender.propTypes = {
-  value: PropTypes.string,
-};
+const { JsonViewer } = TexteaJsonViewer;
+const defineDataType = optionalExport(TexteaJsonViewer, "defineDataType");
+const stringType = optionalExport(TexteaJsonViewer, "stringType");
 
-const imageType = defineDataType({
-  is: (value) => {
-    return typeof value === "string" && value.startsWith("data:image");
-  },
-  Component: MiniImageRender,
-});
+const EDITABLE_JSON_MEDIA_VALUE_TYPES =
+  typeof defineDataType === "function"
+    ? JSON_MEDIA_VALUE_TYPES.map((type) =>
+        defineDataType({
+          ...(stringType || {}),
+          is: type.is,
+          Component: type.Component,
+        }),
+      )
+    : JSON_MEDIA_VALUE_TYPES;
 
 const JsonCellEditor = forwardRef((props, ref) => {
   const theme = useTheme();
@@ -380,7 +379,7 @@ const JsonCellEditor = forwardRef((props, ref) => {
             onDelete={handleRemoveElement}
             onAdd={handleInlineAdd}
             onChange={handleValueChange}
-            valueTypes={[imageType]}
+            valueTypes={EDITABLE_JSON_MEDIA_VALUE_TYPES}
             sx={{
               fontSize: "11px",
               "& .jv-edit-input": {
