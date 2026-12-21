@@ -111,11 +111,27 @@ export function walkPaths(root, { maxDepth = EAGER_DEPTH } = {}) {
 // child object's sides come only from its own marker.
 const NOT_FOUND = { found: false, unknown: false };
 
+function tryParseJsonContainer(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || (trimmed[0] !== "{" && trimmed[0] !== "[")) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return isObjectLike(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function descendSegments(node, segments, ownerSides = []) {
   if (!segments.length) {
     return { found: true, value: node, unknown: false, side: null };
   }
-  if (!isObjectLike(node)) return NOT_FOUND;
+  if (!isObjectLike(node)) {
+    const parsed = tryParseJsonContainer(node);
+    if (parsed) return descendSegments(parsed, segments, ownerSides);
+    return NOT_FOUND;
+  }
   if (Array.isArray(node)) {
     const idx = Number(segments[0]);
     if (!Number.isInteger(idx) || idx < 0 || idx >= node.length) {
@@ -135,17 +151,34 @@ function descendSegments(node, segments, ownerSides = []) {
   ];
   for (let k = segments.length; k >= 1; k -= 1) {
     const key = segments.slice(0, k).join(".");
+    const rest = segments.slice(k);
     if (key in entries) {
       // An explicit span_attributes prefix still reads this node's sides.
       const res = descendSegments(
         entries[key],
-        segments.slice(k),
+        rest,
         FREE_KEYS.has(key) ? sides : [],
       );
       if (res.found) {
         return { ...res, side: res.side ?? unavailableSideForKey(sides, key) };
       }
       if (res.unknown) return res;
+    }
+    if (rest.length > 0) {
+      const valueKey = `${key}.value`;
+      if (valueKey in entries) {
+        const parsed = tryParseJsonContainer(entries[valueKey]);
+        if (parsed) {
+          const res = descendSegments(parsed, rest, []);
+          if (res.found) {
+            return {
+              ...res,
+              side: res.side ?? unavailableSideForKey(sides, valueKey),
+            };
+          }
+          if (res.unknown) return res;
+        }
+      }
     }
   }
   const attrs = entries.span_attributes ?? entries.spanAttributes;

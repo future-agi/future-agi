@@ -301,3 +301,62 @@ describe("sortSpansForMapping", () => {
     ]);
   });
 });
+
+describe("JSON-stringified span attributes (_resolve_attr parity)", () => {
+  const detail = {
+    input: null,
+    output: null,
+    span_attributes: {
+      "input.value": JSON.stringify({
+        prompt: "hello",
+        user: { tier: "pro" },
+      }),
+      "output.value": JSON.stringify({ answer: "42" }),
+      "retrieval.documents": JSON.stringify([{ content: "doc-0" }]),
+      "plain.value": "not-json",
+    },
+  };
+
+  it("resolves nested paths inside JSON-stringified input.value, output.value, and retrieval.documents", () => {
+    expect(resolvePath(detail, "input.value.prompt")).toEqual({
+      status: "resolved",
+      value: "hello",
+    });
+    expect(resolvePath(detail, "input.value.user.tier")).toEqual({
+      status: "resolved",
+      value: "pro",
+    });
+    expect(resolvePath(detail, "output.value.answer")).toEqual({
+      status: "resolved",
+      value: "42",
+    });
+    expect(resolvePath(detail, "retrieval.documents.0.content")).toEqual({
+      status: "resolved",
+      value: "doc-0",
+    });
+  });
+
+  it("resolves shorthand paths via the .value JSON parent fallback matching BE _resolve_attr", () => {
+    expect(resolvePath(detail, "input.prompt")).toEqual({
+      status: "resolved",
+      value: "hello",
+    });
+    expect(resolvePath(detail, "input.user.tier")).toEqual({
+      status: "resolved",
+      value: "pro",
+    });
+    expect(resolvePath(detail, "output.answer")).toEqual({
+      status: "resolved",
+      value: "42",
+    });
+  });
+
+  it("returns missing for absent keys or non-JSON string leaves", () => {
+    expect(resolvePath(detail, "input.missing")).toEqual({
+      status: "missing",
+    });
+    expect(resolvePath(detail, "plain.nested")).toEqual({
+      status: "missing",
+    });
+  });
+});
