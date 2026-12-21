@@ -38,6 +38,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
     create_selected_harness_run,
+    execution_manifest_for_job,
     job_pins,
     resolve_run_pins,
 )
@@ -632,9 +633,9 @@ class TestPickedRun:
         assert metadata["assembly"]["cached"] is True
         assert metadata["assembly"]["defaults"] is False
         assert metadata["selected_scenario_keys"] == [ONLY_IN_S1]
-        assert [entry["scenario_key"] for entry in metadata["execution_manifest"]] == [
-            ONLY_IN_S1
-        ]
+        assert [
+            entry["scenario_key"] for entry in execution_manifest_for_job(run)
+        ] == [ONLY_IN_S1]
 
     def test_the_defaults_suite_does_not_have_the_older_scenario(
         self, user, workspace, storage

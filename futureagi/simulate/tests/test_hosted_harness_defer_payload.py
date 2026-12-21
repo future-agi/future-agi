@@ -233,3 +233,41 @@ def test_run_creation_and_alk_call_detection_fallback_without_manifest() -> None
     assert (
         '"total_calls": len(manifest) or int(child.scenario_count or 0)' in provider_src
     )
+
+
+def test_create_selected_harness_run_omits_duplicated_manifest_json() -> None:
+    create_run_src = ast.unparse(
+        _function_node("hosted_harness.py", "create_selected_harness_run")
+    )
+    assert "'execution_manifest'" not in create_run_src
+    assert "'harness_executions'" not in create_run_src
+    assert "execution_manifest=manifest" in create_run_src
+
+
+def test_build_expected_call_executions_accepts_explicit_manifest() -> None:
+    captured: list[list[dict[str, Any]]] = []
+
+    def _fake_build(test_execution: Any, manifest: list[dict[str, Any]]) -> list[Any]:
+        captured.append(manifest)
+        return ["built"]
+
+    fn = _exec_function(
+        "alk_simulate_ingestion.py",
+        "_build_expected_call_executions",
+        {
+            "TestExecution": Any,
+            "CallExecution": Any,
+            "_build_manifest_call_executions": _fake_build,
+        },
+    )
+    explicit = [{"execution_key": "k1", "scenario_id": "s1", "trial_index": 1}]
+    exec_without_meta = SimpleNamespace(execution_metadata={})
+    assert fn(exec_without_meta, execution_manifest=explicit) == ["built"]
+    assert captured[-1] == explicit
+
+    legacy = [{"execution_key": "k2", "scenario_id": "s2", "trial_index": 1}]
+    exec_with_legacy = SimpleNamespace(
+        execution_metadata={"harness_executions": legacy}
+    )
+    assert fn(exec_with_legacy) == ["built"]
+    assert captured[-1] == legacy
