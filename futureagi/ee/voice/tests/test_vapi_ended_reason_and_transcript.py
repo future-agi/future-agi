@@ -173,6 +173,7 @@ async def test_fetch_verified_client_call_data_applies_ended_reason_precedence(
 
     locked_call = SimpleNamespace(
         id=call_id,
+        status="completed",
         ended_reason=initial_reason,
         call_metadata={},
         customer_call_id=None,
@@ -191,7 +192,12 @@ async def test_fetch_verified_client_call_data_applies_ended_reason_precedence(
         recording_available=False,
         transcript_available=False,
         customer_log_url=None,
+        created_at=None,
+        updated_at=None,
         started_at=None,
+        ended_at=None,
+        duration_seconds=0.0,
+        cost_cents=0,
     )
 
     client_call_data = SimpleNamespace(
@@ -208,7 +214,7 @@ async def test_fetch_verified_client_call_data_applies_ended_reason_precedence(
 
     fake_vapi_service = MagicMock()
     fake_vapi_service.find_client_call.return_value = discovered_call_id
-    fake_vapi_service.get_call_data.return_value = client_call_data
+    fake_vapi_service.get_call.return_value = client_call_data
     fake_vapi_service.get_customer_metrics.return_value = SimpleNamespace(
         system_metrics={}, cost_breakdown={}, total_cost=0.0
     )
@@ -226,7 +232,7 @@ async def test_fetch_verified_client_call_data_applies_ended_reason_precedence(
         client_api_key="client-key",
         client_provider="vapi",
         client_assistant_id="asst-1",
-        our_call_id=primary_call_id,
+        expected_provider_call_id=primary_call_id,
         read_initiated_call=read_initiated_call,
     )
 
