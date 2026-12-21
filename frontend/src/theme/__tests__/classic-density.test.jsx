@@ -1,13 +1,45 @@
 import React, { forwardRef, useImperativeHandle } from "react";
+import PropTypes from "prop-types";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { ThemeProvider, createTheme, useTheme } from "@mui/material/styles";
+import {
+  Button,
+  Chip,
+  ThemeProvider,
+  Typography,
+  createTheme,
+  useTheme,
+} from "@mui/material";
+import { palette } from "src/theme/palette";
+import { shadows } from "src/theme/shadows";
+import { customShadows } from "src/theme/custom-shadows";
+import { typography } from "src/theme/typography";
 import { spacing } from "src/theme/spacing";
+import { dsShape } from "src/theme/ds-tokens";
+import { componentsOverrides } from "src/theme/overrides";
+import DataTable from "src/components/data-table/DataTable";
 import {
   ClassicDensity,
   useClassicDensity,
   withClassicDensity,
 } from "src/theme/classic-density";
+
+// Built the same way as src/theme/index.jsx, so the test sees the real type
+// roles and component overrides, not a bare theme.
+function appTheme() {
+  const theme = createTheme({
+    palette: palette("light"),
+    customShadows: customShadows("light"),
+    shadows: shadows("light"),
+    shape: dsShape,
+    spacing,
+    typography,
+  });
+  theme.components = componentsOverrides(theme);
+  return theme;
+}
+
+const APP_THEME = appTheme();
 
 function Probe() {
   const theme = useTheme();
@@ -19,34 +51,70 @@ function Probe() {
   );
 }
 
-const appTheme = createTheme({
-  spacing,
-  palette: { primary: { main: "#123456" } },
-});
+function Surface({ classic }) {
+  const body = (
+    <>
+      <Probe />
+      <Typography variant="m1">Future AGI</Typography>
+      <Typography variant="s1">Loading text</Typography>
+      <Button size="small">Small</Button>
+      <Chip size="small" label="Chip" />
+      <DataTable
+        columns={[{ id: "name", header: "Name", accessorKey: "name" }]}
+        data={[{ id: "1", name: "Row" }]}
+        getRowId={(row) => row.id}
+      />
+    </>
+  );
+  return (
+    <ThemeProvider theme={APP_THEME}>
+      {classic ? <ClassicDensity>{body}</ClassicDensity> : body}
+    </ThemeProvider>
+  );
+}
 
-describe("ClassicDensity", () => {
-  it("uses the app's compact spacing outside", () => {
-    render(
-      <ThemeProvider theme={appTheme}>
-        <Probe />
-      </ThemeProvider>,
+Surface.propTypes = { classic: PropTypes.bool };
+
+const fontSizeOf = (el) => window.getComputedStyle(el).fontSize;
+const heightOf = (el) => window.getComputedStyle(el).height;
+const gridRowHeight = (container) =>
+  container.querySelector(".MuiDataGrid-row")?.style.minHeight;
+const gridHeaderHeight = (container) =>
+  container.querySelector(".MuiDataGrid-columnHeader")?.style.height;
+
+describe("ClassicDensity under the real app theme", () => {
+  it("the app outside the wrapper uses the compact scale", () => {
+    const { container } = render(<Surface />);
+    expect(screen.getByTestId("probe").textContent).toMatch(
+      /^12px\|10px\|false/,
     );
-    expect(screen.getByTestId("probe").textContent).toBe(
-      "12px|10px|false|#123456",
+    expect(fontSizeOf(screen.getByText("Future AGI"))).toBe("0.875rem"); // 14px
+    expect(fontSizeOf(screen.getByText("Loading text"))).toBe("0.6875rem"); // 11px
+    expect(heightOf(screen.getByRole("button", { name: "Small" }))).toBe(
+      "26px",
     );
+    expect(heightOf(screen.getByText("Chip").closest(".MuiChip-root"))).toBe(
+      "16px",
+    );
+    expect(gridRowHeight(container)).toBe("32px");
+    expect(gridHeaderHeight(container)).toBe("28px");
   });
 
-  it("restores the stock 8px step inside and keeps the rest of the theme", () => {
-    render(
-      <ThemeProvider theme={appTheme}>
-        <ClassicDensity>
-          <Probe />
-        </ClassicDensity>
-      </ThemeProvider>,
-    );
+  it("inside the wrapper keeps the pre-density spacing, type, controls and table", () => {
+    const { container } = render(<Surface classic />);
     expect(screen.getByTestId("probe").textContent).toBe(
-      "16px|12px|true|#123456",
+      `16px|12px|true|${APP_THEME.palette.primary.main}`,
     );
+    expect(fontSizeOf(screen.getByText("Future AGI"))).toBe("0.9375rem"); // 15px
+    expect(fontSizeOf(screen.getByText("Loading text"))).toBe("0.75rem"); // 12px
+    expect(heightOf(screen.getByRole("button", { name: "Small" }))).toBe(
+      "28px",
+    );
+    expect(heightOf(screen.getByText("Chip").closest(".MuiChip-root"))).toBe(
+      "18px",
+    );
+    expect(gridRowHeight(container)).toBe("36px");
+    expect(gridHeaderHeight(container)).toBe("32px");
   });
 
   it("works with no app theme mounted", () => {
@@ -68,12 +136,12 @@ describe("ClassicDensity", () => {
     const Wrapped = withClassicDensity(Inner);
     const ref = React.createRef();
     render(
-      <ThemeProvider theme={appTheme}>
+      <ThemeProvider theme={APP_THEME}>
         <Wrapped ref={ref} />
       </ThemeProvider>,
     );
-    expect(screen.getByTestId("probe").textContent).toBe(
-      "16px|12px|true|#123456",
+    expect(screen.getByTestId("probe").textContent).toMatch(
+      /^16px\|12px\|true/,
     );
     expect(ref.current.ping()).toBe("pong");
     expect(Wrapped.displayName).toBe("withClassicDensity(Inner)");

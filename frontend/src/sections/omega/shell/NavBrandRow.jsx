@@ -41,7 +41,7 @@ export default function NavBrandRow({ showCollapse = true }) {
               "&:hover": { color: "text.primary" },
             }}
           >
-            {/* A sidebar panel with an arrow: it reads as "sidebar", not "back". */}
+            {/* Double chevron, stroked to match the 1.5/24 Solar icons at this size. */}
             <SvgColor
               sx={{ height: "16px", width: "16px" }}
               src="/assets/icons/navbar/ic_nav_toggle.svg"
