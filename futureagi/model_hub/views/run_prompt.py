@@ -188,6 +188,24 @@ def _request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
 
 
+EMPTY_RUN_PROMPT_RESPONSE_ERROR = "Model returned an empty response"
+
+
+def _is_empty_run_prompt_response(response, value_info) -> bool:
+    """Return True when a model completion produced no text and no tool calls."""
+    if response is not None and (
+        not isinstance(response, str) or response.strip() != ""
+    ):
+        return False
+    if isinstance(value_info, dict):
+        data = value_info.get("data")
+        if isinstance(data, dict) and data.get("tool_calls"):
+            return False
+        if value_info.get("tool_calls"):
+            return False
+    return True
+
+
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
@@ -555,19 +573,6 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(data=payload)
         if serializer.is_valid():
             validated_data = serializer.validated_data
-            if not validated_data.get("config_json") and validated_data.get("key"):
-                from model_hub.utils.provider_key_probe import (
-                    ProviderKeyValidationError,
-                    validate_provider_api_key,
-                )
-
-                try:
-                    validate_provider_api_key(
-                        validated_data["provider"], validated_data["key"]
-                    )
-                except ProviderKeyValidationError as error:
-                    return self._gm.bad_request(str(error))
-
             from model_hub.utils.provider_key_probe import (
                 KEY_VERIFICATION_NOT_VERIFIED,
                 ProviderKeyValidationError,
@@ -2431,7 +2436,19 @@ class RunPrompts:
                     row_id=row_id,
                     response_length=len(str(response)) if response else 0,
                 )
-                value_info["reason"] = value_info.get("data", {}).get("response")
+                if _is_empty_run_prompt_response(response, value_info):
+                    logger.warning(
+                        "RunPrompts_process_row_empty_response",
+                        run_prompt_id=str(self.run_prompt_id),
+                        row_id=row_id,
+                    )
+                    if not isinstance(value_info, dict):
+                        value_info = {}
+                    response = EMPTY_RUN_PROMPT_RESPONSE_ERROR
+                    value_info["reason"] = EMPTY_RUN_PROMPT_RESPONSE_ERROR
+                    status = CellStatus.ERROR.value
+                else:
+                    value_info["reason"] = value_info.get("data", {}).get("response")
 
             except UsageLimitDeclined as declined:
                 logger.warning(

@@ -8,7 +8,7 @@ import {
 } from "src/utils/test-utils";
 
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
-import { MASK_ACTION_WARNING } from "./guardrailChecks";
+import { GUARDRAIL_CHECKS, MASK_ACTION_WARNING } from "./guardrailChecks";
 
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: 8 }),
@@ -171,6 +171,65 @@ describe("GuardrailCheckDialog action", () => {
     expect(onSave.mock.calls[0][1]).toMatchObject({
       action: "warn",
       confidence_threshold: 0.6,
+      config: { remediation: "mask" },
+    });
+  });
+
+  it("preserves config.remediation across action edits and disabled-check saves", async () => {
+    const onSave = vi.fn();
+    renderDialog({
+      ...pii,
+      onSave,
+      selectedPolicyEditor: true,
+      initialData: {
+        enabled: false,
+        action: "block",
+        confidence_threshold: 0.8,
+        config: { remediation: "redact" },
+      },
+    });
+
+    await userEvent.click(actionSelect());
+    await userEvent.click(screen.getByRole("option", { name: "Warn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][1]).toMatchObject({
+      enabled: false,
+      action: "warn",
+      config: { remediation: "redact" },
+    });
+  });
+
+  it("preserves config.remediation on org/provider saves with the real PII field meta", async () => {
+    const onSave = vi.fn();
+    const realPiiMeta = GUARDRAIL_CHECKS.find((c) => c.name === "pii-detection");
+    renderDialog({
+      checkName: "pii-detection",
+      providerMeta: realPiiMeta,
+      onSave,
+      initialData: {
+        enabled: false,
+        action: "block",
+        confidence_threshold: 0.8,
+        config: { remediation: "redact" },
+      },
+    });
+
+    const remediationSelect = screen.getByRole("combobox", {
+      name: "PII Remediation",
+    });
+    expect(remediationSelect).toHaveTextContent(/Redact/);
+
+    await userEvent.click(actionSelect());
+    await userEvent.click(screen.getByRole("option", { name: "Warn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][1]).toMatchObject({
+      enabled: false,
+      action: "warn",
+      config: { remediation: "redact" },
     });
   });
 });

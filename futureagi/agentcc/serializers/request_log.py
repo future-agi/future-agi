@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from agentcc.models import AgentccRequestLog
+from agentcc.serializers.request_queries import GatewayRequestLogQuerySerializer
 
 
 def _extract_cache_status(obj) -> str | None:
@@ -160,8 +161,18 @@ class AgentccRequestLogMetadataValuesResponseSerializer(serializers.Serializer):
     result = AgentccRequestLogMetadataValuesSerializer()
 
 
-class AgentccRequestVolumeQuerySerializer(serializers.Serializer):
-    """Query parameters for the request-log volume strip."""
+class AgentccRequestVolumeQuerySerializer(GatewayRequestLogQuerySerializer):
+    """Query parameters for the request-log volume strip.
+
+    The strip counts the rows the list would show, so it takes every list
+    filter (the view applies them through the same queryset), plus its own
+    window, bucket size and zone.
+    """
+
+    error_category = serializers.CharField(
+        required=False,
+        help_text="Comma-separated error categories to count, as in the Errors view.",
+    )
 
     start = serializers.DateTimeField(
         required=False, help_text="Window start; 24 hours before end by default."

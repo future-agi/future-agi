@@ -11519,8 +11519,9 @@ def test_export_environment_and_keys_for_a_bound_source_agent_with_observability
         "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
     }
     if word == "traceai":
+        assert mark["FI_TRACES_URL"] == _COLLECTOR
         assert mark["FI_BASE_URL"] == _COLLECTOR
-        expected_names.add("FI_BASE_URL")
+        expected_names.update({"FI_TRACES_URL", "FI_BASE_URL"})
     assert set(mark) == expected_names
     # The same two secrets for both words, and none of the names an SDK reads.
     assert world.secrets == _INGEST_PAIR
@@ -12095,6 +12096,7 @@ def test_a_trailing_slash_on_the_collector_never_doubles_the_traces_path(
             world.mark["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]
             == f"{_COLLECTOR}/v1/traces"
         )
+        assert world.mark["FI_TRACES_URL"] == _COLLECTOR
         assert world.mark["FI_BASE_URL"] == _COLLECTOR
         assert "collector.example.com" in world.domains
         assert world.export_log() == []
@@ -12462,6 +12464,7 @@ def test_harness_observability_url_does_not_reroute_exporting_traceai_agent(
     # completely decoupled from HARNESS_OBSERVABILITY_URL.
     assert world.export_log() == []
     assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
+    assert world.mark["FI_TRACES_URL"] == _COLLECTOR
     assert world.mark["FI_BASE_URL"] == _COLLECTOR
     assert world.secrets == {
         "OPENAI_API_KEY": "sk-customer-openai",
@@ -12775,9 +12778,14 @@ def test_an_empty_dictionary_from_the_function_passes_and_is_not_logged(
         ({}, True),
         ({"OTEL_RESOURCE_ATTRIBUTES": "a=b"}, True),
         (
-            {"FI_SIMULATION_EXPORT": "our_keys", "FI_BASE_URL": "https://x.example"},
+            {
+                "FI_SIMULATION_EXPORT": "our_keys",
+                "FI_TRACES_URL": "https://x.example",
+                "FI_BASE_URL": "https://x.example",
+            },
             True,
         ),
+        ({"FI_TRACES_URLX": "x"}, False),
         ({f"OTEL_NAME_{n}": "v" for n in range(10)}, True),
         ({f"OTEL_NAME_{n}": "v" for n in range(11)}, False),
         ({"OTEL_X": "a" * 2048}, True),
