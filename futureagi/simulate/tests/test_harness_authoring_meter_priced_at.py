@@ -19,9 +19,10 @@ from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_authoring_meter import bound as bound
 from simulate.tests.test_harness_authoring_meter import entry, post
 from simulate.tests.test_harness_usage import hosted_attempt as hosted_attempt
-from simulate.tests.test_harness_usage import requires_cloud_billing
 
-pytestmark = [pytest.mark.django_db, pytest.mark.requires_ee, requires_cloud_billing]
+# No ee/cloud billing needed: the charge is checked against the event's own
+# credits, so these run in every lane that has ee/.
+pytestmark = [pytest.mark.django_db, pytest.mark.requires_ee]
 
 LAST_2026 = datetime(2026, 12, 31, 23, 59, 58, tzinfo=UTC)
 FIRST_2027 = datetime(2027, 1, 1, 0, 0, 1, tzinfo=UTC)
@@ -35,7 +36,7 @@ CROSSINGS = (
 def set_clock(monkeypatch, instant):
     from agentic_eval.core_evals.run_prompt import model_pricing
 
-    monkeypatch.setattr(model_pricing, "_utcnow", lambda: instant, raising=False)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: instant)
 
 
 def cost_at(instant):
@@ -77,8 +78,9 @@ def test_a_delivered_request_is_priced_when_it_was_observed(
 
     request = HarnessAuthoringRequest.no_workspace_objects.get()
     assert request.observed_at == observed
-    assert charged(request, events) == cost_at(observed)
-    assert charged(request, events) != cost_at(clock)
+    usd = charged(request, events)
+    assert usd == cost_at(observed)
+    assert usd != cost_at(clock)
 
 
 @pytest.mark.parametrize(("observed", "clock"), CROSSINGS)
@@ -108,5 +110,6 @@ def test_a_replayed_request_is_priced_when_it_was_observed(
 
     request.refresh_from_db()
     assert request.pricing_error == ""
-    assert charged(request, events) == cost_at(observed)
-    assert charged(request, events) != cost_at(clock)
+    usd = charged(request, events)
+    assert usd == cost_at(observed)
+    assert usd != cost_at(clock)
