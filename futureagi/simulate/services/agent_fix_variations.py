@@ -1216,12 +1216,15 @@ def stop_writing(fix_run: AgentFixRun) -> None:
                 )
             )
         if running:
+            invocation_id = (
+                getattr(command.conversation, "active_invocation_id", None) or None
+            )
             transaction.on_commit(
                 partial(
                     _hand_back,
                     str(fix_run.environment_id),
                     command_id=str(command.id),
-                    invocation_id=command.conversation.active_invocation_id or None,
+                    invocation_id=invocation_id,
                 )
             )
     except Exception:
