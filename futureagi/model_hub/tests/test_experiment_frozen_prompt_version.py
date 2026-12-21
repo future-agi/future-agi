@@ -52,20 +52,14 @@ def _make_prompt_and_experiment(organization, workspace, user, *, is_draft=False
     )
     experiment = ExperimentsTable.no_workspace_objects.create(
         name="Frozen prompt experiment",
-        organization=organization,
-        workspace=workspace,
         dataset=dataset,
         user=user,
     )
     exp_dataset = ExperimentDatasetTable.no_workspace_objects.create(
         name="Prompt A",
-        organization=organization,
-        workspace=workspace,
         experiment=experiment,
     )
     epc = ExperimentPromptConfig.no_workspace_objects.create(
-        organization=organization,
-        workspace=workspace,
         experiment_dataset=exp_dataset,
         prompt_template=template,
         prompt_version=version,
