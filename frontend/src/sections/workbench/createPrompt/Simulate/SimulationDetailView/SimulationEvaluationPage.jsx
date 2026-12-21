@@ -22,6 +22,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { useSimulationDetailContext } from "./context/SimulationDetailContext";
 import { useSimulationExecutionsGridStoreShallow } from "./states";
 import CustomTooltip from "src/components/tooltip";
+import { getEvalRunErrorMessage } from "src/sections/evals/evalRunError";
 
 const SimulationEvaluationPage = ({
   onClose,

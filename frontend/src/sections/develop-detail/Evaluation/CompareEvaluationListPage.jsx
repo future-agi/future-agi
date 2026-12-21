@@ -22,6 +22,7 @@ import { displayEvalDescription } from "../Common/EvaluationConfigure/instanceDe
 import { camelCaseToTitleCase } from "src/utils/utils";
 import PromptEvaluationListPage from "./PromptEvaluationListPage";
 import HelperText from "../Common/HelperText";
+import { getEvalRunErrorMessage } from "src/sections/evals/evalRunError";
 
 const CompareEvaluationListPage = ({
   onClose,
