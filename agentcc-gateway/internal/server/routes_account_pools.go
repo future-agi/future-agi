@@ -882,7 +882,7 @@ func buildAccountPoolTenantConfigWithOptions(sel *accountpool.SelectedAccount, s
 	}
 	inf := accountpool.ResolveOAuthInferenceConfig(sel.Account, sel.Credentials)
 	baseURL := inf.BaseURL
-	if allowConfigBaseURL && sel.Account.BaseURL == "" && !usesOAuthSpecificBaseURL(sel.Account) {
+	if allowConfigBaseURL && sel.Account.BaseURL == "" {
 		baseURL = ""
 	}
 	return &tenant.ProviderConfig{
