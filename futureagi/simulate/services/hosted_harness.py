@@ -3968,11 +3968,10 @@ def scope_dispatch_to_rerun(dispatch_payload: dict[str, Any]) -> dict[str, Any]:
     chosen = set(metadata.pop(RERUN_EXECUTION_KEYS, None) or ())
     if not chosen:
         return dispatch_payload
-    manifest = [
-        entry
-        for entry in metadata.get("execution_manifest") or []
-        if entry["execution_key"] in chosen
-    ]
+    raw_manifest = metadata.get("execution_manifest")
+    if not isinstance(raw_manifest, list):
+        return {**dispatch_payload, "scenario_count": len(chosen), "metadata": metadata}
+    manifest = [entry for entry in raw_manifest if entry["execution_key"] in chosen]
     metadata["execution_manifest"] = manifest
     return {**dispatch_payload, "scenario_count": len(manifest), "metadata": metadata}
 

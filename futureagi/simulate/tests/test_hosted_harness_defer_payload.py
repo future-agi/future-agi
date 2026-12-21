@@ -271,3 +271,34 @@ def test_build_expected_call_executions_accepts_explicit_manifest() -> None:
     )
     assert fn(exec_with_legacy) == ["built"]
     assert captured[-1] == legacy
+
+
+def test_scope_dispatch_to_rerun_uses_chosen_count_without_payload_manifest() -> None:
+    fn = _exec_function(
+        "hosted_harness.py",
+        "scope_dispatch_to_rerun",
+        {"RERUN_EXECUTION_KEYS": "rerun_execution_keys"},
+    )
+    payload = {
+        "scenario_count": 20,
+        "runtime": {"parallelism": 4},
+        "metadata": {
+            "simulation_only": True,
+            "rerun_execution_keys": ["e0", "e1", "e2", "e3"],
+        },
+    }
+    scoped = fn(payload)
+    assert scoped["scenario_count"] == 4
+    assert "rerun_execution_keys" not in scoped["metadata"]
+    assert "execution_manifest" not in scoped["metadata"]
+
+    legacy_payload = {
+        "scenario_count": 20,
+        "metadata": {
+            "execution_manifest": [{"execution_key": f"e{i}"} for i in range(20)],
+            "rerun_execution_keys": ["e0", "e1", "e2", "e3"],
+        },
+    }
+    legacy_scoped = fn(legacy_payload)
+    assert legacy_scoped["scenario_count"] == 4
+    assert len(legacy_scoped["metadata"]["execution_manifest"]) == 4
