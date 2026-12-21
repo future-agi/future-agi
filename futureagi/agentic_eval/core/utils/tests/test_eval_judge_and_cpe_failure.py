@@ -116,9 +116,16 @@ def test_cpe_pass_fail_failure_determination(verdict: str, expected_failure: boo
 def test_cpe_score_and_numeric_honor_pass_threshold(
     output_type: str, score: float, threshold: float, expected_failure: bool
 ) -> None:
-    ev = _make_cpe(output_type, pass_threshold=threshold)
+    ev = _make_cpe(output_type, fractional_score_threshold=threshold)
     res = _run_cpe(ev, score)
     assert res["failure"] is expected_failure
+
+
+@pytest.mark.parametrize("output_type", ["score", "numeric"])
+def test_cpe_non_fractional_numeric_has_no_failure_threshold(output_type: str) -> None:
+    ev = _make_cpe(output_type, fractional_score_threshold=None)
+    res = _run_cpe(ev, 0.0)
+    assert res["failure"] is False
 
 
 def test_cpe_choices_single_and_multi_honor_choice_scores_and_ordinal() -> None:

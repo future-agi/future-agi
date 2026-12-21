@@ -262,9 +262,14 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
         }
 
     def _determine_failure(self, result_value) -> bool:
-        threshold = getattr(self, "_fractional_score_threshold", None)
-        if threshold is None:
-            threshold = getattr(self, "_pass_threshold", 0.5)
+        fractional_threshold = getattr(self, "_fractional_score_threshold", None)
+        if self._output_type in ("score", "numeric") and fractional_threshold is None:
+            return False
+        threshold = (
+            fractional_threshold
+            if fractional_threshold is not None
+            else getattr(self, "_pass_threshold", 0.5)
+        )
         pass_threshold = 0.5 if threshold is None else float(threshold)
         return compute_eval_failure(
             self._output_type,
