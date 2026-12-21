@@ -28,7 +28,6 @@ import uuid
 import zlib
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
-from itertools import pairwise
 
 import structlog
 from django.core.cache import cache
@@ -560,7 +559,7 @@ def joined_unit_ids(
     matches, each span on its own, so a session is kept over the window
     exactly when it is kept in one of its parts) and the parts, rounded to
     whole minutes as the reads round them, cover the window end to end
-    without a gap or an overlap. The answer is kept as the window's own
+    without a gap (an overlap is fine). The answer is kept as the window's own
     read would be, so the reads that ask for the window find it. It is
     every unit of the window (``AllUnits``) when every part's is."""
     narrowing = [
@@ -577,9 +576,14 @@ def joined_unit_ids(
     bounds = sorted(
         (_floor_minute(part[0]), _ceil_minute(part[1])) for part, _ in parts
     )
-    if bounds[0][0] != start or bounds[-1][1] != end:
-        return None
-    if any(left[1] != right[0] for left, right in pairwise(bounds)):
+    # Parts may overlap (a window off the whole minute rounds to one), not
+    # leave a gap: a session kept in both is kept once.
+    reach = bounds[0][1]
+    for part_start, part_end in bounds[1:]:
+        if part_start > reach:
+            return None
+        reach = max(reach, part_end)
+    if bounds[0][0] != start or reach != end:
         return None
     joined: set[str] = set()
     for part_ids in sets:

@@ -191,20 +191,18 @@ def test_parts_that_do_not_tile_are_not_joined():
         )
         is None
     )
-    # A gap, an overlap, or parts short of the window.
+    # A gap, or parts short of the window.
     gap = (BEFORE[0], BEFORE[1] - timedelta(hours=1))
-    over = (BEFORE[0], BEFORE[1] + timedelta(hours=1))
-    for before in (gap, over):
-        assert (
-            scope.joined_unit_ids(
-                "p1",
-                "sessions",
-                [MODEL],
-                SPAN,
-                [(before, tiled({"a"})), (WEEK, tiled({"b"}))],
-            )
-            is None
+    assert (
+        scope.joined_unit_ids(
+            "p1",
+            "sessions",
+            [MODEL],
+            SPAN,
+            [(gap, tiled({"a"})), (WEEK, tiled({"b"}))],
         )
+        is None
+    )
     assert (
         scope.joined_unit_ids("p1", "sessions", [MODEL], SPAN, [(WEEK, tiled({"b"}))])
         is None
@@ -216,6 +214,22 @@ def test_parts_that_do_not_tile_are_not_joined():
         )
         is None
     )
+
+
+def test_parts_that_overlap_still_join():
+    # A window off the whole minute: the week before, rounded up, runs a
+    # minute into the week, rounded down. A session kept in both is one.
+    end = END + timedelta(seconds=20)
+    week = (end - timedelta(days=7), end)
+    before = (end - timedelta(days=14), end - timedelta(days=7))
+    joined = scope.joined_unit_ids(
+        "p1",
+        "sessions",
+        [MODEL],
+        (end - timedelta(days=14), end),
+        [(before, tiled({"a", "both"})), (week, tiled({"b", "both"}))],
+    )
+    assert joined == {"a", "b", "both"}
 
 
 def test_too_many_joined_are_left_to_the_14_days_own_read(monkeypatch):
