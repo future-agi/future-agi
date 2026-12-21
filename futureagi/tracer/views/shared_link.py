@@ -46,6 +46,7 @@ from tracer.serializers.feed import (
     FeedSidebarQuerySerializer,
     FeedSidebarSerializer,
     OverviewResponseSerializer,
+    RcaTrailStepSerializer,
     TracesTabResponseSerializer,
     TrendsTabResponseSerializer,
 )
@@ -1018,8 +1019,16 @@ def _resolve_shared_error_issue(link):
             return None
         return serializer_class(value).data if value is not None else None
 
+    issue_data = FeedDetailCoreSerializer(detail).data
+    if issue_data.get("rca") is not None:
+        rca_trace = feed_service.get_rca_trace(cluster_id, project_ids)
+        if rca_trace is not None:
+            issue_data["rca"]["trace"] = RcaTrailStepSerializer(
+                rca_trace, many=True
+            ).data
+
     return {
-        "issue": FeedDetailCoreSerializer(detail).data,
+        "issue": issue_data,
         "overview": _tab(
             "overview",
             OverviewResponseSerializer,

@@ -154,9 +154,6 @@ class RcaSummary:
     evidence_trace_ids: list[str] = field(default_factory=list)
     analyzed_at: datetime | None = None
     failures_at_run: int | None = None
-    # Investigation trail (reasoning + tool events), not an observability trace.
-    # The Analyze tab replays the full run, not just the synthesis.
-    trace: list[dict] = field(default_factory=list)
 
 
 @dataclass

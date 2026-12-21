@@ -252,7 +252,15 @@ class RcaSummarySerializer(serializers.Serializer):
     )
     analyzed_at = serializers.DateTimeField(allow_null=True, required=False)
     failures_at_run = serializers.IntegerField(allow_null=True, required=False)
-    trace = RcaTrailStepSerializer(many=True, required=False)
+
+
+class RcaTraceResponseSerializer(serializers.Serializer):
+    trace = RcaTrailStepSerializer(many=True)
+
+
+class RcaTraceApiResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = RcaTraceResponseSerializer()
 
 
 class FeedDetailCoreSerializer(serializers.Serializer):

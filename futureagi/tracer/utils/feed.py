@@ -89,6 +89,13 @@ def get_feed_detail(
     return feed_queries.get_cluster_detail(cluster_id, project_ids, organization)
 
 
+def get_rca_trace(
+    cluster_id: str, project_ids: list[str] | None = None
+) -> list[dict] | None:
+    """Lazy read of the persisted RCA investigation trail for a cluster."""
+    return feed_queries.get_cluster_rca_trace(cluster_id, project_ids)
+
+
 def update_feed_issue(
     cluster_id: str,
     project_ids: list[str] | None,
