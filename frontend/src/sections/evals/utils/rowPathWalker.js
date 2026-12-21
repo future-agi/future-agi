@@ -34,6 +34,26 @@ export const NO_RECURSE_KEYS = new Set([
 
 const isObjectLike = (v) => v !== null && typeof v === "object";
 
+function parseJsonObjectLike(value) {
+  if (isObjectLike(value)) return value;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (
+    !(
+      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))
+    )
+  ) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    return isObjectLike(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 // Wrapper keys that stripAttributePathPrefix removes from surfaced paths.
 // They must not consume a depth level either — otherwise the visible
 // (stripped) path is shorter than the depth budget it was charged.
@@ -115,7 +135,11 @@ function descendSegments(node, segments, ownerSides = []) {
   if (!segments.length) {
     return { found: true, value: node, unknown: false, side: null };
   }
-  if (!isObjectLike(node)) return NOT_FOUND;
+  if (!isObjectLike(node)) {
+    const parsed = parseJsonObjectLike(node);
+    if (!parsed) return NOT_FOUND;
+    return descendSegments(parsed, segments, ownerSides);
+  }
   if (Array.isArray(node)) {
     const idx = Number(segments[0]);
     if (!Number.isInteger(idx) || idx < 0 || idx >= node.length) {
@@ -146,6 +170,42 @@ function descendSegments(node, segments, ownerSides = []) {
         return { ...res, side: res.side ?? unavailableSideForKey(sides, key) };
       }
       if (res.unknown) return res;
+    }
+  }
+  // Mirror BE _resolve_attr `.value` parent fallback: e.g. `input.prompt`
+  // resolves through a JSON-stringified `input.value` (flat or nested).
+  for (let k = segments.length - 1; k >= 1; k -= 1) {
+    const prefix = segments.slice(0, k).join(".");
+    const remainder = segments.slice(k);
+    const valueKey = `${prefix}.value`;
+    if (valueKey in entries) {
+      const parsed = parseJsonObjectLike(entries[valueKey]);
+      if (parsed) {
+        const res = descendSegments(parsed, remainder, []);
+        if (res.found) {
+          return {
+            ...res,
+            side: res.side ?? unavailableSideForKey(sides, valueKey),
+          };
+        }
+        if (res.unknown) return res;
+      }
+    }
+    if (prefix in entries && isObjectLike(entries[prefix]) && !Array.isArray(entries[prefix])) {
+      const nestedEntries = Object.fromEntries(canonicalEntries(entries[prefix]));
+      if ("value" in nestedEntries) {
+        const parsed = parseJsonObjectLike(nestedEntries.value);
+        if (parsed) {
+          const res = descendSegments(parsed, remainder, []);
+          if (res.found) {
+            return {
+              ...res,
+              side: res.side ?? unavailableSideForKey(sides, valueKey),
+            };
+          }
+          if (res.unknown) return res;
+        }
+      }
     }
   }
   const attrs = entries.span_attributes ?? entries.spanAttributes;

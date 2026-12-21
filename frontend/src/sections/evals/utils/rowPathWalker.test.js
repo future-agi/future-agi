@@ -301,3 +301,81 @@ describe("sortSpansForMapping", () => {
     ]);
   });
 });
+
+describe("JSON-stringified attribute resolution (_resolve_attr parity)", () => {
+  const flatDetail = {
+    span_attributes: {
+      "input.value": JSON.stringify({ prompt: "hello world", meta: { lang: "en" } }),
+      "output.value": JSON.stringify({ answer: "42" }),
+      "retrieval.documents": JSON.stringify([
+        { content: "first doc" },
+        { content: "second doc" },
+      ]),
+      "broken.value": "{not valid json",
+    },
+  };
+
+  it("descends into JSON-stringified object and array span attributes", () => {
+    expect(resolvePath(flatDetail, "input.value.prompt")).toEqual({
+      status: "resolved",
+      value: "hello world",
+    });
+    expect(resolvePath(flatDetail, "input.value.meta.lang")).toEqual({
+      status: "resolved",
+      value: "en",
+    });
+    expect(resolvePath(flatDetail, "output.value.answer")).toEqual({
+      status: "resolved",
+      value: "42",
+    });
+    expect(resolvePath(flatDetail, "retrieval.documents.0.content")).toEqual({
+      status: "resolved",
+      value: "first doc",
+    });
+    expect(resolvePath(flatDetail, "retrieval.documents.1.content")).toEqual({
+      status: "resolved",
+      value: "second doc",
+    });
+  });
+
+  it("resolves .value-backed parent paths for both flat and nested span_attributes", () => {
+    expect(resolvePath(flatDetail, "input.prompt")).toEqual({
+      status: "resolved",
+      value: "hello world",
+    });
+    expect(resolvePath(flatDetail, "output.answer")).toEqual({
+      status: "resolved",
+      value: "42",
+    });
+
+    const nestedDetail = {
+      span_attributes: {
+        input: { value: JSON.stringify({ prompt: "nested prompt" }) },
+      },
+    };
+    expect(resolvePath(nestedDetail, "input.prompt")).toEqual({
+      status: "resolved",
+      value: "nested prompt",
+    });
+    expect(resolvePath(nestedDetail, "input.value.prompt")).toEqual({
+      status: "resolved",
+      value: "nested prompt",
+    });
+  });
+
+  it("keeps direct string leaf lookup unparsed and handles invalid JSON safely", () => {
+    expect(resolvePath(flatDetail, "input.value")).toEqual({
+      status: "resolved",
+      value: flatDetail.span_attributes["input.value"],
+    });
+    expect(resolvePath(flatDetail, "broken.value.field")).toEqual({
+      status: "missing",
+    });
+    expect(resolvePath(flatDetail, "broken.field")).toEqual({
+      status: "missing",
+    });
+    expect(resolvePath(flatDetail, "retrieval.documents.9.content")).toEqual({
+      status: "missing",
+    });
+  });
+});
