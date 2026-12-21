@@ -26,6 +26,7 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
 import { HintLine } from "src/sections/simulate/environments/buildDrawer/forms/formBits";
 import { choiceNeededText } from "src/sections/agent-playground/connect/envChoices";
+import { StockDensity } from "src/theme/stock-density";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import {
@@ -723,17 +724,19 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
       )}
 
       {loading ? (
-        <Box
-          sx={{
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: 1,
-            px: 1.5,
-            py: 1,
-          }}
-        >
-          <LineSkeleton width={200} />
-        </Box>
+        <StockDensity>
+          <Box
+            sx={{
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 1,
+              px: 1.5,
+              py: 1,
+            }}
+          >
+            <LineSkeleton width={200} />
+          </Box>
+        </StockDensity>
       ) : empty ? (
         <Typography
           sx={{

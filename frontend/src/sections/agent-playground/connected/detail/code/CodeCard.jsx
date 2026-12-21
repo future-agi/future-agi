@@ -8,6 +8,7 @@ import {
   useCodeTree,
 } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { StockDensity } from "src/theme/stock-density";
 import { Card, LineSkeleton } from "../bits";
 import { MONO } from "../format";
 import FileDiff from "./FileDiff";
@@ -70,11 +71,13 @@ export default function CodeCard({ agentId, versionId, versionLabel }) {
 
   if (tree.isLoading) {
     return (
-      <Card title="Files">
-        <Box sx={{ px: 2, py: 1.5 }}>
-          <LineSkeleton width={160} />
-        </Box>
-      </Card>
+      <StockDensity>
+        <Card title="Files">
+          <Box sx={{ px: 2, py: 1.5 }}>
+            <LineSkeleton width={160} />
+          </Box>
+        </Card>
+      </StockDensity>
     );
   }
   if (tree.isError) {

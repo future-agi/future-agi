@@ -4,6 +4,7 @@ import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useCodeFile } from "src/api/agents/agentDetail";
 import { useInView } from "src/hooks/use-in-view";
+import { StockDensity } from "src/theme/stock-density";
 import { LineSkeleton } from "../bits";
 import { MONO } from "../format";
 import {
@@ -223,9 +224,11 @@ function Body({
       );
     }
     return (
-      <Box sx={{ px: 1.5, py: 1, height: estimatedHeight(file) }}>
-        <LineSkeleton width="60%" />
-      </Box>
+      <StockDensity>
+        <Box sx={{ px: 1.5, py: 1, height: estimatedHeight(file) }}>
+          <LineSkeleton width="60%" />
+        </Box>
+      </StockDensity>
     );
   }
   if (!patch.hunks.length) {

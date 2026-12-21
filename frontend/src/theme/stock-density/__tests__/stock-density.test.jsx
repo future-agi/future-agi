@@ -299,9 +299,9 @@ describe("StockDensity", () => {
         <HubSkeletonPage />
       </>,
     );
-    expect(container.querySelectorAll("[data-stock-density-scope]")).toHaveLength(
-      3,
-    );
+    expect(
+      container.querySelectorAll("[data-stock-density-scope]"),
+    ).toHaveLength(3);
   });
 });
 

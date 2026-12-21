@@ -12,6 +12,7 @@ import EmptyContent from "src/components/empty-content";
 import ErrorState from "src/components/error-state";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { paths } from "src/routes/paths";
+import { StockDensity } from "src/theme/stock-density";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import StatusPill from "src/sections/simulate/environments/components/StatusPill";
 import BuildEnvironmentButton from "./BuildEnvironmentButton";
@@ -112,7 +113,7 @@ export default function AgentEnvironmentsTab() {
     );
   } else if (isLoading) {
     body = (
-      <>
+      <StockDensity>
         <Row header cells={COLUMNS} template={TEMPLATE} />
         {Array.from({ length: SKELETON_ROWS }, (_, i) => (
           <Row
@@ -138,7 +139,7 @@ export default function AgentEnvironmentsTab() {
             ]}
           />
         ))}
-      </>
+      </StockDensity>
     );
   } else {
     body = (

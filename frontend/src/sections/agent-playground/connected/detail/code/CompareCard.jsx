@@ -11,6 +11,7 @@ import {
 import { useCodeCompare, useCodePatches } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import Iconify from "src/components/iconify";
+import { StockDensity } from "src/theme/stock-density";
 import { Card, LineSkeleton } from "../bits";
 import FileDiffBlock from "./FileDiffBlock";
 import FileTree from "./FileTree";
@@ -227,25 +228,36 @@ export default function CompareCard({
           versions={versions}
           onChange={(id) => pick(baseId, id)}
         />
-        <Typography
-          component="div"
-          data-testid="compare-summary"
-          sx={{ typography: "s1", color: "text.secondary", ml: 1 }}
-        >
-          {same && "Pick two different versions."}
-          {!same && compare.isLoading && <LineSkeleton width={180} />}
-          {!same &&
-            compare.isError &&
-            errorMessage(compare.error, "Couldn't compare these versions.")}
-          {!same && compare.data && (
-            <Summary
-              data={compare.data}
-              files={files}
-              base={base}
-              head={head}
-            />
-          )}
-        </Typography>
+        {!same && compare.isLoading ? (
+          <StockDensity>
+            <Typography
+              component="div"
+              data-testid="compare-summary"
+              sx={{ typography: "s1", color: "text.secondary", ml: 1 }}
+            >
+              <LineSkeleton width={180} />
+            </Typography>
+          </StockDensity>
+        ) : (
+          <Typography
+            component="div"
+            data-testid="compare-summary"
+            sx={{ typography: "s1", color: "text.secondary", ml: 1 }}
+          >
+            {same && "Pick two different versions."}
+            {!same &&
+              compare.isError &&
+              errorMessage(compare.error, "Couldn't compare these versions.")}
+            {!same && compare.data && (
+              <Summary
+                data={compare.data}
+                files={files}
+                base={base}
+                head={head}
+              />
+            )}
+          </Typography>
+        )}
       </Stack>
       {failed && (
         <Typography

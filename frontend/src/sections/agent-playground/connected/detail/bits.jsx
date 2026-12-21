@@ -1,7 +1,8 @@
 import PropTypes from "prop-types";
 import { Box, Skeleton, Stack, Typography } from "@mui/material";
 import { ROW_HEIGHT } from "src/theme/sizes";
-import { withStockDensity } from "src/theme/stock-density";
+import { ROW_HEIGHT as STOCK_ROW_HEIGHT } from "src/theme/stock-density/sizes";
+import { useStockDensity, withStockDensity } from "src/theme/stock-density";
 
 // Small pieces shared by the agent detail tabs, from the designer prototype.
 
@@ -86,6 +87,7 @@ Card.propTypes = {
 };
 
 export function Row({ cells, header = false, onClick, template }) {
+  const stock = useStockDensity();
   const clickable = onClick
     ? {
         role: "button",
@@ -108,7 +110,11 @@ export function Row({ cells, header = false, onClick, template }) {
           template ?? `repeat(${cells.length}, minmax(0, 1fr))`,
         gap: 1.5,
         px: 1.5,
-        minHeight: header ? 28 : ROW_HEIGHT.default,
+        minHeight: header
+          ? 28
+          : stock
+            ? STOCK_ROW_HEIGHT.default
+            : ROW_HEIGHT.default,
         alignItems: "center",
         // A header row sits right under its card's title, which already
         // draws that line.

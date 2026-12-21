@@ -3,6 +3,7 @@ import { Fragment, forwardRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { format } from "date-fns";
 import { withStockDensity } from "src/theme/stock-density";
+import { ROW_HEIGHT as STOCK_ROW_HEIGHT } from "src/theme/stock-density/sizes";
 import {
   Box,
   Fade,
@@ -277,7 +278,16 @@ const BAR_WIDTHS = [null, 96, 40, 32, 72, 88, 56];
 function RlTrainingTableSkeletonBase() {
   return (
     <Box aria-busy="true" data-testid="rl-training-skeleton">
-      <Table size="small" sx={RL_TABLE_SX}>
+      <Table
+        size="small"
+        sx={{
+          ...RL_TABLE_SX,
+          "& td": {
+            ...RL_TABLE_SX["& td"],
+            height: STOCK_ROW_HEIGHT.default,
+          },
+        }}
+      >
         <Head />
         <TableBody>
           {SKELETON_GROUPS.map((rows, group) => (

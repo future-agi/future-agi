@@ -11,6 +11,7 @@ import {
 } from "@mui/material";
 import { useAgentRuns, useVersionDiff } from "src/api/agents/agentDetail";
 import { paths } from "src/routes/paths";
+import { StockDensity } from "src/theme/stock-density";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { Card, LineSkeleton, Pill } from "./bits";
 import { agentDetailPath } from "./agentDetailTabs";
@@ -194,11 +195,13 @@ export default function ConfigCompareCard({
             Pick two different versions to see what changed.
           </Typography>
         ) : diff.isLoading ? (
-          <Stack spacing={0.75}>
-            <LineSkeleton width="60%" />
-            <LineSkeleton width="85%" />
-            <LineSkeleton width="70%" />
-          </Stack>
+          <StockDensity>
+            <Stack spacing={0.75}>
+              <LineSkeleton width="60%" />
+              <LineSkeleton width="85%" />
+              <LineSkeleton width="70%" />
+            </Stack>
+          </StockDensity>
         ) : diff.isError ? (
           <Typography sx={{ typography: "s2", color: "status.danger.fg" }}>
             {errorMessage(diff.error)}

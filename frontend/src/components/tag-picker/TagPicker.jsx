@@ -504,7 +504,10 @@ const TagPicker = ({
                     size="small"
                     onClick={backToTags}
                     startIcon={
-                      <Iconify icon="solar:alt-arrow-left-linear" width={iconSm} />
+                      <Iconify
+                        icon="solar:alt-arrow-left-linear"
+                        width={iconSm}
+                      />
                     }
                   >
                     Back to tags

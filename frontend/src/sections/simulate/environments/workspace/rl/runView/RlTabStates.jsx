@@ -13,6 +13,7 @@ import {
 import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state/ErrorState";
 import { withStockDensity } from "src/theme/stock-density";
+import { ROW_HEIGHT as STOCK_ROW_HEIGHT } from "src/theme/stock-density/sizes";
 import { RL_COPY, RL_TABLE_SX, rlErrorDetail } from "../rl.constants";
 
 const bar = { bgcolor: "divider" };
@@ -21,7 +22,17 @@ const bar = { bgcolor: "divider" };
 function RlTableSkeletonBase({ headers, rows = 6, tableSx = null }) {
   return (
     <Box aria-busy="true" data-testid="rl-tab-skeleton">
-      <Table size="small" sx={{ ...RL_TABLE_SX, ...tableSx }}>
+      <Table
+        size="small"
+        sx={{
+          ...RL_TABLE_SX,
+          "& td": {
+            ...RL_TABLE_SX["& td"],
+            height: STOCK_ROW_HEIGHT.default,
+          },
+          ...tableSx,
+        }}
+      >
         <TableHead>
           <TableRow>
             {headers.map(({ label, sx }) => (

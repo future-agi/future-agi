@@ -23,6 +23,7 @@ import {
 import { useAuthContext } from "src/auth/hooks";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
+import { StockDensity } from "src/theme/stock-density";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { sourceLabel } from "../connectedAgentLabels";
 import { agentDetailPath } from "./agentDetailTabs";
@@ -288,6 +289,7 @@ function PathCell({
   tertiary,
   actionNode,
   primary,
+  loading = false,
   testId,
 }) {
   const buttons = [action, secondary, tertiary].filter(Boolean);
@@ -317,12 +319,25 @@ function PathCell({
           </Stack>
         )}
       </Stack>
-      <Typography sx={{ typography: "s2_1", fontWeight: 500 }}>
-        {title}
-      </Typography>
-      <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
-        {body}
-      </Typography>
+      {loading ? (
+        <StockDensity>
+          <Typography sx={{ typography: "s2_1", fontWeight: 500 }}>
+            {title}
+          </Typography>
+          <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
+            {body}
+          </Typography>
+        </StockDensity>
+      ) : (
+        <>
+          <Typography sx={{ typography: "s2_1", fontWeight: 500 }}>
+            {title}
+          </Typography>
+          <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
+            {body}
+          </Typography>
+        </>
+      )}
       {unlocks && (
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
           {unlocks}
@@ -373,6 +388,7 @@ PathCell.propTypes = {
   eyebrow: PropTypes.string,
   title: PropTypes.node,
   body: PropTypes.node,
+  loading: PropTypes.bool,
   unlocks: PropTypes.string,
   done: PropTypes.bool,
   action: PropTypes.object,
@@ -888,6 +904,7 @@ export default function AgentNextSteps({ agent }) {
         <PathCell
           eyebrow="In simulation"
           done={envDone}
+          loading={envLoading}
           testId="next-step-environment"
           {...environment}
         />

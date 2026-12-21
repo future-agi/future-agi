@@ -15,6 +15,7 @@ import { useAuthContext } from "src/auth/hooks";
 import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
+import { StockDensity, withStockDensity } from "src/theme/stock-density";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { isPlatformSource, sourceLabel } from "../connectedAgentLabels";
 import { LineSkeleton } from "./bits";
@@ -218,7 +219,7 @@ PromptPanel.propTypes = { row: PropTypes.object.isRequired };
 
 // A loading row in the shape of DefinitionRow: label column, then the value.
 const SKELETON_VALUES = [72, 96, 180, "70%"];
-function DefinitionRowSkeleton({ value }) {
+function DefinitionRowSkeletonBase({ value }) {
   return (
     <Stack
       data-testid="definition-row-skeleton"
@@ -244,9 +245,11 @@ function DefinitionRowSkeleton({ value }) {
   );
 }
 
-DefinitionRowSkeleton.propTypes = {
+DefinitionRowSkeletonBase.propTypes = {
   value: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
 };
+
+const DefinitionRowSkeleton = withStockDensity(DefinitionRowSkeletonBase);
 
 const Note = ({ children, tone }) => (
   <Typography
@@ -374,7 +377,7 @@ export default function AgentDefinitionTab() {
       version?.isActive === true ||
       (agent?.activeVersionId != null && versionId === agent.activeVersionId);
     configRows = storedAgentRows(details, {
-      observeProject: isCurrentVersion ? (agent?.observeProject ?? null) : null,
+      observeProject: isCurrentVersion ? agent?.observeProject ?? null : null,
       configuredEnvNames,
     });
     configNote = (
@@ -475,9 +478,11 @@ export default function AgentDefinitionTab() {
     {
       label: "Environments",
       node: environments.isLoading ? (
-        <Typography sx={{ typography: "s2", lineHeight: "22px" }}>
-          <LineSkeleton width={120} />
-        </Typography>
+        <StockDensity>
+          <Typography sx={{ typography: "s2", lineHeight: "22px" }}>
+            <LineSkeleton width={120} />
+          </Typography>
+        </StockDensity>
       ) : envs.length ? (
         <Stack
           direction="row"

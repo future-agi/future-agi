@@ -27,6 +27,7 @@ import InstructionCodeCopy from "src/sections/project/NewProject/InstructionCode
 import InstructionTitle from "src/sections/project/NewProject/InstructionTitle";
 import ObserveInstruments from "src/sections/project/NewProject/ObserveInstuments";
 import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
+import { StockDensity } from "src/theme/stock-density";
 import {
   AUTO_TRACER_LANGUAGES,
   AutoTracerLanguage,
@@ -150,11 +151,13 @@ function ManualCodeSetup() {
 
   if (isLoading) {
     return (
-      <Stack spacing={1.5}>
-        <LineSkeleton width={180} data-testid="setup-code-skeleton" />
-        <LineSkeleton width="60%" />
-        <LineSkeleton width="40%" />
-      </Stack>
+      <StockDensity>
+        <Stack spacing={1.5}>
+          <LineSkeleton width={180} data-testid="setup-code-skeleton" />
+          <LineSkeleton width="60%" />
+          <LineSkeleton width="40%" />
+        </Stack>
+      </StockDensity>
     );
   }
 

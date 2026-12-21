@@ -278,7 +278,7 @@ function AgentDetailHeaderSkeletonBase({ onBack }) {
       <PageHeader
         back={
           <IconButton size="small" onClick={onBack} aria-label="Back">
-            <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+            <Iconify icon="solar:alt-arrow-left-linear" width={20} />
           </IconButton>
         }
         title={

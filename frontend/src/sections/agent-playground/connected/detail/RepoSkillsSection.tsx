@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { useCodeTree } from "src/api/agents/agentDetail";
 import ImportSkillsDialog from "src/sections/skills/library/ImportSkillsDialog";
+import { StockDensity } from "src/theme/stock-density";
 import { Card, LineSkeleton, Pill } from "./bits";
 import { MONO } from "./format";
 import {
@@ -58,10 +59,12 @@ export default function RepoSkillsSection({
         }
       >
         {tree.isLoading && (
-          <Stack spacing={1} sx={{ px: 2, py: 1.5 }}>
-            <LineSkeleton sx={{}} width={180} />
-            <LineSkeleton sx={{}} width={260} />
-          </Stack>
+          <StockDensity>
+            <Stack spacing={1} sx={{ px: 2, py: 1.5 }}>
+              <LineSkeleton sx={{}} width={180} />
+              <LineSkeleton sx={{}} width={260} />
+            </Stack>
+          </StockDensity>
         )}
 
         {!tree.isLoading && tree.isError && (

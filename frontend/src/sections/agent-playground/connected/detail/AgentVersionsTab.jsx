@@ -14,6 +14,7 @@ import {
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import { withStockDensity } from "src/theme/stock-density";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import CompareCard from "./code/CompareCard";
 import ConfigCompareCard from "./ConfigCompareCard";
@@ -48,7 +49,7 @@ const actionProps = (onClick) => ({
 
 // A timeline row while it loads, laid out like a real one: the dot and its
 // line, then label, message and date at the same sizes and spacing.
-function VersionSkeleton() {
+function VersionSkeletonBase() {
   return (
     <Stack
       data-testid="version-skeleton"
@@ -74,6 +75,8 @@ function VersionSkeleton() {
     </Stack>
   );
 }
+
+const VersionSkeleton = withStockDensity(VersionSkeletonBase);
 
 const skeletons = (n) =>
   // eslint-disable-next-line react/no-array-index-key
@@ -149,9 +152,7 @@ export default function AgentVersionsTab() {
   const isCode = agent?.agentKind === "source" || codeVersions.length > 0;
   const comparableVersions = useMemo(
     () =>
-      isCode
-        ? codeVersions
-        : [...versions].sort((a, b) => b.number - a.number),
+      isCode ? codeVersions : [...versions].sort((a, b) => b.number - a.number),
     [isCode, codeVersions, versions],
   );
   const olderThan = (v) =>

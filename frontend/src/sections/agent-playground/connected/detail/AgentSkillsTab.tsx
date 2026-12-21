@@ -11,6 +11,7 @@ import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import StatusBadge from "src/components/status-badge";
 import { paths } from "src/routes/paths";
+import { StockDensity } from "src/theme/stock-density";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import AgentTracingProjectNote from "./AgentTracingProjectNote";
@@ -234,14 +235,16 @@ export default function AgentSkillsTab() {
 
   if (agentQuery.isPending) {
     return (
-      <Stack spacing={2}>
-        <Card title="Library skills">
-          <Stack spacing={1} sx={{ px: 2, py: 1.5 }}>
-            <LineSkeleton sx={{}} width={220} />
-            <LineSkeleton sx={{}} width={320} />
-          </Stack>
-        </Card>
-      </Stack>
+      <StockDensity>
+        <Stack spacing={2}>
+          <Card title="Library skills">
+            <Stack spacing={1} sx={{ px: 2, py: 1.5 }}>
+              <LineSkeleton sx={{}} width={220} />
+              <LineSkeleton sx={{}} width={320} />
+            </Stack>
+          </Card>
+        </Stack>
+      </StockDensity>
     );
   }
 
@@ -336,10 +339,12 @@ export default function AgentSkillsTab() {
         }
       >
         {versionQuery.isPending && (
-          <Stack spacing={1} sx={{ px: 2, py: 1.5 }}>
-            <LineSkeleton sx={{}} width={200} />
-            <LineSkeleton sx={{}} width={280} />
-          </Stack>
+          <StockDensity>
+            <Stack spacing={1} sx={{ px: 2, py: 1.5 }}>
+              <LineSkeleton sx={{}} width={200} />
+              <LineSkeleton sx={{}} width={280} />
+            </Stack>
+          </StockDensity>
         )}
 
         {!versionQuery.isPending && versionQuery.isError && (

@@ -18,6 +18,7 @@ import {
   isHiddenFromRestrictedOrgs,
   useRestrictSimulateToEnvironments,
 } from "src/hooks/useRestrictSimulateToEnvironments";
+import { StockDensity } from "src/theme/stock-density";
 import AgentNextSteps from "./AgentNextSteps";
 import FitDataTable from "./FitDataTable";
 import { LineSkeleton, QuietTag } from "./bits";
@@ -217,17 +218,26 @@ export default function AgentOverviewTab() {
         }
       />
     );
+  } else if (isLoading) {
+    body = (
+      <StockDensity>
+        <FitDataTable
+          columns={columns.map((c) => ({
+            ...c,
+            cell: () => SKELETON_CELLS[c.id],
+          }))}
+          data={SKELETON_DATA}
+          getRowId={(r) => r.testExecutionId}
+        />
+      </StockDensity>
+    );
   } else {
     body = (
       <FitDataTable
-        columns={
-          isLoading
-            ? columns.map((c) => ({ ...c, cell: () => SKELETON_CELLS[c.id] }))
-            : columns
-        }
-        data={isLoading ? SKELETON_DATA : runs}
+        columns={columns}
+        data={runs}
         getRowId={(r) => r.testExecutionId}
-        onRowClick={isLoading ? undefined : openRun}
+        onRowClick={openRun}
       />
     );
   }
@@ -240,11 +250,13 @@ export default function AgentOverviewTab() {
       {agent ? (
         <AgentNextSteps agent={agent} />
       ) : (
-        <Skeleton
-          variant="rounded"
-          height={164}
-          data-testid="next-steps-skeleton"
-        />
+        <StockDensity>
+          <Skeleton
+            variant="rounded"
+            height={164}
+            data-testid="next-steps-skeleton"
+          />
+        </StockDensity>
       )}
       <Section title="Recent runs">
         <Stack spacing={1}>

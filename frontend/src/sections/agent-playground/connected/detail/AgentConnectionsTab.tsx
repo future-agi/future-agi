@@ -57,6 +57,7 @@ import {
   isHostedPollingSource,
   simulationTracesCopy,
 } from "./autoTracerCatalog";
+import { StockDensity, withStockDensity } from "src/theme/stock-density";
 import { Card, LineSkeleton, Pill } from "./bits";
 import { MONO, ago, effectiveSourceCheckedAt, syncedText } from "./format";
 import LinkTracingProjectPanel from "./LinkTracingProjectPanel";
@@ -121,7 +122,7 @@ function KvRow({ label, children, action, testId }: KvRowProps) {
   );
 }
 
-function ConnectionsSkeleton() {
+function ConnectionsSkeletonBase() {
   return (
     <Stack spacing={3} data-testid="connections-skeleton">
       <Card title="How we reach it">
@@ -148,6 +149,8 @@ function ConnectionsSkeleton() {
     </Stack>
   );
 }
+
+const ConnectionsSkeleton = withStockDensity(ConnectionsSkeletonBase);
 
 const formatConnectedDate = (iso?: string | null): string => {
   if (!iso) return "—";
@@ -611,9 +614,11 @@ export default function AgentConnectionsTab() {
           {category === "github" &&
             (versionQuery.isLoading ||
               (!version && versionsList.isLoading)) && (
-              <KvRow label="Repository">
-                <LineSkeleton width={200} />
-              </KvRow>
+              <StockDensity>
+                <KvRow label="Repository">
+                  <LineSkeleton width={200} />
+                </KvRow>
+              </StockDensity>
             )}
           {category === "github" && (
             <>
