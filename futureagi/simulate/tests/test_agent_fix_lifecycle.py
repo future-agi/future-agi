@@ -1579,3 +1579,49 @@ class TestStaleRecheckAndDisposition:
 
         asyncio.run(_run_wf())
         assert calls == ["prepare:run-123", "advance:run-123"]
+
+
+def test_drop_variation_rows_locks_suite_version_and_rechecks_newer_epoch():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+    from uuid import uuid4
+
+    from simulate.services import agent_fix_runs
+
+    events = []
+    fix_run = SimpleNamespace(
+        id=uuid4(),
+        suite_version=SimpleNamespace(id=uuid4()),
+        suite_version_id=uuid4(),
+        environment_id=uuid4(),
+        created_at="2026-12-20T00:00:00Z",
+    )
+
+    mock_sv_qs = MagicMock()
+    mock_sv_qs.filter.return_value.first.side_effect = lambda: events.append("lock_sv")
+
+    mock_run_qs = MagicMock()
+
+    def check_newer(**kwargs):
+        events.append("check_newer")
+        res = MagicMock()
+        res.exists.return_value = True
+        return res
+
+    mock_run_qs.filter.side_effect = check_newer
+
+    with (
+        patch.object(agent_fix_runs, "written_variations", return_value=["var-1"]),
+        patch.object(
+            agent_fix_runs.HarnessSuiteVersion.no_workspace_objects,
+            "select_for_update",
+            return_value=mock_sv_qs,
+        ),
+        patch.object(agent_fix_runs.AgentFixRun, "no_workspace_objects", mock_run_qs),
+        patch.object(agent_fix_runs.transaction, "atomic") as mock_atomic,
+    ):
+        mock_atomic.return_value.__enter__.return_value = None
+        mock_atomic.return_value.__exit__.return_value = False
+        assert agent_fix_runs.drop_variation_rows(fix_run) is True
+
+    assert events == ["lock_sv", "check_newer"]

@@ -659,7 +659,9 @@ def trace_mirror_only(monkeypatch):
     statements after tracer_trace is marked unverified are their sample read
     and its coverage re-inventory. On a loaded runner those ran out of the
     shared wall and read ``timeout``. They say nothing about this plan, so
-    they are not issued. The production budgets and clock are unchanged.
+    they are not issued. This fixture only narrows ``MONITORED_TABLES``; row
+    budgets and timeouts come from the test's own fixtures (such as
+    ``small_budget`` and the module's autouse ``login_tolerant_timeouts``).
     """
     from tracer.services.clickhouse import consistency
 
@@ -686,8 +688,8 @@ def test_current_mirror_whose_newest_part_exceeds_the_budget_is_healthy(
     fresh prefix would not establish the exact maximum. Skip the data read and
     explicitly report unverified without degrading health. Only tracer_trace
     is checked (``trace_mirror_only``): the plan ends after one schema read
-    and one part inventory, both still under the production wall, with no
-    sample read or coverage re-inventory left for that wall to cut short.
+    and one part inventory, with no sample read or coverage re-inventory left
+    for the check timeout to cut short.
     """
     layout, admin, database, users = oversized_batch
     parts = _active_parts(admin)

@@ -128,3 +128,13 @@ export const MAX_CONCURRENT_NODES_LIMIT = 2147483647;
 export const MAX_CONCURRENT_NODES_TOO_LARGE_ERROR = `Step concurrency must be at most ${MAX_CONCURRENT_NODES_LIMIT}.`;
 export const MAX_CONCURRENT_NODES_SAVE_FAILED =
   "Could not save step concurrency. Try again.";
+
+// Multimodal image support
+export const IMAGE_ACCEPTED_TYPES = {
+  "image/png": [".png"],
+  "image/jpeg": [".jpg", ".jpeg"],
+  "image/webp": [".webp"],
+  "image/gif": [".gif"],
+};
+export const MAX_IMAGE_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB
+export const IMAGE_URL_RE = /^https?:\/\/.+\.(png|jpe?g|webp|gif)(\?.*)?$/i;
