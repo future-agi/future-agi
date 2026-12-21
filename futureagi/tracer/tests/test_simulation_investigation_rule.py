@@ -743,8 +743,11 @@ def test_start_check_uses_force_primary_and_exists_and_one_call_set(
 def test_run_results_v3_avoids_per_request_connected_call_recount(
     auth_client, organization, workspace, monkeypatch
 ):
+    from django.core.cache import cache
+
     from simulate.views import run_results_v3
 
+    cache.clear()
     execution = _eligible_run(
         organization, workspace, TestExecution.ExecutionStatus.COMPLETED
     )
@@ -756,7 +759,14 @@ def test_run_results_v3_avoids_per_request_connected_call_recount(
         return orig(exc)
 
     monkeypatch.setattr(run_results_v3, "connected_call_count", _spy)
-    response = auth_client.get(f"/simulate/v3/test-executions/{execution.id}/calls/")
-    assert response.status_code == 200
-    assert response.json()["execution"]["connected_calls"] >= 15
-    assert calls == []
+    url = f"/simulate/v3/test-executions/{execution.id}/calls/"
+    first = auth_client.get(url)
+    second = auth_client.get(url)
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["execution"]["connected_calls"] >= 15
+    assert (
+        second.json()["execution"]["connected_calls"]
+        == first.json()["execution"]["connected_calls"]
+    )
+    assert calls == [execution.id]

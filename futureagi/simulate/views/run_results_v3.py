@@ -15,6 +15,7 @@ from itertools import islice
 from typing import Any, get_args
 
 import structlog
+from django.core.cache import cache
 from django.db.models import Count, Max, Q, QuerySet
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -1224,22 +1225,26 @@ def must_pass_failures(execution: TestExecution) -> list[str]:
 _UNSET: Any = object()
 
 
-def _connected_calls_from_rows(rows: list[dict[str, Any]]) -> int | None:
-    """Count connected calls from already-loaded execution rows without a DB recount."""
-    if not rows:
-        return 0
-    required = ("simulation_call_type", "status", "duration_seconds")
-    if not all(key in rows[0] for key in required):
-        return None
-    text_type = CallExecution.SimulationCallType.TEXT
-    completed = CallExecution.CallStatus.COMPLETED
-    count = 0
-    for row in rows:
-        if row["simulation_call_type"] == text_type:
-            if row["status"] == completed:
-                count += 1
-        elif (row["duration_seconds"] or 0) > 0:
-            count += 1
+def _cached_connected_calls(
+    execution: TestExecution,
+    *,
+    total: int | None = None,
+    watermark: Any = None,
+) -> int:
+    """Return ``connected_call_count(execution)``, cached for settled runs."""
+    facets_key, timeout = facets_cache_spec(
+        execution,
+        total=total,
+        watermark=watermark,
+    )
+    if facets_key is None:
+        return connected_call_count(execution)
+    cache_key = f"{facets_key}:connected_calls"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return int(cached)
+    count = connected_call_count(execution)
+    cache.set(cache_key, count, timeout)
     return count
 
 
@@ -1518,7 +1523,11 @@ class RunCallsV3View(APIView):
             if is_coding_agent
             else regrade_drift_for_execution(execution, live_evals=live_evals)
         )
-        connected_calls = _connected_calls_from_rows(calls_page["execution_rows"])
+        connected_calls = _cached_connected_calls(
+            execution,
+            total=calls_page["execution_summary"]["total"],
+            watermark=calls_page.get("watermark"),
+        )
         response = {
             "execution": {
                 **_execution_payload(
@@ -1722,9 +1731,13 @@ def _withhold_call_detail(
     hold themselves. The fields the detail builds beyond the serializer's own
     (``added``: read from the call's metadata, provider data, eval results and
     earlier attempts) and the merged eval metrics are served with no URL at
-    all (``without_urls``), as is every field with ``every_url``. Changes
-    ``data`` in place.
+    all (``without_urls``), as is every field with ``every_url``. Phase 2
+    graded/visual replay panels (``document_grade``, ``geo_replay``,
+    ``proof_trace``, ``aesthetic_verdict``) are stripped whenever recordings
+    are withheld. Changes ``data`` in place.
     """
+    from simulate.services.browser_surface import VISUAL_EVIDENCE_WITHHOLD_KEYS
+
     source = {
         **call_recording_source(call),
         # Read from the prefetch both callers make.
@@ -1741,6 +1754,10 @@ def _withhold_call_detail(
     for key in (*added, "eval_metrics"):
         if key in data:
             data[key] = without_urls(data[key])
+    visual_evidence = data.get("visual_evidence")
+    if isinstance(visual_evidence, dict):
+        for panel_key in VISUAL_EVIDENCE_WITHHOLD_KEYS:
+            visual_evidence.pop(panel_key, None)
     if every_url:
         withhold_every_url(data)
 
