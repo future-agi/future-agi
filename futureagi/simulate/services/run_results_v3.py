@@ -91,12 +91,10 @@ from simulate.types import (
 from simulate.utils.eval_summary import iter_live_eval_outputs
 from simulate.utils.processing_outcomes import (
     CONCURRENCY_LIMIT_REASON,
-    is_concurrency_limit_failure,
-)
-from simulate.utils.processing_outcomes import (
     HARNESS_VERDICT_WITHHELD_KEY,
     REASON_INPUT_MISSING,
     SILENT_AGENT_SKIP_REASON,
+    is_concurrency_limit_failure,
     is_harness_verdict_withheld,
 )
 from simulate.utils.scenario_rows import org_cells

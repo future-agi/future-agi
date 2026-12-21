@@ -106,7 +106,9 @@ class TestConcurrencyLimitCallSurfacing:
             eval_outputs={},
         )
 
-        response = auth_client.get(f"/simulate/v3/test-executions/{execution.id}/calls/")
+        response = auth_client.get(
+            f"/simulate/v3/test-executions/{execution.id}/calls/"
+        )
         assert response.status_code == status.HTTP_200_OK, response.content
         rows = {item["id"]: item for item in response.json()["results"]}
 
@@ -155,6 +157,5 @@ class TestConcurrencyLimitCallSurfacing:
         assert call.call_metadata["processing_skipped"] is True
         assert call.call_metadata["processing_skip_reason"] == CONCURRENCY_LIMIT_REASON
         assert (
-            call.eval_outputs[str(eval_config.id)]["reason"]
-            == CONCURRENCY_LIMIT_REASON
+            call.eval_outputs[str(eval_config.id)]["reason"] == CONCURRENCY_LIMIT_REASON
         )

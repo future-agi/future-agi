@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any, Optional
+from typing import Any
 
 SILENT_AGENT_SKIP_REASON = "The agent never answered."
 CONCURRENCY_LIMIT_REASON = (
@@ -21,7 +21,7 @@ _CONCURRENCY_LIMIT_RE = re.compile(
 )
 
 
-def is_concurrency_limit_failure(*values: Optional[str]) -> bool:
+def is_concurrency_limit_failure(*values: str | None) -> bool:
     """Return True when any call error or ended_reason indicates a concurrency limit failure."""
     return any(
         isinstance(value, str)
@@ -29,6 +29,7 @@ def is_concurrency_limit_failure(*values: Optional[str]) -> bool:
         and _CONCURRENCY_LIMIT_RE.search(value) is not None
         for value in values
     )
+
 
 # Dedicated key for withheld harness verdicts; platform eval jobs overwrite
 # ``processing_skip_reason`` but never this key.
