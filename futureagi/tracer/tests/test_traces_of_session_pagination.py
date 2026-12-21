@@ -1028,3 +1028,114 @@ class TestTracesOfSessionPagination:
             c.args[0] for c in mock_logger.warning.call_args_list if c.args
         ]
         assert "trace_list_content_replay_incomplete" in warning_events
+
+    @pytest.mark.parametrize(
+        "request_mode",
+        ("attribute_keys", "span_attribute_filters"),
+    )
+    def test_requested_span_attributes_never_clobber_typed_core_cells(
+        self, request_mode
+    ):
+        """Requested span attributes matching typed core columns must never
+        overwrite core cells, while non-core custom attributes still pass through
+        and the response remains valid against TraceObserveListResponseSerializer."""
+        from tracer.serializers.trace import TraceObserveListResponseSerializer
+
+        project_id = str(uuid.uuid4())
+        trace_id = str(uuid.uuid4())
+        trace_rows = [
+            {
+                "project_id": project_id,
+                "trace_id": trace_id,
+                "start_time": datetime(2026, 8, 15, 12, 0, 0, tzinfo=UTC),
+                "status": "SUCCESS",
+                "latency_ms": 12.5,
+                "model": "gpt-4o",
+                "provider": "openai",
+                "cost": 0.02,
+            }
+        ]
+
+        def projected(key, value):
+            return {
+                "project_id": project_id,
+                "trace_id": trace_id,
+                "attribute_key": key,
+                "attribute_value_json": json.dumps(value),
+            }
+
+        conflicting_attrs = [
+            projected("user_id", 12345),
+            projected("status", 200),
+            projected("latency", "1.2s"),
+            projected("model", {"name": "x"}),
+            projected("cost", "free"),
+            projected("custom_attr", "v"),
+        ]
+        analytics = self._routing_analytics(
+            trace_rows=trace_rows,
+            attribute_rows=conflicting_attrs,
+        )
+
+        if request_mode == "attribute_keys":
+            validated_extra = {
+                "attribute_keys": [
+                    "user_id",
+                    "status",
+                    "latency",
+                    "model",
+                    "cost",
+                    "custom_attr",
+                ],
+            }
+        else:
+            validated_extra = {
+                "filters": [
+                    {
+                        "column_id": key,
+                        "filter_config": {
+                            "filter_type": "text",
+                            "filter_op": "in",
+                            "filter_value": [filter_val],
+                            "col_type": "SPAN_ATTRIBUTE",
+                        },
+                    }
+                    for key, filter_val in (
+                        ("user_id", "12345"),
+                        ("status", "200"),
+                        ("latency", "1.2s"),
+                        ("model", "x"),
+                        ("cost", "free"),
+                        ("custom_attr", "v"),
+                    )
+                ],
+            }
+
+        with mock.patch(
+            "tracer.services.clickhouse.v2.query_builders.trace_list."
+            "TraceListQueryBuilderV2.resolve_user_ids_for_trace_identities",
+            return_value=SimpleNamespace(
+                data=[
+                    {
+                        "project_id": project_id,
+                        "trace_id": trace_id,
+                        "user_id": "core-user",
+                    }
+                ]
+            ),
+        ):
+            row, payload = self._list_page(analytics, trace_rows, **validated_extra)
+
+        # (a) Typed core cells keep their core values and types.
+        assert row["user_id"] == "core-user"
+        assert isinstance(row["user_id"], str)
+        assert row["status"] == "SUCCESS"
+        assert row["latency"] == 12.5
+        assert row["model"] == "gpt-4o"
+        assert row["cost"] == 0.02
+        # (b) Non-core custom attribute still passes through.
+        assert row["custom_attr"] == "v"
+        # (c) Wire payload validates cleanly against the response contract.
+        wire = json.loads(json.dumps({"status": True, "result": payload}, default=str))
+        serializer = TraceObserveListResponseSerializer(data=wire)
+        assert serializer.is_valid(), serializer.errors
