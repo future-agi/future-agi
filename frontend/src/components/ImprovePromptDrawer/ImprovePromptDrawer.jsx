@@ -23,6 +23,8 @@ import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 import { useActiveSocket } from "src/hooks/use-active-socket";
 import SideDrawer from "src/components/side-drawer";
 
+export const IMPROVE_PROMPT_TIMEOUT_MS = 120_000;
+
 const schema = z.object({
   prompt: z.string().min(1, "Prompt is required"),
 });
@@ -42,10 +44,19 @@ export default function ImprovePromptDrawer({
   const [streamedText, setStreamedText] = useState("");
   const [loadingStage, setLoadingStage] = useState("");
   const [isImprovingPrompt, setIsImprovingPrompt] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
   const [followUpPrompts, setFollowUpPrompts] = useState([]);
   const followUpMessagesContainerRef = useRef(null);
   const [promptHistory, setPromptHistory] = useState([]);
   const scrollTimeoutRef = useRef(null);
+  const generationTimeoutRef = useRef(null);
+
+  const clearGenerationTimeout = () => {
+    if (generationTimeoutRef.current) {
+      clearTimeout(generationTimeoutRef.current);
+      generationTimeoutRef.current = null;
+    }
+  };
   const improvedPromptCloseClicked = useRef(false);
   const [activeSocketRef, closeActiveSocket] = useActiveSocket();
   const promptStreamUrl = usePromptStreamUrl();
@@ -93,24 +104,52 @@ export default function ImprovePromptDrawer({
         // one from llm streaming activity completion and one canonical final completion.
         // settled ensures we resolve/reject only once.
         let settled = false;
+        let accumulatedStream = "";
         const isSettled = () => settled;
         const markSettled = () => {
           settled = true;
+          clearGenerationTimeout();
         };
         const resetImprovementState = () => {
+          clearGenerationTimeout();
           setIsImprovingPrompt(false);
           setLoadingStage("");
+          setStreamedText("");
+        };
+        const failImprovement = (message, err) => {
+          if (settled) return;
+          markSettled();
+          resetImprovementState();
+          setErrorMessage(message);
+          enqueueSnackbar(message, { variant: "error" });
+          closeActiveSocket();
+          if (promptHistory.length > 0) {
+            setCurrentPrompt(promptHistory.length - 1);
+          }
+          reject(err ?? new Error(message));
+        };
+        const armGenerationTimeout = () => {
+          clearGenerationTimeout();
+          generationTimeoutRef.current = setTimeout(() => {
+            failImprovement(
+              "Prompt improvement timed out. Please try again.",
+            );
+          }, IMPROVE_PROMPT_TIMEOUT_MS);
         };
         const completeImprovement = (message, promptText) => {
           if (settled || !promptText) return;
-          settled = true;
+          markSettled();
+          setErrorMessage("");
           setStreamedText("");
+          setLoadingStage("");
           setIsImprovingPrompt(false);
           const copy = [...promptHistory, promptText];
           setPromptHistory(copy);
           setCurrentPrompt(copy.length - 1);
           resolve(message);
         };
+
+        armGenerationTimeout();
 
         // @ts-ignore
         const socket = runPromptOverSocket({
@@ -128,12 +167,20 @@ export default function ImprovePromptDrawer({
               wsData,
               isSettled,
               markSettled,
-              cleanup: resetImprovementState,
+              cleanup: () => {
+                resetImprovementState();
+                setErrorMessage(
+                  wsData?.error ||
+                    wsData?.message ||
+                    "Failed to improve prompt",
+                );
+              },
               reject,
               defaultMessage: "Failed to improve prompt",
             });
             if (handled) return;
             if (wsData?.type !== "improve_prompt") return;
+            armGenerationTimeout();
             const generatePromptData = wsData;
             const current_activity = generatePromptData?.current_activity;
             if (current_activity) {
@@ -141,58 +188,59 @@ export default function ImprovePromptDrawer({
             }
             const status = generatePromptData?.status;
             if (status === "error") {
-              enqueueSnackbar(
+              failImprovement(
                 generatePromptData?.error || "Failed to improve prompt",
-                {
-                  variant: "error",
-                },
               );
-              setIsImprovingPrompt(false);
-              setLoadingStage("");
-              if (promptHistory.length > 0) {
-                setCurrentPrompt(promptHistory.length - 1);
-              }
               return;
             }
             if (
               status === "running" &&
               current_activity === "generate_refined_prompt"
             ) {
-              setStreamedText((prev) => prev + generatePromptData?.chunk);
+              const chunk = generatePromptData?.chunk || "";
+              accumulatedStream += chunk;
+              setStreamedText((prev) => prev + chunk);
             } else if (status === "completed") {
               // Complete only on canonical final prompt, or final-stage chunk completion
+              const isFinalCompletion =
+                "prompt" in generatePromptData ||
+                current_activity === "generate_refined_prompt";
               const promptText =
                 generatePromptData?.prompt ||
                 (current_activity === "generate_refined_prompt"
-                  ? generatePromptData?.chunk
+                  ? generatePromptData?.chunk || accumulatedStream
                   : "");
-              completeImprovement(data, promptText);
+              if (promptText && String(promptText).trim()) {
+                completeImprovement(data, promptText);
+              } else if (isFinalCompletion) {
+                failImprovement(
+                  "Prompt improvement returned an empty result. Please try again.",
+                );
+              }
             }
           },
           onError: (err) => {
-            enqueueSnackbar(
+            failImprovement(
               typeof err === "string"
                 ? err
                 : "Failed to connect. Please try again.",
-              {
-                variant: "error",
-              },
+              err,
             );
-            reject(err);
           },
           onClose: (event) => {
             const handled = handleAuthFailClose({
               event,
               isSettled,
               markSettled,
-              cleanup: () => setIsImprovingPrompt(false),
+              cleanup: () => {
+                resetImprovementState();
+                setErrorMessage("Failed to connect. Please try again.");
+              },
               reject,
             });
             if (handled) return;
-            if (settled) return;
-            settled = true;
-            setIsImprovingPrompt(false);
-            reject(
+            failImprovement(
+              "Connection closed before prompt improvement completed. Please try again.",
               new Error("WebSocket closed before prompt improvement completed"),
             );
           },
@@ -211,6 +259,8 @@ export default function ImprovePromptDrawer({
   });
 
   const hadnleImprovePrompt = (data) => {
+    setErrorMessage("");
+    setStreamedText("");
     setLoadingStage("generate_planning");
     setIsImprovingPrompt(true);
     const promptData = { ...data };
@@ -246,12 +296,15 @@ export default function ImprovePromptDrawer({
   };
 
   const handleClose = () => {
+    clearGenerationTimeout();
     closeActiveSocket();
     onClose();
     setShowImrpovedPrompt(false);
     setOpenConfirmDialog(false);
     setFollowUpPrompts([]);
     setLoadingStage("");
+    setStreamedText("");
+    setErrorMessage("");
     setPromptHistory([]);
     setIsImprovingPrompt(false);
     reset();
@@ -302,9 +355,10 @@ export default function ImprovePromptDrawer({
   // show leave site warning when prompt is being generated
   useBeforeUnload(isImprovingPrompt || promptHistory?.length > 0);
 
-  // cleanup scroll timeout on unmount (socket cleanup handled by useActiveSocket)
+  // cleanup scroll & generation timeouts on unmount (socket cleanup handled by useActiveSocket)
   useEffect(() => {
     return () => {
+      clearGenerationTimeout();
       if (scrollTimeoutRef.current) {
         clearTimeout(scrollTimeoutRef.current);
         scrollTimeoutRef.current = null;
@@ -360,6 +414,7 @@ export default function ImprovePromptDrawer({
               promptController={promptController}
               loadingStage={loadingStage}
               streamedText={streamedText}
+              errorMessage={errorMessage}
             />
           </Collapse>
         </Box>
