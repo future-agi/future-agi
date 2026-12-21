@@ -9,10 +9,11 @@ This ensures OTel context (trace/span info) is propagated to the sync thread.
 """
 
 from contextlib import contextmanager
+from typing import Any
 from uuid import UUID
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import IntegrityError, close_old_connections, transaction
+from django.db import DatabaseError, IntegrityError, close_old_connections, transaction
 from django.utils import timezone
 from temporalio import activity
 
@@ -401,14 +402,17 @@ def _superseded_result(node_id: str) -> dict:
 
 
 def _repeat_is_safe(runner, config: dict) -> bool:
-    """Whether the runner says running the node again is safe (default: no)."""
-    try:
-        return bool(runner.is_repeat_safe(config))
-    except Exception:
-        return False
+    """Whether the runner says running the node again is safe (default: no).
+
+    A runner whose answer raises fails the node: the caller is inside the node's
+    own error handling, which records the failure and does not run the node.
+    """
+    return bool(runner.is_repeat_safe(config))
 
 
-def _claim_node_execution(graph_execution_id: str, node_id: str, attempt: int):
+def _claim_node_execution(
+    graph_execution_id: str, node_id: str, attempt: int
+) -> tuple[Any, bool, dict | None]:
     """Take the node's row for this attempt.
 
     A RUNNING row does not say why it is RUNNING: the first attempt's worker may
@@ -451,7 +455,7 @@ def _claim_node_execution(graph_execution_id: str, node_id: str, attempt: int):
         activity.logger.warning(
             f"Node {node_id} is already {row.status}; not running it again"
         )
-        recorded = {
+        recorded: dict[str, Any] = {
             "node_id": node_id,
             "status": row.status.upper(),
             "outputs": {},
@@ -733,7 +737,9 @@ def _record_node_failed_before_run(
                 "error_message": error,
             },
         )
-    except Exception:
+    except (DatabaseError, ValueError):
+        # A database error, or an id that is not a UUID: the activity still
+        # returns FAILED to the workflow; only the row is missing.
         activity.logger.exception(
             f"Could not record node {node_id} as failed (graph_execution_id={graph_execution_id})"
         )
