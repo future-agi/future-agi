@@ -125,9 +125,7 @@ def read_observe_page(job, cursor):
     view.request = request_obj
     view.action = method
     view.kwargs = {}
-    with workspace_context(
-        workspace, organization=project.organization, user=user
-    ):
+    with workspace_context(workspace, organization=project.organization, user=user):
         # Background pages are not bound by the interactive header's wall,
         # but still have a finite per-page deadline inside the job deadline.
         deadline_key = (
