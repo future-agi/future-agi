@@ -17,7 +17,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
-	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // Bounds of a Connected Account health-probe test run. The route is strictly a
@@ -404,33 +403,10 @@ func (s *Server) poolTestProvider(workspaceID string, sel *accountpool.SelectedA
 	if secret == "" {
 		return nil, "", errPoolProviderBuild
 	}
-	var p providers.Provider
-	if accountpool.IsCodexOAuthAccount(sel.Account, sel.Credentials) {
-		chatgptAcctID := sel.Account.ChatGPTAccountID
-		if chatgptAcctID == "" {
-			chatgptAcctID = sel.Credentials.ChatGPTAccountID
-		}
-		// Never forward OAuth tokens to a custom base_url; always pin Codex to official DefaultCodexResponsesURL.
-		p = accountpool.NewCodexUpstreamProvider(secret, chatgptAcctID, "", nil)
-	} else {
-		baseURL := ""
-		if !accountpool.IsOAuthAuthType(sel.Account.AuthType) {
-			if sel.Account.BaseURL != "" && !accountpool.IsAllowedProviderBaseURL(sel.Account.Provider, sel.Account.AuthType, sel.Account.OAuthProvider, sel.Account.BaseURL) {
-				return nil, "", errPoolProviderBuild
-			}
-			baseURL = sel.Account.BaseURL
-		}
-		tcfg := &tenant.ProviderConfig{
-			Enabled: true,
-			APIKey:  secret,
-			BaseURL: baseURL,
-			Models:  sel.Account.Models,
-		}
-		var err error
-		p, err = s.handlers.orgProviderCache.GetOrCreateWithTenantConfig(poolProviderCacheOrg(workspaceID, sel.Account.ID, secret), sel.Account.Provider, secret, tcfg)
-		if err != nil || p == nil {
-			return nil, "", errPoolProviderBuild
-		}
+	allowCfgBase := s.handlers != nil && s.handlers.allowConfigBaseURLForOAuth
+	p, err := buildAccountPoolProviderWithOptions(s.handlers.orgProviderCache, s.copilotPoolCache, workspaceID, sel, secret, allowCfgBase)
+	if err != nil || p == nil {
+		return nil, "", errPoolProviderBuild
 	}
 	upstream := model
 	if prefix, suffix, ok := strings.Cut(model, "/"); ok && strings.EqualFold(prefix, sel.Account.Provider) {
