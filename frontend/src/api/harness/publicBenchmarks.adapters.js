@@ -105,6 +105,18 @@ export const benchmarkCatalogEntryFromApi = (raw) => {
     accessStatus: raw.access_status || "available",
     accessLabel: raw.access_label || null,
     accessNote: raw.access_note || null,
+    licenseSpdx: raw.license_spdx || null,
+    licenseLabel: raw.license_label || null,
+    commercialUse:
+      typeof raw.commercial_use === "boolean" ? raw.commercial_use : null,
+    backedTaskCount:
+      typeof raw.backed_task_count === "number" ? raw.backed_task_count : null,
+    evaluationOnly:
+      typeof raw.evaluation_only === "boolean"
+        ? raw.evaluation_only
+        : Boolean(raw.test_only),
+    module: raw.module || null,
+    attribution: raw.attribution || null,
     defaultRuntimeConfig: raw.default_runtime_config || null,
     upstreamRuntimeConfig: raw.upstream_runtime_config || null,
     knownFailureTask: raw.known_failure_task || null,
@@ -267,6 +279,19 @@ export const benchmarkReleaseFromApi = (raw) => {
     metricName: raw.metric_name || null,
     repeats: raw.repeats ?? null,
     license: raw.license || null,
+    licenseSpdx: raw.license_spdx || null,
+    licenseLabel: raw.license_label || null,
+    commercialUse:
+      typeof raw.commercial_use === "boolean" ? raw.commercial_use : null,
+    backedTaskCount:
+      typeof raw.backed_task_count === "number" ? raw.backed_task_count : null,
+    evaluationOnly:
+      typeof raw.evaluation_only === "boolean"
+        ? raw.evaluation_only
+        : Boolean(raw.test_only),
+    domain: raw.domain || null,
+    module: raw.module || null,
+    attribution: raw.attribution || null,
     isSubset: Boolean(raw.is_subset),
     subsetLabel: raw.subset_label || null,
     upstreamTotalTasks: raw.upstream_total_tasks ?? null,

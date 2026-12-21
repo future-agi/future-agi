@@ -275,6 +275,7 @@ from model_hub.services.derived_variable_service import (
     rename_derived_variables_in_run_prompter,
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
+from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
@@ -752,12 +753,7 @@ def _scoped_eval_template(request: Any, template_id: object) -> EvalTemplate | N
     template_uuid = _uuid_or_none(template_id)
     if organization is None or template_uuid is None:
         return None
-    return EvalTemplate.no_workspace_objects.filter(
-        Q(organization=organization)
-        | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
-        id=template_uuid,
-        deleted=False,
-    ).first()
+    return scoped_eval_template(organization, template_uuid)
 
 
 def _datasets_in_request_scope(request: Any, dataset_ids: list[Any]) -> bool:
@@ -14499,13 +14495,13 @@ class DuplicateRowsView(APIView):
                 return self._gm.not_found("Dataset not found")
 
             # Get max order to append new rows at the end
-            last_row = (
-                Row.all_objects.filter(dataset=dataset).order_by("-created_at").first()
+            last_order = (
+                Row.all_objects.filter(dataset=dataset)
+                .order_by("-order")
+                .values_list("order", flat=True)
+                .first()
             )
-            if last_row:
-                max_order = last_row.order
-            else:
-                max_order = -1
+            max_order = -1 if last_order is None else last_order
 
             new_rows = []
             new_cells = []

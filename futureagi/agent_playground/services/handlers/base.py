@@ -6,6 +6,10 @@ from typing import Any, ClassVar
 from agent_playground.models.node import Node
 from agent_playground.services.node_crud import _replace_output_ports
 
+DERIVED_PORTS_MESSAGE = (
+    "Ports of this node are derived from its config and cannot be edited"
+)
+
 
 class NodePortHandler(abc.ABC):
     """Base class for node port creation handlers.
@@ -16,6 +20,8 @@ class NodePortHandler(abc.ABC):
 
     # Only the llm_prompt handler owns a PromptTemplateNode.
     accepts_prompt_template: ClassVar[bool] = False
+    # Ports are derived from config; clients cannot set or rename them.
+    derives_ports: ClassVar[bool] = False
 
     @abc.abstractmethod
     def handle(

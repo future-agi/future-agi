@@ -13,6 +13,7 @@ from PIL import Image
 
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 from ee.evals.llm.agent_evaluator.evaluator import (
     AgentEvaluator,
     _EvalConversation,
@@ -419,7 +420,7 @@ class ErrorLocalizer:
         self.evaluation_explanation = evaluation_explanation
         self.choices = choices
         self.organization_id = organization_id
-        self.cost = {"total_cost": 0.0}
+        self.cost: dict[str, Any] = {"total_cost": 0.0}
 
     @cached_property
     def _llm(self) -> LLM:
@@ -430,7 +431,21 @@ class ErrorLocalizer:
             provider=ModelConfigs.VERTEX_GEMINI_3_7_FLASH.provider,
         )
 
+    def _mark_cost_unknown(self, *, stage: str, source: str) -> None:
+        """A stage's model has no known price: the run's cost is unknown, in the
+        same form as an LLM object's cost (no total, source "unknown"), and stays
+        unknown whatever a later stage adds."""
+        self.cost = {
+            "total_cost": None,
+            "prompt_cost": None,
+            "completion_cost": None,
+            "pricing_source": "unknown",
+        }
+        logger.warning("el_cost_unknown", stage=stage, source=source)
+
     def _accumulate_cost(self, *, stage: str, source: str, contribution: float) -> None:
+        if cost_is_unknown(self.cost):
+            return
         running = float(self.cost.get("total_cost", 0) or 0) + float(contribution or 0)
         self.cost["total_cost"] = running
         logger.debug(
@@ -538,14 +553,17 @@ class ErrorLocalizer:
             input_keys=keys,
             picked=picked,
         )
-        picker_cost = float(
-            (getattr(self._llm, "cost", {}) or {}).get("total_cost", 0) or 0
-        )
-        self._accumulate_cost(
-            stage="picker_llm",
-            source="self._llm.cost.total_cost",
-            contribution=picker_cost,
-        )
+        picker_llm_cost = getattr(self._llm, "cost", {}) or {}
+        if cost_is_unknown(picker_llm_cost):
+            self._mark_cost_unknown(
+                stage="picker_llm", source="self._llm.cost.total_cost"
+            )
+        else:
+            self._accumulate_cost(
+                stage="picker_llm",
+                source="self._llm.cost.total_cost",
+                contribution=float(picker_llm_cost.get("total_cost", 0) or 0),
+            )
         return picked
 
     def _localize(
@@ -806,6 +824,7 @@ class ErrorLocalizer:
             )
         else:
             agentloop_cost = 0.0
+            agentloop_unknown = False
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -829,16 +848,25 @@ class ErrorLocalizer:
                 calculated = (
                     calculate_total_cost(self._llm.model_name, token_usage) or {}
                 )
+                agentloop_unknown = cost_is_unknown(calculated)
                 agentloop_cost = float(calculated.get("total_cost", 0) or 0)
             except Exception as exc:
+                # No price came back: the cost is unknown, not 0.
+                agentloop_unknown = True
                 logger.warning(
                     "el_cost_token_fallback_failed", run_id=run_id, error=str(exc)
                 )
-            self._accumulate_cost(
-                stage="agentloop_llm",
-                source="token_count_helper.calculate_total_cost",
-                contribution=agentloop_cost,
-            )
+            if agentloop_unknown:
+                self._mark_cost_unknown(
+                    stage="agentloop_llm",
+                    source="token_count_helper.calculate_total_cost",
+                )
+            else:
+                self._accumulate_cost(
+                    stage="agentloop_llm",
+                    source="token_count_helper.calculate_total_cost",
+                    contribution=agentloop_cost,
+                )
         content = result.get("content") if isinstance(result, dict) else None
 
         entries = []
