@@ -34,8 +34,8 @@ export default function MetadataContent({ metadata = {} }) {
             <ShowComponent condition={metadataIconMapper?.[key]}>
               <SvgColor
                 sx={{
-                  height: "16px",
-                  width: "16px",
+                  height: "14px",
+                  width: "14px",
                   color: "text.primary",
                 }}
                 src={metadataIconMapper[key]}

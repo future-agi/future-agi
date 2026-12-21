@@ -141,7 +141,7 @@ function TreeItem({
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={16}
+                width={14}
               />
             </IconButton>
           )}
@@ -262,7 +262,7 @@ function Kpi({ label, value, compare, tone }) {
         color="text.secondary"
         component="div"
         noWrap
-        sx={{ lineHeight: "16px" }}
+        sx={{ lineHeight: "14px" }}
       >
         {label}
       </Typography>
@@ -273,7 +273,7 @@ function Kpi({ label, value, compare, tone }) {
           fontWeight: 600,
           fontVariantNumeric: "tabular-nums",
           color: tone ? toneColor(theme, tone) : "text.primary",
-          lineHeight: "20px",
+          lineHeight: "18px",
         }}
       >
         {value}
@@ -487,7 +487,7 @@ function NotableSentences({ notes }) {
                 icon={
                   higher ? "solar:arrow-up-linear" : "solar:arrow-down-linear"
                 }
-                width={14}
+                width={13}
                 sx={{
                   mt: "3px",
                   flexShrink: 0,
@@ -615,7 +615,7 @@ function Pager({ offset, count, total, onOffset }) {
         disabled={offset === 0}
         onClick={() => onOffset(Math.max(0, offset - UNITS_PAGE))}
       >
-        <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+        <Iconify icon="solar:alt-arrow-left-linear" width={16} />
       </IconButton>
       <IconButton
         size="small"
@@ -623,7 +623,7 @@ function Pager({ offset, count, total, onOffset }) {
         disabled={last >= total}
         onClick={() => onOffset(offset + UNITS_PAGE)}
       >
-        <Iconify icon="solar:alt-arrow-right-linear" width={18} />
+        <Iconify icon="solar:alt-arrow-right-linear" width={16} />
       </IconButton>
     </Stack>
   );
@@ -861,7 +861,7 @@ function ItemsTable({ units, unit, onOpen }) {
                 <Iconify
                   className="go"
                   icon="solar:arrow-right-up-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled", mt: "10px" }}
                 />
               </TableCell>
@@ -903,7 +903,7 @@ function MoreMenu({
         {busy ? (
           <CircularProgress size={16} thickness={5} />
         ) : (
-          <Iconify icon="solar:menu-dots-bold" width={18} />
+          <Iconify icon="solar:menu-dots-bold" width={16} />
         )}
       </IconButton>
       <Menu
@@ -920,7 +920,7 @@ function MoreMenu({
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:structure-linear" width={18} />
+            <Iconify icon="solar:structure-linear" width={16} />
           </ListItemIcon>
           <ListItemText
             primary="Find patterns inside"
@@ -936,7 +936,7 @@ function MoreMenu({
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:list-linear" width={18} />
+              <Iconify icon="solar:list-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               primary="Open all in grid"
@@ -1022,7 +1022,7 @@ export default function CategoryExplorer({
           size="small"
           color="inherit"
           onClick={onBack}
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
         >
           Back to report
         </Button>
@@ -1117,7 +1117,7 @@ export default function CategoryExplorer({
           size="small"
           color="inherit"
           onClick={onBack}
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
           sx={{ mb: 1.5, color: "text.secondary" }}
         >
           Back to report
@@ -1307,7 +1307,7 @@ export default function CategoryExplorer({
               size="small"
               variant="outlined"
               startIcon={
-                <Iconify icon="solar:magic-stick-3-linear" width={16} />
+                <Iconify icon="solar:magic-stick-3-linear" width={14} />
               }
               endIcon={askDenied ? <EnterpriseMark compact /> : undefined}
               onClick={measure}

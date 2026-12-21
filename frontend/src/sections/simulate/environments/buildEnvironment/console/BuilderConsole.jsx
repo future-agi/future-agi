@@ -467,7 +467,7 @@ export default function BuilderConsole({
             color: "text.secondary",
           }}
         >
-          <Iconify icon="solar:chat-round-line-linear" width={13} />
+          <Iconify icon="solar:chat-round-line-linear" width={12} />
         </Box>
         <Box flex={1} minWidth={0}>
           <Typography
@@ -502,7 +502,7 @@ export default function BuilderConsole({
               size="small"
               sx={{ flexShrink: 0, color: "text.secondary" }}
             >
-              <Iconify icon="solar:double-alt-arrow-left-linear" width={16} />
+              <Iconify icon="solar:double-alt-arrow-left-linear" width={14} />
             </IconButton>
           </CustomTooltip>
         )}
@@ -549,7 +549,7 @@ export default function BuilderConsole({
                     color: "text.secondary",
                   }}
                 >
-                  <Iconify icon="solar:chat-round-line-linear" width={17} />
+                  <Iconify icon="solar:chat-round-line-linear" width={15} />
                 </Box>
                 <Typography
                   sx={{
@@ -637,7 +637,7 @@ export default function BuilderConsole({
                 >
                   <Iconify
                     icon="solar:magic-stick-3-linear"
-                    width={12}
+                    width={11}
                     sx={{ color: "text.secondary", flexShrink: 0 }}
                   />
                   <Typography
@@ -661,7 +661,7 @@ export default function BuilderConsole({
                   >
                     <Iconify
                       icon="solar:close-circle-linear"
-                      width={13}
+                      width={12}
                       sx={{ color: "text.disabled" }}
                     />
                   </IconButton>
@@ -695,7 +695,7 @@ export default function BuilderConsole({
                 >
                   <Iconify
                     icon="solar:paperclip-linear"
-                    width={12}
+                    width={11}
                     sx={{ color: "text.secondary", flexShrink: 0 }}
                   />
                   <Typography
@@ -756,7 +756,7 @@ export default function BuilderConsole({
                   >
                     <Iconify
                       icon="solar:close-circle-linear"
-                      width={13}
+                      width={12}
                       sx={{ color: "text.disabled" }}
                     />
                   </IconButton>
@@ -789,7 +789,7 @@ export default function BuilderConsole({
                 >
                   <Iconify
                     icon="solar:document-text-linear"
-                    width={12}
+                    width={11}
                     sx={{ color: "text.secondary", flexShrink: 0 }}
                   />
                   <Typography
@@ -809,7 +809,7 @@ export default function BuilderConsole({
                   >
                     <Iconify
                       icon="solar:close-circle-linear"
-                      width={13}
+                      width={12}
                       sx={{ color: "text.disabled" }}
                     />
                   </IconButton>
@@ -868,7 +868,7 @@ export default function BuilderConsole({
                     size="small"
                     sx={{ color: "text.secondary" }}
                   >
-                    <Iconify icon="solar:paperclip-linear" width={16} />
+                    <Iconify icon="solar:paperclip-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -891,7 +891,7 @@ export default function BuilderConsole({
                   size="small"
                   sx={{ color: "text.secondary" }}
                 >
-                  <Iconify icon="solar:paperclip-linear" width={16} />
+                  <Iconify icon="solar:paperclip-linear" width={14} />
                 </IconButton>
               </CustomTooltip>
             )}
@@ -956,7 +956,7 @@ export default function BuilderConsole({
                     borderColor: busy ? "transparent" : "divider",
                   }}
                 >
-                  <Iconify icon="solar:stop-bold" width={13} />
+                  <Iconify icon="solar:stop-bold" width={12} />
                 </IconButton>
               </Box>
             ) : (
@@ -983,7 +983,7 @@ export default function BuilderConsole({
                     },
                   }}
                 >
-                  <Iconify icon="solar:arrow-up-bold" width={15} />
+                  <Iconify icon="solar:arrow-up-bold" width={14} />
                 </IconButton>
               </ViewerLock>
             )}

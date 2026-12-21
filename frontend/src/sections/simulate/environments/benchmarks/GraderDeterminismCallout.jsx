@@ -34,7 +34,7 @@ export default function GraderDeterminismCallout({
     <Alert
       severity="info"
       variant="outlined"
-      icon={<Iconify icon="solar:shield-warning-linear" width={16} />}
+      icon={<Iconify icon="solar:shield-warning-linear" width={14} />}
       data-testid="grader-determinism-callout"
     >
       <Stack spacing={0.5}>

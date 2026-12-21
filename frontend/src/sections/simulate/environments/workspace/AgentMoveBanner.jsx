@@ -202,7 +202,7 @@ export default function AgentMoveBanner({ env, onOpenAgentVersions }) {
       >
         <Iconify
           icon="solar:danger-triangle-linear"
-          width={16}
+          width={14}
           sx={{ color: "status.warning.fg", flexShrink: 0 }}
         />
         <Typography
@@ -219,7 +219,7 @@ export default function AgentMoveBanner({ env, onOpenAgentVersions }) {
           {COPY.open}
         </Button>
         <IconButton size="small" aria-label={COPY.dismiss} onClick={dismiss}>
-          <Iconify icon="solar:close-circle-linear" width={16} />
+          <Iconify icon="solar:close-circle-linear" width={14} />
         </IconButton>
       </Stack>
     );

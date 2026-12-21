@@ -358,8 +358,8 @@ const SingleResult = ({
               >
                 <SvgColor
                   sx={{
-                    height: 16,
-                    width: 16,
+                    height: 14,
+                    width: 14,
                     color: selectedVersion?.is_draft
                       ? "divider"
                       : "text.primary",
@@ -405,8 +405,8 @@ const SingleResult = ({
               >
                 <SvgColor
                   sx={{
-                    height: 16,
-                    width: 16,
+                    height: 14,
+                    width: 14,
                     color: selectedVersion?.is_draft
                       ? "divider"
                       : "text.primary",

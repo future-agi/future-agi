@@ -41,7 +41,7 @@ const AudioErrorCard = ({ valueInfos, column }) => {
                 splitTimeView={true}
               />
               <Typography
-                sx={{ mt: 1, ml: 1, fontSize: "12px", color: "text.disabled" }}
+                sx={{ mt: 1, ml: 1, fontSize: "11px", color: "text.disabled" }}
               >
                 {expanded[index] || (item.description || "").length <= wordLimit
                   ? item.description || ""

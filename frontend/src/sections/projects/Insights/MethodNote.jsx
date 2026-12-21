@@ -143,7 +143,7 @@ export default function MethodNote({ run, config, open, onToggle }) {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={18}
+            width={16}
           />
         }
         sx={{ px: 0.75, ml: -0.75 }}
@@ -219,7 +219,7 @@ export function MethodInfo({ run, config, checks }) {
         onClick={popover.onOpen}
         sx={{ p: 0.25, color: "text.tertiary" }}
       >
-        <Iconify icon="solar:info-circle-linear" width={14} />
+        <Iconify icon="solar:info-circle-linear" width={13} />
       </IconButton>
       <CustomPopover
         open={popover.open}

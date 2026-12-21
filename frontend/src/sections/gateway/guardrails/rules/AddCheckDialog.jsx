@@ -166,7 +166,7 @@ function StagePill({ entry }) {
         px: 0.9,
         py: 0.2,
         borderRadius: 99,
-        fontSize: 11,
+        fontSize: 10,
         fontWeight: 600,
         lineHeight: 1.4,
         letterSpacing: "0.01em",
@@ -245,7 +245,7 @@ function CheckCatalogCard({ entry, onSelect }) {
                 color="text.primary"
                 sx={{
                   fontWeight: 600,
-                  fontSize: 13,
+                  fontSize: 12,
                   lineHeight: 1.3,
                   overflow: "hidden",
                   textOverflow: "ellipsis",
@@ -261,7 +261,7 @@ function CheckCatalogCard({ entry, onSelect }) {
                 color="text.secondary"
                 sx={{
                   display: "block",
-                  fontSize: 12,
+                  fontSize: 11,
                   lineHeight: 1.3,
                   mt: 0.15,
                   overflow: "hidden",
@@ -291,7 +291,7 @@ function CheckCatalogCard({ entry, onSelect }) {
           variant="body2"
           color="text.secondary"
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             lineHeight: 1.45,
             display: "-webkit-box",
             WebkitLineClamp: 2,
@@ -324,7 +324,7 @@ function CheckCatalogCard({ entry, onSelect }) {
               px: 0.9,
               py: 0.2,
               borderRadius: 99,
-              fontSize: 11,
+              fontSize: 10,
               fontWeight: 600,
               lineHeight: 1.4,
               color:
@@ -347,7 +347,7 @@ function CheckCatalogCard({ entry, onSelect }) {
               px: 0.85,
               py: 0.2,
               borderRadius: 99,
-              fontSize: 11,
+              fontSize: 10,
               fontWeight: 500,
               lineHeight: 1.4,
               color: "text.secondary",
@@ -364,7 +364,7 @@ function CheckCatalogCard({ entry, onSelect }) {
             component="span"
             variant="caption"
             color="text.secondary"
-            sx={{ fontSize: 11, ml: "auto" }}
+            sx={{ fontSize: 10, ml: "auto" }}
           >
             {stage.note}
           </Typography>
@@ -433,7 +433,7 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
         sx={{
           flex: 1,
           minWidth: 0,
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: active ? 600 : highlight ? 600 : 500,
           color: active ? activeAccent : "text.primary",
           overflow: "hidden",
@@ -452,7 +452,7 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
           minWidth: 22,
           textAlign: "center",
           borderRadius: 99,
-          fontSize: 11,
+          fontSize: 10,
           fontWeight: 600,
           lineHeight: 1.45,
           color: active ? activeAccent : "text.secondary",
@@ -496,7 +496,7 @@ function ActionSelectorCards({
         id="add-check-action-label"
         variant="subtitle2"
         color="text.primary"
-        sx={{ fontWeight: 600, fontSize: 13 }}
+        sx={{ fontWeight: 600, fontSize: 12 }}
       >
         Action on match
       </Typography>
@@ -629,7 +629,7 @@ function ActionSelectorCards({
                 <Typography
                   variant="subtitle2"
                   color="text.primary"
-                  sx={{ fontWeight: 600, fontSize: 13 }}
+                  sx={{ fontWeight: 600, fontSize: 12 }}
                 >
                   {choice.label}
                 </Typography>
@@ -638,7 +638,7 @@ function ActionSelectorCards({
                 <Typography
                   variant="caption"
                   color="text.secondary"
-                  sx={{ fontSize: 12, lineHeight: 1.4, pl: 2.75 }}
+                  sx={{ fontSize: 11, lineHeight: 1.4, pl: 2.75 }}
                 >
                   {actionHelp(choice.value, { enforced })}
                 </Typography>
@@ -927,7 +927,7 @@ export default function AddCheckDialog({
                 id="guardrail-add-check-title"
                 sx={{
                   p: 0,
-                  fontSize: 16,
+                  fontSize: 14,
                   fontWeight: 600,
                   lineHeight: 1.3,
                   color: "text.primary",
@@ -938,7 +938,7 @@ export default function AddCheckDialog({
               <Typography
                 variant="body2"
                 color="text.secondary"
-                sx={{ fontSize: 12, mt: 0.25 }}
+                sx={{ fontSize: 11, mt: 0.25 }}
               >
                 Choose from Future AGI Protect, built-in gateway checks, agent
                 security, or 15 third-party guardrail providers.
@@ -971,7 +971,7 @@ export default function AddCheckDialog({
                   <Typography
                     variant="caption"
                     color="text.secondary"
-                    sx={{ fontSize: 12, fontWeight: 500 }}
+                    sx={{ fontSize: 11, fontWeight: 500 }}
                   >
                     {unconfigured.length} available
                   </Typography>
@@ -1086,7 +1086,7 @@ export default function AddCheckDialog({
                 id="guardrail-add-check-title"
                 sx={{
                   p: 0,
-                  fontSize: 16,
+                  fontSize: 14,
                   fontWeight: 600,
                   lineHeight: 1.3,
                   color: "text.primary",
@@ -1106,7 +1106,7 @@ export default function AddCheckDialog({
                 <Typography
                   variant="caption"
                   color="text.secondary"
-                  sx={{ fontSize: 12, fontWeight: 500 }}
+                  sx={{ fontSize: 11, fontWeight: 500 }}
                 >
                   {brandForEntry(selectedEntry)?.partnerName ||
                     selectedCategory?.label}
@@ -1122,7 +1122,7 @@ export default function AddCheckDialog({
                       px: 0.85,
                       py: 0.15,
                       borderRadius: 99,
-                      fontSize: 11,
+                      fontSize: 10,
                       fontWeight: 500,
                       color: "text.secondary",
                       bgcolor: isDark
@@ -1174,7 +1174,7 @@ export default function AddCheckDialog({
                   px: 1,
                   pt: 0.25,
                   pb: 0.5,
-                  fontSize: 11,
+                  fontSize: 10,
                   fontWeight: 600,
                   letterSpacing: "0.08em",
                   lineHeight: 1.2,
@@ -1223,7 +1223,7 @@ export default function AddCheckDialog({
                   px: 1,
                   pt: 0.25,
                   pb: 0.5,
-                  fontSize: 11,
+                  fontSize: 10,
                   fontWeight: 600,
                   letterSpacing: "0.08em",
                   lineHeight: 1.2,
@@ -1347,7 +1347,7 @@ export default function AddCheckDialog({
                       variant="subtitle2"
                       color="text.secondary"
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                         letterSpacing: "0.02em",
                       }}
@@ -1361,7 +1361,7 @@ export default function AddCheckDialog({
                         px: 0.75,
                         py: 0.1,
                         borderRadius: 99,
-                        fontSize: 11,
+                        fontSize: 10,
                         fontWeight: 600,
                         color: "text.secondary",
                         bgcolor: isDark
@@ -1379,7 +1379,7 @@ export default function AddCheckDialog({
                           px: 0.9,
                           py: 0.15,
                           borderRadius: 99,
-                          fontSize: 11,
+                          fontSize: 10,
                           fontWeight: 600,
                           color:
                             theme.palette.status?.discovery?.fg ||
@@ -1457,14 +1457,14 @@ export default function AddCheckDialog({
               <Typography
                 variant="body2"
                 color="text.primary"
-                sx={{ fontWeight: 500, fontSize: 13 }}
+                sx={{ fontWeight: 500, fontSize: 12 }}
               >
                 {selectedEntry.description}
               </Typography>
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: 12 }}
+                sx={{ fontSize: 11 }}
               >
                 {
                   (enforced ? STAGE_EXPLANATION : STAGE_EXPLANATION_OFF)[
@@ -1510,7 +1510,7 @@ export default function AddCheckDialog({
                     <Typography
                       variant="body2"
                       color="text.primary"
-                      sx={{ fontWeight: 600, fontSize: 13 }}
+                      sx={{ fontWeight: 600, fontSize: 12 }}
                     >
                       {enforced
                         ? values.enabled
@@ -1535,7 +1535,7 @@ export default function AddCheckDialog({
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: 12, fontWeight: 500 }}
+                sx={{ fontSize: 11, fontWeight: 500 }}
               >
                 Stage: {selectedStageMeta?.longLabel}
               </Typography>
@@ -1574,7 +1574,7 @@ export default function AddCheckDialog({
                     id="guardrail-threshold-label"
                     variant="subtitle2"
                     color="text.primary"
-                    sx={{ fontWeight: 600, fontSize: 13 }}
+                    sx={{ fontWeight: 600, fontSize: 12 }}
                   >
                     Match threshold
                   </Typography>
@@ -1584,7 +1584,7 @@ export default function AddCheckDialog({
                       px: 1,
                       py: 0.2,
                       borderRadius: 99,
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: 600,
                       color:
                         theme.palette.status?.discovery?.fg ||
@@ -1612,7 +1612,7 @@ export default function AddCheckDialog({
                 <Typography
                   variant="caption"
                   color="text.secondary"
-                  sx={{ fontSize: 12 }}
+                  sx={{ fontSize: 11 }}
                 >
                   A match scoring at or below this threshold is ignored.
                 </Typography>
@@ -1643,7 +1643,7 @@ export default function AddCheckDialog({
                   <Typography
                     variant="subtitle2"
                     color="text.primary"
-                    sx={{ fontWeight: 600, fontSize: 13 }}
+                    sx={{ fontWeight: 600, fontSize: 12 }}
                   >
                     {selectedByok
                       ? "Provider credentials & settings"
@@ -1653,7 +1653,7 @@ export default function AddCheckDialog({
                     <Typography
                       variant="caption"
                       color="text.secondary"
-                      sx={{ fontSize: 12 }}
+                      sx={{ fontSize: 11 }}
                     >
                       Encrypted at rest (BYOK)
                     </Typography>
@@ -1698,7 +1698,7 @@ export default function AddCheckDialog({
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ flex: 1, minWidth: 160, fontSize: 12 }}
+              sx={{ flex: 1, minWidth: 160, fontSize: 11 }}
             >
               {unconfigured.length > 0
                 ? `${unconfigured.length} check${unconfigured.length === 1 ? "" : "s"} ready to add · ${configured.size} configured`
@@ -1716,7 +1716,7 @@ export default function AddCheckDialog({
                   variant="caption"
                   color="text.secondary"
                   role="status"
-                  sx={{ fontSize: 12 }}
+                  sx={{ fontSize: 11 }}
                 >
                   {missingReason}
                 </Typography>

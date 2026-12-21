@@ -15,7 +15,7 @@ export default function StoppedNote({ wait, sx }) {
     >
       <Iconify
         icon="solar:stop-circle-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.tertiary", flexShrink: 0 }}
       />
       <Typography
@@ -40,7 +40,7 @@ export default function StoppedNote({ wait, sx }) {
           >
             <Iconify
               icon="solar:info-circle-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.disabled" }}
             />
           </Box>

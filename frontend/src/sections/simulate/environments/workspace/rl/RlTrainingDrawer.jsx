@@ -90,7 +90,7 @@ export default function RlTrainingDrawer({ env }) {
             </Typography>
           </Box>
           <IconButton size="small" onClick={close} aria-label="Close">
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Stack>
 
@@ -106,7 +106,7 @@ export default function RlTrainingDrawer({ env }) {
                   variant="outlined"
                   color="inherit"
                   size="small"
-                  startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
                   // The footer's runs error hides behind this one, so this Try again covers it.
                   onClick={() =>
                     [...failed, ...(runs.isLoadingError ? [runs] : [])].forEach(

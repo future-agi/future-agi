@@ -104,7 +104,7 @@ export default function ImportFileExtras({
             borderColor: "divider",
             borderRadius: 1,
             fontFamily: "monospace",
-            fontSize: 12,
+            fontSize: 11,
             py: 0.5,
           }}
         >

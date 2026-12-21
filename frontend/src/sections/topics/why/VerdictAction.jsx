@@ -74,7 +74,7 @@ function RestoreButton({ action, onRestore }) {
           <Button
             {...buttonProps(action)}
             disabled
-            startIcon={<Iconify icon="solar:check-circle-linear" width={16} />}
+            startIcon={<Iconify icon="solar:check-circle-linear" width={14} />}
           >
             {`Restored ${version}`}
           </Button>

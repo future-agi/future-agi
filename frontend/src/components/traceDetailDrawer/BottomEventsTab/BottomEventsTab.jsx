@@ -45,7 +45,7 @@ const BottomEventsTab = ({ spanEvents }) => {
               <Iconify
                 icon="solar:alt-arrow-right-linear"
                 sx={{ color: "text.secondary" }}
-                width={20}
+                width={18}
               />
             }
             sx={{

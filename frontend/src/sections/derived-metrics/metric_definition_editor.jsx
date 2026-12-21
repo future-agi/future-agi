@@ -6,7 +6,7 @@ function Section({ title, description, children }) {
   return (
     <Stack spacing={2} component="section" sx={{ minWidth: 0 }}>
       <Box>
-        <Typography component="h2" sx={{ fontSize: 13, fontWeight: 600 }}>
+        <Typography component="h2" sx={{ fontSize: 12, fontWeight: 600 }}>
           {title}
         </Typography>
         <Typography variant="body2" color="text.secondary">

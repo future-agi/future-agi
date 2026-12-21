@@ -153,7 +153,7 @@ const EditColumnName = ({ onSuccess }) => {
             color: "text.secondary",
           }}
         >
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       )}
       <DialogTitle
@@ -171,7 +171,7 @@ const EditColumnName = ({ onSuccess }) => {
             justifyContent: "space-between",
           }}
         >
-          <Typography fontWeight={600} fontSize="16px">
+          <Typography fontWeight={600} fontSize="14px">
             Edit Column Name
           </Typography>
         </Box>
