@@ -2506,4 +2506,40 @@ describe("RunDialog split of a locked version", () => {
       });
     });
   });
+
+  it("renders trials and credit cap without version pickers when versioning is disabled", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    state.versions = undefined;
+    state.plans["{}"] = {
+      blocked_tools: [],
+      held_back: 0,
+      runnable: true,
+      cost: {
+        estimate_credits: "4.00",
+        max_allowed: "50.00",
+        default_limit: "50.00",
+      },
+    };
+
+    renderDialog({
+      env: { ...ENV, versioning: { enabled: false } },
+      trials: 3,
+      onSubmit,
+    });
+
+    expect(screen.queryByRole("combobox", { name: "Environment" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Scenarios" })).toBeNull();
+    expect(screen.getByText("Trials per scenario")).toBeInTheDocument();
+    const capInput = screen.getByLabelText(/Stop at/i);
+    await user.clear(capInput);
+    await user.type(capInput, "25");
+
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const args = onSubmit.mock.calls[0];
+    expect(args[0]).toEqual({});
+    expect(args[6]).toBe(25);
+  });
 });
