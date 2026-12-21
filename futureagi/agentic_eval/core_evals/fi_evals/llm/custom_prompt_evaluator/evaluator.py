@@ -265,12 +265,13 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
         threshold = getattr(self, "_fractional_score_threshold", None)
         if threshold is None:
             threshold = getattr(self, "_pass_threshold", 0.5)
+        pass_threshold = 0.5 if threshold is None else float(threshold)
         return compute_eval_failure(
             self._output_type,
             result_value,
             choices=getattr(self, "_choices", None),
             choice_scores=getattr(self, "_choice_scores", None),
-            pass_threshold=threshold,
+            pass_threshold=pass_threshold,
             multi_choice=getattr(self, "_multi_choice", False),
         )
 
