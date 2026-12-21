@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { isUnsavedRow, mergeUnsavedRows, CELL_STATE } from "../common";
+import {
+  CELL_STATE,
+  isEvalStatusInProgress,
+  isUnsavedRow,
+  markEvaluationCellRunning,
+  mergeUnsavedRows,
+  normalizeEvaluationEntries,
+  restoreEvaluationCell,
+} from "../common";
 
 const E = CELL_STATE.EMPTY;
 
@@ -128,5 +136,106 @@ describe("mergeUnsavedRows", () => {
 
     expect(merged.map((r) => r.id)).toContain("7");
     expect(merged).toHaveLength(7);
+  });
+});
+
+describe("isEvalStatusInProgress", () => {
+  it("recognizes Running, NotStarted, and Not Started", () => {
+    expect(isEvalStatusInProgress("Running")).toBe(true);
+    expect(isEvalStatusInProgress("NotStarted")).toBe(true);
+    expect(isEvalStatusInProgress("Not Started")).toBe(true);
+    expect(isEvalStatusInProgress("Completed")).toBe(false);
+    expect(isEvalStatusInProgress("Error")).toBe(false);
+    expect(isEvalStatusInProgress(undefined)).toBe(false);
+  });
+});
+
+describe("normalizeEvaluationEntries", () => {
+  it("overrides stale Completed/Error entry statuses with Running when eval_status is in progress", () => {
+    const evalOutput = {
+      eval1: [
+        { status: "Completed", value: 0.9, output: "pass" },
+        { status: "Error", value: null, output: null },
+      ],
+    };
+    const evalStatus = { eval1: "Running" };
+
+    const normalized = normalizeEvaluationEntries(evalOutput, evalStatus, 2);
+
+    expect(normalized.eval1.map((entry) => entry.status)).toEqual([
+      "Running",
+      "Running",
+    ]);
+    // Must not mutate the original cached objects.
+    expect(evalOutput.eval1[0].status).toBe("Completed");
+    expect(evalOutput.eval1[1].status).toBe("Error");
+  });
+
+  it("creates Running placeholder entries when eval_output is empty and eval_status is NotStarted", () => {
+    const normalized = normalizeEvaluationEntries(
+      { eval1: [] },
+      { eval1: "NotStarted" },
+      3,
+    );
+
+    expect(normalized.eval1).toHaveLength(3);
+    expect(normalized.eval1.every((entry) => entry.status === "Running")).toBe(
+      true,
+    );
+  });
+
+  it("preserves completed entry statuses and fills missing ones when eval_status is not in progress", () => {
+    const evalOutput = {
+      eval1: [{ status: "Completed", value: 1 }, { value: null }],
+    };
+    const normalized = normalizeEvaluationEntries(
+      evalOutput,
+      { eval1: "Completed" },
+      2,
+    );
+
+    expect(normalized.eval1[0].status).toBe("Completed");
+    expect(normalized.eval1[1].status).toBe("Completed");
+  });
+});
+
+describe("markEvaluationCellRunning and restoreEvaluationCell", () => {
+  it("optimistically marks only the clicked evaluation cell as Running and restores on error", () => {
+    const prevCell = { status: "Completed", value: 0.85 };
+    const rows = [
+      { id: "0", "eval1-v1": prevCell, "eval2-v1": { status: "Completed" } },
+      { id: "1", "eval1-v1": { status: "Completed", value: 0.5 } },
+    ];
+
+    const runningRows = markEvaluationCellRunning(rows, 0, "eval1", "v1");
+
+    expect(runningRows[0]["eval1-v1"]).toEqual({
+      status: "Running",
+      value: 0.85,
+    });
+    expect(runningRows[0]["eval2-v1"]).toEqual({ status: "Completed" });
+    expect(runningRows[1]).toBe(rows[1]);
+    expect(rows[0]["eval1-v1"]).toBe(prevCell);
+
+    const restoredRows = restoreEvaluationCell(
+      runningRows,
+      0,
+      "eval1",
+      "v1",
+      prevCell,
+    );
+
+    expect(restoredRows[0]["eval1-v1"]).toBe(prevCell);
+    expect(restoredRows[1]).toBe(rows[1]);
+  });
+
+  it("handles empty or missing cell values when marking Running", () => {
+    const rows = [{ id: "0" }];
+    const runningRows = markEvaluationCellRunning(rows, 0, "eval1", "v1");
+
+    expect(runningRows[0]["eval1-v1"]).toEqual({
+      value: null,
+      status: "Running",
+    });
   });
 });

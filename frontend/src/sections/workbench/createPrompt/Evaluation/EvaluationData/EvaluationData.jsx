@@ -16,8 +16,12 @@ import {
   getColumnConfig,
   calculateRowHeight,
   CELL_STATE,
+  isEvalStatusInProgress,
   isUnsavedRow,
+  markEvaluationCellRunning,
   mergeUnsavedRows,
+  normalizeEvaluationEntries,
+  restoreEvaluationCell,
 } from "../common";
 import { OriginTypes } from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import axios, { endpoints } from "src/utils/axios";
@@ -98,9 +102,7 @@ const EvaluationData = () => {
             .filter(Boolean),
         ];
         // check if anything is NotStarted or Running
-        isEvalIncomplete = mergedStatuses.some((status) =>
-          ["Running", "NotStarted", "Not Started"].includes(status),
-        );
+        isEvalIncomplete = mergedStatuses.some(isEvalStatusInProgress);
       }
 
       return isEvalIncomplete ? 5000 : false;
@@ -108,9 +110,12 @@ const EvaluationData = () => {
     refetchOnMount: "always",
     select: (data) => {
       const result = data?.data?.result;
+      if (!result) return result;
+      const normalizedResult = { ...result };
       for (let i = 0; i < versions.length; i++) {
         const element = versions[i];
-        const evalData = result[element] || {};
+        const evalData = result[element];
+        if (!evalData) continue;
         const {
           eval_output: evalOutput,
           eval_status: evalStatus,
@@ -119,42 +124,16 @@ const EvaluationData = () => {
 
         // Get the length of output array to determine how many dummy entries to create
         const outputLength = output?.length || 1;
-
-        // Iterate through each evaluation ID in evalOutput
-        Object.keys(evalOutput).forEach((evalId) => {
-          const outputArray = evalOutput[evalId];
-
-          // Check if the output array is empty or all entries are blank
-          if (!outputArray || outputArray.length === 0) {
-            // Get the status from evalStatus
-            const status = evalStatus[evalId];
-
-            if (status) {
-              // Add dummy status entries based on output length
-              evalOutput[evalId] = Array.from({ length: outputLength }, () => ({
-                status: status,
-                value: null,
-                output: null,
-                meta: {
-                  reason: `Status: ${status}`,
-                  failure: false,
-                },
-              }));
-            }
-          } else {
-            // Check if any entry in the array has blank/null values
-            outputArray.forEach((entry, index) => {
-              if (!entry.status && evalStatus[evalId]) {
-                outputArray[index] = {
-                  ...entry,
-                  status: evalStatus[evalId],
-                };
-              }
-            });
-          }
-        });
+        normalizedResult[element] = {
+          ...evalData,
+          eval_output: normalizeEvaluationEntries(
+            evalOutput,
+            evalStatus,
+            outputLength,
+          ),
+        };
       }
-      return result;
+      return normalizedResult;
     },
     // A new prompt (/create/new) has no backend template to evaluate yet.
     enabled: Boolean(id) && id !== "new",
@@ -382,13 +361,35 @@ const EvaluationData = () => {
       // }
 
       switch (originType) {
-        case OriginTypes.EVALUATION:
-          runEval({
-            version_to_run: [version],
-            run_index: index,
-            prompt_eval_config_ids: [evalTemplateId],
-          });
+        case OriginTypes.EVALUATION: {
+          const cellField = `${evalTemplateId}-${version}`;
+          const previousCellValue =
+            api?.getDisplayedRowAtIndex?.(index)?.data?.[cellField];
+          setRows((prev) =>
+            markEvaluationCellRunning(prev, index, evalTemplateId, version),
+          );
+          runEval(
+            {
+              version_to_run: [version],
+              run_index: index,
+              prompt_eval_config_ids: [evalTemplateId],
+            },
+            {
+              onError: () => {
+                setRows((prev) =>
+                  restoreEvaluationCell(
+                    prev,
+                    index,
+                    evalTemplateId,
+                    version,
+                    previousCellValue,
+                  ),
+                );
+              },
+            },
+          );
           break;
+        }
         default:
           if (!emptyField) {
             // saveOrRunPromptTemplate(runPromptPayload);
