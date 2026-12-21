@@ -2945,12 +2945,6 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Skip start-up checks in the backend containers."
 
     [[part.section.row]]
-    keys = ["TEMPORAL_TEST_EXECUTION_ENABLED"]
-    default = "`true`"
-    setups = ["S", "D", "H"]
-    text = "Run test executions as Temporal workflows."
-
-    [[part.section.row]]
     keys = ["PROMPT_SIM_MAX_CONCURRENT_PER_ORG"]
     default = "`10`"
     setups = ["S", "D", "H"]
