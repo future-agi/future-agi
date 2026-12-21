@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
 
-from simulate.models import AgentFixRun, HostedHarnessJob
+from simulate.models import AgentDefinition, AgentFixRun, AgentVersion, HostedHarnessJob
 from simulate.services import harness_usage
 from simulate.services.hosted_harness_conversation import enqueue_message
 
@@ -21,19 +22,49 @@ _TURN_USAGE = {
 }
 
 
+def _create_job(organization, workspace, **overrides) -> HostedHarnessJob:
+    defaults = {
+        "organization": organization,
+        "workspace": workspace,
+        "run_id": uuid.uuid4(),
+        "request_digest": "sha256:" + "0" * 64,
+        "schema_version": "1",
+        "seed": 1,
+        "scenario_count": 1,
+        "artifact_level": "summary",
+        "max_artifact_bytes": 1024 * 1024,
+        "deadline_at": timezone.now() + timedelta(hours=1),
+    }
+    defaults.update(overrides)
+    return HostedHarnessJob.no_workspace_objects.create(**defaults)
+
+
 def _create_check_run_job(organization, workspace) -> HostedHarnessJob:
-    environment = HostedHarnessJob.no_workspace_objects.create(
+    agent_def = AgentDefinition.no_workspace_objects.create(
+        agent_name="Reprice Check Run Agent",
+        inbound=False,
         organization=organization,
         workspace=workspace,
-        run_id=uuid.uuid4(),
+    )
+    base_version = AgentVersion.no_workspace_objects.create(
+        agent_definition=agent_def,
+        version_number=1,
+        version_name="v1",
+        configuration_snapshot={},
+        commit_message="base",
+        organization=organization,
+        workspace=workspace,
+    )
+    environment = _create_job(
+        organization,
+        workspace,
         idempotency_key="env-reprice-check-run",
         payload={"source": {"kind": "github", "repository": "acme/agent"}},
     )
-    source_run = HostedHarnessJob.no_workspace_objects.create(
-        organization=organization,
-        workspace=workspace,
+    source_run = _create_job(
+        organization,
+        workspace,
         environment=environment,
-        run_id=uuid.uuid4(),
         idempotency_key="source-reprice-check-run",
         payload={"metadata": {"simulation_only": True}},
     )
@@ -42,16 +73,16 @@ def _create_check_run_job(organization, workspace) -> HostedHarnessJob:
         workspace=workspace,
         environment=environment,
         source_run=source_run,
+        base_agent_version=base_version,
         state=AgentFixRun.State.RUNNING,
         request={},
         started_at=timezone.now(),
     )
-    return HostedHarnessJob.no_workspace_objects.create(
-        organization=organization,
-        workspace=workspace,
+    return _create_job(
+        organization,
+        workspace,
         environment=environment,
         fix_run=fix_run,
-        run_id=uuid.uuid4(),
         idempotency_key="check-run-reprice-turn",
         payload={"metadata": {"simulation_only": True}},
         fix_cost_usd=Decimal("0.0920"),
@@ -139,10 +170,9 @@ def test_bill_builder_turn_does_not_reprice_non_check_run_job(
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
     monkeypatch.setattr(emitter, "emit", lambda _event: None)
 
-    job = HostedHarnessJob.no_workspace_objects.create(
-        organization=organization,
-        workspace=workspace,
-        run_id=uuid.uuid4(),
+    job = _create_job(
+        organization,
+        workspace,
         idempotency_key="plain-job-builder-turn",
         payload={"source": {"kind": "github", "repository": "acme/agent"}},
     )
