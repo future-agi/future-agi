@@ -571,7 +571,7 @@ def record_exact_refresh_busy(namespace: str, identity: Any) -> int:
             namespace=namespace,
             exc_info=True,
         )
-    return delay
+    return int(delay)
 
 
 def _clear_exact_refresh_busy(namespace: str, identity: Any) -> None:
