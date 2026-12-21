@@ -1217,7 +1217,9 @@ def _checked_binding(
 
 
 def _check_modality(agent_version: AgentVersion, connector: str) -> None:
-    """The runs record calls under the agent's definition, which must be of the same modality."""
+    """Validate agent definition modality against the selected connector."""
+    if connector == MCP_CLIENT:
+        return
     if agent_version.agent_definition.agent_type != MODALITY[connector]:
         raise _error(
             "agent_modality_mismatch",
