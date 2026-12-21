@@ -121,7 +121,23 @@ class Evaluation(BaseModel):
                 # Before persistence this TextField can still hold native values.
                 data: Any = self.value
 
-                if isinstance(data, bool) or data in [["Passed"], ["Failed"]]:
+                if isinstance(data, dict):
+                    score = data.get("score")
+                    if isinstance(score, (int, float)) and not isinstance(score, bool):
+                        self.output_float = float(score)
+                    passed = data.get("passed")
+                    if isinstance(passed, bool):
+                        self.output_bool = passed
+                    choice = data.get("choice")
+                    choices = data.get("choices")
+                    if isinstance(choices, list):
+                        self.output_str_list = [str(c) for c in choices if c is not None]
+                    elif isinstance(choice, str) and choice:
+                        self.output_str_list = [choice]
+                        if self.output_bool is None and choice in ("Passed", "Failed"):
+                            self.output_bool = choice == "Passed"
+                    self.output_str = str(data)
+                elif isinstance(data, bool) or data in [["Passed"], ["Failed"]]:
                     self.output_bool = data == ["Passed"] or data is True
                 elif isinstance(data, float) or isinstance(data, int):
                     self.output_float = float(data)
@@ -159,6 +175,10 @@ class Evaluation(BaseModel):
             "metadata",
             "output_type",
             "value",
+            "output_bool",
+            "output_float",
+            "output_str",
+            "output_str_list",
             "status",
             "updated_at",
         ]
