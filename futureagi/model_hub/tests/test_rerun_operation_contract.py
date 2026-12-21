@@ -80,8 +80,8 @@ def test_rerun_operation_request_rejects_unknown_scope():
 def test_rerun_operation_view_failed_scope_only_resets_errored_cells():
     from unittest.mock import MagicMock, patch
 
-    from futureagi.model_hub.models.choices import CellStatus, StatusType
-    from futureagi.model_hub.views.dynamic_columns import RerunOperationView
+    from model_hub.models.choices import CellStatus, StatusType
+    from model_hub.views.dynamic_columns import RerunOperationView
 
     column = MagicMock()
     column.id = "col-1"
@@ -108,18 +108,16 @@ def test_rerun_operation_view_failed_scope_only_resets_errored_cells():
 
     with (
         patch(
-            "futureagi.model_hub.views.dynamic_columns._request_column_queryset"
+            "model_hub.views.dynamic_columns._request_column_queryset"
         ) as mock_col_qs,
         patch(
-            "futureagi.model_hub.views.dynamic_columns._dataset_column",
+            "model_hub.views.dynamic_columns._dataset_column",
             return_value=MagicMock(),
         ),
         patch(
-            "futureagi.model_hub.views.dynamic_columns.Cell.objects.filter"
+            "model_hub.views.dynamic_columns.Cell.objects.filter"
         ) as mock_cell_filter,
-        patch(
-            "futureagi.model_hub.views.dynamic_columns.extract_json_async.delay"
-        ) as mock_delay,
+        patch("model_hub.views.dynamic_columns.extract_json_async.delay") as mock_delay,
     ):
         mock_col_qs.return_value.filter.return_value.first.return_value = column
         mock_cell_filter.side_effect = filter_side_effect
@@ -143,8 +141,8 @@ def test_rerun_operation_view_failed_scope_only_resets_errored_cells():
 def test_rerun_operation_view_failed_scope_short_circuits_when_no_errored_cells():
     from unittest.mock import MagicMock, patch
 
-    from futureagi.model_hub.models.choices import CellStatus, StatusType
-    from futureagi.model_hub.views.dynamic_columns import RerunOperationView
+    from model_hub.models.choices import CellStatus, StatusType
+    from model_hub.views.dynamic_columns import RerunOperationView
 
     column = MagicMock()
     column.id = "col-2"
@@ -163,19 +161,17 @@ def test_rerun_operation_view_failed_scope_short_circuits_when_no_errored_cells(
 
     with (
         patch(
-            "futureagi.model_hub.views.dynamic_columns._request_column_queryset"
+            "model_hub.views.dynamic_columns._request_column_queryset"
         ) as mock_col_qs,
         patch(
-            "futureagi.model_hub.views.dynamic_columns._dataset_column",
+            "model_hub.views.dynamic_columns._dataset_column",
             return_value=MagicMock(),
         ),
         patch(
-            "futureagi.model_hub.views.dynamic_columns.Cell.objects.filter",
+            "model_hub.views.dynamic_columns.Cell.objects.filter",
             return_value=error_cells_qs,
         ) as mock_cell_filter,
-        patch(
-            "futureagi.model_hub.views.dynamic_columns.extract_json_async.delay"
-        ) as mock_delay,
+        patch("model_hub.views.dynamic_columns.extract_json_async.delay") as mock_delay,
     ):
         mock_col_qs.return_value.filter.return_value.first.return_value = column
 
