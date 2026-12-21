@@ -128,7 +128,7 @@ export default function RlLogsTab({ envId, runId }) {
                   <TableCell sx={{ width: 28, pr: 0 }}>
                     <Iconify
                       icon="solar:alt-arrow-right-linear"
-                      width={14}
+                      width={13}
                       sx={{
                         display: "block",
                         color: "text.tertiary",

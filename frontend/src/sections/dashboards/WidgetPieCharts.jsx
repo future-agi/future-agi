@@ -141,7 +141,7 @@ function PieDonut({ group, colorFor, formatValue }) {
     },
     tooltip: {
       theme: theme.palette.mode,
-      style: { fontSize: "12px" },
+      style: { fontSize: "11px" },
       y: { formatter: (val) => formatValue(val) },
     },
   };

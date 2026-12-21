@@ -141,8 +141,8 @@ const ConfigureCustomModel = ({
                   <SvgColor
                     src={`/assets/icons/components/ic_delete.svg`}
                     sx={{
-                      width: 24,
-                      height: 24,
+                      width: 22,
+                      height: 22,
                       color: "text.primary",
                     }}
                   />
@@ -161,7 +161,7 @@ const ConfigureCustomModel = ({
           onClick={() => append({ key: "", value: "" })}
           startIcon={
             <SvgColor
-              width={16}
+              width={14}
               sx={{ color: "text.primary" }}
               src={"/assets/icons/ic_add.svg"}
             />

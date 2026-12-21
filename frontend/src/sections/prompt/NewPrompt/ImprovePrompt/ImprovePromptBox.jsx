@@ -41,7 +41,7 @@ const InputPromptBoxCopy = ({
             boxShadow: "none",
           },
           "& .MuiInputBase-input::placeholder": {
-            fontSize: "12px",
+            fontSize: "11px",
           },
           border: "none",
           boxShadow: "none",

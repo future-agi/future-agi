@@ -639,7 +639,7 @@ export default function AddPoolAccountDialog({
                       }}
                     >
                       Open Login Again
-                      <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                      <Iconify icon="solar:arrow-right-up-linear" width={13} />
                     </Link>
                     <Button
                       size="small"
@@ -756,7 +756,7 @@ export default function AddPoolAccountDialog({
                           ? "solar:alt-arrow-up-linear"
                           : "solar:alt-arrow-down-linear"
                       }
-                      width={16}
+                      width={14}
                     />
                   }
                 >
@@ -886,7 +886,7 @@ export default function AddPoolAccountDialog({
                         ? "solar:alt-arrow-up-linear"
                         : "solar:alt-arrow-down-linear"
                     }
-                    width={16}
+                    width={14}
                   />
                 }
               >

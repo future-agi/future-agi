@@ -39,7 +39,7 @@ const GatewayKeys = () => {
               fontWeight: 500,
             }}
           >
-            <Iconify icon="solar:history-linear" width={16} />
+            <Iconify icon="solar:history-linear" width={14} />
             View key audit history
           </Link>
         </Box>

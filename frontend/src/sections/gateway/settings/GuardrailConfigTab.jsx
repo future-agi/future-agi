@@ -1121,7 +1121,7 @@ const GuardrailConfigTab = ({
           >
             <Iconify
               icon={icon}
-              width={20}
+              width={18}
               sx={{ color: on ? "primary.main" : "text.disabled" }}
             />
             <Stack>
@@ -1241,7 +1241,7 @@ const GuardrailConfigTab = ({
             ) : (
               <Iconify
                 icon={icon}
-                width={20}
+                width={18}
                 sx={{ color: enabled ? "primary.main" : "text.disabled" }}
               />
             )}
@@ -1284,7 +1284,7 @@ const GuardrailConfigTab = ({
               disabled={isProtectLocked}
               onClick={() => handleEdit(name, meta)}
             >
-              <Iconify icon="solar:pen-linear" width={20} />
+              <Iconify icon="solar:pen-linear" width={18} />
             </IconButton>
             {isCustom && (
               <Button variant="outlined"
@@ -1438,7 +1438,7 @@ const GuardrailConfigTab = ({
           <Typography
             variant="subtitle1"
             component="h3"
-            sx={{ fontSize: 14, fontWeight: 600 }}
+            sx={{ fontSize: 13, fontWeight: 600 }}
           >
             AI-powered checks
           </Typography>
@@ -1462,7 +1462,7 @@ const GuardrailConfigTab = ({
           <Typography
             variant="subtitle1"
             component="h3"
-            sx={{ fontSize: 14, fontWeight: 600 }}
+            sx={{ fontSize: 13, fontWeight: 600 }}
           >
             {STORED_ONLY_PARTNER_TITLE}
           </Typography>
@@ -1481,7 +1481,7 @@ const GuardrailConfigTab = ({
       <Typography
         variant="subtitle1"
         component="h3"
-        sx={{ fontSize: 14, fontWeight: 600 }}
+        sx={{ fontSize: 13, fontWeight: 600 }}
       >
         Rule-based checks
       </Typography>

@@ -28,7 +28,7 @@ const ObserveCommentsButton = ({ projectId, targetType, targetId, sx }) => {
           aria-label={label}
           data-testid={`observe-comments-button-${targetType}`}
           onClick={() => setOpen(true)}
-          startIcon={<Iconify icon="solar:chat-round-line-linear" width={16} />}
+          startIcon={<Iconify icon="solar:chat-round-line-linear" width={14} />}
           sx={{ minWidth: 0, ...sx }}
         >
           {count}

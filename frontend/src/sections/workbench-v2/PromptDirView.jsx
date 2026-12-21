@@ -138,7 +138,7 @@ export default function PromptDirView() {
               aria-controls={FOLDER_RAIL_ID}
               onClick={() => setFoldersOpen((open) => !open)}
               startIcon={
-                <SvgColor src="/assets/icons/ic_folder.svg" width={16} />
+                <SvgColor src="/assets/icons/ic_folder.svg" width={14} />
               }
               endIcon={
                 <Iconify
@@ -147,7 +147,7 @@ export default function PromptDirView() {
                       ? "solar:alt-arrow-up-linear"
                       : "solar:alt-arrow-down-linear"
                   }
-                  width={16}
+                  width={14}
                 />
               }
               sx={{ color: "text.primary", borderColor: "divider" }}

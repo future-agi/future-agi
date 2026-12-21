@@ -104,8 +104,8 @@ export default function TableView({
                 <SvgColor
                   src="/assets/icons/action_buttons/ic_download.svg"
                   sx={{
-                    width: 20,
-                    height: 20,
+                    width: 18,
+                    height: 18,
                     color: "text.primary",
                   }}
                 />

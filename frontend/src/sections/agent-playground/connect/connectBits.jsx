@@ -85,7 +85,7 @@ export function OptionCard({ icon, label, short, selected, onSelect }) {
     >
       <Iconify
         icon={icon}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", mt: 0.25, flexShrink: 0 }}
       />
       <Box flex={1} minWidth={0}>

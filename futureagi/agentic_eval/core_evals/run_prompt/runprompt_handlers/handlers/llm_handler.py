@@ -196,6 +196,7 @@ class LLMHandler(BaseModelHandler):
             "tools",
             "tool_choice",
             "reasoning_effort",
+            "timeout",
         )
         kwargs: dict[str, Any] = {
             k: payload[k] for k in allowed if k in payload and payload[k] is not None
@@ -233,12 +234,21 @@ class LLMHandler(BaseModelHandler):
         if client_pair is None:
             return None
         client, _ = client_pair
+        effective_retries = (
+            self.context.num_retries
+            if self.context.num_retries is not None
+            else (0 if self.context.timeout is not None else None)
+        )
+        if effective_retries is not None and hasattr(client, "with_options"):
+            client = client.with_options(max_retries=effective_retries)
         try:
             return client.chat.completions.create(
                 **self._build_gateway_kwargs(payload, stream=stream)
             )
         except Exception as gw_err:
             if is_gateway_policy_refusal(gw_err):
+                raise
+            if self.context.timeout is not None and self._is_timeout_error(gw_err):
                 raise
             logger.warning(
                 "run_prompt_gateway_fallback",
@@ -265,12 +275,21 @@ class LLMHandler(BaseModelHandler):
         if client_pair is None:
             return None
         client, _ = client_pair
+        effective_retries = (
+            self.context.num_retries
+            if self.context.num_retries is not None
+            else (0 if self.context.timeout is not None else None)
+        )
+        if effective_retries is not None and hasattr(client, "with_options"):
+            client = client.with_options(max_retries=effective_retries)
         try:
             return await client.chat.completions.create(
                 **self._build_gateway_kwargs(payload, stream=stream)
             )
         except Exception as gw_err:
             if is_gateway_policy_refusal(gw_err):
+                raise
+            if self.context.timeout is not None and self._is_timeout_error(gw_err):
                 raise
             logger.warning(
                 "run_prompt_async_gateway_fallback",

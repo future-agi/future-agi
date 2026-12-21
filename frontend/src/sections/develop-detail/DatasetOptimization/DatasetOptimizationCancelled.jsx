@@ -64,7 +64,7 @@ const DatasetOptimizationCancelled = ({ optimization }) => {
           }}
         >
           <SvgColor
-            sx={{ color: "status.danger.fg", width: 22 }}
+            sx={{ color: "status.danger.fg", width: 20 }}
             src="/assets/icons/ic_failed.svg"
           />
         </Box>
@@ -89,7 +89,7 @@ const DatasetOptimizationCancelled = ({ optimization }) => {
               disabled={optimization?.modelDeprecated}
               onClick={handleRerun}
               startIcon={
-                <SvgColor width={20} src="/assets/icons/ic_refresh.svg" />
+                <SvgColor width={18} src="/assets/icons/ic_refresh.svg" />
               }
             >
               Re-Run Optimization

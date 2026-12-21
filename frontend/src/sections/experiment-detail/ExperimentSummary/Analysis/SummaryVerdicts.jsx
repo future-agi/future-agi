@@ -188,7 +188,7 @@ export function ShipRow({ ship, href }) {
     >
       <Iconify
         icon={SHIP_ICON[ship.tone] ?? SHIP_ICON.tie}
-        width={16}
+        width={14}
         sx={{
           flexShrink: 0,
           color:
@@ -601,7 +601,7 @@ const SummaryVerdicts = ({
                               ? "solar:alt-arrow-down-linear"
                               : "solar:alt-arrow-right-linear"
                           }
-                          width={18}
+                          width={16}
                         />
                       </IconButton>
                     </CustomTooltip>

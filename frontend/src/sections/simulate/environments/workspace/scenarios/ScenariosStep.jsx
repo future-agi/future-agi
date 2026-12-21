@@ -182,7 +182,7 @@ function AddButton({ onClick, contained = false, lockReason, short = false }) {
           disabled={!!lockReason}
           onClick={onClick}
           aria-label={SCENARIOS_COPY.addLabel}
-          startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
           sx={{
             ...scenarioToolbarButtonSx,
             [SCENARIO_TOOLBAR_COMPACT]: { px: 1 },
@@ -1692,7 +1692,7 @@ export default function ScenariosStep({
                             color="inherit"
                             onClick={() => setTagsAndSuitesOpen(true)}
                             startIcon={
-                              <Iconify icon="solar:folder-linear" width={14} />
+                              <Iconify icon="solar:folder-linear" width={13} />
                             }
                             sx={{
                               ...scenarioToolbarButtonSx,
@@ -1729,7 +1729,7 @@ export default function ScenariosStep({
                                 : { color: "text.secondary" }),
                             }}
                           >
-                            <Iconify icon="solar:history-linear" width={15} />
+                            <Iconify icon="solar:history-linear" width={14} />
                           </Button>
                         </Tooltip>
                       )}
@@ -1904,7 +1904,7 @@ export default function ScenariosStep({
               >
                 <Iconify
                   icon="solar:hourglass-line-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary", flexShrink: 0 }}
                 />
                 <Typography sx={{ typography: "s1", color: "text.secondary" }}>
