@@ -1564,8 +1564,8 @@ const AddProviderDialog = ({
                     lineHeight: "28px",
                     color: "text.primary",
                     bgcolor: "background.muted",
-                    mx: -0.5,
-                    px: 1.5,
+                    mx: "-4px",
+                    px: "12px",
                   }}
                 >
                   {group.label}
