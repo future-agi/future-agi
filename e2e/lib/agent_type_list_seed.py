@@ -16,7 +16,11 @@ def seed_finished_runs(run, scenario, prefix):
     analysis = None
     # Voice calls connect when their duration is positive, regardless of completion.
     # Each execution has 14 completed calls and one connected call that failed.
-    for key, last_completed_duration in (("belowMinimum", 0), ("atMinimum", 30)):
+    for key, last_completed_duration in (
+        ("belowMinimum", 0),
+        ("atMinimum", 30),
+        ("analysed", 30),
+    ):
         execution = TestExecution.objects.create(
             run_test=run,
             agent_definition=run.agent_definition,
@@ -46,7 +50,7 @@ def seed_finished_runs(run, scenario, prefix):
                 for status, duration in calls
             ]
         )
-        if key == "atMinimum":
+        if key == "analysed":
             summary = f"Run {prefix} failed call needs clearer handoff."
             heading = f"Clarify handoff for {prefix}"
             recommendation = (

@@ -253,7 +253,7 @@ export function seedAgentTypeLists(opts: { organizationId: string; workspaceId: 
   ) as {
     scenario: AgentTypeRows;
     run: AgentTypeRows;
-    executions: { belowMinimum: string; atMinimum: string };
+    executions: { belowMinimum: string; atMinimum: string; analysed: string };
     analysis: { summary: string; heading: string; recommendation: string };
   };
   return { ...rows, search };
