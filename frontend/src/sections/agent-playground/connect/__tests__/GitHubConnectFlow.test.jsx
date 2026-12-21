@@ -1514,7 +1514,7 @@ describe("GitHubConnectFlow", () => {
       githubAppConfigured: false,
     };
     try {
-      renderFlow();
+      renderWithRouter(<GitHubConnectFlow />);
 
       expect(screen.queryByText("Connect GitHub")).not.toBeInTheDocument();
       expect(
