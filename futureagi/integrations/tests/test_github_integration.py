@@ -860,9 +860,9 @@ class TestSourceListing:
             patch("integrations.services.github_app._send", side_effect=fake_send),
             patch("integrations.services.github_app._app_jwt", return_value="app-jwt"),
         ):
-            result = auth_client.get(
-                self._repositories_url(github_connection)
-            ).json()["result"]
+            result = auth_client.get(self._repositories_url(github_connection)).json()[
+                "result"
+            ]
 
         assert [r["full_name"] for r in result["repositories"]] == [
             "acme/first",
