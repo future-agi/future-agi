@@ -47,10 +47,14 @@ class CountingRunner(BaseNodeRunner):
         return {out: inputs[inp] for inp, out in config["output_map"].items()}
 
 
-def _started_run(graph_builder, template_name="test_template"):
+def _started_run(graph_builder, template_name="test_template", config=None):
     """A one- or two-node run with its inputs injected: A, and B after A."""
     a = graph_builder.add_node(
-        "A", template_name=template_name, inputs=["user_input"], outputs=["response"]
+        "A",
+        template_name=template_name,
+        inputs=["user_input"],
+        outputs=["response"],
+        config=config,
     )
     b = graph_builder.add_node(
         "B", template_name=template_name, inputs=["text"], outputs=["result"]

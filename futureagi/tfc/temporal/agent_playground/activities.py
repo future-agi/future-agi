@@ -8,10 +8,11 @@ Note: Django ORM is synchronous, so we use otel_sync_to_async to wrap database o
 This ensures OTel context (trace/span info) is propagated to the sync thread.
 """
 
+from contextlib import contextmanager
 from uuid import UUID
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import close_old_connections, transaction
+from django.db import IntegrityError, close_old_connections, transaction
 from django.utils import timezone
 from temporalio import activity
 
@@ -334,8 +335,12 @@ def _call_sinks_safe(
     status: str,
     graph_execution_id: UUID | str | None = None,
     metadata: dict | None = None,
+    savepoint: bool = False,
 ) -> None:
     """Call output sinks if any are configured. Failures are logged, never raised.
+
+    `savepoint` runs each sink in its own database savepoint; pass it when the
+    caller holds a transaction (the node activity's final writes).
 
     Sinks get the run id as a typed field and as metadata["graph_execution_id"].
     Callers may pass graph_execution_id as a keyword argument or inside metadata.
@@ -361,7 +366,144 @@ def _call_sinks_safe(
             "metadata": sink_metadata,
             "graph_execution_id": resolved_exec_id,
         },
+        savepoint=savepoint,
     )
+
+
+INTERRUPTED_MESSAGE = (
+    "The node was interrupted while it was running. Its call may have been sent "
+    "once and was not sent again."
+)
+SECOND_LAUNCH_MESSAGE = (
+    "The node was already running when this attempt started, so this is a second "
+    "launch of it. It ran nothing and changed nothing."
+)
+SUPERSEDED_MESSAGE = (
+    "Another attempt of this node holds it now; this attempt wrote nothing."
+)
+
+
+class _NodeInterrupted(Exception):
+    """A retry found the node RUNNING and its runner cannot be repeated safely."""
+
+
+class _ClaimLost(Exception):
+    """This attempt no longer holds the node's row."""
+
+
+def _superseded_result(node_id: str) -> dict:
+    return {
+        "node_id": node_id,
+        "status": "FAILED",
+        "outputs": {},
+        "error": SUPERSEDED_MESSAGE,
+    }
+
+
+def _repeat_is_safe(runner, config: dict) -> bool:
+    """Whether the runner says running the node again is safe (default: no)."""
+    try:
+        return bool(runner.is_repeat_safe(config))
+    except Exception:
+        return False
+
+
+def _claim_node_execution(graph_execution_id: str, node_id: str, attempt: int):
+    """Take the node's row for this attempt.
+
+    A RUNNING row does not say why it is RUNNING: the first attempt's worker may
+    have died, the first attempt may still be alive (a thread cannot be
+    stopped), or the workflow launched the node twice.  So:
+
+    * a row already SUCCESS or FAILED is returned as it was recorded;
+    * attempt 1 that finds the row RUNNING is a second launch: it runs nothing
+      and leaves the row alone;
+    * otherwise the row is taken with one conditional update from the status and
+      `started_at` this attempt saw to RUNNING with a new `started_at`.  If no
+      row changes, another attempt has it.  `started_at` is the claim; every
+      final write checks it (see _claim_held).
+
+    Returns (row, row_was_running, result).  `result` is set when the attempt
+    must return it without running the node.
+    """
+    from agent_playground.models import NodeExecution
+    from agent_playground.models.choices import NodeExecutionStatus
+
+    rows = NodeExecution.no_workspace_objects.filter(
+        graph_execution_id=UUID(graph_execution_id), node_id=UUID(node_id)
+    )
+    row = rows.first()
+
+    if row is None:
+        try:
+            with transaction.atomic():
+                row = NodeExecution.no_workspace_objects.create(
+                    graph_execution_id=UUID(graph_execution_id),
+                    node_id=UUID(node_id),
+                    status=NodeExecutionStatus.RUNNING,
+                    started_at=timezone.now(),
+                )
+        except IntegrityError:
+            return None, False, _superseded_result(node_id)
+        return row, False, None
+
+    if row.status in (NodeExecutionStatus.SUCCESS, NodeExecutionStatus.FAILED):
+        activity.logger.warning(
+            f"Node {node_id} is already {row.status}; not running it again"
+        )
+        recorded = {
+            "node_id": node_id,
+            "status": row.status.upper(),
+            "outputs": {},
+        }
+        if row.status == NodeExecutionStatus.FAILED:
+            recorded["error"] = row.error_message
+        return None, False, recorded
+
+    was_running = row.status == NodeExecutionStatus.RUNNING
+    if was_running and attempt <= 1:
+        activity.logger.warning(
+            f"Node {node_id} is already RUNNING on its first attempt; "
+            "this is a second launch and it is not run"
+        )
+        return (
+            None,
+            False,
+            {
+                "node_id": node_id,
+                "status": "FAILED",
+                "outputs": {},
+                "error": SECOND_LAUNCH_MESSAGE,
+            },
+        )
+
+    taken = rows.filter(pk=row.pk, status=row.status, started_at=row.started_at).update(
+        status=NodeExecutionStatus.RUNNING, started_at=timezone.now()
+    )
+    if taken == 0:
+        return None, False, _superseded_result(node_id)
+    row.refresh_from_db()
+    return row, was_running, None
+
+
+@contextmanager
+def _claim_held(pk, claimed_at):
+    """Lock the node's row and yield it, only while it is still this attempt's.
+
+    The row must be RUNNING with the `started_at` this attempt claimed it with.
+    An attempt that has lost it raises _ClaimLost and has written nothing.
+    """
+    from agent_playground.models import NodeExecution
+    from agent_playground.models.choices import NodeExecutionStatus
+
+    with transaction.atomic():
+        locked = NodeExecution.no_workspace_objects.select_for_update().get(pk=pk)
+        if (
+            locked.status != NodeExecutionStatus.RUNNING
+            or locked.started_at != claimed_at
+        ):
+            raise _ClaimLost()
+        yield locked
 
 
 def _execute_node_sync(
@@ -371,12 +513,16 @@ def _execute_node_sync(
     output_sink_configs: list | None = None,
     node_sink_overrides: dict | None = None,
     topology_data: dict | None = None,
+    attempt: int = 1,
 ) -> dict:
-    """Synchronous implementation of execute_node."""
+    """Synchronous implementation of execute_node.
+
+    `attempt` is Temporal's attempt number for this activity (1 for the first).
+    """
     close_old_connections()
 
     try:
-        from agent_playground.models import GraphVersion, NodeExecution
+        from agent_playground.models import GraphVersion
         from agent_playground.models.choices import NodeExecutionStatus
         from agent_playground.services.engine import (
             GraphTopology,
@@ -403,37 +549,15 @@ def _execute_node_sync(
             "node_id": node_id,
         }
 
-        # A node that has already finished is not run again.  Temporal runs this
-        # activity again after a worker crash or a timeout, and running the
-        # runner a second time repeats a paid model call or an HTTP request.
-        # Return what the first attempt recorded.
-        finished = NodeExecution.no_workspace_objects.filter(
-            graph_execution_id=UUID(graph_execution_id),
-            node_id=UUID(node_id),
-            status__in=[NodeExecutionStatus.SUCCESS, NodeExecutionStatus.FAILED],
-        ).first()
-        if finished is not None:
-            activity.logger.warning(
-                f"Node {node_id} is already {finished.status}; not running it again"
-            )
-            recorded = {
-                "node_id": node_id,
-                "status": finished.status.upper(),
-                "outputs": {},
-            }
-            if finished.status == NodeExecutionStatus.FAILED:
-                recorded["error"] = finished.error_message
-            return recorded
-
-        # Get or create NodeExecution and mark as RUNNING
-        node_execution, created = NodeExecution.no_workspace_objects.update_or_create(
-            graph_execution_id=UUID(graph_execution_id),
-            node_id=UUID(node_id),
-            defaults={
-                "status": NodeExecutionStatus.RUNNING,
-                "started_at": timezone.now(),
-            },
+        # Take the node's row for this attempt (see _claim_node_execution): a
+        # finished node is not run again, a node that is already RUNNING on the
+        # first attempt is a second launch, and only one attempt can hold the row.
+        node_execution, retried_running, early_result = _claim_node_execution(
+            graph_execution_id, node_id, attempt
         )
+        if early_result is not None:
+            return early_result
+        claimed_at = node_execution.started_at
 
         # Resolve template name and config early for sink calls
         template_name = node.node_template.name if node.node_template else ""
@@ -462,33 +586,43 @@ def _execute_node_sync(
 
             runner = get_runner(template_name)
 
+            # A retry that finds the node RUNNING cannot tell whether the first
+            # attempt's call was made.  Repeat it only when the runner says that
+            # is safe; otherwise the node fails and nothing is sent again.
+            if retried_running and not _repeat_is_safe(runner, config):
+                raise _NodeInterrupted(INTERRUPTED_MESSAGE)
+
             # Execute node
             outputs = runner.run(config, inputs, execution_context)
 
-            # Route outputs (ExecutionData — graph-internal routing)
-            routing_result = route_node_outputs(
-                node_id=UUID(node_id),
-                node_execution=node_execution,
-                topology=topology,
-                outputs=outputs,
-            )
+            # Write the outputs, the sink calls and the final status under a lock
+            # on the row, and only while this attempt still holds the claim.
+            with _claim_held(node_execution.pk, claimed_at) as locked:
+                # Route outputs (ExecutionData — graph-internal routing)
+                routing_result = route_node_outputs(
+                    node_id=UUID(node_id),
+                    node_execution=locked,
+                    topology=topology,
+                    outputs=outputs,
+                )
 
-            # Call output sinks on SUCCESS
-            _call_sinks_safe(
-                resolved_sinks,
-                node_id=node_id,
-                node_name=node.name,
-                template_name=template_name,
-                inputs=inputs,
-                outputs=outputs,
-                status="SUCCESS",
-                graph_execution_id=UUID(graph_execution_id),
-            )
+                # Call output sinks on SUCCESS
+                _call_sinks_safe(
+                    resolved_sinks,
+                    node_id=node_id,
+                    node_name=node.name,
+                    template_name=template_name,
+                    inputs=inputs,
+                    outputs=outputs,
+                    status="SUCCESS",
+                    graph_execution_id=UUID(graph_execution_id),
+                    savepoint=True,
+                )
 
-            # Mark as SUCCESS
-            node_execution.status = NodeExecutionStatus.SUCCESS
-            node_execution.completed_at = timezone.now()
-            node_execution.save(update_fields=["status", "completed_at"])
+                # Mark as SUCCESS
+                locked.status = NodeExecutionStatus.SUCCESS
+                locked.completed_at = timezone.now()
+                locked.save(update_fields=["status", "completed_at"])
 
             activity.logger.info(
                 f"Node {node_id} completed successfully, "
@@ -501,27 +635,35 @@ def _execute_node_sync(
                 "outputs": outputs,
             }
 
-        except Exception as e:
-            # Call output sinks on FAILED so they can record the failure
-            _call_sinks_safe(
-                resolved_sinks,
-                node_id=node_id,
-                node_name=node.name,
-                template_name=template_name,
-                inputs=locals().get("inputs", {}),
-                outputs={},
-                status="FAILED",
-                graph_execution_id=UUID(graph_execution_id),
-                metadata={"error": str(e)},
-            )
+        except _ClaimLost:
+            return _superseded_result(node_id)
 
-            # Mark as FAILED
-            node_execution.status = NodeExecutionStatus.FAILED
-            node_execution.completed_at = timezone.now()
-            node_execution.error_message = str(e)
-            node_execution.save(
-                update_fields=["status", "completed_at", "error_message"]
-            )
+        except Exception as e:
+            try:
+                with _claim_held(node_execution.pk, claimed_at) as locked:
+                    # Call output sinks on FAILED so they can record the failure
+                    _call_sinks_safe(
+                        resolved_sinks,
+                        node_id=node_id,
+                        node_name=node.name,
+                        template_name=template_name,
+                        inputs=locals().get("inputs", {}),
+                        outputs={},
+                        status="FAILED",
+                        graph_execution_id=UUID(graph_execution_id),
+                        metadata={"error": str(e)},
+                        savepoint=True,
+                    )
+
+                    # Mark as FAILED
+                    locked.status = NodeExecutionStatus.FAILED
+                    locked.completed_at = timezone.now()
+                    locked.error_message = str(e)
+                    locked.save(
+                        update_fields=["status", "completed_at", "error_message"]
+                    )
+            except _ClaimLost:
+                return _superseded_result(node_id)
 
             activity.logger.exception(f"Node {node_id} failed: {e}")
             return {
@@ -555,12 +697,17 @@ def _record_node_failed_before_run(
         from agent_playground.models import NodeExecution
         from agent_playground.models.choices import NodeExecutionStatus
 
-        settled = NodeExecution.no_workspace_objects.filter(
-            graph_execution_id=UUID(graph_execution_id),
-            node_id=UUID(node_id),
-            status__in=[NodeExecutionStatus.SUCCESS, NodeExecutionStatus.SKIPPED],
-        ).exists()
-        if settled:
+        # Only a node still waiting to run: a node that another attempt holds or
+        # has finished keeps what that attempt wrote.
+        taken = (
+            NodeExecution.no_workspace_objects.filter(
+                graph_execution_id=UUID(graph_execution_id),
+                node_id=UUID(node_id),
+            )
+            .exclude(status=NodeExecutionStatus.PENDING)
+            .exists()
+        )
+        if taken:
             return
         NodeExecution.no_workspace_objects.update_or_create(
             graph_execution_id=UUID(graph_execution_id),
@@ -734,6 +881,7 @@ async def inject_inputs_activity(input: InjectInputsInput) -> InjectInputsOutput
 @activity.defn
 async def execute_node_activity(input: ExecuteNodeInput) -> ExecuteNodeOutput:
     """Execute a single node (atomic or module)."""
+    attempt = activity.info().attempt
     async with Heartbeater():
         result = await otel_sync_to_async(_execute_node_sync, thread_sensitive=False)(
             input.graph_execution_id,
@@ -742,6 +890,7 @@ async def execute_node_activity(input: ExecuteNodeInput) -> ExecuteNodeOutput:
             input.output_sink_configs,
             input.node_sink_overrides,
             input.topology_data,
+            attempt,
         )
     return ExecuteNodeOutput(**result)
 
