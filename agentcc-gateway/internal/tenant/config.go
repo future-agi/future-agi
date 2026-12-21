@@ -146,8 +146,10 @@ type ProviderConfig struct {
 	AWSSessionToken    string `json:"aws_session_token,omitempty"`
 	ServiceAccountJSON string `json:"service_account_json,omitempty"`
 
-	ZDRAttested bool   `json:"zdr_attested,omitempty"`
-	DataRegion  string `json:"data_region,omitempty"`
+	ZDRAttested bool              `json:"zdr_attested,omitempty"`
+	DataRegion  string            `json:"data_region,omitempty"`
+	OAuthBearer bool              `json:"-"`
+	Headers     map[string]string `json:"-"`
 }
 
 // HasCredentials returns true if the provider has any form of authentication configured.

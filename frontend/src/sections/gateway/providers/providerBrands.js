@@ -494,6 +494,17 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     models: ["openrouter/auto", "anthropic/claude-sonnet-4.5", "openai/gpt-5"],
   },
   {
+    id: "xai",
+    name: "xAI Grok",
+    shortName: "xAI Grok",
+    subtitle: "xAI / SuperGrok OAuth subscription",
+    tier: "more",
+    oauthProvider: "xai-oauth",
+    oauthCta: "Connect via OAuth",
+    continueLabel: "Continue to xAI sign-in",
+    models: ["grok-4.7", "grok-4.6", "grok-4.5"],
+  },
+  {
     id: "kimi",
     name: "Kimi",
     shortName: "Kimi",

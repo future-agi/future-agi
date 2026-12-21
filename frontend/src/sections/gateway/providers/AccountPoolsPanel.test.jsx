@@ -219,6 +219,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     // More OAuth / OIDC Subscriptions
     expect(MORE_OAUTH_PROVIDERS.map((p) => p.id)).toEqual([
       "openrouter",
+      "xai",
       "kimi",
       "qwen",
       "devin",

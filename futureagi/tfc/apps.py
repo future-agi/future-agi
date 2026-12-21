@@ -36,6 +36,7 @@ class TfcConfig(AppConfig):
         # Each atomic migration SET LOCALs lock_timeout (also through PgBouncer).
         install_migration_timeouts()
         self._check_trusted_proxy_setting()
+        self._check_default_cache_setting()
         self._check_admin_second_factor_setting()
         self._tighten_bundled_storage_policy()
 
@@ -90,3 +91,16 @@ class TfcConfig(AppConfig):
         from tfc.admin_site import report_staff_without_authenticator
 
         report_staff_without_authenticator(structlog.get_logger("tfc.admin_site"))
+
+    @staticmethod
+    def _check_default_cache_setting():
+        import structlog
+        from django.conf import settings
+
+        from tfc.utils.cache_startup import check_default_cache_setting
+
+        check_default_cache_setting(
+            getattr(settings, "CACHES", {}),
+            getattr(settings, "CLOUD_DEPLOYMENT", ""),
+            structlog.get_logger("tfc.cache"),
+        )

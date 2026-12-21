@@ -1,6 +1,12 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  act,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 
@@ -254,6 +260,141 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     openSpy.mockRestore();
   });
 
+  it("supports Claude built-in PKCE sign-in with code#state paste exchange and state mismatch guard", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const onClose = vi.fn();
+    mockPost
+      .mockResolvedValueOnce({
+        data: {
+          provider: "anthropic-oauth",
+          state: "claude-state-123",
+          redirect_uri: "https://console.anthropic.com/oauth/code/callback",
+          needs_manual_callback: true,
+          authorization_url:
+            "https://claude.ai/oauth/authorize?client_id=test-claude-client-id&state=claude-state-123",
+          code_challenge_method: "S256",
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          provider: "anthropic-oauth",
+          state: "claude-state-123",
+          account: { id: "pool_claude_1", provider: "anthropic" },
+        },
+      });
+
+    try {
+      renderDialog({ initialProvider: "anthropic", onClose });
+      fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+
+      await waitFor(() => {
+        expect(mockPost).toHaveBeenCalledWith(
+          "/agentcc/account-pools/oauth/start",
+          expect.objectContaining({
+            provider: "anthropic-oauth",
+            redirect_uri: undefined,
+          }),
+          expect.objectContaining({ withCredentials: true }),
+        );
+      });
+      expect(openSpy).toHaveBeenCalledWith(
+        expect.stringContaining("https://claude.ai/oauth/authorize"),
+        "_blank",
+        "noopener,noreferrer",
+      );
+
+      expect(
+        await screen.findByTestId("pool-codex-callback-paste"),
+      ).toHaveTextContent("code#state");
+      expect(
+        screen.getByTestId("pool-complete-codex-signin-btn"),
+      ).toHaveTextContent("Complete Claude sign-in");
+
+      const pasteInput = screen.getByTestId("pool-oauth-callback-url-input");
+      fireEvent.change(pasteInput, {
+        target: { value: "claude_code_99#wrong-state" },
+      });
+      fireEvent.click(screen.getByTestId("pool-complete-codex-signin-btn"));
+
+      expect(
+        await screen.findByText(
+          "The pasted authentication state does not match this sign-in session. Start sign-in again.",
+        ),
+      ).toBeInTheDocument();
+      expect(mockPost).toHaveBeenCalledTimes(1);
+
+      fireEvent.change(pasteInput, {
+        target: { value: "claude_code_99#claude-state-123" },
+      });
+      fireEvent.click(screen.getByTestId("pool-complete-codex-signin-btn"));
+
+      await waitFor(() => {
+        expect(mockPost).toHaveBeenCalledWith(
+          "/agentcc/account-pools/oauth/exchange",
+          {
+            code: "claude_code_99",
+            state: "claude-state-123",
+          },
+          expect.any(Object),
+        );
+      });
+      expect(onClose).toHaveBeenCalled();
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it("sends callback redirect_uri and client_id for Claude when a Custom OAuth Client is saved", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    mockPost.mockResolvedValueOnce({
+      data: {
+        provider: "anthropic-oauth",
+        state: "claude-custom-state",
+        redirect_uri:
+          "https://app.example.test/agentcc/account-pools/oauth/callback",
+        authorization_url:
+          "https://claude.ai/oauth/authorize?client_id=cid-anthropic-custom-9&state=claude-custom-state",
+        code_challenge_method: "S256",
+      },
+    });
+
+    try {
+      renderDialog({
+        initialProvider: "anthropic",
+        oauthClientConfigs: [
+          {
+            provider: "anthropic-oauth",
+            client_id: "cid-anthropic-custom-9",
+            configured: true,
+          },
+        ],
+      });
+
+      fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+
+      await waitFor(() => {
+        expect(mockPost).toHaveBeenCalledWith(
+          "/agentcc/account-pools/oauth/start",
+          expect.objectContaining({
+            provider: "anthropic-oauth",
+            client_id: "cid-anthropic-custom-9",
+            redirect_uri: expect.stringContaining(
+              "/agentcc/account-pools/oauth/callback",
+            ),
+          }),
+          expect.objectContaining({ withCredentials: true }),
+        );
+      });
+      expect(
+        await screen.findByTestId("pool-oauth-session-ready"),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("pool-codex-callback-paste")).toBeNull();
+      expect(openSpy).not.toHaveBeenCalled();
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
   it("uses the same workspace OAuth Client ID subject and next step for both missing-client paths", async () => {
     const origLocation = window.location;
     Object.defineProperty(window, "location", {
@@ -319,5 +460,249 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
       target: { value: "cid-member-should-not-save" },
     });
     expect(screen.getByTestId("save-oauth-client-config-btn")).toBeDisabled();
+  });
+
+  it("supports RFC 8628 device-code sign-in polling with authorization_pending, slow_down, and completion", async () => {
+    vi.useFakeTimers();
+    const onClose = vi.fn();
+    mockPost
+      .mockResolvedValueOnce({
+        data: {
+          provider: "github-models",
+          flow: "device_code",
+          state: "dev-state-1",
+          user_code: "WDJB-MJHT",
+          verification_uri: "https://github.com/login/device",
+          interval: 2,
+          expires_in: 900,
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          pending: true,
+          status: "authorization_pending",
+          state: "dev-state-1",
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          pending: true,
+          status: "slow_down",
+          state: "dev-state-1",
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          provider: "github-models",
+          state: "dev-state-1",
+          account: { id: "pool_gh_1", provider: "github" },
+        },
+      });
+
+    try {
+      renderDialog({ initialProvider: "github", onClose });
+      fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(mockPost).toHaveBeenCalledWith(
+        "/agentcc/account-pools/oauth/start",
+        expect.objectContaining({
+          provider: "github-models",
+          redirect_uri: undefined,
+        }),
+        expect.objectContaining({ withCredentials: true }),
+      );
+      expect(screen.getByTestId("pool-device-flow-box")).toBeInTheDocument();
+      expect(screen.getByTestId("pool-device-user-code")).toHaveTextContent(
+        "WDJB-MJHT",
+      );
+      expect(screen.getByTestId("pool-device-open-btn")).toHaveAttribute(
+        "href",
+        "https://github.com/login/device",
+      );
+      expect(screen.queryByTestId("pool-codex-callback-paste")).toBeNull();
+      expect(screen.queryByTestId("pool-oauth-session-ready")).toBeNull();
+
+      // First poll at 2s -> authorization_pending
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(mockPost).toHaveBeenCalledTimes(2);
+      expect(mockPost).toHaveBeenLastCalledWith(
+        "/agentcc/account-pools/oauth/exchange",
+        { state: "dev-state-1" },
+        expect.any(Object),
+      );
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Second poll at +2s -> slow_down (bumps interval from 2s to 7s)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(mockPost).toHaveBeenCalledTimes(3);
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Should not fire early at 5s after slow_down
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(mockPost).toHaveBeenCalledTimes(3);
+
+      // Fires at 7s after slow_down and completes
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(mockPost).toHaveBeenCalledTimes(4);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops device-code polling and displays error on oauth_expired_token", async () => {
+    vi.useFakeTimers();
+    mockPost
+      .mockResolvedValueOnce({
+        data: {
+          provider: "xai-oauth",
+          flow: "device_code",
+          state: "xai-state-expired",
+          user_code: "XAI-9999",
+          verification_uri: "https://accounts.x.ai/device",
+          interval: 2,
+          expires_in: 300,
+        },
+      })
+      .mockRejectedValueOnce({
+        response: {
+          data: {
+            error: {
+              code: "oauth_expired_token",
+              message:
+                "Device authorization code expired. Start sign-in again.",
+            },
+          },
+        },
+      });
+
+    try {
+      renderDialog({ initialProvider: "xai" });
+      fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(screen.getByTestId("pool-device-user-code")).toHaveTextContent(
+        "XAI-9999",
+      );
+
+      // Trigger manual check immediately
+      fireEvent.click(screen.getByTestId("pool-device-check-btn"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(
+        screen.getByText(
+          "Device authorization code expired. Start sign-in again.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("pool-device-check-btn")).toBeDisabled();
+
+      // Ensure polling stopped and no further calls happen
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000);
+      });
+      expect(mockPost).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries transient 5xx errors during Device Flow polling before completing", async () => {
+    vi.useFakeTimers();
+    mockPost
+      .mockResolvedValueOnce({
+        data: {
+          flow: "device_code",
+          provider: "xai-oauth",
+          state: "dev-state-retry",
+          user_code: "RETRY-42",
+          verification_uri: "https://auth.x.ai/device",
+          interval: 5,
+          expires_in: 300,
+        },
+      })
+      .mockRejectedValueOnce({
+        response: { status: 503, data: { message: "Temporary gateway error" } },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          account: { id: "acc-xai-retry", provider: "xai" },
+        },
+      });
+
+    try {
+      const onClose = vi.fn();
+      renderDialog({ initialProvider: "xai", onClose });
+      fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      // First scheduled poll hits 503 — must keep polling instead of terminating
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(mockPost).toHaveBeenCalledTimes(2);
+      expect(onClose).not.toHaveBeenCalled();
+      expect(
+        screen.getByText(/Temporary connection issue.*attempt 1\/3/),
+      ).toBeInTheDocument();
+
+      // Next scheduled poll succeeds and closes dialog
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(mockPost).toHaveBeenCalledTimes(3);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("passes optional base_url for Azure Entra ID and Custom OIDC start requests", async () => {
+    for (const [providerId, oauthProvider, baseUrl] of [
+      ["azure", "azure-entra", "https://my-resource.openai.azure.com"],
+      ["custom", "custom-oidc", "https://api.example.com/v1"],
+    ]) {
+      mockPost.mockResolvedValueOnce({
+        data: {
+          provider: oauthProvider,
+          authorization_url: `https://idp.example.com/authorize?client_id=cid-${providerId}&state=s-${providerId}`,
+          code_challenge_method: "S256",
+        },
+      });
+      const view = renderDialog({ initialProvider: providerId });
+      fireEvent.click(screen.getByTestId("toggle-oauth-client-config-btn"));
+      fireEvent.change(screen.getByTestId("pool-custom-base-url-input"), {
+        target: { value: baseUrl },
+      });
+      fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+
+      await waitFor(() => {
+        expect(mockPost).toHaveBeenLastCalledWith(
+          "/agentcc/account-pools/oauth/start",
+          expect.objectContaining({
+            provider: oauthProvider,
+            base_url: baseUrl,
+          }),
+          expect.objectContaining({ withCredentials: true }),
+        );
+      });
+      view.unmount();
+    }
   });
 });
