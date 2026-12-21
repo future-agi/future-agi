@@ -74,7 +74,11 @@ describe("CreateQueueDrawer duplicate with items", () => {
           count: 2,
           results: [
             { source_type: "trace", source_id: "trace-1", metadata: { tag: "a" } },
-            { source_type: "span", source_id: "span-2", metadata: {} },
+            {
+              source_type: "observation_span",
+              source_id: "span-2",
+              metadata: {},
+            },
           ],
         },
       },
@@ -107,14 +111,18 @@ describe("CreateQueueDrawer duplicate with items", () => {
         {
           items: [
             { source_type: "trace", source_id: "trace-1", metadata: { tag: "a" } },
-            { source_type: "span", source_id: "span-2", metadata: {} },
+            {
+              source_type: "observation_span",
+              source_id: "span-2",
+              metadata: {},
+            },
           ],
         },
       );
     });
     expect(getSpy).toHaveBeenCalledWith(
       expect.stringContaining("/queue-orig-1/items/"),
-      { params: { page: 1, limit: 100 } },
+      { params: { page: 1, limit: 100, ordering: "created_at" } },
     );
     expect(onClose).toHaveBeenCalled();
 
@@ -161,5 +169,75 @@ describe("CreateQueueDrawer duplicate with items", () => {
     expect(
       screen.queryByRole("checkbox", { name: /include items from original queue/i }),
     ).toBeNull();
+  });
+
+  it("copies pairwise queue items without metadata and preserves project_id", async () => {
+    const user = userEvent.setup();
+    const getSpy = vi.spyOn(axios, "get").mockResolvedValueOnce({
+      data: {
+        result: {
+          count: 1,
+          results: [
+            {
+              source_type: "pairwise",
+              source_a: {
+                source_type: "observation_span",
+                source_id: "span-a",
+                project_id: "proj-1",
+              },
+              source_b: {
+                source_type: "observation_span",
+                source_id: "span-b",
+              },
+              metadata: { ignored: true },
+            },
+          ],
+        },
+      },
+    });
+    const postSpy = vi.spyOn(axios, "post").mockResolvedValueOnce({
+      data: { result: { added: 1 } },
+    });
+    const onClose = vi.fn();
+
+    render(
+      <CreateQueueDrawer
+        open
+        onClose={onClose}
+        editQueue={{
+          ...DUPLICATE_STANDARD_QUEUE,
+          mode: "pairwise",
+          total_items: 1,
+        }}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /create annotation queue/i }),
+    );
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/queue-copy-1/items/add-pairs/"),
+        {
+          pairs: [
+            {
+              source_a: {
+                source_type: "observation_span",
+                source_id: "span-a",
+                project_id: "proj-1",
+              },
+              source_b: {
+                source_type: "observation_span",
+                source_id: "span-b",
+              },
+            },
+          ],
+        },
+      );
+    });
+
+    getSpy.mockRestore();
+    postSpy.mockRestore();
   });
 });

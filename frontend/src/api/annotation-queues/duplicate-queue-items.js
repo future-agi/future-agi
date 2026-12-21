@@ -35,20 +35,25 @@ function toStandardAddEntry(item) {
   };
 }
 
-function toPairwiseAddEntry(item) {
-  const sourceA = item?.source_a ?? item?.sourceA;
-  const sourceB = item?.source_b ?? item?.sourceB;
-  const aType = sourceA?.source_type ?? sourceA?.sourceType;
-  const aId = sourceA?.source_id ?? sourceA?.sourceId;
-  const bType = sourceB?.source_type ?? sourceB?.sourceType;
-  const bId = sourceB?.source_id ?? sourceB?.sourceId;
-  if (!aType || !aId || !bType || !bId) return null;
-  const metadata =
-    item?.metadata && typeof item.metadata === "object" ? item.metadata : {};
+function toPairwiseSource(source) {
+  const sourceType = source?.source_type ?? source?.sourceType;
+  const sourceId = source?.source_id ?? source?.sourceId;
+  if (!sourceType || sourceId == null || sourceId === "") return null;
+  const projectId = source?.project_id ?? source?.projectId;
   return {
-    source_a: { source_type: aType, source_id: String(aId) },
-    source_b: { source_type: bType, source_id: String(bId) },
-    metadata,
+    source_type: sourceType,
+    source_id: String(sourceId),
+    ...(projectId ? { project_id: String(projectId) } : {}),
+  };
+}
+
+function toPairwiseAddEntry(item) {
+  const sourceA = toPairwiseSource(item?.source_a ?? item?.sourceA);
+  const sourceB = toPairwiseSource(item?.source_b ?? item?.sourceB);
+  if (!sourceA || !sourceB) return null;
+  return {
+    source_a: sourceA,
+    source_b: sourceB,
   };
 }
 
@@ -69,7 +74,7 @@ export async function copyAnnotationQueueItems({
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const response = await axios.get(
       annotationQueueEndpoints.items(sourceQueueId),
-      { params: { page, limit: PAGE_LIMIT } },
+      { params: { page, limit: PAGE_LIMIT, ordering: "created_at" } },
     );
     const { results, count } = extractPageItems(response);
     collected.push(...results);
@@ -86,9 +91,10 @@ export async function copyAnnotationQueueItems({
   const entries = collected
     .map(isPairwise ? toPairwiseAddEntry : toStandardAddEntry)
     .filter(Boolean);
+  const unmappedCount = collected.length - entries.length;
 
   if (entries.length === 0) {
-    return { totalCopied: 0, failedBatches: 0 };
+    return { totalCopied: 0, failedBatches: 0, unmappedCount };
   }
 
   const endpoint = isPairwise
@@ -108,7 +114,7 @@ export async function copyAnnotationQueueItems({
     }
   }
 
-  return { totalCopied, failedBatches };
+  return { totalCopied, failedBatches, unmappedCount };
 }
 
 export const useCopyAnnotationQueueItems = () => {
@@ -126,7 +132,7 @@ export const useCopyAnnotationQueueItems = () => {
           queryKey: queueItemKeys.all(variables.targetQueueId),
         });
       }
-      if (result?.failedBatches > 0) {
+      if (result?.failedBatches > 0 || result?.unmappedCount > 0) {
         enqueueSnackbar(
           "Queue created, but some items could not be copied from the original queue.",
           { variant: "warning" },
