@@ -9,7 +9,8 @@ from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.ai_model import AIModel
-from model_hub.models.develop_dataset import Column, Dataset, KnowledgeBase
+from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.kb import KnowledgeBase
 from model_hub.models.optimize_dataset import OptimizeDataset
 from model_hub.utils.workspace_scope import (
     require_request_workspace,
