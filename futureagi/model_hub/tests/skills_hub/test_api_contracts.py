@@ -586,3 +586,64 @@ def test_file_refs_bodies_match_the_live_contract(client, settings, make_skill_f
     bad = client.get(url, {"hashes": "not-a-hash"})
     assert bad.status_code == 400
     assert_live_by_hash_contract(bad)
+
+
+def test_langfuse_preview_is_read_only_and_matches_schema(
+    client, workspace, make_skill_files
+):
+    fixtures.push(client, make_skill_files())
+    before = fixtures.row_counts(workspace)
+    entries = [
+        {
+            "path": "langfuse-skills.lock",
+            "content": json.dumps(
+                {
+                    "lockVersion": 1,
+                    "skills": [
+                        {
+                            "path": "help-desk",
+                            "name": "help-desk",
+                            "selector": {"version": 2},
+                            "version": 2,
+                        }
+                    ],
+                }
+            ),
+        },
+        {
+            "path": "help-desk/SKILL.md",
+            "content": make_skill_files(body="Review the new policy.")[0]["content"],
+        },
+        {
+            "path": "another/SKILL.md",
+            "content": make_skill_files(name="another")[0]["content"],
+        },
+    ]
+    path = BASE + "import/preview/"
+    boundary = "skills-lock-preview"
+    parts = "".join(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="files"; filename="{entry["path"]}"\r\nContent-Type: text/plain\r\n\r\n{entry["content"]}\r\n'
+        for entry in entries
+    )
+    loose = assert_contract(
+        client.post(
+            path,
+            data=(parts + f"--{boundary}--\r\n").encode(),
+            content_type=f"multipart/form-data; boundary={boundary}",
+        )
+    )
+    zipped = assert_contract(
+        client.post(path, {"files": archive(entries)}, format="multipart")
+    )
+    assert fixtures.row_counts(workspace) == before
+    assert loose["rejected"] == zipped["rejected"] == []
+    for preview in (loose, zipped):
+        assert [
+            (b["name"], b["status"], b["file_count"]) for b in preview["bundles"]
+        ] == [("another", "new", 1), ("help-desk", "changed", 1)]
+        for bundle in preview["bundles"]:
+            bundle.pop("key")  # Upload-specific selection handle.
+    assert loose == zipped
+    missing, matched = loose["bundles"]
+    assert "entry missing" in missing["checks"]["items"][-1]["message"]
+    assert "matched (v2)" in matched["checks"]["items"][-1]["message"]

@@ -21,6 +21,7 @@ from simulate.models import (
     AgentFixRun,
     HarnessAgentVersionRuntime,
     HarnessSuiteMember,
+    HarnessSuiteVersion,
     HostedHarnessJob,
     HostedHarnessScenario,
     Scenarios,
@@ -594,6 +595,12 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
     # without them. Its last error stays with it.
     lost_models = recent_lost_models(original.engine_notes)
     with transaction.atomic():
+        # Serialize retry ownership transfer with late variation-row cleanup on the
+        # same private suite by locking the suite version before the fix run.
+        if original.suite_version_id is not None:
+            HarnessSuiteVersion.no_workspace_objects.select_for_update().filter(
+                id=original.suite_version_id
+            ).first()
         # Another Retry may have made its retry since this one read the fix. Both lock the
         # original, from either page, so they go one at a time, and only while the retry
         # is free.
@@ -1387,12 +1394,19 @@ def drop_variation_rows(fix_run: AgentFixRun) -> bool:
     variations = written_variations(fix_run.suite_version)
     if not variations:
         return True
-    if AgentFixRun.no_workspace_objects.filter(
-        suite_version_id=fix_run.suite_version_id, created_at__gt=fix_run.created_at
-    ).exists():
-        return True
     try:
         with transaction.atomic():
+            # Lock the private suite version before checking ownership so a
+            # concurrent retry cannot take over between the check and delete.
+            if fix_run.suite_version_id is not None:
+                HarnessSuiteVersion.no_workspace_objects.select_for_update().filter(
+                    id=fix_run.suite_version_id
+                ).first()
+            if AgentFixRun.no_workspace_objects.filter(
+                suite_version_id=fix_run.suite_version_id,
+                created_at__gt=fix_run.created_at,
+            ).exists():
+                return True
             bound = list(
                 HostedHarnessScenario._base_manager.filter(
                     job_id=fix_run.environment_id,
