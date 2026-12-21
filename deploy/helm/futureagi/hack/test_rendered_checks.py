@@ -120,5 +120,21 @@ class GatewayPoolMasterKeyPolicyTests(unittest.TestCase):
         self.assertNotIn("required when CLOUD_DEPLOYMENT=", validate_tpl)
 
 
+
+class HelmNotesCodeExecutorTests(unittest.TestCase):
+    def test_notes_mentions_builtin_function_evals_when_code_executor_disabled(self):
+        notes_tpl = (CHART / "templates/NOTES.txt").read_text(encoding="utf-8")
+        marker = "{{- if $v.codeExecutor.enabled }}"
+        self.assertIn(marker, notes_tpl)
+        disabled_section = (
+            notes_tpl.split(marker, 1)[1]
+            .split("{{- else }}", 1)[1]
+            .split("{{- end }}", 1)[0]
+        )
+        self.assertIn("Custom code evals", disabled_section)
+        self.assertIn("built-in function evals", disabled_section)
+        self.assertIn("is_json", disabled_section)
+        self.assertIn("codeExecutor.enabled=true", disabled_section)
+
 if __name__ == "__main__":
     unittest.main()
