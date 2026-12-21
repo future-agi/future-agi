@@ -165,11 +165,16 @@ const ConversationCard = ({
           </Typography>
 
           <Typography typography="s3">
-            {typeof timeStamp === "number"
-              ? `${Math.floor(timeStamp / 60)}:${String(Math.floor(timeStamp % 60)).padStart(2, "0")}`
-              : timeStamp
-                ? format(new Date(timeStamp), "h:mm:ss a 'on' MM/dd/yyyy")
-                : ""}
+            {(() => {
+              if (typeof timeStamp === "number" && Number.isFinite(timeStamp)) {
+                return `${Math.floor(timeStamp / 60)}:${String(Math.floor(timeStamp % 60)).padStart(2, "0")}`;
+              }
+              if (!timeStamp) return "";
+              const parsed = new Date(timeStamp);
+              return Number.isFinite(parsed.getTime())
+                ? format(parsed, "h:mm:ss a 'on' MM/dd/yyyy")
+                : "";
+            })()}
           </Typography>
         </Box>
         {renderContent()}
