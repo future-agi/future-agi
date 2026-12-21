@@ -13,6 +13,7 @@ Private keys, API credentials, env files and DB evidence must not be uploaded.
 from __future__ import annotations
 
 import argparse
+import configparser
 import gzip
 import hashlib
 from datetime import datetime, timezone
@@ -24,6 +25,7 @@ import os
 from pathlib import Path
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -74,6 +76,202 @@ UPGRADE_SOURCE_ENV = 'FAGI_UPDATE_E2E_UPGRADE_SOURCE'
 # it while the newest has no complete image set. After that a release without
 # images is broken, and the rehearsal fails on it.
 SOURCE_IMAGE_GRACE_SECONDS = 24*60*60
+
+
+# The Standalone object store each release's supervisord.conf runs: MinIO up to
+# v1.68, then the launcher for VersityGW (deploy/standalone/bin/objects-store).
+OBJECT_STORE_CONF = 'deploy/standalone/supervisord.conf'
+OBJECT_STORE_LAUNCHER = '/opt/futureagi/bin/objects-store'
+
+
+def object_store_program(text):
+    """'minio', 'launcher', or None: what [program:objects] runs in `text`.
+
+    Read from the program a release runs, never by searching for "minio": the
+    launcher's own arguments name /minio/health/live. Anything unreadable is
+    None, which keeps the ordinary legs.
+    """
+    if not isinstance(text, str):
+        return None
+    parser = configparser.RawConfigParser(strict=False)
+    try:
+        parser.read_string(text)
+        command = shlex.split(parser.get('program:objects', 'command'))
+    except (configparser.Error, ValueError):
+        return None
+    if command[:2] == ['minio', 'server']:
+        return 'minio'
+    if command[:1] == [OBJECT_STORE_LAUNCHER]:
+        return 'launcher'
+    return None
+
+
+def minio_crossing(source_conf, candidate_conf):
+    """Whether the leg crosses from a MinIO release to the launcher.
+
+    Until deploy/standalone/migrate-object-store runs, the launcher refuses
+    MinIO's files and the app's health check fails; no automatic update runs
+    it (INSTALLATION.md, Upgrading). Once the source runs the launcher too,
+    this is False and the legs are the ordinary legs again.
+    """
+    return (object_store_program(source_conf) == 'minio'
+            and object_store_program(candidate_conf) == 'launcher')
+
+
+# While the switch holds, a refusal of exactly this shape is the documented
+# manual crossing, not a product failure: the candidate migrated the seeded
+# data and stayed up, only its health check never passed (the launcher keeps
+# it failing until migrate-object-store runs), and the source came back. It
+# is never a pass and never evidence for a proof.
+MANUAL_BY_DESIGN = 'manual_by_design'
+MANUAL_BY_DESIGN_EXIT = MANUAL_BY_DESIGN
+MANUAL_CROSSING_GUIDE = 'INSTALLATION.md \u203a Upgrading'
+# The app's health check also probes these; while the launcher alone keeps it
+# failing, a fault in any of them cannot be seen.
+HIDDEN_PROBES = ('api', 'collector', 'gateway', 'ui')
+STANDALONE_SERVICES = frozenset({'app', 'postgres', 'clickhouse'})
+
+
+def _sample_ids(sample):
+    """The sample's three container IDs (docker stats), or None."""
+    stats = sample.get('stats')
+    if not isinstance(stats, list) or len(stats) != 3:
+        return None
+    ids = frozenset(row.get('ID') for row in stats if isinstance(row, dict))
+    if len(ids) != 3 or not all(isinstance(value, str) and re.fullmatch('[0-9a-f]{12,64}', value)
+                                for value in ids):
+        return None
+    return ids
+
+
+def _sample_containers(sample):
+    containers = sample.get('containers')
+    if (not isinstance(containers, dict) or set(containers) != STANDALONE_SERVICES
+            or not all(isinstance(row, dict) for row in containers.values())):
+        return None
+    return containers
+
+
+def _steady(row, health):
+    return (row.get('status') == 'running' and row.get('health') == health
+            and type(row.get('restart_count')) is int and row['restart_count'] == 0
+            and type(row.get('exit_code')) is int and row['exit_code'] == 0
+            and row.get('oom_killed') is False)
+
+
+def manual_by_design(diagnostic):
+    """Whether a qualification refusal is the manual MinIO crossing, exactly.
+
+    Only fields the producer writes (qualification/diagnostics.json), never
+    its log lines. The samples fall into groups by their three container IDs:
+    the source, the candidate, then the restored source, whose IDs are the
+    ones stack_inspect names. All of these must hold, else the leg stays red:
+    1. the refusal is readiness_failed at migration readiness;
+    2. the candidate's boot status reached "ready";
+    3. under the candidate the app kept running without a restart, exit or
+       OOM kill and with its health check still "starting", and Postgres and
+       ClickHouse stayed healthy;
+    4. the restore finished and the source's three containers are healthy.
+    """
+    try:
+        failure = diagnostic['failure']
+        product = diagnostic['product']['product']
+        if (failure.get('refusal_code') != 'readiness_failed'
+                or failure.get('stage') != 'migration_readiness_and_failure_restore'):
+            return False
+        checkpoint = product['backup_checkpoint']
+        if not (checkpoint.get('direction') == 'restore_decided' and checkpoint.get('phase') == 'restored'
+                and checkpoint.get('sealed') is True and checkpoint.get('pending_operation') is None):
+            return False
+        inspect = product['stack_inspect']
+        if not isinstance(inspect, dict) or set(inspect) != STANDALONE_SERVICES:
+            return False
+        restored = set()
+        for row in inspect.values():
+            state = row['State']
+            if not (row.get('HealthStatus') == 'healthy' and row.get('RestartCount') == 0
+                    and state.get('Status') == 'running' and state.get('ExitCode') == 0
+                    and state.get('OOMKilled') is False
+                    and isinstance(row.get('Id'), str) and re.fullmatch('[0-9a-f]{64}', row['Id'])):
+                return False
+            restored.add(row['Id'])
+        samples = product['resources']
+        if not isinstance(samples, list):
+            return False
+        groups = []
+        for sample in samples:
+            ids = _sample_ids(sample) if isinstance(sample, dict) else None
+            if ids is None or _sample_containers(sample) is None:
+                return False
+            if groups and groups[-1][0] == ids:
+                groups[-1][1].append(sample)
+            else:
+                groups.append((ids, [sample]))
+        # Source, candidate, restored source; no set of containers comes back.
+        if len(groups) < 3 or len({ids for ids, _ in groups}) != len(groups):
+            return False
+        last_ids, last_samples = groups[-1]
+        if {next((full for full in restored if full.startswith(short)), None) for short in last_ids} != restored:
+            return False
+        if not all(_steady(row, 'healthy') for row in _sample_containers(last_samples[-1]).values()):
+            return False
+        candidate = groups[-2][1]
+        if not any(isinstance(sample.get('bootstrap'), dict) and sample['bootstrap'].get('phase') == 'ready'
+                   for sample in candidate):
+            return False
+        for sample in candidate:
+            containers = _sample_containers(sample)
+            if not (_steady(containers['app'], 'starting') and _steady(containers['postgres'], 'healthy')
+                    and _steady(containers['clickhouse'], 'healthy')):
+                return False
+        return True
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def report_qualification_refusal(out, returncode, *, crossing):
+    """Surface the producer's fixed refusal; the status the leg ends with.
+
+    Only closed producer fields, never arbitrary stderr or secret command
+    output. A refusal stays RED (`returncode`), except the manual MinIO
+    crossing while the switch holds (manual_by_design).
+    """
+    for path in out.glob('acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json'):
+        if path.is_symlink() or path.stat().st_size > 1024*1024:
+            continue
+        try:
+            diagnostic = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        failure = diagnostic.get('failure') if isinstance(diagnostic, dict) else None
+        code = failure.get('refusal_code') if isinstance(failure, dict) else None
+        if not (isinstance(code, str) and re.fullmatch(r'[a-z][a-z0-9_]{0,63}', code)):
+            continue
+        # Closed producer fields only: code, stage and per-suite state.
+        summary = dict(status='failed', reason=code, qualification_evidence=False)
+        if re.fullmatch(r'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}', path.parent.parent.name):
+            summary['target_version'] = path.parent.parent.name
+        suites = failure.get('suites')
+        if isinstance(suites, dict) and all(isinstance(k, str) and re.fullmatch(r'[a-z_]{1,40}', k)
+                and v in ('passed', 'failed', 'incomplete', 'unrun') for k, v in suites.items()):
+            summary['suites'] = suites
+        for key in ('phase', 'active_suite'):
+            if isinstance(failure.get(key), str) and re.fullmatch(r'[a-z_]{1,64}', failure[key]):
+                summary[key] = failure[key]
+        if crossing and manual_by_design(diagnostic):
+            summary.update(status=MANUAL_BY_DESIGN, automatic_case_ran=False,
+                           guide=MANUAL_CROSSING_GUIDE, hidden_probes=list(HIDDEN_PROBES))
+            (out/'failure.json').write_bytes(canonical_json(summary))
+            print('::warning::real automatic acceptance: manual by design. The source runs MinIO and the '
+                  'candidate the new object store, which serves only after deploy/standalone/migrate-object-store '
+                  '(' + MANUAL_CROSSING_GUIDE + '); no automatic update runs it. The candidate migrated, stayed up '
+                  'and the source was restored; the automatic case did not run. Its other health probes ('
+                  + ', '.join(HIDDEN_PROBES) + ') are hidden while this holds.', file=sys.stderr)
+            return MANUAL_BY_DESIGN_EXIT
+        (out/'failure.json').write_bytes(canonical_json(summary))
+        print('real automatic acceptance refused by qualification: '+code, file=sys.stderr)
+        break
+    return returncode
 
 
 class _NoReleaseRedirects(HTTPRedirectHandler):
@@ -396,6 +594,15 @@ class NativeAcceptance:
                         out.write(source.read())
                     path.chmod(0o600)
         return directory
+
+    def release_file(self, sha, name):
+        """A release's file as text, or None when it is absent or unreadable."""
+        if not isinstance(sha, str) or not re.fullmatch('[0-9a-f]{40}', sha):
+            return None
+        try:
+            return self.command(['git','show',sha+':'+name]).decode()
+        except (RuntimeError, subprocess.TimeoutExpired, UnicodeDecodeError):
+            return None
 
     def retained(self,manifest):
         directory = self.extract_deployment(manifest['version'], manifest['source_sha'], list(manifest['deployment']['files']))
@@ -792,6 +999,10 @@ class NativeAcceptance:
             target=self.build_pr(candidates[versions[0]],registry)
             versions.append(target['version']); candidates[target['version']]=target
             deployments[target['version']]=str(ROOT)
+        # The switch, from the two releases' own files (minio_crossing).
+        crossing = mode == 'upgrade' and minio_crossing(
+            self.release_file(candidates[versions[0]].get('source_sha'), OBJECT_STORE_CONF),
+            (ROOT/OBJECT_STORE_CONF).read_text())
         config=self.out/'inputs.json'
         # `scenarios` is written only when one was chosen, so a run without
         # --scenario writes the same inputs as before and runs every scenario.
@@ -845,32 +1056,7 @@ class NativeAcceptance:
             self.report_collector_identity()
             (self.out / 'test-result.json').write_bytes(canonical_json(test_result))
         if result.returncode != 0:
-            # Surface the producer's fixed refusal, not arbitrary stderr or
-            # secret command output. A nonzero test/qualification stays RED.
-            for path in self.out.glob('acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json'):
-                if path.is_symlink() or path.stat().st_size > 1024*1024:
-                    continue
-                try:
-                    diagnostic=json.loads(path.read_bytes())
-                except (OSError,ValueError):
-                    continue
-                failure=diagnostic.get('failure') if isinstance(diagnostic,dict) else None
-                code=failure.get('refusal_code') if isinstance(failure,dict) else None
-                if isinstance(code,str) and re.fullmatch(r'[a-z][a-z0-9_]{0,63}',code):
-                    # Closed producer fields only: code, stage and per-suite state.
-                    summary=dict(status='failed',reason=code,qualification_evidence=False)
-                    if re.fullmatch(r'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}',path.parent.parent.name):
-                        summary['target_version']=path.parent.parent.name
-                    suites=failure.get('suites')
-                    if isinstance(suites,dict) and all(isinstance(k,str) and re.fullmatch(r'[a-z_]{1,40}',k)
-                            and v in ('passed','failed','incomplete','unrun') for k,v in suites.items()):
-                        summary['suites']=suites
-                    for key in ('phase','active_suite'):
-                        if isinstance(failure.get(key),str) and re.fullmatch(r'[a-z_]{1,64}',failure[key]):
-                            summary[key]=failure[key]
-                    (self.out/'failure.json').write_bytes(canonical_json(summary))
-                    print('real automatic acceptance refused by qualification: '+code,file=sys.stderr)
-                    break
+            return report_qualification_refusal(self.out, result.returncode, crossing=crossing)
         return result.returncode
 
 
@@ -959,10 +1145,15 @@ def main(argv=None):
             file=sys.stderr,
         )
     finally:
+        manual = status == MANUAL_BY_DESIGN_EXIT
         (out/'summary.json').write_bytes(canonical_json(dict(schema_version=1,mode=args.mode,
-            status='passed' if status == 0 else 'failed',product_acceptance_passed=status == 0,
-            phase_1_complete=False,**({'scenario':args.scenario} if args.scenario is not None else {}))))
-    return status
+            status=MANUAL_BY_DESIGN if manual else 'passed' if status == 0 else 'failed',
+            product_acceptance_passed=status == 0,
+            phase_1_complete=False,**({'scenario':args.scenario} if args.scenario is not None else {}),
+            **({'automatic_case_ran':False,'guide':MANUAL_CROSSING_GUIDE,'hidden_probes':list(HIDDEN_PROBES)}
+               if manual else {}))))
+    # Not red, never a pass: summary.json and the ::warning:: name it.
+    return 0 if status == MANUAL_BY_DESIGN_EXIT else status
 
 
 if __name__ == '__main__':

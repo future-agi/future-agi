@@ -1,6 +1,8 @@
 """Daemon-free regression oracles. These fixtures are NOT product qualification."""
 import copy
+from contextlib import ExitStack, redirect_stderr
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -1891,6 +1893,346 @@ class NativeBoundaryTests(unittest.TestCase):
                     self.assertEqual(record.call_args.args[1]['fault_seam'],real.FAULT_SEAM)
         from scripts.build_update_compatibility_proof import implementation_inventory
         self.assertTrue(all(real.FAULT_SEAM not in (ROOT/name).read_text() for name in implementation_inventory()))
+
+
+# The MinIO-to-launcher crossing: a Real automatic leg ends "manual by design".
+# While the source release runs MinIO as its object store and the candidate
+# runs the launcher (deploy/standalone/bin/objects-store), the candidate's
+# health check cannot pass until deploy/standalone/migrate-object-store runs,
+# which no automatic update does (INSTALLATION.md, Upgrading). A refused leg
+# ends in the named outcome only when the refusal has that exact shape.
+MINIO_CONF = """\
+[program:redis]
+command=redis-server /etc/futureagi/secrets/redis.conf
+
+[program:objects]
+command=minio server /data/objects --address 127.0.0.1:9007 --console-address 127.0.0.1:9006 --quiet
+user=objects
+"""
+
+LAUNCHER_CONF = """\
+[program:objects]
+command=/opt/futureagi/bin/objects-store versitygw --port 127.0.0.1:9007 --allow-any-region --health /minio/health/live --quiet posix --sidecar /data/objects-meta --versioning-dir /data/objects-versions /data/objects
+autorestart=true
+"""
+
+
+class ObjectStoreProgramTests(unittest.TestCase):
+    def test_minio_and_the_launcher_are_told_apart_by_the_program_run(self):
+        self.assertEqual(acceptance.object_store_program(MINIO_CONF), "minio")
+        # The launcher's own arguments name /minio/health/live: not MinIO.
+        self.assertEqual(acceptance.object_store_program(LAUNCHER_CONF), "launcher")
+
+    def test_anything_else_is_unknown(self):
+        for text in (
+            None,
+            b"[program:objects]\ncommand=minio server /data\n",
+            "",
+            "[program:redis]\ncommand=redis-server\n",
+            "[program:objects]\nuser=objects\n",
+            "[program:objects]\ncommand=\n",
+            "[program:objects]\ncommand=/usr/bin/minio-wrapper server /data\n",
+            "[program:objects]\ncommand=minio gateway s3\n",
+            "[program:objects]\ncommand=/opt/other/bin/objects-store versitygw /data\n",
+            "[program:objects]\ncommand='unbalanced\n",
+            "[program:objects\ncommand=minio server /data\n",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(acceptance.object_store_program(text))
+
+    def test_this_checkout_runs_the_launcher(self):
+        conf = (ROOT / "deploy/standalone/supervisord.conf").read_text()
+        self.assertEqual(acceptance.object_store_program(conf), "launcher")
+
+
+class CrossingSwitchTests(unittest.TestCase):
+    def test_the_switch_holds_only_from_minio_to_the_launcher(self):
+        self.assertTrue(acceptance.minio_crossing(MINIO_CONF, LAUNCHER_CONF))
+        for source, candidate in (
+            (LAUNCHER_CONF, LAUNCHER_CONF),
+            (MINIO_CONF, MINIO_CONF),
+            (LAUNCHER_CONF, MINIO_CONF),
+            (None, LAUNCHER_CONF),
+            (MINIO_CONF, None),
+            ("", ""),
+        ):
+            with self.subTest(source=source, candidate=candidate):
+                self.assertFalse(acceptance.minio_crossing(source, candidate))
+
+
+# The forward leg's qualification refusal on a PR containing the launcher,
+# upgrading from v1.68.0 (Update CI run 50651334720): only the fields the
+# checks read, container ids replaced by synthetic ones.
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "minio-crossing-refusal.json"
+
+
+def refusal():
+    return json.loads(FIXTURE.read_text())
+
+
+def product(diagnostic):
+    return diagnostic["product"]["product"]
+
+
+def candidate_samples(diagnostic):
+    """The samples whose containers are neither the source's nor the restored ones."""
+    resources = product(diagnostic)["resources"]
+    first = {row["ID"] for row in resources[0]["stats"]}
+    last = {row["ID"] for row in resources[-1]["stats"]}
+    return [
+        r for r in resources if {row["ID"] for row in r["stats"]} not in (first, last)
+    ]
+
+
+class ManualByDesignTests(unittest.TestCase):
+    def assertRed(self, diagnostic):
+        self.assertFalse(acceptance.manual_by_design(diagnostic))
+
+    def test_the_observed_refusal_is_manual_by_design(self):
+        self.assertTrue(acceptance.manual_by_design(refusal()))
+
+    def test_any_other_refusal_stays_red(self):
+        for key, value in (
+            ("refusal_code", "migration_stalled"),
+            ("refusal_code", None),
+            ("stage", "install_and_boot_source"),
+        ):
+            with self.subTest(key=key, value=value):
+                diagnostic = refusal()
+                diagnostic["failure"][key] = value
+                self.assertRed(diagnostic)
+
+    def test_a_candidate_that_never_reached_ready_stays_red(self):
+        diagnostic = refusal()
+        for sample in candidate_samples(diagnostic):
+            if sample.get("bootstrap", {}).get("phase") == "ready":
+                sample["bootstrap"]["phase"] = "api"
+        self.assertRed(diagnostic)
+
+    def test_a_candidate_app_that_restarted_exited_or_was_killed_stays_red(self):
+        for field, value in (
+            ("restart_count", 1),
+            ("exit_code", 137),
+            ("oom_killed", True),
+            ("status", "exited"),
+            ("status", "restarting"),
+            ("health", "healthy"),
+            ("health", "unhealthy"),
+        ):
+            with self.subTest(field=field, value=value):
+                diagnostic = refusal()
+                candidate_samples(diagnostic)[-1]["containers"]["app"][field] = value
+                self.assertRed(diagnostic)
+
+    def test_a_database_that_was_not_healthy_under_the_candidate_stays_red(self):
+        for service in ("postgres", "clickhouse"):
+            for field, value in (
+                ("health", "unhealthy"),
+                ("restart_count", 2),
+                ("status", "exited"),
+            ):
+                with self.subTest(service=service, field=field):
+                    diagnostic = refusal()
+                    candidate_samples(diagnostic)[0]["containers"][service][field] = (
+                        value
+                    )
+                    self.assertRed(diagnostic)
+
+    def test_a_candidate_sample_missing_a_container_stays_red(self):
+        for service in ("app", "postgres", "clickhouse"):
+            with self.subTest(service=service):
+                diagnostic = refusal()
+                del candidate_samples(diagnostic)[2]["containers"][service]
+                self.assertRed(diagnostic)
+
+    def test_an_unfinished_restore_stays_red(self):
+        for key, value in (
+            ("phase", "restoring"),
+            ("direction", "forward_pending"),
+            ("sealed", False),
+            ("pending_operation", "volume_restore"),
+        ):
+            with self.subTest(key=key):
+                diagnostic = refusal()
+                product(diagnostic)["backup_checkpoint"][key] = value
+                self.assertRed(diagnostic)
+
+    def test_a_source_not_back_healthy_stays_red(self):
+        for service in ("app", "postgres", "clickhouse"):
+            for change in (
+                lambda row: row.update(HealthStatus="starting"),
+                lambda row: row.update(RestartCount=1),
+                lambda row: row["State"].update(Status="exited"),
+            ):
+                with self.subTest(service=service):
+                    diagnostic = refusal()
+                    change(product(diagnostic)["stack_inspect"][service])
+                    self.assertRed(diagnostic)
+        diagnostic = refusal()
+        for row in product(diagnostic)["resources"][-1]["containers"].values():
+            row["health"] = "starting"
+        self.assertRed(diagnostic)
+
+    def test_samples_that_do_not_end_on_the_restored_containers_stay_red(self):
+        diagnostic = refusal()
+        restored = product(diagnostic)["resources"][-1]
+        product(diagnostic)["resources"].remove(restored)
+        self.assertRed(diagnostic)
+        diagnostic = refusal()
+        product(diagnostic)["stack_inspect"]["app"]["Id"] = "f" * 64
+        self.assertRed(diagnostic)
+
+    def test_without_a_separate_candidate_window_it_stays_red(self):
+        diagnostic = refusal()
+        resources = product(diagnostic)["resources"]
+        product(diagnostic)["resources"] = [
+            r for r in resources if r not in candidate_samples(diagnostic)
+        ]
+        self.assertRed(diagnostic)
+        # Candidate samples cut off by the 128-sample cap: no source group first.
+        diagnostic = refusal()
+        resources = product(diagnostic)["resources"]
+        first = {row["ID"] for row in resources[0]["stats"]}
+        product(diagnostic)["resources"] = [
+            r for r in resources if {row["ID"] for row in r["stats"]} != first
+        ]
+        self.assertRed(diagnostic)
+
+    def test_a_shape_it_cannot_read_stays_red(self):
+        for change in (
+            lambda d: d.clear(),
+            lambda d: d.pop("product"),
+            lambda d: product(d).pop("resources"),
+            lambda d: product(d).update(resources=[]),
+            lambda d: product(d)["resources"][3].pop("stats"),
+            lambda d: product(d)["resources"][3].update(stats=[]),
+            lambda d: product(d)["resources"][3].update(containers=[]),
+            lambda d: product(d).pop("stack_inspect"),
+            lambda d: product(d).pop("backup_checkpoint"),
+            lambda d: d["failure"].update(refusal_code=["readiness_failed"]),
+        ):
+            with self.subTest(change=change):
+                diagnostic = refusal()
+                change(diagnostic)
+                self.assertRed(diagnostic)
+        for value in (None, [], "readiness_failed", 7):
+            self.assertRed(value)
+
+
+def write_refusal(out, diagnostic):
+    path = (
+        out
+        / "acceptance"
+        / "fagi-upd-e2e-real-publisher-0123"
+        / "v1.68.1"
+        / "qualification"
+        / "diagnostics.json"
+    )
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(diagnostic))
+
+
+class RefusalOutcomeTests(unittest.TestCase):
+    def report(self, diagnostic, crossing, returncode=1):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            write_refusal(out, diagnostic)
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                status = acceptance.report_qualification_refusal(
+                    out, returncode, crossing=crossing
+                )
+            return (
+                status,
+                json.loads((out / "failure.json").read_text()),
+                stderr.getvalue(),
+            )
+
+    def test_while_the_switch_holds_the_observed_refusal_is_named(self):
+        status, failure, stderr = self.report(refusal(), crossing=True)
+        self.assertEqual(status, acceptance.MANUAL_BY_DESIGN_EXIT)
+        self.assertEqual(failure["status"], "manual_by_design")
+        self.assertEqual(failure["reason"], "readiness_failed")
+        self.assertIs(failure["qualification_evidence"], False)
+        self.assertIs(failure["automatic_case_ran"], False)
+        self.assertEqual(failure["guide"], "INSTALLATION.md \u203a Upgrading")
+        self.assertEqual(
+            failure["hidden_probes"], ["api", "collector", "gateway", "ui"]
+        )
+        self.assertIn("::warning::", stderr)
+        self.assertIn("manual by design", stderr)
+        self.assertIn("INSTALLATION.md \u203a Upgrading", stderr)
+        self.assertIn("did not run", stderr)
+        self.assertNotIn("refused by qualification", stderr)
+
+    def test_without_the_switch_the_same_refusal_stays_red(self):
+        status, failure, stderr = self.report(refusal(), crossing=False)
+        self.assertEqual(status, 1)
+        self.assertEqual(failure["status"], "failed")
+        self.assertNotIn("guide", failure)
+        self.assertIn("refused by qualification: readiness_failed", stderr)
+        self.assertNotIn("::warning::", stderr)
+
+    def test_with_the_switch_any_other_refusal_stays_red(self):
+        diagnostic = refusal()
+        diagnostic["failure"]["refusal_code"] = "migration_stalled"
+        status, failure, stderr = self.report(diagnostic, crossing=True, returncode=3)
+        self.assertEqual(status, 3)
+        self.assertEqual(failure["status"], "failed")
+        self.assertIn("refused by qualification: migration_stalled", stderr)
+
+
+class SummaryTests(unittest.TestCase):
+    def summary(self, status):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "out"
+            with ExitStack() as stack:
+                for target, name, value in (
+                    (acceptance, "native_ci", {"return_value": True}),
+                    (acceptance, "home_path", {"side_effect": Path}),
+                    (
+                        acceptance.NativeAcceptance,
+                        "command",
+                        {"return_value": b"x86_64\n"},
+                    ),
+                    (acceptance.NativeAcceptance, "cron_environment_probe", {}),
+                    (acceptance, "OCIRegistry", {}),
+                    (
+                        acceptance.NativeAcceptance,
+                        "run_tests",
+                        {"return_value": status},
+                    ),
+                ):
+                    stack.enter_context(patch.object(target, name, **value))
+                rc = acceptance.main(
+                    ["--mode", "upgrade", "--scenario", "forward", "--out", str(out)]
+                )
+            return rc, json.loads((out / "summary.json").read_text())
+
+    def test_manual_by_design_is_its_own_outcome_never_a_pass(self):
+        rc, summary = self.summary(acceptance.MANUAL_BY_DESIGN_EXIT)
+        self.assertEqual(rc, 0)
+        self.assertEqual(summary["status"], "manual_by_design")
+        self.assertIs(summary["product_acceptance_passed"], False)
+        self.assertEqual(summary["guide"], "INSTALLATION.md \u203a Upgrading")
+        self.assertIs(summary["automatic_case_ran"], False)
+        self.assertEqual(
+            summary["hidden_probes"], ["api", "collector", "gateway", "ui"]
+        )
+
+    def test_a_pass_and_a_failure_keep_their_summaries(self):
+        rc, summary = self.summary(0)
+        self.assertEqual(
+            (rc, summary["status"], summary["product_acceptance_passed"]),
+            (0, "passed", True),
+        )
+        self.assertNotIn("guide", summary)
+        rc, summary = self.summary(1)
+        self.assertEqual(
+            (rc, summary["status"], summary["product_acceptance_passed"]),
+            (1, "failed", False),
+        )
+        self.assertNotIn("guide", summary)
 
 
 if __name__ == '__main__':
