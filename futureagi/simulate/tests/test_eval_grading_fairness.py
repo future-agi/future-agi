@@ -360,3 +360,144 @@ def test_test_executor_wires_fairness_dispatch_and_release_hooks():
         "dispatch_eval_grading_with_fairness"
         in func_sources["run_new_evals_on_call_executions_task"]
     )
+def test_harness_run_evals_dispatch_one_enforces_per_org_fairness_cap(monkeypatch):
+    from simulate.services import eval_grading_fairness, harness_run_evals, test_executor
+
+    monkeypatch.setenv("SIMULATE_EVAL_GRADING_MAX_IN_FLIGHT_PER_ORG", "1")
+    fake_redis = _FakeFairnessRedis()
+    monkeypatch.setattr(eval_grading_fairness, "_get_redis_client", lambda: fake_redis)
+
+    deferred_marks = []
+    admitted_marks = []
+    monkeypatch.setattr(
+        eval_grading_fairness,
+        "_mark_call_fairness_waiting",
+        lambda call_id, cfg_ids=None: deferred_marks.append((call_id, cfg_ids)),
+    )
+
+    dispatched = []
+
+    def _fake_apply_async(args=(), kwargs=None):
+        dispatched.append((args, kwargs or {}))
+        return SimpleNamespace(id=f"task-{args[0]}")
+
+    monkeypatch.setattr(
+        test_executor._run_simulate_evaluations_task, "apply_async", _fake_apply_async
+    )
+
+    r_a1 = harness_run_evals._dispatch_one("call-a1", ["cfg-1"], org_id="org-a")
+    r_a2 = harness_run_evals._dispatch_one("call-a2", ["cfg-1"], org_id="org-a")
+    r_b1 = harness_run_evals._dispatch_one("call-b1", ["cfg-2"], org_id="org-b")
+
+    assert r_a1["admitted"] is True
+    assert r_a2["admitted"] is False
+    assert r_a2["deferred"] is True
+    assert r_a2["reason"] == "org_capacity"
+    assert r_b1["admitted"] is True
+
+    assert dispatched == [
+        (("call-a1",), {"eval_config_ids": ["cfg-1"], "skip_existing": True}),
+        (("call-b1",), {"eval_config_ids": ["cfg-2"], "skip_existing": True}),
+    ]
+    assert deferred_marks == [("call-a2", ["cfg-1"])]
+
+    admitted = on_grading_job_finished(
+        "org-a",
+        "call-a1",
+        on_admitted_fn=lambda call_id, cfg_ids=None: admitted_marks.append(
+            (call_id, cfg_ids)
+        ),
+        redis_client=fake_redis,
+    )
+    assert admitted == 1
+    assert admitted_marks == [("call-a2", ["cfg-1"])]
+    assert dispatched[-1] == (
+        ("call-a2",),
+        {"eval_config_ids": ["cfg-1"], "skip_existing": True},
+    )
+
+
+def test_alk_ingestion_dispatch_evaluations_once_enforces_per_org_fairness_cap(
+    monkeypatch,
+):
+    from simulate.services import (
+        alk_simulate_ingestion,
+        eval_grading_fairness,
+        harness_workers,
+    )
+
+    monkeypatch.setenv("SIMULATE_EVAL_GRADING_MAX_IN_FLIGHT_PER_ORG", "1")
+    fake_redis = _FakeFairnessRedis()
+    monkeypatch.setattr(eval_grading_fairness, "_get_redis_client", lambda: fake_redis)
+
+    deferred_marks = []
+    admitted_marks = []
+    monkeypatch.setattr(
+        eval_grading_fairness,
+        "_mark_call_fairness_waiting",
+        lambda call_id, cfg_ids=None: deferred_marks.append((call_id, cfg_ids)),
+    )
+    monkeypatch.setattr(harness_workers, "current_reset_token", lambda _cid: "reset-1")
+    monkeypatch.setattr(
+        alk_simulate_ingestion,
+        "locked_call_metadata_update",
+        lambda _cid, claim_fn, **_kw: {"eval_started": True}
+        if claim_fn({})
+        else None,
+    )
+
+    dispatched = []
+
+    def _fake_apply_async(args=(), kwargs=None):
+        dispatched.append((args, kwargs or {}))
+        return SimpleNamespace(id=f"task-{args[0]}")
+
+    monkeypatch.setattr(
+        alk_simulate_ingestion._run_simulate_evaluations_task,
+        "apply_async",
+        _fake_apply_async,
+    )
+
+    def _fake_call(call_id: str, org_id: str):
+        return SimpleNamespace(
+            id=call_id,
+            call_metadata={},
+            test_execution=SimpleNamespace(
+                run_test=SimpleNamespace(organization_id=org_id)
+            ),
+        )
+
+    assert alk_simulate_ingestion._dispatch_evaluations_once(
+        _fake_call("ing-a1", "org-a"), ["cfg-1"]
+    ) is True
+    assert alk_simulate_ingestion._dispatch_evaluations_once(
+        _fake_call("ing-a2", "org-a"), ["cfg-1"]
+    ) is True
+    assert alk_simulate_ingestion._dispatch_evaluations_once(
+        _fake_call("ing-b1", "org-b"), ["cfg-2"]
+    ) is True
+
+    assert dispatched == [
+        (("ing-a1", ["cfg-1"]), {"expected_reset": "reset-1"}),
+        (("ing-b1", ["cfg-2"]), {"expected_reset": "reset-1"}),
+    ]
+    assert deferred_marks == [("ing-a2", ["cfg-1"])]
+
+    admitted = on_grading_job_finished(
+        "org-a",
+        "ing-a1",
+        on_admitted_fn=lambda call_id, cfg_ids=None: admitted_marks.append(
+            (call_id, cfg_ids)
+        ),
+        redis_client=fake_redis,
+    )
+    assert admitted == 1
+    assert admitted_marks == [("ing-a2", ["cfg-1"])]
+    assert dispatched[-1] == (
+        ("ing-a2",),
+        {
+            "eval_config_ids": ["cfg-1"],
+            "skip_existing": False,
+            "expected_reset": "reset-1",
+        },
+    )
