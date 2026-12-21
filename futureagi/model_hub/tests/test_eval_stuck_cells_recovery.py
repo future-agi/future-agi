@@ -205,9 +205,12 @@ class TestEvalStuckCellsRecovery:
             column=eval_col, row=rows[2], status=CellStatus.RUNNING.value
         )
 
-        with patch(
-            "model_hub.tasks.user_evaluation.EvaluationRunner",
-            side_effect=RuntimeError("batch boom"),
+        with (
+            patch(
+                "model_hub.tasks.user_evaluation.EvaluationRunner",
+                side_effect=RuntimeError("batch boom"),
+            ),
+            patch("model_hub.tasks.user_evaluation.close_old_connections"),
         ):
             process_eval_batch_async_task(
                 str(eval_col.id),

@@ -134,11 +134,11 @@ def _fail_running_eval_cells(
             UserEvalMetric.objects.filter(
                 id=metric_id, status=StatusType.RUNNING.value
             ).update(status=StatusType.FAILED.value)
-    except Exception:  # noqa: BLE001 - best-effort cleanup on failure path
+    except Exception as exc:  # noqa: BLE001 - best-effort cleanup on failure path
         logger.warning(
             "fail_running_eval_cells_error",
             eval_metric_id=str(getattr(user_eval_metric, "id", "")),
-            exc_info=True,
+            error_type=type(exc).__name__,
         )
     return updated
 
@@ -163,11 +163,11 @@ def _fail_running_batch_cells(
             value=message,
             value_infos={"reason": message},
         )
-    except Exception:  # noqa: BLE001 - best-effort cleanup on failure path
+    except Exception as exc:  # noqa: BLE001 - best-effort cleanup on failure path
         logger.warning(
             "fail_running_batch_cells_error",
             column_id=str(column_id),
-            exc_info=True,
+            error_type=type(exc).__name__,
         )
         return 0
 
