@@ -78,9 +78,7 @@ def test_check_modality_allows_mcp_client_for_voice_agent_and_rejects_mismatch()
     voice_version = SimpleNamespace(
         agent_definition=SimpleNamespace(agent_type="voice")
     )
-    text_version = SimpleNamespace(
-        agent_definition=SimpleNamespace(agent_type="text")
-    )
+    text_version = SimpleNamespace(agent_definition=SimpleNamespace(agent_type="text"))
 
     _check_modality(voice_version, MCP_CLIENT)
     _check_modality(text_version, MCP_CLIENT)
