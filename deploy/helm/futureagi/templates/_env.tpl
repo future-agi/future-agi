@@ -275,11 +275,13 @@ while the API is only port-forwarded. */ -}}
       "ALK_HOSTED_SANDBOX_MAX_CONCURRENT" (toString $v.config.hostedSandboxMaxConcurrent)
       "AWS_REGION" $v.secrets.llm.awsRegion
 -}}
-{{- /* CORS_ALLOWED_ORIGINS: explicit origins; "*" leaves it unset (every
-origin); empty allows the UI's origin and extraCsrfOrigins, never every origin
-by default. The UI's origin is its public URL, else the port-forwarded
-localhost:3000: http, plus https when the frontend serves TLS (an HTTPS-only
-frontend is forwarded from its https port, see NOTES.txt). */ -}}
+{{- /* CORS_ALLOWED_ORIGINS: explicit origins; "*" leaves the env var unset
+(the backend ignores "*" and derives defaults from APP_URL, FRONTEND_URL,
+BASE_URL, and EXTRA_CSRF_ORIGINS rather than enabling allow-all); empty allows
+the UI's origin and extraCsrfOrigins, never every origin by default. The UI's
+origin is its public URL, else the port-forwarded localhost:3000: http, plus
+https when the frontend serves TLS (an HTTPS-only frontend is forwarded from
+its https port, see NOTES.txt). */ -}}
 {{- $cors := $v.config.corsAllowedOrigins | toString | trim -}}
 {{- if not $cors -}}
 {{- $origins := list -}}

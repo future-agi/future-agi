@@ -11,10 +11,13 @@ from tfc.utils.request_id import request_id_middleware
 class OriginCheckMiddleware:
     """Enforce configured CORS origin allowlists on cross-origin requests.
 
-    When ``CORS_ALLOW_ALL_ORIGINS`` is True (the default for local installs
-    without explicit origins), requests pass through. When explicit origins or
-    regexes are configured (``CORS_ALLOW_ALL_ORIGINS`` is False), requests
-    carrying a disallowed cross-origin ``Origin`` header receive 403.
+    ``CORS_ALLOW_ALL_ORIGINS`` is False by default, with
+    ``CORS_ALLOWED_ORIGINS`` populated from configured origins or derived
+    explicit defaults (``FRONTEND_URL``, ``APP_URL``, ``BASE_URL``,
+    ``EXTRA_CSRF_ORIGINS``, and local loopback origins in local/debug mode).
+    Requests carrying a disallowed cross-origin ``Origin`` header receive 403;
+    only when ``CORS_ALLOW_ALL_ORIGINS`` is explicitly enabled do all origins
+    pass through.
     """
 
     def __init__(self, get_response):

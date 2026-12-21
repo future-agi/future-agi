@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 import ipaddress
 import json
 import os
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -239,10 +240,19 @@ RL_API_HOSTS = parse_rl_api_hosts(_split_env("RL_API_HOSTS"))
 # ── CORS (django-cors-headers) ────────────────────────────────────────────
 # Keep CORS_ALLOW_ALL_ORIGINS off when CORS_ALLOW_CREDENTIALS is enabled.
 # When neither CORS_ALLOWED_ORIGINS nor CORS_ALLOWED_ORIGIN_REGEXES is set,
-# default allowed origins are derived from the configured app/API URLs below.
-_cors_origins = [
-    origin for origin in _split_env("CORS_ALLOWED_ORIGINS") if origin and origin != "*"
-]
+# default allowed origins are derived from the configured app/API/CSRF URLs below.
+
+
+def _parse_cors_allowed_origins(raw: str | None) -> list[str]:
+    """Parse comma-separated CORS_ALLOWED_ORIGINS, ignoring '*' wildcards."""
+    return [
+        origin
+        for origin in (item.strip() for item in (raw or "").split(","))
+        if origin and origin != "*"
+    ]
+
+
+_cors_origins = _parse_cors_allowed_origins(os.getenv("CORS_ALLOWED_ORIGINS", ""))
 CORS_ALLOW_ALL_ORIGINS = False
 CORS_ALLOWED_ORIGINS = _cors_origins
 # Legacy alias (django-cors-headers pre-4.0)
@@ -2525,12 +2535,31 @@ def _default_cors_allowed_origins(
     frontend_base_url: str | None,
     base_url: str | None,
     is_local: bool,
+    app_url: str | None = None,
+    app_url_scheme: str = "",
+    extra_csrf_origins: str | Iterable[str] | None = None,
 ) -> list[str]:
     candidates: list[str] = []
-    for raw in (frontend_base_url, app_base_url, base_url):
+
+    def _add(raw: str | None) -> None:
         origin = _normalize_cors_origin(raw)
         if origin and origin not in candidates:
             candidates.append(origin)
+
+    for raw in (frontend_base_url, app_base_url, base_url):
+        _add(raw)
+    if app_url:
+        if app_url_scheme:
+            _add(f"{app_url_scheme}://{app_url}")
+        else:
+            _add(f"https://{app_url}")
+            _add(f"http://{app_url}")
+    if isinstance(extra_csrf_origins, str):
+        extra_iter: Iterable[str] = extra_csrf_origins.split(",")
+    else:
+        extra_iter = extra_csrf_origins or ()
+    for raw in extra_iter:
+        _add(raw)
     if is_local:
         for origin in _LOCAL_DEV_CORS_ORIGINS:
             if origin not in candidates:
@@ -2538,13 +2567,57 @@ def _default_cors_allowed_origins(
     return candidates
 
 
-if not CORS_ALLOWED_ORIGINS and not CORS_ALLOWED_ORIGIN_REGEXES:
-    CORS_ALLOWED_ORIGINS = _default_cors_allowed_origins(
-        app_base_url=APP_BASE_URL,
-        frontend_base_url=FRONTEND_BASE_URL,
-        base_url=BASE_URL,
-        is_local=_is_local or DEBUG,
+def _resolve_cors_allowed_origins(
+    environ: Mapping[str, str],
+    *,
+    is_local: bool,
+    default_scheme: str = "https://",
+    base_url: str | None = None,
+) -> list[str]:
+    """Resolve CORS_ALLOWED_ORIGINS from env vars or derived explicit defaults.
+
+    Explicit non-wildcard ``CORS_ALLOWED_ORIGINS`` wins. When only
+    ``CORS_ALLOWED_ORIGIN_REGEXES`` is set, returns ``[]`` so regex matching
+    governs without mixing in derived defaults. Otherwise derives origins from
+    ``FRONTEND_URL``, ``APP_URL``, ``BASE_URL``, and ``EXTRA_CSRF_ORIGINS``
+    (plus local loopback origins when ``is_local``).
+    """
+    configured_origins = _parse_cors_allowed_origins(
+        environ.get("CORS_ALLOWED_ORIGINS", "")
     )
+    configured_regexes = [
+        item.strip()
+        for item in environ.get("CORS_ALLOWED_ORIGIN_REGEXES", "").split(",")
+        if item.strip()
+    ]
+    if configured_origins or configured_regexes:
+        return configured_origins
+
+    app_url_scheme, app_url = _split_app_url(environ.get("APP_URL"))
+    app_base_url = _app_base_url(app_url, app_url_scheme, default_scheme)
+    frontend_base_url = (
+        environ.get("FRONTEND_URL", "").strip() or app_base_url
+    ).rstrip("/")
+    resolved_base_url = (
+        base_url if base_url is not None else environ.get("BASE_URL", "").strip()
+    )
+    return _default_cors_allowed_origins(
+        app_base_url=app_base_url,
+        frontend_base_url=frontend_base_url,
+        base_url=resolved_base_url,
+        is_local=is_local,
+        app_url=app_url,
+        app_url_scheme=app_url_scheme,
+        extra_csrf_origins=environ.get("EXTRA_CSRF_ORIGINS", ""),
+    )
+
+
+CORS_ALLOWED_ORIGINS = _resolve_cors_allowed_origins(
+    os.environ,
+    is_local=_is_local or DEBUG,
+    default_scheme=_ssl,
+    base_url=BASE_URL,
+)
 
 # Where SSO sends the browser back to the UI.
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"
