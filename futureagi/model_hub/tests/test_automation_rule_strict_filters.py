@@ -63,19 +63,25 @@ class TestStrictFilterTranslation:
     @pytest.mark.parametrize(
         "builder_cls", [ClickHouseFilterBuilder, ClickHouseFilterBuilderV2]
     )
-    def test_mixed_valid_and_invalid_uuid_list_raises_in_strict_mode(
-        self, builder_cls
-    ):
+    def test_mixed_valid_and_invalid_uuid_list_raises_in_strict_mode(self, builder_cls):
         fb = builder_cls(table="spans")
+        valid_uid = str(uuid.uuid4())
         mixed_filter = {
             "column_id": "nonexistent_custom_column",
             "filter_config": {
                 "col_type": "ANNOTATION",
                 "filter_type": "annotator",
                 "filter_op": "in",
-                "filter_value": [str(uuid.uuid4()), "junk"],
+                "filter_value": [valid_uid, "junk"],
             },
         }
+
+        # Non-strict mode keeps both values in toUUID(...) so ClickHouse
+        # rejects the query rather than silently narrowing the list.
+        where, params = fb.translate([mixed_filter])
+        assert "toUUID(" in where
+        assert valid_uid in params.values()
+        assert "junk" in params.values()
 
         with pytest.raises(FilterTranslationError) as exc_info:
             fb.translate([mixed_filter], strict=True)
