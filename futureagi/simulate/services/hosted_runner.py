@@ -665,14 +665,19 @@ def _chat_target_credentials(agent_definition, agent_version=None):
     snapshot = getattr(resolved_version, "configuration_snapshot", None)
     snap_dict = snapshot if isinstance(snapshot, dict) else {}
     latest_version = getattr(agent_definition, "latest_version", None)
-    # Definition columns mirror only the latest save. An older version's snapshot
-    # that predates ``websocket_url`` must not fall back to the definition's URL,
-    # which could pair that version's credential with a newer version's endpoint.
     is_latest_version = (
         resolved_version is None
         or latest_version is None
         or getattr(resolved_version, "id", None) == getattr(latest_version, "id", None)
     )
+    # Pre-PR snapshots have no ``websocket_url`` key at all. For an older
+    # version with a legacy snapshot, keep the consistent definition-URL +
+    # latest-version credential pair rather than dropping the endpoint or
+    # pairing an older credential with a newer endpoint URL.
+    legacy = not is_latest_version and "websocket_url" not in snap_dict
+    cred_version = latest_version if legacy else resolved_version
+    cred_snapshot = getattr(cred_version, "configuration_snapshot", None)
+    cred_snap_dict = cred_snapshot if isinstance(cred_snapshot, dict) else {}
 
     def _chat_field(name: str, *, allow_definition_fallback: bool = True) -> str:
         val = snap_dict.get(name)
@@ -685,7 +690,7 @@ def _chat_target_credentials(agent_definition, agent_version=None):
     if provider != "others" or agent_type != "text":
         return None
     endpoint_url = _chat_field(
-        "websocket_url", allow_definition_fallback=is_latest_version
+        "websocket_url", allow_definition_fallback=is_latest_version or legacy
     )
     if not endpoint_url.startswith(("http://", "https://")):
         return None
@@ -693,9 +698,9 @@ def _chat_target_credentials(agent_definition, agent_version=None):
     from simulate.services.voice_binding import MARKER
 
     cred_row = None
-    has_voice_stamp = bool(snap_dict.get(MARKER))
+    has_voice_stamp = bool(cred_snap_dict.get(MARKER))
     for candidate in (
-        getattr(resolved_version, "credentials", None),
+        getattr(cred_version, "credentials", None),
         getattr(agent_definition, "credentials_legacy", None),
     ):
         if candidate is None:

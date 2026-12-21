@@ -108,10 +108,11 @@ def test_chat_target_does_not_pair_older_version_cred_with_newer_definition_url(
         credentials=older_cred,
         configuration_snapshot={"provider": "others", "agent_type": "text"},
     )
+    newer_cred = _make_cred("sk-new-v2-key")
     newer_version = SimpleNamespace(
         id=uuid4(),
         version_number=2,
-        credentials=_make_cred("sk-new-v2-key"),
+        credentials=newer_cred,
         configuration_snapshot={
             "provider": "others",
             "agent_type": "text",
@@ -127,9 +128,13 @@ def test_chat_target_does_not_pair_older_version_cred_with_newer_definition_url(
         credentials_legacy=None,
     )
 
-    assert (
-        _chat_target_credentials(agent_definition, agent_version=older_version) is None
-    )
+    creds = _chat_target_credentials(agent_definition, agent_version=older_version)
+    assert creds is not None
+    assert creds.server_url == "https://v2.example.com/chat"
+    assert creds.id == newer_cred.id
+    assert creds.api_key == "sk-new-v2-key"
+    assert creds.id != older_cred.id
+    assert creds.api_key != "sk-old-v1-key"
 
 
 def test_chat_target_and_build_job_use_pinned_version_neither_active_nor_latest():
@@ -260,8 +265,6 @@ def test_orm_created_versions_snapshot_websocket_url_and_keep_voice_api_key_isol
         commit_message="v1",
         configuration_snapshot={},
     )
-    agent.active_version = v1
-    agent.save(update_fields=["active_version"])
     v1_cred = ProviderCredentials.objects.create(
         agent_version=v1,
         provider_type="vapi",
