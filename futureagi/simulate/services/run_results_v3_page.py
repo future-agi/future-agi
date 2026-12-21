@@ -996,10 +996,12 @@ def run_calls_page(
         _scan_ordering(status_query) if has_status_filter else None
     )
 
-    if status_only_scan_ordering is not None:
-        # When the only filter is status/status_not on a default-ordered scan,
-        # derive the filtered rows in Python from the single whole-run scan
-        # instead of scanning the run twice on the same request.
+    if status_only_scan_ordering == "-started_at":
+        # When the only filter is status/status_not on the newest-first scan
+        # (started_at DESC, id ASC), derive the filtered rows in Python from the
+        # single whole-run scan instead of scanning the run twice on the same
+        # request. Ascending started_at stays on the SQL/started_at scan path so
+        # tie-break ordering (started_at ASC, id ASC) matches apply_run_call_query.
         execution_rows, execution_rows_fresh = _cached_call_values(
             execution,
             {},
@@ -1009,12 +1011,7 @@ def run_calls_page(
             ),
             watermark=watermark,
         )
-        ordered_rows = (
-            list(reversed(execution_rows))
-            if status_only_scan_ordering == "started_at"
-            else execution_rows
-        )
-        rows = _filter_rows_by_status(ordered_rows, filters)
+        rows = _filter_rows_by_status(execution_rows, filters)
         status_rows = execution_rows
     else:
         rows, rows_fresh = _cached_call_values(

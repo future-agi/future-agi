@@ -8,7 +8,10 @@ import pytest
 
 from simulate.models import CallExecution, RunTest, Scenarios, TestExecution
 from simulate.services import run_results_v3_page
-from simulate.services.run_results_v3_queries import run_calls_queryset
+from simulate.services.run_results_v3_queries import (
+    apply_run_call_query,
+    run_calls_queryset,
+)
 from simulate.services.run_results_v3_scoring import live_eval_specs
 
 pytestmark = [pytest.mark.django_db]
@@ -113,6 +116,7 @@ def test_status_not_filter_reuses_single_scan_and_keeps_other_outcomes(
     )
     live_evals = live_eval_specs(execution.run_test_id)
 
+    query = _query({"status_not": ["failed"]})
     with (
         patch.object(
             run_results_v3_page,
@@ -127,7 +131,7 @@ def test_status_not_filter_reuses_single_scan_and_keeps_other_outcomes(
     ):
         page = run_results_v3_page.run_calls_page(
             execution,
-            _query({"status_not": ["failed"]}, ordering="started_at"),
+            query,
             [],
             lambda: run_calls_queryset(execution, live_evals=live_evals),
             live_evals,
@@ -136,5 +140,11 @@ def test_status_not_filter_reuses_single_scan_and_keeps_other_outcomes(
     assert scan_spy.call_count == 1
     assert orm_spy.call_count == 0
     ids = [row["id"] for row in page["rows"]]
+    expected_ids = [
+        str(call_id)
+        for call_id in apply_run_call_query(
+            run_calls_queryset(execution, live_evals=live_evals), query
+        ).values_list("id", flat=True)
+    ]
     assert str(failed_call.id) not in ids
-    assert set(ids) == {str(passed_call.id), str(ongoing_call.id)}
+    assert ids == expected_ids
