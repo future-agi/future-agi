@@ -1399,6 +1399,8 @@ def test_cloud_rollback_value_keeps_the_shared_key_fallback(settings, monkeypatc
     )
 
     assert env["AGENTCC_API_KEY"] == "sk-shared-static-harness-key"
+
+
 def test_build_gateway_admin_client_routes_admin_requests_to_admin_url(monkeypatch):
     from simulate.services.sandbox_ephemeral_key import _build_gateway_admin_client
 
