@@ -136,9 +136,7 @@ def test_forget_answers_locks_retained_run_before_deleting_answers():
     with (
         patch.object(answers_service.transaction, "atomic"),
         patch.object(answers_service.connection, "cursor", return_value=mock_ctx),
-        patch.object(
-            answers_service, "_lock_retained_run", side_effect=_record_lock
-        ),
+        patch.object(answers_service, "_lock_retained_run", side_effect=_record_lock),
     ):
         removed = answers_service.forget_answers(task_id, [entry_id])
 
