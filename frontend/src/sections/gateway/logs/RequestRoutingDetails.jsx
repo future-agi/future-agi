@@ -229,7 +229,7 @@ function RankedTable({ ranked, chosen }) {
                   <Stack direction="row" spacing={0.75} alignItems="center">
                     <Typography
                       variant="body2"
-                      sx={{ fontFamily: GATEWAY_MONO, fontSize: 13 }}
+                      sx={{ fontFamily: GATEWAY_MONO, fontSize: 12 }}
                     >
                       {asText(r.model) || "—"}
                     </Typography>

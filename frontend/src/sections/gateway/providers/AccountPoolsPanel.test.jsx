@@ -137,7 +137,9 @@ function setupPanel() {
   mockApis();
   return render(
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
     >
       <ThemeProvider theme={faTestTheme("light")}>
         <AccountPoolsPanel canEdit />
@@ -201,9 +203,9 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
 
     // Featured 4-col OAuth cards
     expect(FEATURED_OAUTH_PROVIDERS).toHaveLength(4);
-    expect(screen.getByTestId("featured-oauth-btn-anthropic")).toHaveTextContent(
-      "Sign in with Claude",
-    );
+    expect(
+      screen.getByTestId("featured-oauth-btn-anthropic"),
+    ).toHaveTextContent("Sign in with Claude");
     expect(screen.getByTestId("featured-oauth-btn-openai")).toHaveTextContent(
       "Sign in with OpenAI Codex",
     );
@@ -217,6 +219,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     // More OAuth / OIDC Subscriptions
     expect(MORE_OAUTH_PROVIDERS.map((p) => p.id)).toEqual([
       "openrouter",
+      "xai",
       "kimi",
       "qwen",
       "devin",
@@ -265,17 +268,18 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     // Tooltip explains the disabled state on hover over the control wrapper
     await userEvent.hover(screen.getByText(/Fall back to Providers/i));
     expect(
-      await screen.findByText(/Unavailable until backend gateway supports PUT/i),
+      await screen.findByText(
+        /Unavailable until backend gateway supports PUT/i,
+      ),
     ).toBeInTheDocument();
 
     // Codex workspace sharing remains enabled and persists via PUT
     const codexSharingToggle = screen.getByTestId("codex-sharing-toggle");
     expect(codexSharingToggle).not.toBeDisabled();
     await userEvent.click(codexSharingToggle);
-    expect(api.put).toHaveBeenCalledWith(
-      "/agentcc/account-pools/policy/",
-      { allow_shared_codex_subscriptions: true },
-    );
+    expect(api.put).toHaveBeenCalledWith("/agentcc/account-pools/policy/", {
+      allow_shared_codex_subscriptions: true,
+    });
 
     // Toggle scope via PATCH
     await userEvent.click(screen.getByTestId("pool-scope-toggle-a3"));
@@ -304,7 +308,10 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
                   needs_reconnect: true,
                 },
               ],
-              policy: { strategy: "cache_sticky_balanced", fallback_to_byok: true },
+              policy: {
+                strategy: "cache_sticky_balanced",
+                fallback_to_byok: true,
+              },
               health: { total_accounts: 1 },
             },
       }),
@@ -313,14 +320,17 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
       data: {
         provider: "openai-codex",
         state: "reauth-state-1",
-        authorization_url: "https://auth.openai.com/oauth/authorize?state=reauth-state-1",
+        authorization_url:
+          "https://auth.openai.com/oauth/authorize?state=reauth-state-1",
         needs_manual_callback: true,
       },
     });
 
     render(
       <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
       >
         <ThemeProvider theme={faTestTheme("light")}>
           <AccountPoolsPanel canEdit />
@@ -387,12 +397,12 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
   it("renders OAuth Accounts & Usage & Logs tabs and calm Providers (BYOK) cross-link on ConnectedAccountsPage", async () => {
     setupPage();
     expect(await screen.findByText("Claude Max #1")).toBeInTheDocument();
-    expect(screen.getByTestId("connected-accounts-tab-accounts")).toHaveTextContent(
-      "OAuth Accounts",
-    );
-    expect(screen.getByTestId("connected-accounts-tab-usage")).toHaveTextContent(
-      "Usage & Logs",
-    );
+    expect(
+      screen.getByTestId("connected-accounts-tab-accounts"),
+    ).toHaveTextContent("OAuth Accounts");
+    expect(
+      screen.getByTestId("connected-accounts-tab-usage"),
+    ).toHaveTextContent("Usage & Logs");
     const byokLink = screen.getByTestId("accounts-to-providers-link");
     expect(byokLink).toHaveTextContent("Providers (BYOK) →");
     expect(byokLink).toHaveAttribute("href", "/dashboard/gateway/providers");
@@ -438,7 +448,10 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
                   quota: { headroom_pct: 100, utilization_pct: 0 },
                 },
               ],
-              policy: { strategy: "cache_sticky_balanced", fallback_to_byok: true },
+              policy: {
+                strategy: "cache_sticky_balanced",
+                fallback_to_byok: true,
+              },
               health: { total_accounts: 2 },
             },
       }),
@@ -447,7 +460,9 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
 
     render(
       <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
       >
         <ThemeProvider theme={faTestTheme("light")}>
           <AccountPoolsPanel canEdit />
@@ -456,10 +471,16 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     );
 
     expect(await screen.findByText("Paused Claude")).toBeInTheDocument();
-    expect(screen.getByTestId("pool-health-badge-p1")).toHaveTextContent("Paused");
-    expect(screen.getByTestId("pool-health-badge-c1")).toHaveTextContent("Capped");
+    expect(screen.getByTestId("pool-health-badge-p1")).toHaveTextContent(
+      "Paused",
+    );
+    expect(screen.getByTestId("pool-health-badge-c1")).toHaveTextContent(
+      "Capped",
+    );
     expect(screen.queryByText("Legacy API Key Should Hide")).toBeNull();
-    expect(screen.queryByText("019d7001-3330-7501-a1f1-raw-uuid-secret")).toBeNull();
+    expect(
+      screen.queryByText("019d7001-3330-7501-a1f1-raw-uuid-secret"),
+    ).toBeNull();
     expect(screen.getByText("No limit set")).toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("pool-pause-toggle-p1"));
@@ -474,7 +495,9 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     mockApis();
     render(
       <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
       >
         <ThemeProvider theme={faTestTheme("light")}>
           <AccountPoolsPanel canEdit={false} />

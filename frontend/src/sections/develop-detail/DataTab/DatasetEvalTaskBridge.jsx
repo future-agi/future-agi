@@ -125,8 +125,8 @@ const DatasetEvalTaskBridge = ({
         disabled={disabled}
         data-testid="dataset-run-eval-task-btn"
         onClick={(e) => setMenuAnchor(e.currentTarget)}
-        startIcon={<Iconify icon="solar:play-circle-linear" width={15} />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
+        startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
         sx={{ whiteSpace: "nowrap" }}
       >
         Run Eval Task

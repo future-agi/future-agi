@@ -101,7 +101,7 @@ export default function EvalColumnActions({
       sx={ITEM_SX}
     >
       <ListItemIcon>
-        <Iconify icon={icon} width={16} />
+        <Iconify icon={icon} width={14} />
       </ListItemIcon>
       {/* A disabled menu item can't take focus, so its reason is written
           under it rather than hidden in a tooltip. */}

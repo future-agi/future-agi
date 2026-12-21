@@ -351,7 +351,7 @@ const ShortcutSheet = ({
           InputProps={{
             startAdornment: (
               <InputAdornment position="start">
-                <Iconify icon="solar:magnifer-linear" width={18} />
+                <Iconify icon="solar:magnifer-linear" width={16} />
               </InputAdornment>
             ),
           }}

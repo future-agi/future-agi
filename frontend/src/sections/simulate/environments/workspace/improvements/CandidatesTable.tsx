@@ -119,7 +119,7 @@ function ResultCell({ row, winner }: { row: CandidateRow; winner: boolean }) {
         status="passed"
         role="success"
         label="Winner"
-        icon={<Iconify icon="solar:crown-bold" width={12} />}
+        icon={<Iconify icon="solar:crown-bold" width={11} />}
       />
     );
   }
@@ -228,7 +228,7 @@ export default function CandidatesTable({
                           ? "solar:alt-arrow-down-linear"
                           : "solar:alt-arrow-right-linear"
                       }
-                      width={12}
+                      width={11}
                       sx={{ color: "text.tertiary", flexShrink: 0 }}
                     />
                     <Typography

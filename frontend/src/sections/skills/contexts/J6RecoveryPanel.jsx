@@ -259,7 +259,7 @@ function Candidates({ candidates, chosen, onChoose, bare = false }) {
                     variant="text"
                     color={chosen === row.id ? "primary" : "inherit"}
                     aria-pressed={chosen === row.id}
-                    startIcon={chosen === row.id ? <Iconify icon="solar:check-circle-linear" width={16} /> : undefined}
+                    startIcon={chosen === row.id ? <Iconify icon="solar:check-circle-linear" width={14} /> : undefined}
                     disabled={!row.selectable}
                     onClick={() => onChoose(row.id)}
                   >
@@ -708,7 +708,7 @@ function LocalRecovery({ contextId, contextName, candidate, canIssue }) {
               await navigator.clipboard.writeText(commands);
               setCopyStatus('Copied restore commands.');
             } catch { setCopyStatus("Couldn't copy. Select the commands below."); }
-          }}><Iconify icon="solar:copy-linear" width={16} /></IconButton></span></Tooltip>} />
+          }}><Iconify icon="solar:copy-linear" width={14} /></IconButton></span></Tooltip>} />
         {copyStatus && <Typography role="status" variant="s3">{copyStatus}</Typography>}
         </Stack></Section>
         <Section title="Check apps that are mid-conversation">
@@ -746,7 +746,7 @@ function RecoverySteps({ step, names }) {
       const done = index < step;
       return <Stack component="li" key={name} direction="row" alignItems="center" gap={1} aria-current={current ? 'step' : undefined}>
         {index > 0 && <Box aria-hidden="true" sx={{ width: 24, height: '1px', bgcolor: 'divider' }} />}
-        <Box component="span" aria-hidden="true" sx={{ width: 20, height: 20, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', typography: 's3', fontWeight: 600, bgcolor: current ? 'primary.main' : 'transparent', color: current ? 'primary.contrastText' : 'text.secondary', border: 1, borderColor: current || done ? 'primary.main' : 'divider' }}>{done ? <Iconify icon="solar:check-circle-linear" width={14} /> : index + 1}</Box>
+        <Box component="span" aria-hidden="true" sx={{ width: 20, height: 20, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', typography: 's3', fontWeight: 600, bgcolor: current ? 'primary.main' : 'transparent', color: current ? 'primary.contrastText' : 'text.secondary', border: 1, borderColor: current || done ? 'primary.main' : 'divider' }}>{done ? <Iconify icon="solar:check-circle-linear" width={13} /> : index + 1}</Box>
         <Typography component="span" variant="s3" sx={{ fontWeight: current ? 600 : 400, color: current ? 'text.primary' : 'text.secondary' }}>{name}</Typography>
       </Stack>;
     })}

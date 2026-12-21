@@ -133,7 +133,7 @@ const CostEstimateLine = ({ control, setValue }) => {
       >
         <Iconify
           icon={amber ? "solar:danger-triangle-linear" : "solar:dollar-linear"}
-          width={16}
+          width={14}
           sx={{ color: amber ? "amber.700" : "text.secondary", flexShrink: 0 }}
         />
         <Typography

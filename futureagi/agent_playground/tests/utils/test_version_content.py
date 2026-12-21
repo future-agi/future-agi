@@ -4,6 +4,7 @@ import uuid
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import transaction
 
 from agent_playground.models.choices import (
     GraphVersionStatus,
@@ -372,7 +373,7 @@ class TestUpdateVersionContent:
     def test_rejects_invalid_ref_port_id_on_fe_port(
         self, graph, graph_version, strict_template
     ):
-        """Saving a port with nonexistent ref_port_id raises ValidationError."""
+        """Atomic FE port with ref_port_id is rejected before lookup."""
         nodes_data = [
             {
                 "id": str(uuid.uuid4()),
@@ -391,7 +392,9 @@ class TestUpdateVersionContent:
             },
         ]
 
-        with pytest.raises(ValidationError, match="not found"):
+        with pytest.raises(
+            ValidationError, match="only allowed on ports of subgraph nodes"
+        ):
             update_version_content(
                 graph=graph,
                 version=graph_version,
@@ -1415,6 +1418,232 @@ class TestUpdateVersionContent:
 
         edges = Edge.no_workspace_objects.filter(graph_version=graph_version)
         assert edges.count() == 0
+
+    def test_draft_rejects_invalid_node_config(
+        self, graph, graph_version, node_template
+    ):
+        nodes_data = [
+            {
+                "id": str(uuid.uuid4()),
+                "type": NodeType.ATOMIC,
+                "name": "Bad Config Node",
+                "node_template_id": str(node_template.id),
+                "config": {"param1": 5},
+            },
+        ]
+        with pytest.raises(ValidationError, match="Invalid config"):
+            update_version_content(
+                graph=graph,
+                version=graph_version,
+                nodes_data=nodes_data,
+                new_status=GraphVersionStatus.DRAFT,
+                commit_message=None,
+            )
+
+    def test_draft_rejects_subgraph_node_config(self, graph, graph_version):
+        node_id = str(uuid.uuid4())
+        nodes_data = [
+            {
+                "id": node_id,
+                "type": NodeType.SUBGRAPH,
+                "name": "Sub With Config",
+                "config": {"a": 1},
+            },
+        ]
+        with pytest.raises(
+            ValidationError, match="Subgraph nodes must have empty config"
+        ):
+            with transaction.atomic():
+                update_version_content(
+                    graph=graph,
+                    version=graph_version,
+                    nodes_data=nodes_data,
+                    new_status=GraphVersionStatus.DRAFT,
+                    commit_message=None,
+                )
+        assert not Node.all_objects.filter(id=node_id).exists()
+
+    def test_draft_rejects_ref_port_id_on_llm_node(
+        self,
+        graph,
+        graph_version,
+        active_referenced_graph_version,
+        llm_node_template,
+        user,
+        organization,
+        workspace,
+    ):
+        ref_port = _make_ref_port(
+            active_referenced_graph_version, PortDirection.OUTPUT, "ref_out"
+        )
+        nodes_data = [
+            {
+                "id": str(uuid.uuid4()),
+                "type": NodeType.ATOMIC,
+                "name": "LLM Ref Port",
+                "node_template_id": str(llm_node_template.id),
+                "ports": [
+                    {
+                        "key": "response",
+                        "display_name": "response",
+                        "direction": PortDirection.OUTPUT,
+                        "ref_port_id": ref_port.id,
+                    }
+                ],
+            },
+        ]
+        with pytest.raises(
+            ValidationError, match="only allowed on ports of subgraph nodes"
+        ):
+            update_version_content(
+                graph=graph,
+                version=graph_version,
+                nodes_data=nodes_data,
+                new_status=GraphVersionStatus.DRAFT,
+                commit_message=None,
+                user=user,
+                organization=organization,
+                workspace=workspace,
+            )
+
+    def test_draft_accepts_valid_node_config(self, graph, graph_version, node_template):
+        node_id = str(uuid.uuid4())
+        nodes_data = [
+            {
+                "id": node_id,
+                "type": NodeType.ATOMIC,
+                "name": "Valid Config Node",
+                "node_template_id": str(node_template.id),
+                "config": {"param1": "ok"},
+            },
+        ]
+        update_version_content(
+            graph=graph,
+            version=graph_version,
+            nodes_data=nodes_data,
+            new_status=GraphVersionStatus.DRAFT,
+            commit_message=None,
+        )
+        node = Node.no_workspace_objects.get(id=node_id)
+        assert node.config == {"param1": "ok"}
+
+    def test_draft_llm_node_config_exempt_via_ptn(
+        self,
+        graph,
+        graph_version,
+        typed_llm_node_template,
+        user,
+        organization,
+        workspace,
+    ):
+        node_id = str(uuid.uuid4())
+        nodes_data = [
+            {
+                "id": node_id,
+                "type": NodeType.ATOMIC,
+                "name": "LLM Node",
+                "node_template_id": str(typed_llm_node_template.id),
+                "config": {"model": 5},
+                "prompt_template": {
+                    "messages": [
+                        {
+                            "id": "msg-0",
+                            "role": "user",
+                            "content": [{"type": "text", "text": "Hi {{x}}"}],
+                        }
+                    ],
+                },
+            },
+        ]
+        update_version_content(
+            graph=graph,
+            version=graph_version,
+            nodes_data=nodes_data,
+            new_status=GraphVersionStatus.DRAFT,
+            commit_message=None,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+        assert PromptTemplateNode.no_workspace_objects.filter(node_id=node_id).exists()
+
+    def test_draft_snapshot_accepts_partial_config_for_required_schema(
+        self, graph, graph_version, required_config_template
+    ):
+        node_id = str(uuid.uuid4())
+        nodes_data = [
+            {
+                "id": node_id,
+                "type": NodeType.ATOMIC,
+                "name": "Partial Draft Node",
+                "node_template_id": str(required_config_template.id),
+                "config": {},
+            },
+        ]
+        update_version_content(
+            graph=graph,
+            version=graph_version,
+            nodes_data=nodes_data,
+            new_status=GraphVersionStatus.DRAFT,
+            commit_message=None,
+        )
+        node = Node.no_workspace_objects.get(id=node_id)
+        assert node.config == {}
+
+    def test_active_snapshot_rejects_missing_required_config(
+        self, graph, graph_version, required_config_template
+    ):
+        nodes_data = [
+            {
+                "id": str(uuid.uuid4()),
+                "type": NodeType.ATOMIC,
+                "name": "Active Missing Required",
+                "node_template_id": str(required_config_template.id),
+                "config": {"mode": "fast"},
+            },
+        ]
+        with pytest.raises(ValidationError, match="Invalid config"):
+            update_version_content(
+                graph=graph,
+                version=graph_version,
+                nodes_data=nodes_data,
+                new_status=GraphVersionStatus.ACTIVE,
+                commit_message=None,
+            )
+
+    def test_strict_template_fe_output_only_creates_template_input(
+        self, graph, graph_version, strict_template
+    ):
+        node_id = str(uuid.uuid4())
+        nodes_data = [
+            {
+                "id": node_id,
+                "type": NodeType.ATOMIC,
+                "name": "Strict FE Out Only",
+                "node_template_id": str(strict_template.id),
+                "ports": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "key": "data_out",
+                        "display_name": "data_output",
+                        "direction": PortDirection.OUTPUT,
+                    }
+                ],
+            },
+        ]
+        update_version_content(
+            graph=graph,
+            version=graph_version,
+            nodes_data=nodes_data,
+            new_status=GraphVersionStatus.DRAFT,
+            commit_message=None,
+        )
+        port_keys = set(
+            Port.no_workspace_objects.filter(node_id=node_id).values_list(
+                "key", flat=True
+            )
+        )
+        assert port_keys == {"data_in", "data_out"}
 
 
 class TestInputMappingsEndToEnd:

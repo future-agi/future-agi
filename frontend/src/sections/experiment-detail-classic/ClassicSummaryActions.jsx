@@ -269,8 +269,8 @@ export default function ClassicSummaryActions({ columns, rows, name }) {
         color="inherit"
         aria-haspopup="menu"
         aria-expanded={menu ? "true" : undefined}
-        startIcon={<Iconify icon="solar:menu-dots-linear" width={18} />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        startIcon={<Iconify icon="solar:menu-dots-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         onClick={() => setMenu("more")}
         sx={{ color: "text.secondary", borderColor: "divider" }}
       >

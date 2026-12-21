@@ -63,7 +63,7 @@ export const StatusCellRenderer = (props) => {
         sx={{
           marginLeft: theme.spacing(1),
           color: theme.palette.error.main,
-          fontSize: "13px",
+          fontSize: "12px",
         }}
       >
         Error
@@ -153,7 +153,7 @@ StatusCellRenderer.propTypes = {
 const EXPERIMENT_DRAWER_THEME_PARAMS = {
   headerColumnBorder: { width: "0px" },
   headerBackgroundColor: "background.paper",
-  fontSize: "14px",
+  fontSize: "13px",
 };
 
 export default function ExperimentDetailDrawerContent({
@@ -301,7 +301,7 @@ export default function ExperimentDetailDrawerContent({
         padding: 2,
         textAlign: "center",
         color: "text.primary",
-        fontSize: 14,
+        fontSize: 13,
         fontWeight: 400,
       }}
     >
@@ -639,8 +639,8 @@ export default function ExperimentDetailDrawerContent({
                   src="/assets/icons/ic_copy.svg"
                   alt="Copy"
                   sx={{
-                    width: "12px",
-                    height: "12px",
+                    width: "11px",
+                    height: "11px",
                     color: "text.disabled",
                     cursor: "pointer",
                     flexShrink: 0,
@@ -655,7 +655,7 @@ export default function ExperimentDetailDrawerContent({
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <SvgColor
                   src="/icons/datasets/diff_pencil.svg"
-                  sx={{ height: "16px", width: "16px", color: "status.danger.fg" }}
+                  sx={{ height: "14px", width: "14px", color: "status.danger.fg" }}
                 />
                 <Typography
                   variant="s3"
@@ -668,7 +668,7 @@ export default function ExperimentDetailDrawerContent({
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <SvgColor
                   src="/icons/datasets/diff_pencil.svg"
-                  sx={{ height: "16px", width: "16px", color: "status.success.fg" }}
+                  sx={{ height: "14px", width: "14px", color: "status.success.fg" }}
                 />
                 <Typography
                   variant="s3"
@@ -728,7 +728,7 @@ export default function ExperimentDetailDrawerContent({
                 arrow
               >
                 <Iconify
-                  width={16}
+                  width={14}
                   icon="solar:info-circle-linear"
                   sx={{ color: "text.disabled", marginLeft: 0.5 }}
                 />

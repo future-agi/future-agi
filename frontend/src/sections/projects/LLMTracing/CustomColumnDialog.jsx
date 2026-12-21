@@ -186,7 +186,7 @@ const CustomColumnDialog = ({
     >
       <DialogTitle sx={{ pb: 1 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <Iconify icon="solar:columns-3-linear" width={20} />
+          <Iconify icon="solar:columns-3-linear" width={18} />
           <Typography variant="subtitle1" fontWeight={600}>
             Custom Columns
           </Typography>
@@ -210,7 +210,7 @@ const CustomColumnDialog = ({
             startAdornment: (
               <Iconify
                 icon="solar:magnifier-linear"
-                width={16}
+                width={14}
                 sx={{ mr: 0.5, color: "text.disabled" }}
               />
             ),
@@ -248,7 +248,7 @@ const CustomColumnDialog = ({
                     />
                   }
                   label={
-                    <Typography variant="body2" sx={{ fontSize: 13 }}>
+                    <Typography variant="body2" sx={{ fontSize: 12 }}>
                       {column.name}
                     </Typography>
                   }
@@ -288,7 +288,7 @@ const CustomColumnDialog = ({
                     />
                   }
                   label={
-                    <Typography variant="body2" sx={{ fontSize: 12 }}>
+                    <Typography variant="body2" sx={{ fontSize: 11 }}>
                       {key}
                     </Typography>
                   }

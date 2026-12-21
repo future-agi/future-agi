@@ -98,10 +98,10 @@ const AllSelectField = ({ label, ...rest }) => {
 const Label1 = () => {
   return (
     <Box>
-      <Typography sx={{ fontSize: "12px", fontWeight: "600" }}>
+      <Typography sx={{ fontSize: "11px", fontWeight: "600" }}>
         Re-tune
       </Typography>
-      <Typography sx={{ fontSize: "12px" }}>
+      <Typography sx={{ fontSize: "11px" }}>
         We&apos;ll create a new version of this metric and use it in all future
         invocations
       </Typography>
@@ -112,10 +112,10 @@ const Label1 = () => {
 const Label2 = () => {
   return (
     <Box>
-      <Typography sx={{ fontSize: "12px", fontWeight: "600" }}>
+      <Typography sx={{ fontSize: "11px", fontWeight: "600" }}>
         Re- calculate for this row
       </Typography>
-      <Typography sx={{ fontSize: "12px" }}>
+      <Typography sx={{ fontSize: "11px" }}>
         We&apos;ll create a new version of this metric and use it in all future
         invocations. We&apos;ll also recalculate it on this row. This might take
         a while.
@@ -126,10 +126,10 @@ const Label2 = () => {
 const Label3 = () => {
   return (
     <Box>
-      <Typography sx={{ fontSize: "12px", fontWeight: "600" }}>
+      <Typography sx={{ fontSize: "11px", fontWeight: "600" }}>
         Re-tune and re-calculate for this dataset
       </Typography>
-      <Typography sx={{ fontSize: "12px" }}>
+      <Typography sx={{ fontSize: "11px" }}>
         We&apos;ll create a new version of this metric and use it in all future
         invocations. We&apos;ll also recalculate it on every run in this
         dataset. This might take a while.
@@ -248,9 +248,9 @@ const FeedBackForm = ({ control, data, feedbackData }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: "400",
-            lineHeight: "21px",
+            lineHeight: "19px",
             padding: "16px",
             borderRadius: "8px",
             border: "1px solid var(--border-default)",
@@ -362,9 +362,9 @@ const SubmittedFeedback = ({ control, data }) => {
     >
       <Typography
         sx={{
-          fontSize: "16px",
+          fontSize: "14px",
           fontWeight: "600",
-          lineHeight: "26px",
+          lineHeight: "23px",
         }}
       >
         Your feedback is submitted.
@@ -376,13 +376,13 @@ const SubmittedFeedback = ({ control, data }) => {
           borderRadius: "12px",
         }}
       >
-        <Typography sx={{ fontSize: "12px", fontWeight: "600" }}>
+        <Typography sx={{ fontSize: "11px", fontWeight: "600" }}>
           {data?.eval_name}
         </Typography>
-        <Typography sx={{ fontSize: "12px" }}>
+        <Typography sx={{ fontSize: "11px" }}>
           {data?.valueInfos?.reason}
         </Typography>
-        <Typography sx={{ fontSize: "12px", fontWeight: "600" }}>
+        <Typography sx={{ fontSize: "11px", fontWeight: "600" }}>
           1 row received your feedback.
         </Typography>
       </Box>

@@ -108,7 +108,7 @@ const RecoveryCodesDialog = ({ open, onClose, codes, reason }) => {
             >
               <Iconify
                 icon="solar:check-circle-bold"
-                sx={{ width: "20px", height: "20px", color: "success.main" }}
+                sx={{ width: "18px", height: "18px", color: "success.main" }}
               />
               <Typography
                 variant="s2"
@@ -132,8 +132,8 @@ const RecoveryCodesDialog = ({ open, onClose, codes, reason }) => {
             <Iconify
               icon="solar:danger-triangle-linear"
               sx={{
-                width: "20px",
-                height: "20px",
+                width: "18px",
+                height: "18px",
                 color: "warning.main",
                 flexShrink: 0,
                 marginTop: "2px",
@@ -182,7 +182,7 @@ const RecoveryCodesDialog = ({ open, onClose, codes, reason }) => {
             <Button
               variant="outlined"
               size="small"
-              startIcon={<Iconify width={16} icon="solar:copy-linear" />}
+              startIcon={<Iconify width={14} icon="solar:copy-linear" />}
               onClick={handleCopyAll}
             >
               <Typography variant="s2" fontWeight="fontWeightMedium">
@@ -193,7 +193,7 @@ const RecoveryCodesDialog = ({ open, onClose, codes, reason }) => {
               variant="outlined"
               size="small"
               startIcon={
-                <Iconify width={16} icon="solar:download-minimalistic-linear" />
+                <Iconify width={14} icon="solar:download-minimalistic-linear" />
               }
               onClick={handleDownload}
             >

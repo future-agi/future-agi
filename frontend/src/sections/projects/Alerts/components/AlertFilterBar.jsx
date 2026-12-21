@@ -44,15 +44,15 @@ const FilterChip = ({ filter, labelFor, onRemove }) => (
       minHeight: 30,
     }}
   >
-    <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+    <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
       {filter.fieldName || filter.field}
     </Typography>
-    <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+    <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
       {OP_DISPLAY[filter.operator] || filter.operator}
     </Typography>
     <Typography
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 600,
         maxWidth: 200,
         overflow: "hidden",
@@ -80,7 +80,7 @@ const FilterChip = ({ filter, labelFor, onRemove }) => (
         "&:hover": { color: "text.primary" },
       }}
     >
-      <Iconify icon="solar:close-linear" width={12} />
+      <Iconify icon="solar:close-linear" width={11} />
     </Box>
   </Box>
 );

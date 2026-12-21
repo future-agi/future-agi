@@ -23,7 +23,7 @@ function Line({ line, tone, icon, text, onPick }) {
         "&:hover .issue-text": { textDecoration: "underline" },
       }}
     >
-      <Iconify icon={icon} width={14} sx={{ flexShrink: 0 }} />
+      <Iconify icon={icon} width={13} sx={{ flexShrink: 0 }} />
       <Typography
         component="span"
         sx={{
