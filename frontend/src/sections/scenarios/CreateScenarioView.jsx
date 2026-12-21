@@ -406,6 +406,12 @@ const CreateScenarioView = () => {
         if (data.config.datasetId !== undefined) {
           snakeCaseConfig.dataset_id = data.config.datasetId;
         }
+        if (
+          Array.isArray(data.config.selectedColumnIds) &&
+          data.config.selectedColumnIds.length > 0
+        ) {
+          snakeCaseConfig.selected_column_ids = data.config.selectedColumnIds;
+        }
       } else if (data.kind === CreateScenarioType.GRAPH) {
         if (data.config.graph !== undefined) {
           snakeCaseConfig.graph = data.config.graph;

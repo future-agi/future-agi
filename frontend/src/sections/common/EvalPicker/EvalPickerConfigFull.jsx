@@ -351,6 +351,7 @@ const EvalPickerConfigFull = ({
     source,
     sourceId,
     sourceColumns,
+    excludeModels,
     extraColumns,
     sourceRowType,
     sourcePreviewData,
@@ -3087,6 +3088,7 @@ const EvalPickerConfigFull = ({
                   openModelMenuSignal={openModelMenuSignal}
                   outputType={normalizeDecisionOutput(outputType)}
                   choiceCount={Object.keys(choiceScores || {}).length}
+                  excludeModels={excludeModels}
                   key={`agent-${templateId}-${promptResetCount}`}
                   value={instructions}
                   onChange={(v) => {
@@ -3149,6 +3151,7 @@ const EvalPickerConfigFull = ({
                     openModelMenuSignal={openModelMenuSignal}
                     outputType={normalizeDecisionOutput(outputType)}
                     choiceCount={Object.keys(choiceScores || {}).length}
+                    excludeModels={excludeModels}
                     key={`llm-${templateId}-${promptResetCount}`}
                     messages={messages}
                     onMessagesChange={(msgs) => {

@@ -259,27 +259,30 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
     }
 
     let processed = 0;
-    const newUrls = [];
+    const newUrls = new Array(validFiles.length);
 
-    validFiles.forEach((file) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        newUrls.push(reader.result);
-        processed++;
-        if (processed === validFiles.length) {
-          setImages((prev) => [...prev, ...newUrls.map(createImageItem)]);
-          setIsLoading(false);
+    const finishFile = () => {
+      processed += 1;
+      if (processed === validFiles.length) {
+        const orderedUrls = newUrls.filter(Boolean);
+        if (orderedUrls.length > 0) {
+          setImages((prev) => [...prev, ...orderedUrls.map(createImageItem)]);
         }
+        setIsLoading(false);
+      }
+    };
+
+    validFiles.forEach((file, index) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        newUrls[index] = reader.result;
+        finishFile();
       };
       reader.onerror = () => {
         enqueueSnackbar(`Failed to read file: ${file.name}`, {
           variant: "error",
         });
-        processed++;
-        if (processed === validFiles.length) {
-          setImages((prev) => [...prev, ...newUrls.map(createImageItem)]);
-          setIsLoading(false);
-        }
+        finishFile();
       };
       reader.readAsDataURL(file);
     });
