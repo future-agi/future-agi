@@ -2317,7 +2317,7 @@ def fix_runs_for_read(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
             continuation_taken=Exists(retries_taking_the_retry(OuterRef("pk"))),
         )
         .select_related(
-            "source_run",
+            "source_run__environment_version",
             "environment__environment_version",
             "environment__agent_version__agent_definition",
             "environment__agent_version__harness_runtime",

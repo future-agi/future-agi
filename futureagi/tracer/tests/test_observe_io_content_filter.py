@@ -195,6 +195,38 @@ def test_comparison_refuses_in_a_compacted_scope(column):
                 )
 
 
+def _search_leaf(value=VALUE):
+    return {
+        "column_id": "input_output",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "contains",
+            "filter_value": value,
+        },
+    }
+
+
+def test_toolbar_search_refuses_in_a_compacted_scope():
+    with trajectory_sql.pinned_compacted_scope(True):
+        with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+            _trace_plan(_search_leaf(), state=READY)
+        assert caught.value.code == "logical_system_metric_content_unsupported"
+        with pinned_read_state(READY):
+            with pytest.raises(TrajectoryHydrationUnavailable):
+                supports_trace_filters([_search_leaf()], project_ids=PROJECT_ID)
+            with pytest.raises(TrajectoryHydrationUnavailable):
+                ClickHouseFilterBuilderV2(
+                    query_mode="trace", project_id=PROJECT_ID
+                ).translate([_search_leaf()])
+
+
+def test_toolbar_search_compiles_in_an_inline_scope():
+    with trajectory_sql.pinned_compacted_scope(False):
+        ready = _trace_plan(_search_leaf(), state=READY)
+    assert ready == _trace_plan(_search_leaf())
+
+
 def test_comparison_compiles_in_an_inline_scope():
     with trajectory_sql.pinned_compacted_scope(False):
         ready = _trace_plan(_content_filter("output"), state=READY)
