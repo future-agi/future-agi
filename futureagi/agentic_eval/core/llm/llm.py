@@ -3093,6 +3093,87 @@ class LLM:
         )
         return response.text
 
+    def _call_llm_through_gateway(
+        self,
+        prompt: Messages,
+        response_format: dict | None = None,
+        *,
+        managed_transport: bool,
+        provider: str | None = None,
+    ) -> str | None:
+        """The platform gateway's answer to ``prompt``; None when the call is
+        to fall back to the model library (no gateway here, or the gateway
+        call failed). A managed model's failure, an empty completion and a
+        provider's refusal are raised instead. For ``call_llm`` and the
+        platform's own helper (``agentic_eval.core.llm.platform_model``)."""
+        try:
+            try:
+                from ee.usage.services.gateway_llm_client import get_gateway_client
+            except ImportError:
+                get_gateway_client = None
+
+            gateway = get_gateway_client()
+            if gateway is None and managed_transport:
+                raise RuntimeError("Managed gateway client is unavailable")
+            if gateway is not None:
+                logger.info(
+                    "llm_call_routing",
+                    route="agentcc_gateway",
+                    model=self.model_name,
+                )
+                gateway_kwargs = {
+                    "model": self.model_name,
+                    "messages": prompt,
+                    "temperature": self.temperature,
+                    "max_tokens": self.max_tokens,
+                }
+                if response_format:
+                    gateway_kwargs["response_format"] = response_format
+                response = gateway.chat.completions.create(**gateway_kwargs)
+                self._validate_judge_choice(response)
+                self._update_token_usage(response)
+                self._update_cost(response)
+                if not response.choices:
+                    raise ValueError("Empty response from model")
+                content = response.choices[0].message.content
+                logger.info(
+                    "llm_call_complete",
+                    model=self.model_name,
+                    route="agentcc_gateway",
+                    prompt_tokens=self.token_usage.get("prompt_tokens"),
+                    completion_tokens=self.token_usage.get("completion_tokens"),
+                    total_cost=self.cost.get("total_cost"),
+                    response_length=len(content) if content else 0,
+                )
+                return content if content is not None else ""
+        except (EmptyCompletionError, ProviderRequestRefusalError):
+            raise
+        except ImportError:
+            if managed_transport:
+                raise
+        except Exception as e:
+            if vertex_token_exchange_error(e) is None:
+                refusal = extract_provider_refusal(e)
+                if refusal is not None and (
+                    managed_transport or refusal[0] in (400, 422)
+                ):
+                    status_code, sanitized_msg = refusal
+                    logger.warning(
+                        "llm_gateway_request_refused",
+                        model=self.model_name,
+                        provider=self.provider if provider is None else provider,
+                        status_code=status_code,
+                        error=sanitized_msg,
+                        error_type=type(e).__name__,
+                    )
+                    raise ProviderRequestRefusalError(
+                        sanitized_msg, status_code=status_code
+                    ) from e
+            if managed_transport:
+                raise
+            logger.debug(f"Gateway call failed, falling back to litellm: {str(e)}")
+        return None
+
     def call_llm(
         self, prompt: Messages, provider: str, response_format: dict | None = None
     ) -> str:
@@ -3149,72 +3230,14 @@ class LLM:
         # models. Self-hosted managed models always use the licensed transport.
         managed_transport = self._requires_managed_transport(self.model_name)
         if managed_transport or not getattr(self, "api_key", None):
-            try:
-                try:
-                    from ee.usage.services.gateway_llm_client import get_gateway_client
-                except ImportError:
-                    get_gateway_client = None
-
-                gateway = get_gateway_client()
-                if gateway is None and managed_transport:
-                    raise RuntimeError("Managed gateway client is unavailable")
-                if gateway is not None:
-                    logger.info(
-                        "llm_call_routing",
-                        route="agentcc_gateway",
-                        model=self.model_name,
-                    )
-                    gateway_kwargs = {
-                        "model": self.model_name,
-                        "messages": prompt,
-                        "temperature": self.temperature,
-                        "max_tokens": self.max_tokens,
-                    }
-                    if response_format:
-                        gateway_kwargs["response_format"] = response_format
-                    response = gateway.chat.completions.create(**gateway_kwargs)
-                    self._validate_judge_choice(response)
-                    self._update_token_usage(response)
-                    self._update_cost(response)
-                    if not response.choices:
-                        raise ValueError("Empty response from model")
-                    content = response.choices[0].message.content
-                    logger.info(
-                        "llm_call_complete",
-                        model=self.model_name,
-                        route="agentcc_gateway",
-                        prompt_tokens=self.token_usage.get("prompt_tokens"),
-                        completion_tokens=self.token_usage.get("completion_tokens"),
-                        total_cost=self.cost.get("total_cost"),
-                        response_length=len(content) if content else 0,
-                    )
-                    return content if content is not None else ""
-            except (EmptyCompletionError, ProviderRequestRefusalError):
-                raise
-            except ImportError:
-                if managed_transport:
-                    raise
-            except Exception as e:
-                if vertex_token_exchange_error(e) is None:
-                    refusal = extract_provider_refusal(e)
-                    if refusal is not None and (
-                        managed_transport or refusal[0] in (400, 422)
-                    ):
-                        status_code, sanitized_msg = refusal
-                        logger.warning(
-                            "llm_gateway_request_refused",
-                            model=self.model_name,
-                            provider=provider,
-                            status_code=status_code,
-                            error=sanitized_msg,
-                            error_type=type(e).__name__,
-                        )
-                        raise ProviderRequestRefusalError(
-                            sanitized_msg, status_code=status_code
-                        ) from e
-                if managed_transport:
-                    raise
-                logger.debug(f"Gateway call failed, falling back to litellm: {str(e)}")
+            gateway_content = self._call_llm_through_gateway(
+                prompt,
+                response_format,
+                managed_transport=managed_transport,
+                provider=provider,
+            )
+            if gateway_content is not None:
+                return gateway_content
 
         # Fallback: existing litellm path
         try:

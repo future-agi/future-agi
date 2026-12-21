@@ -1201,6 +1201,24 @@ def locked_version_items(job: HostedHarnessJob) -> list[LockedVersionItem]:
     rows = _with_pair_numbers(
         HarnessLockedVersion.no_workspace_objects.filter(environment=job)
         .select_related("locked_by", "unlocked_by")
+        .only(
+            "id",
+            "label",
+            "environment_version_id",
+            "suite_version_id",
+            "locked_at",
+            "locked_by_id",
+            "locked_by__id",
+            "locked_by__name",
+            "unlocked_at",
+            "unlocked_by_id",
+            "unlocked_by__id",
+            "unlocked_by__name",
+            "train_count",
+            "test_count",
+            "ready_release_id",
+            "comparable_with_ready",
+        )
         .order_by("-locked_at")
     )
     locked_versions: list[WithAnnotations[HarnessLockedVersion, _PairNumbers]] = sorted(

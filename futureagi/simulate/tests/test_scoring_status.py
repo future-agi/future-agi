@@ -1671,7 +1671,6 @@ def test_hosted_cancel_mid_scoring_ends_cancelled(
         REASON_EVAL_RUN_CANCELLED,
     )
     from simulate.tasks.chat_sim import _sweep_stuck_scoring_pass
-    from simulate.views import run_test as run_test_views
 
     from .test_hosted_harness_channels import _payload
 
@@ -1693,15 +1692,7 @@ def test_hosted_cancel_mid_scoring_ends_cancelled(
         test_execution=run, state=HostedHarnessJob.State.COMPLETED
     )
 
-    with (
-        patch.object(
-            run_test_views.app_settings,
-            "TEMPORAL_TEST_EXECUTION_ENABLED",
-            True,
-            create=True,
-        ),
-        patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
-    ):
+    with patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"):
         response = auth_client.post(
             f"/simulate/test-executions/{run.id}/cancel/", {}, format="json"
         )

@@ -46,7 +46,6 @@ REGEX_TIMEOUT_SECONDS: float = 0.5
 
 BRANCH_ID_RE: Final = re.compile(r"[a-z][a-z0-9_]{0,39}")
 CONFIG_KEY_RE: Final = re.compile(r"[a-z][a-z0-9_]*")
-_SINGLE_REF_RE: Final = re.compile(r"\s*\{\{\s*([^{}]+?)\s*\}\}\s*")
 _NUMBER_RE: Final = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
 _INT_RE: Final = re.compile(r"[+-]?\d+")
 
@@ -69,10 +68,16 @@ def single_reference(value: Any) -> str | None:
     """Return the inner variable ref when value is a single {{ref}}, else None."""
     if not isinstance(value, str):
         return None
-    match = _SINGLE_REF_RE.fullmatch(value)
-    if match is None:
+    # Plain string checks instead of a regex: a lazy group between optional
+    # whitespace runs backtracked in cubic time on long whitespace input, and
+    # this runs on user-supplied node config before any length cap.
+    stripped = value.strip()
+    if not (stripped.startswith("{{") and stripped.endswith("}}")):
         return None
-    ref = match.group(1).strip()
+    inner = stripped[2:-2]
+    if "{" in inner or "}" in inner:
+        return None
+    ref = inner.strip()
     return ref or None
 
 
