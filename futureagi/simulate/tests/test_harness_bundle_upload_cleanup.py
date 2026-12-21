@@ -448,3 +448,27 @@ def test_task_wrapper_delegates_to_service(monkeypatch):
         result = cleanup_task()
     assert result == expected
     mocked.assert_called_once_with()
+def test_cleanup_unused_uploaded_bundles_registered_and_scheduled():
+    import simulate.tasks as simulate_tasks
+    from tfc.temporal.common import registry
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_WRAPPERS
+    from tfc.temporal.schedules import ALL_SCHEDULES
+    from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
+
+    assert hasattr(simulate_tasks, "cleanup_unused_uploaded_bundles")
+    assert "simulate.tasks.harness_bundle_upload" in registry.TEMPORAL_ACTIVITY_MODULES
+
+    default_activities = registry.get_activities_for_queue("default")
+    assert _ACTIVITY_WRAPPERS["cleanup_unused_uploaded_bundles"] in default_activities
+
+    matching = [
+        cfg
+        for cfg in SIMULATE_SCHEDULES
+        if cfg.schedule_id == "cleanup-unused-uploaded-bundles"
+    ]
+    assert len(matching) == 1
+    cfg = matching[0]
+    assert cfg.activity_name == "cleanup_unused_uploaded_bundles"
+    assert cfg.queue == "default"
+    assert cfg.interval_seconds == 3600
+    assert any(item.schedule_id == cfg.schedule_id for item in ALL_SCHEDULES)
