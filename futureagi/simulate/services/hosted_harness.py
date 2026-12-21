@@ -202,7 +202,7 @@ def _validate_provider_runtime(
     if max_ttl_seconds <= 0:
         raise HostedHarnessError(
             "sandbox_requirements_unsupported",
-            "sandbox provider maximum lifetime is not configured",
+            "sandbox provider maximum lifetime is not configured (set ALK_E2B_MAX_TTL_SECONDS)",
             status_code=422,
         )
     if runtime_seconds > max_ttl_seconds:

@@ -1446,7 +1446,9 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             return
         if policy.max_ttl_seconds <= 0:
             raise serializers.ValidationError(
-                {"runtime": "sandbox provider maximum lifetime is not configured"}
+                {
+                    "runtime": "sandbox provider maximum lifetime is not configured (set ALK_E2B_MAX_TTL_SECONDS)"
+                }
             )
         authoring_ttl = int(getattr(settings, "ALK_HOSTED_AUTHORING_TIMEOUT", 3900))
         configured_ttl = int(getattr(settings, "ALK_HOSTED_SANDBOX_TTL_SECONDS", 7200))
