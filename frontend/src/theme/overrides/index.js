@@ -48,8 +48,9 @@ import { loadingButton } from "./components/loading-button";
 
 // ----------------------------------------------------------------------
 
-// density "classic" builds the pre-density button, chip and foundation roles
-// for <ClassicDensity>; everything else reads sizes from `theme`.
+// density "classic" builds the pre-density button, chip, checkbox, alert and
+// foundation roles for <ClassicDensity>; the rest keep the compact sizes (none
+// of them render on the classic surfaces).
 export function componentsOverrides(theme, density = "compact") {
   const components = merge(
     defaultProps(theme),
@@ -63,7 +64,7 @@ export function componentsOverrides(theme, density = "compact") {
     badge(theme),
     table(theme),
     paper(theme),
-    alert(theme),
+    alert(theme, density),
     radio(theme),
     select(theme),
     button(theme, density),
@@ -78,7 +79,7 @@ export function componentsOverrides(theme, density = "compact") {
     popover(theme),
     svgIcon(theme),
     switches(theme),
-    checkbox(theme),
+    checkbox(theme, density),
     dataGrid(theme),
     skeleton(theme),
     timeline(theme),

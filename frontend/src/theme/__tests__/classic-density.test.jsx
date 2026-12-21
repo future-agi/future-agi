@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
+  Alert,
   Button,
   Chip,
   ThemeProvider,
@@ -20,6 +21,7 @@ import { componentsOverrides } from "src/theme/overrides";
 import DataTable from "src/components/data-table/DataTable";
 import {
   ClassicDensity,
+  createClassicTheme,
   useClassicDensity,
   withClassicDensity,
 } from "src/theme/classic-density";
@@ -59,6 +61,7 @@ function Surface({ classic }) {
       <Typography variant="s1">Loading text</Typography>
       <Button size="small">Small</Button>
       <Chip size="small" label="Chip" />
+      <Alert severity="error">Could not load</Alert>
       <DataTable
         columns={[{ id: "name", header: "Name", accessorKey: "name" }]}
         data={[{ id: "1", name: "Row" }]}
@@ -82,6 +85,18 @@ const gridRowHeight = (container) =>
 const gridHeaderHeight = (container) =>
   container.querySelector(".MuiDataGrid-columnHeader")?.style.height;
 
+// jsdom ignores the specificity of the nested icon rule, so read the
+// checkbox icon size from the theme the component renders with.
+const checkboxIconSize = (theme) => {
+  const root = [theme.components.MuiCheckbox.styleOverrides.root]
+    .flat()
+    .map((part) => (typeof part === "function" ? part({ theme }) : part))
+    .find((part) => part?.["& .MuiSvgIcon-root"]);
+  return root["& .MuiSvgIcon-root"].fontSize;
+};
+const alertMessage = () =>
+  screen.getByText("Could not load").closest(".MuiAlert-message");
+
 describe("ClassicDensity under the real app theme", () => {
   it("the app outside the wrapper uses the compact scale", () => {
     const { container } = render(<Surface />);
@@ -98,6 +113,8 @@ describe("ClassicDensity under the real app theme", () => {
     );
     expect(gridRowHeight(container)).toBe("32px");
     expect(gridHeaderHeight(container)).toBe("28px");
+    expect(checkboxIconSize(APP_THEME)).toBe(16);
+    expect(fontSizeOf(alertMessage())).toBe("11px");
   });
 
   it("inside the wrapper keeps the pre-density spacing, type, controls and table", () => {
@@ -115,6 +132,8 @@ describe("ClassicDensity under the real app theme", () => {
     );
     expect(gridRowHeight(container)).toBe("36px");
     expect(gridHeaderHeight(container)).toBe("32px");
+    expect(checkboxIconSize(createClassicTheme(APP_THEME))).toBe(18);
+    expect(fontSizeOf(alertMessage())).toBe("12px");
   });
 
   it("works with no app theme mounted", () => {
