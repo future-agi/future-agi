@@ -423,6 +423,7 @@ describe("FixVerdict", () => {
       <FixVerdict
         fix={fixOf("fix-ready-archive", {
           limited_validation: true,
+          held_back_verified_min: 7,
           request: {
             ...fixOf("fix-ready-archive").request,
             held_back_scenario_keys: ["h1", "h2", "h3", "h4"],

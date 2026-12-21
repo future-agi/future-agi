@@ -2482,6 +2482,7 @@ def bill_builder_turn(
         # Such a turn still gets its row, with no report: a redelivered ending or a
         # retry then finds the row and bills nothing from the guest's ledger.
         metered = bool(lease_scope) and scope_is_metered(lease_scope)
+        report = None
         with transaction.atomic():
             turn, created = (
                 HostedHarnessBuilderTurnUsage.no_workspace_objects.get_or_create(
@@ -2504,6 +2505,8 @@ def bill_builder_turn(
             report = turn.report
             if report is not None:
                 transaction.on_commit(lambda: emit_builder_turn_usage(turn, report))
+        if report is not None and job.fix_run_id is not None:
+            price_run(job.id)
     except Exception:  # noqa: BLE001 - billing must never fail the guest's event delivery
         logger.exception(
             "builder turn usage could not be billed conversation=%s", conversation_id

@@ -127,6 +127,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
   const fagiModelsDenied = fagiLocked && !capabilitiesLoading;
   const {
     sourceColumns,
+    excludeModels,
     onSourceColumnSearchChange,
     sourceColumnInventoryControls,
   } = useEvalPickerContext();
@@ -356,6 +357,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
               onModeChange={setAgentMode}
               showMode={false}
               showPlus={false}
+              excludeModels={excludeModels}
             />
           </Box>
         )}
