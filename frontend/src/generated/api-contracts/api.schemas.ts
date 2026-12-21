@@ -30818,6 +30818,18 @@ export interface SkillsHubConflictDetailApi {
   candidate_digest?: string;
   /** @minLength 1 */
   expected_head_digest?: string | null;
+  /** @minLength 1 */
+  request_id?: string;
+  /** @minLength 1 */
+  status?: string;
+  /** @minLength 1 */
+  subject_id?: string;
+  /** @minLength 1 */
+  subject_kind?: string;
+  /** @minLength 1 */
+  name?: string;
+  /** @minLength 1 */
+  author_id?: string;
 }
 
 export type SkillsHubCheckApiSeverity =
@@ -56898,7 +56910,7 @@ export interface HarnessVerifyResultApi {
    */
   trials: number;
   /**
-   * 95% range of the trial pass rate, [low, high]; null until it ends.
+   * 95% range of the mean per-case pass rate (each case is one sampling unit), [low, high]; null until the run ends or while fewer than 10 cases have a decided trial. May differ from pooled passed/(passed+failed).
    * @minItems 2
    * @maxItems 2
    */
