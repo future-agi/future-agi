@@ -906,6 +906,8 @@ class TestANewUploadsFolder:
         second = upload_version(agent, archive_artifact_id=uuid.UUID(archive))
 
         assert _runtime(second).source == {"archive_artifact_id": archive}
+
+
 def _zip_upload(organization, files, filename):
     packed = io.BytesIO()
     with zipfile.ZipFile(packed, "w") as archive:
