@@ -3,6 +3,8 @@ Conftest for simulate app tests.
 Provides fixtures specific to simulate models and test data.
 """
 
+import os
+
 import pytest
 from django.core.cache import cache
 
