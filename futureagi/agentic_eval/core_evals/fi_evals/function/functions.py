@@ -1,10 +1,9 @@
 import ast
 import json
 import math
-import multiprocessing
 import os
-import queue
 import re
+import sys
 import string
 import subprocess
 import tempfile
@@ -126,61 +125,45 @@ def _resolve_regex_timeout(timeout_seconds: float | None) -> float:
     return limit
 
 
-def _regex_search_worker(
-    pattern: str, text: str, result_queue: "multiprocessing.Queue[tuple[str, Any]]"
-) -> None:
-    try:
-        matched = re.search(pattern, text) is not None
-        result_queue.put(("ok", matched))
-    except Exception as exc:  # noqa: BLE001 - forward worker exception to caller
-        result_queue.put(("err", (type(exc), str(exc))))
+_REGEX_WORKER_SCRIPT = (
+    "import json, re, sys; "
+    "data = json.load(sys.stdin); "
+    "sys.stdout.write('1' if re.search(data['p'], data['t']) is not None else '0')"
+)
 
 
 def _bounded_re_search(pattern: str, text: str, timeout_seconds: float) -> bool:
     """Run ``re.search(pattern, text)`` in an isolated child process with a hard limit.
 
-    Each call uses Python's standard ``re.search`` unchanged (exact parity with
-    unbounded ``re.search``), while allowing hard termination via ``kill()`` on
-    catastrophic backtracking without leaking threads. Under concurrent calls,
-    each call spawns at most one short-lived worker process bounded by
-    ``timeout_seconds`` and reaped immediately via ``join()``.
+    Spawns ``python -I -c`` (zero Django/project imports, ~25ms startup) running
+    stdlib ``re.search`` directly for exact parity with unbounded ``re.search``,
+    while guaranteeing hard termination on catastrophic backtracking without
+    leaking threads. Under concurrent calls, each call runs at most one
+    short-lived stdlib-only child process bounded by ``timeout_seconds``.
     """
     # Compile in-process first so invalid patterns fail fast with re.error
     # without paying process-spawn overhead.
     re.compile(pattern)
 
-    ctx = multiprocessing.get_context("spawn")
-    result_queue: multiprocessing.Queue[tuple[str, Any]] = ctx.Queue(maxsize=1)
-    proc = ctx.Process(
-        target=_regex_search_worker,
-        args=(pattern, text, result_queue),
-        daemon=True,
-    )
-    proc.start()
+    payload = json.dumps({"p": pattern, "t": text})
     try:
-        proc.join(timeout=timeout_seconds)
-        if proc.is_alive():
-            proc.kill()
-            proc.join(timeout=1.0)
-            raise RegexMatchTimeoutError(timeout_seconds)
-        try:
-            status, payload = result_queue.get_nowait()
-        except queue.Empty as exc:
-            raise RuntimeError(
-                f"Regex worker exited without a result (exit code {proc.exitcode})"
-            ) from exc
-        if status == "err":
-            exc_type, message = payload
-            if issubclass(exc_type, re.error):
-                raise re.error(message)
-            raise RuntimeError(message)
-        return bool(payload)
-    finally:
-        if proc.is_alive():
-            proc.kill()
-            proc.join(timeout=1.0)
-        result_queue.close()
-        result_queue.join_thread()
+        completed = subprocess.run(
+            [sys.executable, "-I", "-c", _REGEX_WORKER_SCRIPT],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RegexMatchTimeoutError(timeout_seconds) from exc
+
+    if completed.returncode != 0:
+        detail = (completed.stderr or "").strip()
+        raise RuntimeError(
+            f"Regex worker failed (exit code {completed.returncode}): {detail}"
+        )
+    return completed.stdout == "1"
 
 
 def regex(pattern, text, timeout_seconds=None, **kwargs):
