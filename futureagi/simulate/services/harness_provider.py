@@ -804,6 +804,8 @@ def _legacy_reused_version_refusal(runtime: Any) -> Any:
     )
     from simulate.services.hosted_harness import HostedHarnessError
 
+    if runtime is None or not hasattr(runtime, "preflight_status"):
+        return None
     names = names_without_values(runtime)
     if not names:
         return None
