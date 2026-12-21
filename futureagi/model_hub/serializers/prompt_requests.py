@@ -121,6 +121,4 @@ class PromptCreateDraftRequestSerializer(serializers.Serializer):
     prompt_base_template = serializers.UUIDField(
         required=False, allow_null=True, default=None
     )
-    prompt_folder = serializers.UUIDField(
-        required=False, allow_null=True, default=None
-    )
+    prompt_folder = serializers.UUIDField(required=False, allow_null=True, default=None)
