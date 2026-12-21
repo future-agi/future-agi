@@ -195,11 +195,20 @@ class GraphExecutionWorkflow:
         # skipped exactly once (get_ready_nodes never returns a node that is
         # already RUNNING/completed, and Temporal retries happen inside the
         # activity — transparent to this loop), so total_node_count is the
-        # exact ceiling.  The one exception, a node that is launched but whose
-        # activity has not started yet, is filtered out against `running`.
+        # exact ceiling.
+        #
+        # That holds only while the database shows a launched node as started.
+        # It does not before the node's activity starts, nor when the activity
+        # returns FAILED before it writes a node row.  So the workflow keeps its
+        # own record, `launched_or_skipped`: every node this run has launched or
+        # skipped.  It only grows, and a node in it is never launched again, even
+        # after it has left `running` and the database still reads it as ready.
+        # (A node in that second case ends with no row, its downstream nodes are
+        # skipped as a deadlock, and the run ends FAILED, as it did before.)
         max_node_actions = total_node_count
         node_actions = 0  # incremented per launch or skip
         running: dict[asyncio.Task, str] = {}  # task -> node_id
+        launched_or_skipped: set[str] = set()
 
         while True:
             if len(running) < input.max_concurrent_nodes:
@@ -221,12 +230,13 @@ class GraphExecutionWorkflow:
                     ready_result, "pending_node_ids", []
                 )
 
-                # A node launched earlier still reads as ready until its
-                # activity has started and marked it RUNNING, which can come
-                # after this re-read. Launching it again would run it twice.
+                # Leave out the nodes this run has already launched or skipped
+                # (see the comment above the loop).  Behind a patch so a history
+                # recorded without the filter replays the way it ran.
                 if workflow.patched(_LAUNCH_ONCE_PATCH):
-                    launched = set(running.values())
-                    ready_node_ids = [n for n in ready_node_ids if n not in launched]
+                    ready_node_ids = [
+                        n for n in ready_node_ids if n not in launched_or_skipped
+                    ]
 
                 # Mark skipped nodes
                 for node_id, reason in skip_nodes:
@@ -245,6 +255,7 @@ class GraphExecutionWorkflow:
                     self._failed = (
                         True  # At least one node was skipped due to upstream failure
                     )
+                    launched_or_skipped.add(node_id)
                     node_actions += 1
 
                 # No more work to do - exit when there are no ready nodes,
@@ -291,6 +302,7 @@ class GraphExecutionWorkflow:
                         retry_policy=NODE_EXECUTION_RETRY_POLICY,
                     )
                     running[asyncio.ensure_future(node_execution)] = node_id
+                    launched_or_skipped.add(node_id)
                     node_actions += 1
                     available -= 1
 
@@ -307,6 +319,7 @@ class GraphExecutionWorkflow:
                         node_overrides_raw=node_overrides_raw,
                     )
                     running[asyncio.ensure_future(module_execution)] = node_id
+                    launched_or_skipped.add(node_id)
                     node_actions += 1
                     available -= 1
 

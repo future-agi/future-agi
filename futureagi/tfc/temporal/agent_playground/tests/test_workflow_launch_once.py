@@ -1,10 +1,15 @@
-"""A node is launched once, even when it has not started when readiness is re-read.
+"""A graph node is launched once, however its activity or the database behaves.
 
 GraphExecutionWorkflow re-reads the ready nodes each time a running node
-finishes. A node it launched earlier stays "pending" in the database until its
-activity starts, which can be after that re-read (the activity waits for a worker
-slot). These tests stand in fake activities that keep exactly that state, so the
-race happens on every run instead of one run in three.
+finishes. Two windows made it launch a node it had already launched:
+
+* the node's activity has not started yet, so the database still shows it
+  pending (the activity waits for a worker slot);
+* the node's activity returned FAILED before it wrote a node row, so the
+  database never shows it as anything but pending.
+
+The fake activities below keep exactly that database state, so each window is
+hit on every run instead of one run in three.
 
 IMPORTANT: run with -p no:xdist, like test_e2e_workflow.py.
 """
@@ -12,10 +17,12 @@ IMPORTANT: run with -p no:xdist, like test_e2e_workflow.py.
 import asyncio
 import uuid
 from collections import Counter
+from pathlib import Path
 
 import pytest
 from temporalio import activity
-from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+from temporalio.client import WorkflowHistory
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from tfc.temporal.agent_playground.types import ExecuteGraphInput
 from tfc.temporal.agent_playground.workflows import GraphExecutionWorkflow
@@ -24,19 +31,30 @@ pytestmark = [pytest.mark.e2e, pytest.mark.xdist_group("temporal_e2e")]
 
 TASK_QUEUE = "test-agent-playground-launch-once"
 
-# Seconds each fake node takes: one finishes fast, the others stay running while
-# the workflow re-reads readiness.
-NODE_SECONDS = {"fast": 0.05, "slow_a": 0.6, "slow_b": 0.6}
+# node -> (seconds its activity takes, the nodes it needs)
+RACE_GRAPH = {
+    "fast": (0.05, []),
+    "slow_a": (0.6, []),
+    "slow_b": (0.6, []),
+}
+FAILING_GRAPH = {
+    "bad": (0.05, []),
+    "after": (0.05, ["bad"]),
+}
 
 
-def _fake_activities(executions: Counter):
-    """Activities over an in-memory "database" where a node is not ready once done.
+def _fake_activities(graph, executions: Counter, skipped: list, fail_before_row=()):
+    """Activities over an in-memory "database" where a node is ready until it is done.
 
     A launched node is not marked as started anywhere, as when its activity is
-    still waiting for a worker, so it stays ready until it finishes.
+    still waiting for a worker, so it stays ready until it finishes. A node in
+    `fail_before_row` returns FAILED without ever being recorded as done.
     """
-    node_ids = list(NODE_SECONDS)
+    node_ids = list(graph)
     done: set[str] = set()
+
+    def not_settled(node_id):
+        return node_id not in done and node_id not in skipped
 
     @activity.defn(name="analyze_graph_activity")
     async def analyze(_input) -> dict:
@@ -53,22 +71,27 @@ def _fake_activities(executions: Counter):
 
     @activity.defn(name="get_ready_nodes_activity")
     async def get_ready(_input) -> dict:
+        waiting = [n for n in node_ids if not_settled(n)]
+        ready = [n for n in waiting if all(d in done for d in graph[n][1])]
         return {
             "status": "SUCCESS",
-            "ready_node_ids": [n for n in node_ids if n not in done],
+            "ready_node_ids": ready,
             "skip_nodes": [],
-            "pending_node_ids": [],
+            "pending_node_ids": [n for n in waiting if n not in ready],
         }
 
     @activity.defn(name="mark_node_skipped_activity")
-    async def mark_skipped(_input) -> dict:
+    async def mark_skipped(input) -> dict:
+        skipped.append(input["node_id"])
         return {"status": "SUCCESS"}
 
     @activity.defn(name="execute_node_activity")
     async def execute_node(input) -> dict:
         node_id = input["node_id"]
         executions[node_id] += 1
-        await asyncio.sleep(NODE_SECONDS[node_id])
+        await asyncio.sleep(graph[node_id][0])
+        if node_id in fail_before_row:
+            return {"status": "FAILED", "node_id": node_id}
         done.add(node_id)
         return {"status": "SUCCESS", "node_id": node_id}
 
@@ -91,19 +114,17 @@ def _fake_activities(executions: Counter):
     ]
 
 
-async def test_node_still_pending_when_a_neighbour_finishes_is_not_launched_again(
-    workflow_environment,
-):
+async def run_graph(env, graph, fail_before_row=()):
     executions: Counter = Counter()
-
+    skipped: list = []
     async with Worker(
-        workflow_environment.client,
+        env.client,
         task_queue=TASK_QUEUE,
         workflows=[GraphExecutionWorkflow],
-        activities=_fake_activities(executions),
+        activities=_fake_activities(graph, executions, skipped, fail_before_row),
         workflow_runner=UnsandboxedWorkflowRunner(),
     ):
-        result = await workflow_environment.client.execute_workflow(
+        handle = await env.client.start_workflow(
             GraphExecutionWorkflow.run,
             ExecuteGraphInput(
                 graph_execution_id=str(uuid.uuid4()),
@@ -115,6 +136,41 @@ async def test_node_still_pending_when_a_neighbour_finishes_is_not_launched_agai
             id=f"graph-execution-{uuid.uuid4()}",
             task_queue=TASK_QUEUE,
         )
+        result = await handle.result()
+    return result, executions, skipped, handle
+
+
+async def test_node_still_pending_when_a_neighbour_finishes_is_not_launched_again(
+    workflow_environment,
+):
+    result, executions, _skipped, _handle = await run_graph(
+        workflow_environment, RACE_GRAPH
+    )
 
     assert result.status == "SUCCESS", result.error
     assert executions == Counter({"fast": 1, "slow_a": 1, "slow_b": 1})
+
+
+async def test_node_whose_activity_fails_before_writing_a_row_is_launched_once(
+    workflow_environment,
+):
+    result, executions, skipped, _handle = await run_graph(
+        workflow_environment, FAILING_GRAPH, fail_before_row={"bad"}
+    )
+
+    # It has no row, so the database still shows it ready; it is not run again.
+    assert executions == Counter({"bad": 1})
+    # Its downstream node never becomes ready and is skipped, so the run fails.
+    assert skipped == ["after"]
+    assert result.status == "FAILED"
+
+
+async def test_replays_a_history_recorded_before_the_launch_once_change():
+    """Recorded on dev with a node launched twice, before the patch existed."""
+    fixture = Path(__file__).parent / "fixtures" / "graph-duplicate-launch-dev.json"
+    history = WorkflowHistory.from_json("recorded-on-dev", fixture.read_text())
+
+    await Replayer(
+        workflows=[GraphExecutionWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ).replay_workflow(history)
