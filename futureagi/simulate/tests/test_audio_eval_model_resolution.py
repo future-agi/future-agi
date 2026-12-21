@@ -15,9 +15,11 @@ pytestmark = pytest.mark.unit
     "mapping",
     [
         {"input": "recording_url"},
-        {"audio": "call.assistant_recording_url"},
-        {"customer": "customer_recording_url"},
+        {"audio": "call.assistant_recording"},
+        {"customer": "customer_recording"},
         {"stereo": "stereo_recording_url"},
+        {"voice": "voice_recording"},
+        {"url": "audio_url"},
     ],
 )
 def test_audio_mapping_promotes_unsupported_turing_models_to_turing_large(
