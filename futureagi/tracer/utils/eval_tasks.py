@@ -446,9 +446,7 @@ def process_eval_task(eval_task_id: str):
         filters = Q()
         extra_anns: dict = {}
         time_field = (
-            "start_time"
-            if eval_task.row_type == RowType.VOICE_CALLS
-            else "created_at"
+            "start_time" if eval_task.row_type == RowType.VOICE_CALLS else "created_at"
         )
         if eval_task.filters is not None:
             filters, extra_anns = parsing_evaltask_filters(
