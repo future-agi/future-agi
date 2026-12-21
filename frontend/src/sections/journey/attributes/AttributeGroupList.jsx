@@ -39,7 +39,7 @@ const AttributeGroupList = ({ groups, selectedGroup, onSelectGroup }) => {
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>
@@ -56,7 +56,7 @@ const AttributeGroupList = ({ groups, selectedGroup, onSelectGroup }) => {
           <ListItemText
             primary="All"
             primaryTypographyProps={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: selectedGroup === null ? 500 : 400,
             }}
           />
@@ -74,12 +74,12 @@ const AttributeGroupList = ({ groups, selectedGroup, onSelectGroup }) => {
               primary={`${group.prefix}.*`}
               secondary={`${group.keys.length} keys`}
               primaryTypographyProps={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: selectedGroup === group.prefix ? 500 : 400,
                 noWrap: true,
               }}
               secondaryTypographyProps={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.tertiary",
               }}
             />

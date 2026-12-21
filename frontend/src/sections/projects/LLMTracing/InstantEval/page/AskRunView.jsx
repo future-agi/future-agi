@@ -550,7 +550,7 @@ function RunControls({ run, onControl, onCancel, busy, retryElsewhere }) {
           size="small"
           variant="outlined"
           disabled={busy}
-          startIcon={<Iconify icon="solar:pause-linear" width={16} />}
+          startIcon={<Iconify icon="solar:pause-linear" width={14} />}
           onClick={() => onControl("pause")}
         >
           Pause
@@ -562,7 +562,7 @@ function RunControls({ run, onControl, onCancel, busy, retryElsewhere }) {
             size="small"
             variant="outlined"
             disabled={busy}
-            startIcon={<Iconify icon="solar:play-linear" width={16} />}
+            startIcon={<Iconify icon="solar:play-linear" width={14} />}
             onClick={() => onControl("resume")}
           >
             Resume
@@ -573,7 +573,7 @@ function RunControls({ run, onControl, onCancel, busy, retryElsewhere }) {
           size="small"
           variant="outlined"
           disabled={busy}
-          startIcon={<Iconify icon="solar:stop-circle-linear" width={16} />}
+          startIcon={<Iconify icon="solar:stop-circle-linear" width={14} />}
           onClick={onCancel}
         >
           Stop
@@ -589,7 +589,7 @@ function RunControls({ run, onControl, onCancel, busy, retryElsewhere }) {
             variant="outlined"
             color="inherit"
             disabled={busy}
-            startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
             onClick={() => onControl("retry_failed")}
           >
             Retry {run.failed.toLocaleString()}{" "}
@@ -651,7 +651,7 @@ function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
     >
       <Iconify
         icon="solar:graph-new-linear"
-        width={20}
+        width={18}
         sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
       />
       <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -698,7 +698,7 @@ function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
                 variant="outlined"
                 color="inherit"
                 disabled={busy || live}
-                startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
                 onClick={() => onControl("retry_failed")}
               >
                 Retry {run.failed.toLocaleString()}{" "}
@@ -784,7 +784,7 @@ function MenuAction({ icon, label, onClick, close, disabled, title, ...rest }) {
       }}
     >
       <ListItemIcon>
-        <Iconify icon={icon} width={18} />
+        <Iconify icon={icon} width={16} />
       </ListItemIcon>
       <ListItemText>{label}</ListItemText>
     </MenuItem>
@@ -816,7 +816,7 @@ function MoreMenu({ questions, onCopyLink, hubActions }) {
         onClick={(event) => setAnchor(event.currentTarget)}
         sx={{ border: "1px solid", borderColor: "divider" }}
       >
-        <Iconify icon="solar:menu-dots-bold" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={16} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -854,7 +854,7 @@ function MoreMenu({ questions, onCopyLink, hubActions }) {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:pen-linear" width={18} />
+              <Iconify icon="solar:pen-linear" width={16} />
             </ListItemIcon>
             <ListItemText>
               Edit evaluator{editable.length > 1 ? ` ${index + 1}` : ""}
@@ -868,7 +868,7 @@ function MoreMenu({ questions, onCopyLink, hubActions }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:link-linear" width={18} />
+            <Iconify icon="solar:link-linear" width={16} />
           </ListItemIcon>
           <ListItemText>Copy link to this run</ListItemText>
         </MenuItem>
@@ -966,7 +966,7 @@ function SelectionBar({
           size="small"
           variant="contained"
           color="primary"
-          startIcon={<Iconify icon="solar:chart-square-linear" width={16} />}
+          startIcon={<Iconify icon="solar:chart-square-linear" width={14} />}
           endIcon={
             patternsLocked ? (
               <EnterpriseMark compact sx={{ color: "inherit" }} />
@@ -982,7 +982,7 @@ function SelectionBar({
           size="small"
           variant="outlined"
           onClick={gridLink}
-          startIcon={<Iconify icon="solar:filter-linear" width={16} />}
+          startIcon={<Iconify icon="solar:filter-linear" width={14} />}
         >
           Show in Traces
         </Button>
@@ -1713,7 +1713,7 @@ export default function AskRunView({
             variant="body2"
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
           >
-            <Iconify icon="solar:arrow-left-linear" width={16} />
+            <Iconify icon="solar:arrow-left-linear" width={14} />
             {inHub ? "Ask" : sourceViewTitle(unit)}
           </Link>
           <Stack
@@ -1785,7 +1785,7 @@ export default function AskRunView({
                     run.status === "done" || filterLabel ? "inherit" : "primary"
                   }
                   disabled={!canRun || rerunning || Boolean(runAgainConfirm)}
-                  startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
                   onClick={() => onRunAgain()}
                 >
                   {rerunning
@@ -1812,7 +1812,7 @@ export default function AskRunView({
                             ? "solar:check-circle-linear"
                             : "solar:widget-4-linear"
                         }
-                        width={16}
+                        width={14}
                       />
                     }
                     onClick={(event) => setTrackAnchor(event.currentTarget)}
@@ -2036,7 +2036,7 @@ export default function AskRunView({
                   variant="outlined"
                   color="inherit"
                   disabled={acting || !canRun}
-                  startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
                   onClick={() => control("retry_failed")}
                 >
                   Retry {run.failed.toLocaleString()}{" "}

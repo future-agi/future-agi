@@ -43,7 +43,7 @@ const AttributeKeyList = ({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>
@@ -80,18 +80,18 @@ const AttributeKeyList = ({
                   : "Recent attribute"
               }
               primaryTypographyProps={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: selectedKey === key ? 500 : 400,
                 noWrap: true,
               }}
               secondaryTypographyProps={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.tertiary",
               }}
             />
             <Typography
               component="span"
-              sx={{ ml: 1, fontSize: 12, color: "text.tertiary" }}
+              sx={{ ml: 1, fontSize: 11, color: "text.tertiary" }}
             >
               {type}
             </Typography>

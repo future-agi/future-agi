@@ -210,8 +210,8 @@ const DatapointCard = ({
       src="/assets/icons/ic_copy.svg"
       alt="Copy"
       sx={{
-        width: 16,
-        height: 16,
+        width: 14,
+        height: 14,
         color: "text.disabled",
         cursor: "pointer",
       }}
@@ -307,8 +307,8 @@ const DatapointCard = ({
                   <SvgColor
                     src={"/assets/icons/ic_thoughts.svg"}
                     sx={{
-                      height: "16px",
-                      width: "16px",
+                      height: "14px",
+                      width: "14px",
                       bgcolor: "primary.main",
                     }}
                   />

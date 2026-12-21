@@ -295,7 +295,7 @@ export const CustomDevelopDetailColumn = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
-          sx={{ width: 20, height: 20, color: "info.main" }}
+          sx={{ width: 18, height: 18, color: "info.main" }}
         />
       );
     } else if (col.originType === "evaluation") {
@@ -312,7 +312,7 @@ export const CustomDevelopDetailColumn = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_optimize.svg`}
-          sx={{ width: 20, height: 20, color: "primary.main" }}
+          sx={{ width: 18, height: 18, color: "primary.main" }}
         />
       );
     } else if (col.originType === "annotation_label") {
@@ -351,28 +351,28 @@ export const CustomDevelopDetailColumn = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_image.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (col.dataType === "audio") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_audio.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (col.dataType === "document") {
       return (
         <SvgColor
           src={`/assets/icons/files/ic_file_head.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (col.dataType === "images") {
       return (
         <Iconify
           icon="material-symbols:art-track-outline"
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     }
@@ -402,7 +402,7 @@ export const CustomDevelopDetailColumn = (props) => {
         >
           <Iconify
             icon="material-symbols:schedule"
-            sx={{ width: 16, height: 16, color: "text.disabled" }}
+            sx={{ width: 14, height: 14, color: "text.disabled" }}
           />
         </Box>
       );
@@ -426,7 +426,7 @@ export const CustomDevelopDetailColumn = (props) => {
           >
             <Iconify
               icon="material-symbols:error-outline"
-              sx={{ width: 16, height: 16, color: "error.main" }}
+              sx={{ width: 14, height: 14, color: "error.main" }}
             />
           </Box>
         </Tooltip>
@@ -549,7 +549,7 @@ export const CustomDevelopDetailColumn = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={500} fontSize="12px" color={"text.secondary"}>
+        <Typography fontWeight={500} fontSize="11px" color={"text.secondary"}>
           {displayName}
         </Typography>
         {renderStatusIndicator()}

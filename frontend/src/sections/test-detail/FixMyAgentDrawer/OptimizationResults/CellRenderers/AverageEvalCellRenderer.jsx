@@ -18,7 +18,7 @@ const AverageEvalCellRenderer = ({ value }) => {
         alignItems: "center",
         gap: 1,
         height: "100%",
-        lineHeight: "22px",
+        lineHeight: "20px",
       }}
     >
       <Typography typography="s1">{formatScore(value)}</Typography>

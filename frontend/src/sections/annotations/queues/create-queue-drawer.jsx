@@ -653,13 +653,13 @@ export default function CreateQueueDrawer({
                       ? "solar:alt-arrow-down-linear"
                       : "solar:alt-arrow-right-linear"
                   }
-                  width={20}
+                  width={18}
                   sx={{ color: "text.secondary" }}
                 />
                 <Typography
                   variant="subtitle2"
                   color="text.secondary"
-                  sx={{ fontSize: 12 }}
+                  sx={{ fontSize: 11 }}
                 >
                   Advanced settings
                 </Typography>
@@ -689,7 +689,7 @@ export default function CreateQueueDrawer({
                     <FormControl>
                       <FormLabel
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           mb: 0.5,
                           color: "text.secondary",
                           fontWeight: "fontWeightMedium",

@@ -287,7 +287,7 @@ function pickedView({ query, explanation, pick }) {
           variant="outlined"
           color="inherit"
           size="small"
-          startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
           disabled={query.isFetching}
           onClick={() => query.refetch()}
         >

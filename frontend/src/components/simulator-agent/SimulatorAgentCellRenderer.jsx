@@ -59,7 +59,7 @@ const SimulatorAgentCellRenderer = (params) => {
         return (
           <Typography
             variant="body2"
-            sx={{ fontWeight: 500, fontSize: "12px", color: "text.primary" }}
+            sx={{ fontWeight: 500, fontSize: "11px", color: "text.primary" }}
           >
             {value}
           </Typography>
@@ -162,8 +162,8 @@ const SimulatorAgentCellRenderer = (params) => {
                   <SvgColor
                     src="/assets/icons/ic_pen.svg"
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                       ml: 0.5,
                     }}
                   />
@@ -181,8 +181,8 @@ const SimulatorAgentCellRenderer = (params) => {
                   <SvgColor
                     src="/assets/icons/ic_delete.svg"
                     sx={{
-                      height: 16,
-                      width: 16,
+                      height: 14,
+                      width: 14,
                     }}
                   />
                 </ListItemIcon>

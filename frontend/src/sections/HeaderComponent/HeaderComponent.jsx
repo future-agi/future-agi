@@ -70,7 +70,7 @@ export const HeaderComponent = ({ links, routeDepth }) => {
         {isNestedRoute && (
           <BackButton
             startIcon={
-              <Iconify icon="solar:alt-arrow-left-linear" width="24px" />
+              <Iconify icon="solar:alt-arrow-left-linear" width="22px" />
             }
             size="small"
             onClick={handleGoBack}
@@ -134,7 +134,7 @@ export const HeaderComponent = ({ links, routeDepth }) => {
               <ListItemIcon sx={{ marginRight: 0.5 }}>
                 <Iconify
                   icon="solar:double-alt-arrow-right-bold-duotone"
-                  size={20}
+                  size={18}
                   color="error.main"
                 />
               </ListItemIcon>

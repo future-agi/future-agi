@@ -178,7 +178,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
           bgcolor:
             selectedValues.length > 0 ? "action.selected" : "background.paper",
           color: "text.primary",
-          fontSize: "13px",
+          fontSize: "12px",
           fontFamily: "inherit",
           cursor: "pointer",
           transition: "border-color 120ms, background-color 120ms",
@@ -192,7 +192,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
           component="span"
           noWrap
           sx={{
-            fontSize: "13px",
+            fontSize: "12px",
             fontWeight: selectedValues.length > 0 ? 500 : 400,
             color: "text.primary",
           }}
@@ -201,7 +201,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       </Box>
@@ -237,7 +237,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.secondary" }}
                 />
               </InputAdornment>
@@ -251,7 +251,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
                     onClick={() => setQuery("")}
                     edge="end"
                   >
-                    <Iconify icon="solar:close-linear" width={13} />
+                    <Iconify icon="solar:close-linear" width={12} />
                   </IconButton>
                 </InputAdornment>
               ) : null
@@ -385,15 +385,15 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
       displayEmpty
       SelectDisplayProps={{
         style: {
-          fontSize: "13px",
-          lineHeight: "32px",
+          fontSize: "12px",
+          lineHeight: "29px",
           padding: "0 28px 0 10px",
           minHeight: "unset",
         },
       }}
       sx={{
         height: 32,
-        fontSize: "13px",
+        fontSize: "12px",
         minWidth,
         borderRadius: "6px",
         "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
@@ -407,7 +407,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
         "& .MuiSelect-select": {
           fontSize: "13px !important",
           padding: "0 28px 0 10px !important",
-          lineHeight: "32px",
+          lineHeight: "29px",
         },
         "& .MuiSelect-icon": { right: 6 },
       }}
@@ -420,7 +420,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
             borderColor: "divider",
             mt: 0.5,
             "& .MuiMenuItem-root": {
-              fontSize: "13px",
+              fontSize: "12px",
               minHeight: 32,
               py: 0.75,
             },
@@ -496,7 +496,7 @@ function BulkActionMenu({ count, selected, onClear }) {
                 variant="outlined"
                 color="inherit"
                 endIcon={
-                  <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+                  <Iconify icon="solar:alt-arrow-down-linear" width={14} />
                 }
                 onClick={(e) => setAnchorEl(e.currentTarget)}
                 sx={{
@@ -532,7 +532,7 @@ function BulkActionMenu({ count, selected, onClear }) {
           >
             <Iconify
               icon={a.icon}
-              width={16}
+              width={14}
               sx={{ color: "text.secondary" }}
             />
             {a.label}
@@ -654,7 +654,7 @@ export default function ErrorFeedFilters({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary" }}
                 />
               </InputAdornment>
@@ -667,7 +667,7 @@ export default function ErrorFeedFilters({
                     onClick={() => setSearchQuery("")}
                     edge="end"
                   >
-                    <Iconify icon="solar:close-linear" width={14} />
+                    <Iconify icon="solar:close-linear" width={13} />
                   </IconButton>
                 </InputAdornment>
               ) : null
@@ -675,7 +675,7 @@ export default function ErrorFeedFilters({
             sx={{
               height: 32,
               width: 240,
-              fontSize: "13px",
+              fontSize: "12px",
               borderRadius: "6px",
               "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
             }}

@@ -60,16 +60,16 @@ const FixedTab = ({
       }}
     >
       {icon && (
-        <Iconify icon={icon} width={16} sx={{ color: "text.primary" }} />
+        <Iconify icon={icon} width={14} sx={{ color: "text.primary" }} />
       )}
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 500,
           fontFamily: "'IBM Plex Sans', sans-serif",
           color: "text.primary",
           whiteSpace: "nowrap",
-          lineHeight: "20px",
+          lineHeight: "18px",
         }}
       >
         {label}

@@ -452,7 +452,7 @@ export default function ReadyToRunSection({
               >
                 <Iconify
                   icon="solar:info-circle-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.disabled" }}
                 />
               </Box>

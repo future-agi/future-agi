@@ -102,8 +102,8 @@ export default function SelectedRunSummary({
             <Typography
               component="h2"
               sx={{
-                fontSize: 24,
-                lineHeight: "32px",
+                fontSize: 22,
+                lineHeight: "29px",
                 fontWeight: 600,
                 fontVariantNumeric: "tabular-nums",
               }}

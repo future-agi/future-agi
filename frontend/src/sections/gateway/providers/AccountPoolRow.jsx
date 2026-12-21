@@ -282,7 +282,7 @@ export default function AccountPoolRow({
       <Button
         size="small"
         variant="outlined"
-        startIcon={<Iconify icon="solar:chart-2-linear" width={15} />}
+        startIcon={<Iconify icon="solar:chart-2-linear" width={14} />}
         {...(onViewUsage
           ? { onClick: () => onViewUsage(account) }
           : { component: "a", href: usageHref })}

@@ -123,8 +123,8 @@ const GatewayEmptyState = ({
           <Typography
             component={titleComponent}
             sx={{
-              fontSize: 13,
-              lineHeight: "20px",
+              fontSize: 12,
+              lineHeight: "18px",
               fontWeight: 600,
               color: "text.primary",
             }}
@@ -132,7 +132,7 @@ const GatewayEmptyState = ({
             {resolvedTitle}
           </Typography>
           <Typography
-            sx={{ fontSize: 12, lineHeight: "18px", color: "text.tertiary" }}
+            sx={{ fontSize: 11, lineHeight: "16px", color: "text.tertiary" }}
           >
             {resolvedDescription}
           </Typography>
