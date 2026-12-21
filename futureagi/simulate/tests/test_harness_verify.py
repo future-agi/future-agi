@@ -46,8 +46,12 @@ from simulate.services.harness_environment import (
     environment_run_counts,
 )
 from simulate.services.harness_verify import (
+    _behind,
+    _pair_lock,
+    _permanent_test_keys,
     ensure_held_back,
     pick_held_back,
+    read_held_back,
     start_verify,
 )
 from simulate.services.harness_versioning.versions import (
@@ -538,6 +542,38 @@ class TestOnALockedPair:
 
         assert chosen.scenario_keys == (KEYS[0],)
         assert chosen.locked_version_id is None
+
+    def test_live_relock_leaving_out_prior_test_case_keeps_it_held_back(
+        self, environment
+    ):
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+        lock_b = _lock(environment, test=[], train=[KEYS[1]])
+
+        chosen = ensure_held_back(environment)
+
+        assert KEYS[0] in chosen.scenario_keys
+        assert chosen.locked_version_id == lock_b.id
+
+        after_read = read_held_back(environment)
+        assert KEYS[0] in after_read.scenario_keys
+        assert KEYS[0] not in after_read.seen_keys
+        assert KEYS[0] not in after_read.read_keys
+
+        environment.refresh_from_db()
+        stored_payload = dict(environment.payload)
+        assert (
+            _behind(
+                held_back(environment),
+                environment.suite_version_id,
+                _pair_lock(environment),
+                _permanent_test_keys(environment),
+            )
+            is False
+        )
+        second = ensure_held_back(environment)
+        assert second == after_read
+        environment.refresh_from_db()
+        assert environment.payload == stored_payload
 
     def test_a_coding_agent_reads_and_runs_without_the_test_split(
         self, api_client, environment, keys
