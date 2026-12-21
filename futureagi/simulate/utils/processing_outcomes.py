@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Optional
 
 SILENT_AGENT_SKIP_REASON = "The agent never answered."
 CONCURRENCY_LIMIT_REASON = (
