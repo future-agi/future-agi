@@ -125,6 +125,12 @@ describe("selective rerun contracts", () => {
         screen.getByRole("radio", { name: "Only failed cells", exact: true }),
       );
       expect(onChange).toHaveBeenLastCalledWith("failed");
+      expect(
+        screen.queryByRole("radio", {
+          name: "Only rows whose inputs changed",
+          exact: true,
+        }),
+      ).not.toBeInTheDocument();
     } else {
       expect(screen.getByTestId("rerun-scope-line")).toHaveTextContent(
         RERUN_EVERY_ROW_LINE,

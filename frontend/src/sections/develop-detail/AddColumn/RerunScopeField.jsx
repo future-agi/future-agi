@@ -33,7 +33,7 @@ const RerunScopeField = ({
         onChange={(e) => onChange(e.target.value)}
         aria-label="Rows to re-run on save"
       >
-        {RERUN_SCOPES.map((s) => (
+        {RERUN_SCOPES.filter((s) => s.value !== "changed").map((s) => (
           <FormControlLabel
             key={s.value}
             value={s.value}

@@ -1471,9 +1471,17 @@ APPROVED_HUGGINGFACE_EMBEDDING_MODELS = frozenset(
 )
 
 
+RERUN_OPERATION_SCOPES = ("all", "failed", "failed_only")
+
+
 class RerunOperationRequestSerializer(serializers.Serializer):
     operation_type = serializers.CharField()
     config = serializers.JSONField(required=False)
+    scope = serializers.ChoiceField(
+        choices=RERUN_OPERATION_SCOPES,
+        required=False,
+        default="all",
+    )
 
 
 class OperationConfigResultSerializer(serializers.Serializer):
