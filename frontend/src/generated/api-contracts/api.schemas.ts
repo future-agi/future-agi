@@ -30818,6 +30818,18 @@ export interface SkillsHubConflictDetailApi {
   candidate_digest?: string;
   /** @minLength 1 */
   expected_head_digest?: string | null;
+  /** @minLength 1 */
+  request_id?: string;
+  /** @minLength 1 */
+  status?: string;
+  /** @minLength 1 */
+  subject_id?: string;
+  /** @minLength 1 */
+  subject_kind?: string;
+  /** @minLength 1 */
+  name?: string;
+  /** @minLength 1 */
+  author_id?: string;
 }
 
 export type SkillsHubCheckApiSeverity =
@@ -56898,7 +56910,7 @@ export interface HarnessVerifyResultApi {
    */
   trials: number;
   /**
-   * 95% range of the trial pass rate, [low, high]; null until it ends.
+   * 95% range of the mean per-case pass rate (each case is one sampling unit), [low, high]; null until the run ends or while fewer than 10 cases have a decided trial. May differ from pooled passed/(passed+failed).
    * @minItems 2
    * @maxItems 2
    */
@@ -59689,6 +59701,11 @@ export interface HarnessFailureApi {
    * @maxLength 2000
    */
   message: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  cause?: string;
 }
 
 export type HarnessBenchmarkVerdictApiSchemaVersion =
@@ -61062,12 +61079,16 @@ export interface RlAccessSessionApi {
   split?: string;
   release?: RlAccessSessionApiRelease;
   reward_version?: string | null;
+  weighted_reward_definition?: string | null;
   grading?: RlAccessSessionApiGrading;
   status?: string | null;
   ended?: string | null;
   reward?: number | null;
   scored?: boolean;
   cancel_reason?: string | null;
+  training_run?: string | null;
+  round?: number | null;
+  checkpoint?: string | null;
   opened_at?: string | null;
   finished_at?: string | null;
   ended_at?: string | null;
@@ -61093,6 +61114,24 @@ export interface RlAccessErrorApi {
   retryable?: boolean;
 }
 
+export type RlUiWeightedRewardApiProgress = { [key: string]: string };
+
+export type RlUiWeightedRewardApiSubGoals = { [key: string]: string };
+
+export type RlUiWeightedRewardApiScore = { [key: string]: string };
+
+export interface RlUiWeightedRewardApi {
+  /** @minLength 1 */
+  definition: string;
+  value: number;
+  /** @minLength 1 */
+  reason?: string;
+  partial_cap?: number;
+  progress?: RlUiWeightedRewardApiProgress;
+  sub_goals?: RlUiWeightedRewardApiSubGoals;
+  score?: RlUiWeightedRewardApiScore;
+}
+
 export interface RlUiAttemptRowApi {
   /** @minLength 1 */
   attempt_ref: string;
@@ -61109,6 +61148,9 @@ export interface RlUiAttemptRowApi {
   /** @minLength 1 */
   result: string;
   reward: number;
+  weighted_reward?: RlUiWeightedRewardApi;
+  /** @minLength 1 */
+  weighted_reward_definition?: string;
   /** @minLength 1 */
   status: string;
   /** @minLength 1 */
@@ -61166,6 +61208,9 @@ export interface RlUiAttemptDetailApi {
   reward: number;
   /** @minLength 1 */
   reward_version: string;
+  weighted_reward?: RlUiWeightedRewardApi;
+  /** @minLength 1 */
+  weighted_reward_definition?: string;
   /** @minLength 1 */
   credits: string;
   round: number;
@@ -93665,6 +93710,75 @@ export type AgentccRequestLogsSessionDetail200 = {
 };
 
 export type AgentccRequestLogsVolumeParams = {
+  /**
+   * Comma-separated HTTP status codes from 100 to 599.
+   * @minLength 1
+   */
+  status_code?: string;
+  /**
+   * Filter requests with (true) or without (false) a metadata validation warning or rejection.
+   */
+  metadata_error?: boolean;
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   */
+  limit?: number;
+  user_id?: string;
+  session_id?: string;
+  /**
+   * Gateway key id (not the API key's UUID primary key).
+   * @maxLength 255
+   */
+  api_key_id?: string;
+  /**
+   * Comma-separated connected account pool IDs.
+   */
+  account_pool_id?: string;
+  /**
+   * Comma-separated billing modes (managed, byok).
+   */
+  billing_mode?: string;
+  request_id?: string;
+  /**
+   * Comma-separated model names.
+   * @minLength 1
+   */
+  model?: string;
+  /**
+   * Comma-separated provider names.
+   * @minLength 1
+   */
+  provider?: string;
+  min_status_code?: number;
+  max_status_code?: number;
+  is_error?: boolean;
+  cache_hit?: boolean;
+  fallback_used?: boolean;
+  guardrail_triggered?: boolean;
+  is_stream?: boolean;
+  started_after?: string;
+  started_before?: string;
+  min_latency?: number;
+  max_latency?: number;
+  min_cost?: number;
+  max_cost?: number;
+  min_tokens?: number;
+  max_tokens?: number;
+  q?: string;
+  search?: string;
+  /**
+   * @minLength 1
+   */
+  ordering?: string;
+  /**
+   * Comma-separated error categories to count, as in the Errors view.
+   * @minLength 1
+   */
+  error_category?: string;
   /**
    * Window start; 24 hours before end by default.
    */

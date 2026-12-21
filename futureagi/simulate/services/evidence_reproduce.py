@@ -1,13 +1,13 @@
 """Private reproduce check runs for drafted evidence-import scenarios.
 
 When an import specifies ``reproduce_trials > 0`` (3 trials for Error Feed
-issues; 1 trial per variation for Failing cases), once all drafting batches
-settle, this service builds an unnumbered private ``HarnessSuiteVersion`` (plus
-an unnumbered private ``HarnessEnvironmentVersion`` whenever any drafted case
-introduces ``new_sub_goals``), chunks the drafted scenarios to respect
-``HARNESS_MAX_EXECUTIONS_PER_RUN``, launches private check runs on the org's
-normal credit rails, and settles per-case ``reproduction`` verdicts as each
-chunk finishes.
+issues; 1 trial per variation for Failing cases), once no drafting job is
+active and no cases are ``QUEUED``, this service builds an unnumbered private
+``HarnessSuiteVersion`` (plus an unnumbered private ``HarnessEnvironmentVersion``
+whenever any drafted case introduces ``new_sub_goals``), chunks the drafted
+scenarios to respect ``HARNESS_MAX_EXECUTIONS_PER_RUN``, launches private check
+runs on the org's normal credit rails, and settles per-case ``reproduction``
+verdicts as each chunk finishes.
 """
 
 from __future__ import annotations
@@ -43,7 +43,10 @@ from simulate.models.harness_versioning import (
 )
 from simulate.pydantic_schemas.evidence_import import CaseReproduction
 from simulate.selectors.agent_fix import judged_sub_goals
-from simulate.services.evidence_drafts import CATALOGUE
+from simulate.services.evidence_drafts import (
+    CATALOGUE,
+    PRODUCTION_DISABLED_STOP_REASON,
+)
 from simulate.services.harness_scenarios import pair_scenarios
 from simulate.services.harness_usage import require_harness_call_usage
 from simulate.services.harness_versioning import archives, drafts
@@ -103,10 +106,11 @@ _EXECUTION_TERMINAL_STATES = frozenset(
 def maybe_start_reproduce(
     evidence_import_id: str, *, recover_stale: bool = False
 ) -> bool:
-    """Start private reproduction if ``evidence_import`` requested it, all
-    drafting batches have finished, and at least one drafted case still needs
-    reproduction. When ``recover_stale=True`` (used by the sweep), also
-    recovers cases stuck in ``pending`` with no launched reproduce runs."""
+    """Start private reproduction if ``evidence_import`` requested it, no
+    drafting job is active and no cases are ``QUEUED``, production scenarios
+    are still allowed, and at least one drafted case still needs reproduction.
+    When ``recover_stale=True`` (used by the sweep), also recovers cases stuck
+    in ``pending`` with no launched reproduce runs."""
     with transaction.atomic():
         locked = (
             EvidenceImport.no_workspace_objects.select_for_update(of=("self",))
@@ -117,15 +121,18 @@ def maybe_start_reproduce(
             locked is None
             or locked.reproduce_trials <= 0
             or locked.drafting_job_id is not None
-            or locked.drafting_stopped_at is not None
+            or locked.drafting_stopped_reason == PRODUCTION_DISABLED_STOP_REASON
         ):
             return False
-        if locked.cases.filter(
-            status__in=(
-                EvidenceImportCase.Status.PENDING,
-                EvidenceImportCase.Status.QUEUED,
-            )
-        ).exists():
+        from simulate.services.evidence_import import (
+            require_import_production_scenarios_allowed,
+        )
+
+        try:
+            require_import_production_scenarios_allowed(locked)
+        except HostedHarnessError:
+            return False
+        if locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).exists():
             return False
         now = timezone.now()
         drafted_qs = locked.cases.select_for_update(of=("self",)).filter(
@@ -244,28 +251,42 @@ def _build_private_versions(
         )
         existing_suite = locked_import.check_suite_version
         existing_env = locked_import.check_environment_version
-        if existing_suite is not None and (
-            not needs_private_env or existing_env is not None
-        ):
-            return (existing_env or base_env), existing_suite
+        required_keys = {case.scenario_key for case in cases}
+        existing_env_current = (
+            existing_env is not None and existing_env.hash == prepared.environment_hash
+        )
+        if existing_suite is not None:
+            existing_keys = set(
+                HarnessSuiteMember.no_workspace_objects.filter(
+                    suite_version_id=existing_suite.id,
+                    scenario_key__in=required_keys,
+                ).values_list("scenario_key", flat=True)
+            )
+            if required_keys.issubset(existing_keys) and (
+                not needs_private_env or existing_env_current
+            ):
+                return (existing_env or base_env), existing_suite
 
         env_ver = base_env
         if needs_private_env:
-            env_ver = HarnessEnvironmentVersion.no_workspace_objects.create(
-                job=locked_env,
-                organization_id=locked_env.organization_id,
-                workspace_id=locked_env.workspace_id,
-                status=VersionStatus.ACTIVE,
-                origin=VersionOrigin.EVIDENCE_CHECK,
-                hash=prepared.environment_hash,
-                hash_kind=HashKind.TREE_V1,
-                parent=base_env,
-                agent_version_id=locked_env.agent_version_id,
-                evidence_import=locked_import,
-                created_by=locked_import.created_by,
-                summary=f"Private reproduce checks for import {locked_import.id}",
-                **prepared.environment_fields,
-            )
+            if existing_env_current and existing_env is not None:
+                env_ver = existing_env
+            else:
+                env_ver = HarnessEnvironmentVersion.no_workspace_objects.create(
+                    job=locked_env,
+                    organization_id=locked_env.organization_id,
+                    workspace_id=locked_env.workspace_id,
+                    status=VersionStatus.ACTIVE,
+                    origin=VersionOrigin.EVIDENCE_CHECK,
+                    hash=prepared.environment_hash,
+                    hash_kind=HashKind.TREE_V1,
+                    parent=base_env,
+                    agent_version_id=locked_env.agent_version_id,
+                    evidence_import=locked_import,
+                    created_by=locked_import.created_by,
+                    summary=f"Private reproduce checks for import {locked_import.id}",
+                    **prepared.environment_fields,
+                )
 
         suite_ver = HarnessSuiteVersion.no_workspace_objects.create(
             job=locked_env,
@@ -469,6 +490,11 @@ def _launch_reproduce_chunks(
 
     try:
         if chunks_to_launch:
+            from simulate.services.harness_provider import _refuse_paused_run
+
+            # Refuse paused platform telephony before building private versions or
+            # deleting canceled relaunch links.
+            _refuse_paused_run(environment)
             require_harness_call_usage(environment)
             env_ver, suite_ver = _build_private_versions(
                 environment, evidence_import, cases

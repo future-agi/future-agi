@@ -1,4 +1,5 @@
 import { Typography } from "@mui/material";
+import { QueryClientContext } from "@tanstack/react-query";
 import React, { useContext, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
@@ -49,6 +50,7 @@ const SOSLoginPage = () => {
   const [error, setError] = useState(codeRef.current ? null : NO_CODE_MESSAGE);
   const navigate = useNavigate();
   const initialize = useContext(AuthContext)?.initialize;
+  const queryClient = useContext(QueryClientContext);
 
   useEffect(() => {
     // Keep no one-time value in the address, history or a later referrer.
@@ -81,6 +83,7 @@ const SOSLoginPage = () => {
         // tab kept belongs to an earlier sign-in, and socket offers name it, so
         // forget it: sockets wait until the tab knows its account again.
         sessionStorage.removeItem(SS_KEY_USER_ID);
+        queryClient?.clear();
         // Read the support session now. The tab then shows its account and
         // stores its id, and the waiting sockets open with it, also in a tab
         // that was already signed in (the auth guard re-reads only a
@@ -90,7 +93,7 @@ const SOSLoginPage = () => {
           .catch(() => {})
           .then(() => navigate("/dashboard/develop", { replace: true }));
       });
-  }, [navigate, initialize]);
+  }, [navigate, initialize, queryClient]);
 
   return (
     <div
