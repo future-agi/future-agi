@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from http.client import HTTPException
 import io
 import json
+import math
 import time
 import os
 from pathlib import Path
@@ -106,6 +107,14 @@ def object_store_program(text):
     return None
 
 
+def checkout_file(name):
+    """This checkout's file as text, or None when it is absent or unreadable."""
+    try:
+        return (ROOT/name).read_text()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def minio_crossing(source_conf, candidate_conf):
     """Whether the leg crosses from a MinIO release to the launcher.
 
@@ -130,6 +139,15 @@ MANUAL_CROSSING_GUIDE = 'INSTALLATION.md \u203a Upgrading'
 # failing, a fault in any of them cannot be seen.
 HIDDEN_PROBES = ('api', 'collector', 'gateway', 'ui')
 STANDALONE_SERVICES = frozenset({'app', 'postgres', 'clickhouse'})
+# The refusal comes after the source snapshot, before any other suite ran.
+SOURCE_ONLY_SUITES = {'source_snapshot': 'passed', 'migration_forward': 'unrun', 'target_readiness': 'unrun',
+                      'backup_integrity': 'unrun', 'failure_restore': 'unrun', 'interruption_restore': 'unrun'}
+# The readiness wait is 600 s (restore_policy, update_rehearsal_milestone.py)
+# and the producer samples every 30 s; the candidate's samples from its first
+# post-migration phase on must cover most of that wait, so a leg cut short or
+# a crash right after one "ready" sample stays red.
+CANDIDATE_WATCH_SECONDS = 450
+POST_MIGRATION_PHASES = ('api', 'ready')
 
 
 def _sample_ids(sample):
@@ -152,6 +170,18 @@ def _sample_containers(sample):
     return containers
 
 
+def _phase(sample):
+    bootstrap = sample.get('bootstrap')
+    return bootstrap.get('phase') if isinstance(bootstrap, dict) else None
+
+
+def _in_time_order(samples):
+    """Every sample has a finite monotonic time, none earlier than the last."""
+    times = [sample.get('monotonic') for sample in samples]
+    return (all(type(value) in (int, float) and math.isfinite(value) for value in times)
+            and times == sorted(times))
+
+
 def _steady(row, health):
     return (row.get('status') == 'running' and row.get('health') == health
             and type(row.get('restart_count')) is int and row['restart_count'] == 0
@@ -166,18 +196,24 @@ def manual_by_design(diagnostic):
     its log lines. The samples fall into groups by their three container IDs:
     the source, the candidate, then the restored source, whose IDs are the
     ones stack_inspect names. All of these must hold, else the leg stays red:
-    1. the refusal is readiness_failed at migration readiness;
-    2. the candidate's boot status reached "ready";
+    1. the refusal is readiness_failed at migration readiness, with no failed
+       assertion and only the source snapshot run;
+    2. the candidate's boot status reached "ready" and every later sample
+       still read it, over at least CANDIDATE_WATCH_SECONDS from its first
+       post-migration sample;
     3. under the candidate the app kept running without a restart, exit or
        OOM kill and with its health check still "starting", and Postgres and
        ClickHouse stayed healthy;
-    4. the restore finished and the source's three containers are healthy.
+    4. the restore finished and the source's three containers are healthy;
+    5. exactly three sets of containers, in time order.
     """
     try:
         failure = diagnostic['failure']
         product = diagnostic['product']['product']
         if (failure.get('refusal_code') != 'readiness_failed'
-                or failure.get('stage') != 'migration_readiness_and_failure_restore'):
+                or failure.get('stage') != 'migration_readiness_and_failure_restore'
+                or 'failed_assertion' not in failure or failure['failed_assertion'] is not None
+                or failure.get('suites') != SOURCE_ONLY_SUITES):
             return False
         checkpoint = product['backup_checkpoint']
         if not (checkpoint.get('direction') == 'restore_decided' and checkpoint.get('phase') == 'restored'
@@ -189,14 +225,18 @@ def manual_by_design(diagnostic):
         restored = set()
         for row in inspect.values():
             state = row['State']
-            if not (row.get('HealthStatus') == 'healthy' and row.get('RestartCount') == 0
-                    and state.get('Status') == 'running' and state.get('ExitCode') == 0
+            if not (row.get('HealthStatus') == 'healthy'
+                    and type(row.get('RestartCount')) is int and row['RestartCount'] == 0
+                    and state.get('Status') == 'running'
+                    and type(state.get('ExitCode')) is int and state['ExitCode'] == 0
                     and state.get('OOMKilled') is False
                     and isinstance(row.get('Id'), str) and re.fullmatch('[0-9a-f]{64}', row['Id'])):
                 return False
             restored.add(row['Id'])
+        if len(restored) != 3:
+            return False
         samples = product['resources']
-        if not isinstance(samples, list):
+        if not isinstance(samples, list) or not _in_time_order(samples):
             return False
         groups = []
         for sample in samples:
@@ -208,7 +248,7 @@ def manual_by_design(diagnostic):
             else:
                 groups.append((ids, [sample]))
         # Source, candidate, restored source; no set of containers comes back.
-        if len(groups) < 3 or len({ids for ids, _ in groups}) != len(groups):
+        if len(groups) != 3 or len({ids for ids, _ in groups}) != len(groups):
             return False
         last_ids, last_samples = groups[-1]
         if {next((full for full in restored if full.startswith(short)), None) for short in last_ids} != restored:
@@ -216,8 +256,11 @@ def manual_by_design(diagnostic):
         if not all(_steady(row, 'healthy') for row in _sample_containers(last_samples[-1]).values()):
             return False
         candidate = groups[-2][1]
-        if not any(isinstance(sample.get('bootstrap'), dict) and sample['bootstrap'].get('phase') == 'ready'
-                   for sample in candidate):
+        phases = [_phase(sample) for sample in candidate]
+        if 'ready' not in phases or any(phase != 'ready' for phase in phases[phases.index('ready'):]):
+            return False
+        watched = next(sample for sample in candidate if _phase(sample) in POST_MIGRATION_PHASES)
+        if candidate[-1]['monotonic'] - watched['monotonic'] < CANDIDATE_WATCH_SECONDS:
             return False
         for sample in candidate:
             containers = _sample_containers(sample)
@@ -262,11 +305,12 @@ def report_qualification_refusal(out, returncode, *, crossing):
             summary.update(status=MANUAL_BY_DESIGN, automatic_case_ran=False,
                            guide=MANUAL_CROSSING_GUIDE, hidden_probes=list(HIDDEN_PROBES))
             (out/'failure.json').write_bytes(canonical_json(summary))
-            print('::warning::real automatic acceptance: manual by design. The source runs MinIO and the '
+            print('::warning title=Manual MinIO crossing::real automatic acceptance: manual by design. '
+                  'The source runs MinIO and the '
                   'candidate the new object store, which serves only after deploy/standalone/migrate-object-store '
                   '(' + MANUAL_CROSSING_GUIDE + '); no automatic update runs it. The candidate migrated, stayed up '
                   'and the source was restored; the automatic case did not run. Its other health probes ('
-                  + ', '.join(HIDDEN_PROBES) + ') are hidden while this holds.', file=sys.stderr)
+                  + ', '.join(HIDDEN_PROBES) + ') are hidden while this holds.', flush=True)
             return MANUAL_BY_DESIGN_EXIT
         (out/'failure.json').write_bytes(canonical_json(summary))
         print('real automatic acceptance refused by qualification: '+code, file=sys.stderr)
@@ -601,7 +645,7 @@ class NativeAcceptance:
             return None
         try:
             return self.command(['git','show',sha+':'+name]).decode()
-        except (RuntimeError, subprocess.TimeoutExpired, UnicodeDecodeError):
+        except (RuntimeError, subprocess.TimeoutExpired, OSError, UnicodeDecodeError):
             return None
 
     def retained(self,manifest):
@@ -1002,7 +1046,7 @@ class NativeAcceptance:
         # The switch, from the two releases' own files (minio_crossing).
         crossing = mode == 'upgrade' and minio_crossing(
             self.release_file(candidates[versions[0]].get('source_sha'), OBJECT_STORE_CONF),
-            (ROOT/OBJECT_STORE_CONF).read_text())
+            checkout_file(OBJECT_STORE_CONF))
         config=self.out/'inputs.json'
         # `scenarios` is written only when one was chosen, so a run without
         # --scenario writes the same inputs as before and runs every scenario.

@@ -1,7 +1,16 @@
 {
  "failure": {
+  "failed_assertion": null,
   "refusal_code": "readiness_failed",
-  "stage": "migration_readiness_and_failure_restore"
+  "stage": "migration_readiness_and_failure_restore",
+  "suites": {
+   "backup_integrity": "unrun",
+   "failure_restore": "unrun",
+   "interruption_restore": "unrun",
+   "migration_forward": "unrun",
+   "source_snapshot": "passed",
+   "target_readiness": "unrun"
+  }
  },
  "product": {
   "product": {
