@@ -526,7 +526,12 @@ class TestNodePortReferenceScope:
         response = send(ref_port.id)
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert f"Referenced port '{ref_port.id}' not found" in response.content.decode()
+        if case != "atomic":
+            # An atomic node's template port rules answer first, the same for both ids.
+            assert (
+                f"Referenced port '{ref_port.id}' not found"
+                in response.content.decode()
+            )
         _assert_same_answer(
             response, missing_response, swap=(str(ref_port.id), str(missing_id))
         )

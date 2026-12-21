@@ -3599,8 +3599,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     logger.exception(f"Error in parsing metadata: {str(e)}")
                     metadata = {}
 
+            from evaluations.engine.runner import _resolve_effective_multi_choice
+
+            effective_multi_choice = _resolve_effective_multi_choice(
+                eval_instance,
+                eval_template,
+                runtime_config=evaluation.config,
+            )
             value = evaluation_runner.format_output(
-                result_data=response, eval_template=eval_template
+                result_data=response,
+                eval_template=eval_template,
+                multi_choice=effective_multi_choice,
             )
 
             if api_call_log_row is not None:
