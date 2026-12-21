@@ -10,6 +10,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { withStockDensity } from "src/theme/stock-density";
 import {
   modalityLabel,
   sourceLabel,
@@ -356,7 +357,7 @@ CaseList.propTypes = {
 };
 
 // Before the review has answered: shaped like the tools, rules and cases it fills.
-export function ReviewSkeleton() {
+function ReviewSkeletonBase() {
   return (
     <Stack spacing={2} sx={skeletonSx}>
       <Box>
@@ -387,3 +388,5 @@ export function ReviewSkeleton() {
     </Stack>
   );
 }
+
+export const ReviewSkeleton = withStockDensity(ReviewSkeletonBase);

@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import { Fragment, forwardRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { format } from "date-fns";
+import { withStockDensity } from "src/theme/stock-density";
 import {
   Box,
   Fade,
@@ -273,7 +274,7 @@ RunRow.propTypes = {
 const SKELETON_GROUPS = [4, 3];
 const BAR_WIDTHS = [null, 96, 40, 32, 72, 88, 56];
 
-export function RlTrainingTableSkeleton() {
+function RlTrainingTableSkeletonBase() {
   return (
     <Box aria-busy="true" data-testid="rl-training-skeleton">
       <Table size="small" sx={RL_TABLE_SX}>
@@ -323,6 +324,10 @@ export function RlTrainingTableSkeleton() {
     </Box>
   );
 }
+
+export const RlTrainingTableSkeleton = withStockDensity(
+  RlTrainingTableSkeletonBase,
+);
 
 // Every training run on the page, under its environment. Groups start open; a fold
 // fades its rows out.

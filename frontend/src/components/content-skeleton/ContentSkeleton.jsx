@@ -1,7 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { Box, Skeleton, Stack } from "@mui/material";
-import { ROW_HEIGHT } from "src/theme/sizes";
+import { ROW_HEIGHT } from "src/theme/stock-density/sizes";
 import Loader from "../loading-screen/loader";
 import { withStockDensity } from "src/theme/stock-density";
 

@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { Box, Skeleton, Typography } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 /** A row whose value is still loading: its real label, a bar where the value will be. */
-export function PlanRowSkeleton({
+function PlanRowSkeletonBase({
   label,
   width = 160,
 }: {
@@ -21,6 +22,8 @@ export function PlanRowSkeleton({
     </PlanRow>
   );
 }
+
+export const PlanRowSkeleton = withStockDensity(PlanRowSkeletonBase);
 
 type Props = {
   label: ReactNode;

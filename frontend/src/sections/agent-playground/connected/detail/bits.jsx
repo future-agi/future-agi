@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { Box, Skeleton, Stack, Typography } from "@mui/material";
 import { ROW_HEIGHT } from "src/theme/sizes";
+import { withStockDensity } from "src/theme/stock-density";
 
 // Small pieces shared by the agent detail tabs, from the designer prototype.
 
@@ -175,10 +176,11 @@ QuietTag.propTypes = { children: PropTypes.node };
 // Skeleton is 1.2em, which is shorter than our line heights, so a loading
 // row would be shorter than the row that replaces it.
 /** @param {{ sx?: object, [key: string]: any }} props */
-export function LineSkeleton({ sx, ...rest }) {
+function LineSkeletonBase({ sx, ...rest }) {
   return <Skeleton sx={{ height: "1lh", ...sx }} {...rest} />;
 }
-LineSkeleton.propTypes = { sx: PropTypes.object };
+LineSkeletonBase.propTypes = { sx: PropTypes.object };
+export const LineSkeleton = withStockDensity(LineSkeletonBase);
 
 export function LabeledField({
   id,

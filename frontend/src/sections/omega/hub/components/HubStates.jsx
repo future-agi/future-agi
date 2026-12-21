@@ -7,6 +7,7 @@ import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
 import { RouterLink } from "src/routes/components";
+import { withStockDensity } from "src/theme/stock-density";
 
 import HubIcon from "./HubIcon";
 
@@ -159,7 +160,7 @@ export function HubForbidden() {
   );
 }
 
-export function HubSkeletonCards({ count = 6 }) {
+function HubSkeletonCardsBase({ count = 6 }) {
   return (
     <Box
       data-testid="hub-loading"
@@ -180,9 +181,10 @@ export function HubSkeletonCards({ count = 6 }) {
   );
 }
 
-HubSkeletonCards.propTypes = { count: PropTypes.number };
+HubSkeletonCardsBase.propTypes = { count: PropTypes.number };
+export const HubSkeletonCards = withStockDensity(HubSkeletonCardsBase);
 
-export function HubSkeletonPage() {
+function HubSkeletonPageBase() {
   return (
     <Box
       data-testid="hub-loading"
@@ -202,6 +204,8 @@ export function HubSkeletonPage() {
     </Box>
   );
 }
+
+export const HubSkeletonPage = withStockDensity(HubSkeletonPageBase);
 
 export function HubSection({ title, action, children, testId, dense }) {
   return (

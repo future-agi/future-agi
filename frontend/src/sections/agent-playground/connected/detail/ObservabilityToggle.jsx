@@ -9,6 +9,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { withStockDensity } from "src/theme/stock-density";
 import { useSetObservability } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
 import CustomTooltip from "src/components/tooltip";
@@ -151,7 +152,7 @@ ObservabilityToggle.propTypes = {
 };
 
 /** The toggle's row while the agent loads: same box, label and height. */
-export function ObservabilityToggleSkeleton() {
+function ObservabilityToggleSkeletonBase() {
   return (
     <Box
       sx={{
@@ -185,3 +186,7 @@ export function ObservabilityToggleSkeleton() {
     </Box>
   );
 }
+
+export const ObservabilityToggleSkeleton = withStockDensity(
+  ObservabilityToggleSkeletonBase,
+);

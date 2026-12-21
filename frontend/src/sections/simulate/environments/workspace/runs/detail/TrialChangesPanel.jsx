@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { Box, Link, Skeleton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { withStockDensity } from "src/theme/stock-density";
 import { Callout, Count, GridTable, Section } from "./trialChangesParts";
 import {
   MONO,
@@ -29,7 +30,7 @@ const bar = (width, height = 12) => (
 const SKELETON_COLS = "minmax(96px, 1.2fr) repeat(2, minmax(64px, 1fr))";
 
 /** The tab loading: sections shaped like the call changes and records it becomes. */
-export function TrialChangesSkeleton() {
+function TrialChangesSkeletonBase() {
   return (
     <Stack spacing={2} sx={ROOT_SX} aria-label="Loading world state" aria-busy>
       {bar("60%")}
@@ -49,6 +50,8 @@ export function TrialChangesSkeleton() {
     </Stack>
   );
 }
+
+export const TrialChangesSkeleton = withStockDensity(TrialChangesSkeletonBase);
 
 export default function TrialChangesPanel({
   trialState,

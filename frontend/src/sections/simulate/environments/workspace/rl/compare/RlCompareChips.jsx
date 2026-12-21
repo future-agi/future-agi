@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
 import { alpha } from "@mui/material/styles";
+import { withStockDensity } from "src/theme/stock-density";
 import {
   Box,
   Button,
@@ -189,7 +190,7 @@ RlCompareChips.propTypes = {
 };
 
 // Two chip-shaped bars while the comparison loads.
-export function RlCompareChipsSkeleton() {
+function RlCompareChipsSkeletonBase() {
   return (
     <Stack direction="row" gap={1}>
       {[200, 180].map((width) => (
@@ -204,3 +205,7 @@ export function RlCompareChipsSkeleton() {
     </Stack>
   );
 }
+
+export const RlCompareChipsSkeleton = withStockDensity(
+  RlCompareChipsSkeletonBase,
+);

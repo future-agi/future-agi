@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import React, { memo, useState } from "react";
+import { withStockDensity } from "src/theme/stock-density";
 import {
   Box,
   ButtonBase,
@@ -643,7 +644,7 @@ const skeletonBar = (sx) => (
 );
 
 /** The table loading: its head, then scenario lines with a bar per run. */
-export function CompareGridSkeleton({ runCount, rowCount = 6 }) {
+function CompareGridSkeletonBase({ runCount, rowCount = 6 }) {
   const runCols = Array.from({ length: runCount }, (_, i) => i);
   return (
     <Box sx={{ minHeight: 0, overflow: "auto" }}>
@@ -681,10 +682,12 @@ export function CompareGridSkeleton({ runCount, rowCount = 6 }) {
     </Box>
   );
 }
-CompareGridSkeleton.propTypes = {
+CompareGridSkeletonBase.propTypes = {
   runCount: PropTypes.number.isRequired,
   rowCount: PropTypes.number,
 };
+
+export const CompareGridSkeleton = withStockDensity(CompareGridSkeletonBase);
 
 // Polls hand the page new run objects; the table redraws only on its own props.
 export default memo(CompareGrid);

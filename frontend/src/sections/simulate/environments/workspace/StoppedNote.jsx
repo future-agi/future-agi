@@ -2,9 +2,12 @@ import PropTypes from "prop-types";
 import { Box, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import { useStockDensity } from "src/theme/stock-density";
 import { STOPPED_NOTE_COPY } from "./workspace.constants";
 
 export default function StoppedNote({ wait, sx }) {
+  const stock = useStockDensity();
+  const iconSize = stock ? 14 : 13;
   return (
     <Stack
       direction="row"
@@ -15,7 +18,7 @@ export default function StoppedNote({ wait, sx }) {
     >
       <Iconify
         icon="solar:stop-circle-linear"
-        width={13}
+        width={iconSize}
         sx={{ color: "text.tertiary", flexShrink: 0 }}
       />
       <Typography
@@ -40,7 +43,7 @@ export default function StoppedNote({ wait, sx }) {
           >
             <Iconify
               icon="solar:info-circle-linear"
-              width={13}
+              width={iconSize}
               sx={{ color: "text.disabled" }}
             />
           </Box>

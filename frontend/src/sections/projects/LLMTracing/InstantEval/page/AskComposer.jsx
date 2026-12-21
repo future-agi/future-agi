@@ -91,7 +91,7 @@ const handoffBack = (seed) => {
 const ALL = "all";
 // The least a size choice's skeleton fills (padding, title row and its
 // one-line cost); the hidden reserve row sets the real height.
-const CHOICE_CARD_HEIGHT = 56;
+const CHOICE_CARD_HEIGHT = 64;
 // A size choice's least width, and the gap between two.
 const CHOICE_CARD_MIN_WIDTH = 240;
 const CHOICE_GAP = 1.25;
@@ -773,7 +773,11 @@ function ScopeCard({
           aria-hidden
           data-testid="scope-choices-reserve"
           divider={embedded ? <Divider /> : undefined}
-          sx={{ ...rowsSx, visibility: "hidden" }}
+          sx={{
+            ...rowsSx,
+            visibility: "hidden",
+            ...(!embedded && { "& > *": { minHeight: CHOICE_CARD_HEIGHT } }),
+          }}
         >
           <ChoiceCard
             variant={variant}

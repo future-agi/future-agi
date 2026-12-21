@@ -3,9 +3,10 @@ import PropTypes from "prop-types";
 import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
+import { withStockDensity } from "src/theme/stock-density";
 
 /** Opened from a URL, still loading: 3 card skeletons (no overlay). */
-export const RowSkeleton = () => (
+const RowSkeletonBase = () => (
   <Stack gap={1.5} sx={{ p: 2 }} data-testid="row-view-skeleton">
     {[96, 140, 120].map((h, i) => (
       <Box
@@ -23,6 +24,8 @@ export const RowSkeleton = () => (
     ))}
   </Stack>
 );
+
+export const RowSkeleton = withStockDensity(RowSkeletonBase);
 
 /**
  * RV#28: `Row not found` with a way out — Close, Go to row 1, and the

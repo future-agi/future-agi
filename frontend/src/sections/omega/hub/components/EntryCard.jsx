@@ -9,6 +9,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
 import { RouterLink } from "src/routes/components";
+import { StockDensity, withStockDensity } from "src/theme/stock-density";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
@@ -503,14 +504,16 @@ function HowItRuns({ entry, title }) {
   );
   if (version.isLoading) {
     return (
-      <Box
-        aria-hidden="true"
-        data-testid="hub-entry-card-run-loading"
-        sx={ABOUT_SX}
-      >
-        <Skeleton variant="text" width={120} sx={{ fontSize: 12 }} />
-        <Skeleton variant="rounded" height={34} />
-      </Box>
+      <StockDensity>
+        <Box
+          aria-hidden="true"
+          data-testid="hub-entry-card-run-loading"
+          sx={ABOUT_SX}
+        >
+          <Skeleton variant="text" width={120} sx={{ fontSize: 12 }} />
+          <Skeleton variant="rounded" height={34} />
+        </Box>
+      </StockDensity>
     );
   }
   if (!version.data) return null;
@@ -959,7 +962,7 @@ EntryGrid.propTypes = {
 // title, reference, two lines, foot), never a spinner. `label` is what a
 // screen reader hears while it waits. A grid of 3 is Start here, whose
 // cards have the larger cover.
-export function EntryGridSkeleton({
+function EntryGridSkeletonBase({
   count = 8,
   columns = 4,
   label = "Loading entries",
@@ -1028,9 +1031,11 @@ export function EntryGridSkeleton({
   );
 }
 
-EntryGridSkeleton.propTypes = {
+EntryGridSkeletonBase.propTypes = {
   count: PropTypes.number,
   columns: PropTypes.oneOf([3, 4]),
   label: PropTypes.string,
   testId: PropTypes.string,
 };
+
+export const EntryGridSkeleton = withStockDensity(EntryGridSkeletonBase);

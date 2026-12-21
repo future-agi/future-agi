@@ -10,6 +10,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
 import { RouterLink } from "src/routes/components";
+import { StockDensity } from "src/theme/stock-density";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
@@ -244,14 +245,20 @@ export function TryOneNow({ entry, why, loading = false }) {
   const commands = useEntryCommands(entry);
   if (loading) {
     return (
-      <Box aria-hidden="true" data-testid="hub-try-one-loading" sx={TRY_BOX_SX}>
-        <Skeleton variant="text" width={88} sx={{ fontSize: 13 }} />
-        <Skeleton variant="rounded" height={40} />
-        <Skeleton variant="text" width="85%" sx={{ fontSize: 11 }} />
-        <Box sx={{ ...TRY_FOOT_SX, justifyContent: "flex-end" }}>
-          <Skeleton variant="rounded" width={96} height={26} />
+      <StockDensity>
+        <Box
+          aria-hidden="true"
+          data-testid="hub-try-one-loading"
+          sx={TRY_BOX_SX}
+        >
+          <Skeleton variant="text" width={88} sx={{ fontSize: 13 }} />
+          <Skeleton variant="rounded" height={40} />
+          <Skeleton variant="text" width="85%" sx={{ fontSize: 11 }} />
+          <Box sx={{ ...TRY_FOOT_SX, justifyContent: "flex-end" }}>
+            <Skeleton variant="rounded" width={96} height={26} />
+          </Box>
         </Box>
-      </Box>
+      </StockDensity>
     );
   }
   if (!entry?.ref) return null;

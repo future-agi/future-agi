@@ -4,6 +4,7 @@ import { Box, Tooltip, Typography } from "@mui/material";
 import { STATUS_ROLES } from "src/utils/runStatus";
 import { dsRadius, dsTypography } from "src/theme/ds-tokens";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
+import { useStockDensity } from "src/theme/stock-density";
 
 // Adapted from Vel 05a5f9f77a. Actual result measures only, never navigation
 // counts or object facts. Missing values are a dash, not a fabricated zero.
@@ -29,8 +30,23 @@ const TEXT = {
   },
 };
 
+const TEXT_STOCK = {
+  md: {
+    label: { fontSize: 12 },
+    value: { fontSize: 20, lineHeight: "28px" },
+    hint: {},
+  },
+  sm: {
+    label: { fontSize: 11, fontWeight: 500 },
+    value: { fontSize: 15, lineHeight: "22px" },
+    hint: { fontSize: 11, mt: 0.25 },
+  },
+};
+
 export default function MetricStrip({ items, wrap = false, size = "md", sx }) {
-  const text = TEXT[size] || TEXT.md;
+  const stock = useStockDensity();
+  const palette = stock ? TEXT_STOCK : TEXT;
+  const text = palette[size] || palette.md;
   if (!items.length) return null;
   return (
     <Box
@@ -111,8 +127,8 @@ export default function MetricStrip({ items, wrap = false, size = "md", sx }) {
               noWrap={wrap}
               sx={{
                 ...dsTypography.caption,
-                fontSize: 11,
-                lineHeight: "14px",
+                fontSize: stock ? 12 : 11,
+                lineHeight: stock ? "16px" : "14px",
                 color: "text.tertiary",
                 ...text.label,
               }}
@@ -145,7 +161,7 @@ export default function MetricStrip({ items, wrap = false, size = "md", sx }) {
             <Typography
               sx={{
                 ...dsTypography.caption,
-                fontSize: 11,
+                fontSize: stock ? 12 : 11,
                 fontWeight: 500,
                 color: DELTA[item.trend] || "text.tertiary",
               }}
@@ -160,8 +176,8 @@ export default function MetricStrip({ items, wrap = false, size = "md", sx }) {
                 noWrap={wrap}
                 sx={{
                   ...dsTypography.caption,
-                  fontSize: 11,
-                  lineHeight: "14px",
+                  fontSize: stock ? 12 : 11,
+                  lineHeight: stock ? "16px" : "14px",
                   color: item.hintRole
                     ? `status.${item.hintRole}.fg`
                     : "text.tertiary",

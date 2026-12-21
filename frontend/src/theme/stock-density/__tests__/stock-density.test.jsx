@@ -13,6 +13,14 @@ import { typography as compactTypography } from "src/theme/typography";
 import DatasetListSkeleton from "src/sections/develop/DatasetListSkeleton";
 import PageHeader from "src/components/page-header/PageHeader";
 import StatusBadge from "src/components/status-badge/StatusBadge";
+import ContentSkeleton from "src/components/content-skeleton/ContentSkeleton";
+import MetricStrip from "src/components/metric-strip/MetricStrip";
+import TagPicker from "src/components/tag-picker/TagPicker";
+import { EntryGridSkeleton } from "src/sections/omega/hub/components/EntryCard";
+import {
+  HubSkeletonCards,
+  HubSkeletonPage,
+} from "src/sections/omega/hub/components/HubStates";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 
@@ -205,6 +213,94 @@ describe("StockDensity", () => {
     );
     expect(getComputedStyle(screen.getByText("Stock badge")).lineHeight).toBe(
       "16px",
+    );
+  });
+
+  it("keeps ContentSkeleton rows at stock 36px height", () => {
+    renderApp(<ContentSkeleton variant="rows" rows={6} />);
+    const progress = screen.getByRole("progressbar");
+    const rows = progress.firstElementChild.children;
+    expect(rows).toHaveLength(6);
+    expect(getComputedStyle(rows[0]).height).toBe("36px");
+  });
+
+  it("keeps MetricStrip sm labels and values at stock sizes inside StockDensity", () => {
+    renderApp(
+      <>
+        <MetricStrip
+          size="sm"
+          items={[{ label: "Compact Label", value: "Compact Val" }]}
+        />
+        <StockDensity>
+          <MetricStrip
+            size="sm"
+            items={[{ label: "Stock Label", value: "Stock Val" }]}
+          />
+        </StockDensity>
+      </>,
+    );
+
+    expect(getComputedStyle(screen.getByText("Compact Label")).fontSize).toBe(
+      "10px",
+    );
+    expect(getComputedStyle(screen.getByText("Compact Label")).lineHeight).toBe(
+      "14px",
+    );
+    expect(getComputedStyle(screen.getByText("Compact Val")).fontSize).toBe(
+      "14px",
+    );
+    expect(getComputedStyle(screen.getByText("Compact Val")).lineHeight).toBe(
+      "20px",
+    );
+
+    expect(getComputedStyle(screen.getByText("Stock Label")).fontSize).toBe(
+      "11px",
+    );
+    expect(getComputedStyle(screen.getByText("Stock Label")).lineHeight).toBe(
+      "16px",
+    );
+    expect(getComputedStyle(screen.getByText("Stock Val")).fontSize).toBe(
+      "15px",
+    );
+    expect(getComputedStyle(screen.getByText("Stock Val")).lineHeight).toBe(
+      "22px",
+    );
+  });
+
+  it("keeps TagPicker trigger icon at 14px inside StockDensity", () => {
+    renderApp(
+      <>
+        <div data-testid="tag-compact">
+          <TagPicker variant="list" tags={["alpha"]} onChange={() => {}} />
+        </div>
+        <StockDensity>
+          <div data-testid="tag-stock">
+            <TagPicker variant="list" tags={["beta"]} onChange={() => {}} />
+          </div>
+        </StockDensity>
+      </>,
+    );
+
+    const compactIcon = screen
+      .getByTestId("tag-compact")
+      .querySelector(".component-iconify");
+    const stockIcon = screen
+      .getByTestId("tag-stock")
+      .querySelector(".component-iconify");
+    expect(getComputedStyle(compactIcon).width).toBe("13px");
+    expect(getComputedStyle(stockIcon).width).toBe("14px");
+  });
+
+  it("wraps Omega hub skeletons in StockDensity", () => {
+    const { container } = renderApp(
+      <>
+        <EntryGridSkeleton count={1} />
+        <HubSkeletonCards count={1} />
+        <HubSkeletonPage />
+      </>,
+    );
+    expect(container.querySelectorAll("[data-stock-density-scope]")).toHaveLength(
+      3,
     );
   });
 });

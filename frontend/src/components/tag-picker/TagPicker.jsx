@@ -21,6 +21,7 @@ import React, {
   useState,
 } from "react";
 import Iconify from "src/components/iconify";
+import { useStockDensity } from "src/theme/stock-density";
 import { getTagColor } from "./tagColors";
 
 // Below this width a list cell cannot fit a readable chip next to "+K" and
@@ -86,6 +87,8 @@ const TagPicker = ({
   emptyLabel = "",
 }) => {
   const [anchorEl, setAnchorEl] = useState(null);
+  const stock = useStockDensity();
+  const iconSm = stock ? 14 : 13;
   const [search, setSearch] = useState("");
   const [newTagInput, setNewTagInput] = useState("");
   const [mode, setMode] = useState("edit");
@@ -202,7 +205,7 @@ const TagPicker = ({
   const chevron = (
     <Iconify
       icon="solar:alt-arrow-down-linear"
-      width={13}
+      width={iconSm}
       sx={{ color: "text.disabled", ml: "auto", flexShrink: 0 }}
     />
   );
@@ -255,7 +258,7 @@ const TagPicker = ({
             title="Couldn't refresh tags"
             sx={{ display: "flex", color: "warning.main", flexShrink: 0 }}
           >
-            <Iconify icon="solar:danger-triangle-linear" width={13} />
+            <Iconify icon="solar:danger-triangle-linear" width={iconSm} />
           </Box>
         )}
         {chevron}
@@ -366,7 +369,7 @@ const TagPicker = ({
               {!disabled && (
                 <Iconify
                   icon="solar:alt-arrow-down-linear"
-                  width={13}
+                  width={iconSm}
                   sx={{ color: "text.disabled", ml: "auto", flexShrink: 0 }}
                 />
               )}
@@ -387,7 +390,7 @@ const TagPicker = ({
                 fontWeight: "fontWeightMedium",
               }}
             >
-              <Iconify icon="solar:add-linear" width={13} />
+              <Iconify icon="solar:add-linear" width={iconSm} />
               <span>{emptyLabel}</span>
             </Box>
           ) : (
@@ -398,7 +401,7 @@ const TagPicker = ({
                 color: "text.disabled",
               }}
             >
-              <Iconify icon="solar:add-square-linear" width={18} />
+              <Iconify icon="solar:add-square-linear" width={stock ? 20 : 18} />
             </Box>
           )}
         </Box>
@@ -483,7 +486,7 @@ const TagPicker = ({
                 size="small"
                 aria-disabled={paused || undefined}
                 onClick={startEditing}
-                startIcon={<Iconify icon="solar:pen-linear" width={13} />}
+                startIcon={<Iconify icon="solar:pen-linear" width={iconSm} />}
               >
                 {tags.length > 0 ? "Edit tags" : "Add tags"}
               </Button>
@@ -501,7 +504,7 @@ const TagPicker = ({
                     size="small"
                     onClick={backToTags}
                     startIcon={
-                      <Iconify icon="solar:alt-arrow-left-linear" width={13} />
+                      <Iconify icon="solar:alt-arrow-left-linear" width={iconSm} />
                     }
                   >
                     Back to tags
@@ -526,7 +529,7 @@ const TagPicker = ({
                   startAdornment: (
                     <Iconify
                       icon="solar:magnifier-linear"
-                      width={14}
+                      width={stock ? 16 : 14}
                       sx={{ color: "text.disabled", mr: 0.5 }}
                     />
                   ),
@@ -561,7 +564,10 @@ const TagPicker = ({
                     checked={tags.includes(tag)}
                     tabIndex={-1}
                     inputProps={{ "aria-label": tag }}
-                    sx={{ p: 0.25, "& .MuiSvgIcon-root": { fontSize: 14 } }}
+                    sx={{
+                      p: 0.25,
+                      "& .MuiSvgIcon-root": { fontSize: stock ? 16 : 14 },
+                    }}
                   />
                   {/* The checkbox already names the row; hidden here so the
                       tag is not announced twice. */}
@@ -643,7 +649,7 @@ const TagPicker = ({
                   startAdornment: (
                     <Iconify
                       icon="solar:add-linear"
-                      width={13}
+                      width={iconSm}
                       sx={{ color: "primary.main", mr: 0.5 }}
                     />
                   ),

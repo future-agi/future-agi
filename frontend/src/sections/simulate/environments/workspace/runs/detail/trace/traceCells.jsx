@@ -4,6 +4,7 @@ import { Box, Skeleton, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import { withStockDensity } from "src/theme/stock-density";
 import { interpolateColorBasedOnScore } from "src/utils/utils";
 import { TestRunExecutionStatus } from "src/sections/test-detail/common";
 
@@ -26,7 +27,7 @@ const SHIMMER_CYCLE_MS = 2000;
 // value's text will land so every loading cell in a row lines up. Bars mount at
 // different times (a group opened, a page loaded), so each starts its shimmer
 // as far into the cycle as the page clock is, keeping every bar in step.
-export function CellSkeleton() {
+function CellSkeletonBase() {
   const [phase] = useState(
     () => `-${Math.round(performance.now() % SHIMMER_CYCLE_MS)}ms`,
   );
@@ -44,6 +45,8 @@ export function CellSkeleton() {
     />
   );
 }
+
+export const CellSkeleton = withStockDensity(CellSkeletonBase);
 
 // Numeric metric cell with subtle severity tinting: only bad values turn red and
 // pick up a warning glyph, so the eye lands on them without the column shifting.

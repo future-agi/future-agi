@@ -4,6 +4,7 @@ import { Box, Skeleton, Stack, Tooltip, Typography } from "@mui/material";
 import EmptyState from "src/components/empty-state";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
+import { withStockDensity } from "src/theme/stock-density";
 import { RL_COMPARE_COPY, pct } from "../rl.constants";
 
 const COPY = RL_COMPARE_COPY;
@@ -236,7 +237,7 @@ RlCompareTable.propTypes = {
 };
 
 // The same blocks with their real header, two run columns and a bar per cell.
-export function RlCompareTableSkeleton({ rows = 6 }) {
+function RlCompareTableSkeletonBase({ rows = 6 }) {
   const grid = gridOf(2);
   return (
     <Box data-testid="rl-compare-table-skeleton">
@@ -288,4 +289,7 @@ export function RlCompareTableSkeleton({ rows = 6 }) {
     </Box>
   );
 }
-RlCompareTableSkeleton.propTypes = { rows: PropTypes.number };
+RlCompareTableSkeletonBase.propTypes = { rows: PropTypes.number };
+export const RlCompareTableSkeleton = withStockDensity(
+  RlCompareTableSkeletonBase,
+);

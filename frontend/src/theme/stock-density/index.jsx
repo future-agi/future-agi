@@ -7,7 +7,7 @@ import {
   ThemeProvider as MuiThemeProvider,
   useTheme,
 } from "@mui/material/styles";
-import { useSettingsContext } from "src/components/settings/context";
+import { useSettingsContext } from "src/components/settings/context/settings-context";
 
 import { createContrast } from "../options/contrast";
 import { palette } from "../palette";

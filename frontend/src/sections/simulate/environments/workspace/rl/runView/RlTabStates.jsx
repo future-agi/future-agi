@@ -12,12 +12,13 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state/ErrorState";
+import { withStockDensity } from "src/theme/stock-density";
 import { RL_COPY, RL_TABLE_SX, rlErrorDetail } from "../rl.constants";
 
 const bar = { bgcolor: "divider" };
 
 // A tab's table while it loads: its real headers, a bar per cell.
-export function RlTableSkeleton({ headers, rows = 6, tableSx = null }) {
+function RlTableSkeletonBase({ headers, rows = 6, tableSx = null }) {
   return (
     <Box aria-busy="true" data-testid="rl-tab-skeleton">
       <Table size="small" sx={{ ...RL_TABLE_SX, ...tableSx }}>
@@ -52,7 +53,7 @@ export function RlTableSkeleton({ headers, rows = 6, tableSx = null }) {
     </Box>
   );
 }
-RlTableSkeleton.propTypes = {
+RlTableSkeletonBase.propTypes = {
   headers: PropTypes.arrayOf(
     PropTypes.shape({
       label: PropTypes.string.isRequired,
@@ -64,6 +65,8 @@ RlTableSkeleton.propTypes = {
   // The loaded table's own layout (a fixed one), so its columns sit where they will land.
   tableSx: PropTypes.object,
 };
+
+export const RlTableSkeleton = withStockDensity(RlTableSkeletonBase);
 
 export function RlTabError({ title, error = null, onRetry }) {
   return (

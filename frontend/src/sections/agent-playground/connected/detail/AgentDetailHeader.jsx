@@ -6,6 +6,7 @@ import { Box, Button, IconButton, Skeleton, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
 import CustomTooltip from "src/components/tooltip";
+import { withStockDensity } from "src/theme/stock-density";
 import { useChangeVersion } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -271,7 +272,7 @@ AgentDetailHeader.propTypes = {
 };
 
 /** The header while the agent loads: Back works, the rest holds its place. */
-export function AgentDetailHeaderSkeleton({ onBack }) {
+function AgentDetailHeaderSkeletonBase({ onBack }) {
   return (
     <Box data-testid="agent-header-skeleton">
       <PageHeader
@@ -299,4 +300,7 @@ export function AgentDetailHeaderSkeleton({ onBack }) {
   );
 }
 
-AgentDetailHeaderSkeleton.propTypes = { onBack: PropTypes.func.isRequired };
+AgentDetailHeaderSkeletonBase.propTypes = { onBack: PropTypes.func.isRequired };
+export const AgentDetailHeaderSkeleton = withStockDensity(
+  AgentDetailHeaderSkeletonBase,
+);
