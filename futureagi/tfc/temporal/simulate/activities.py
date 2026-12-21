@@ -955,6 +955,7 @@ def _copy_source_dataset(
     scenario: Scenarios,
     user: User,
     mode: str,
+    selected_column_ids: list[str] | None = None,
 ) -> tuple[Dataset, dict, list, set]:
     """Copy source dataset with columns, rows, and cells.
 
@@ -986,6 +987,8 @@ def _copy_source_dataset(
     source_columns = Column.objects.filter(
         dataset=source_dataset, deleted=False
     ).exclude(source__in=EXCLUDED_SCENARIO_SOURCES)
+    if selected_column_ids:
+        source_columns = source_columns.filter(id__in=selected_column_ids)
 
     existing_column_names = {col.name for col in source_columns}
 
@@ -1392,7 +1395,13 @@ def _create_dataset_scenario_sync(
             # PHASE 1: Copy source dataset
             # ========================================
             new_dataset, column_id_mapping, new_columns, existing_column_names = (
-                _copy_source_dataset(source_dataset, scenario, user, mode)
+                _copy_source_dataset(
+                    source_dataset,
+                    scenario,
+                    user,
+                    mode,
+                    selected_column_ids=validated_data.get("selected_column_ids"),
+                )
             )
 
             # Bulk create the copied source columns
