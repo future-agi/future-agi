@@ -9,7 +9,7 @@ from pathlib import Path
 # By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
 # with runpy from futureagi/, where `scripts` is futureagi/scripts.
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
-SHAPE_CHECK, check_shapes = _INVENTORY['SHAPE_CHECK'], _INVENTORY['check_shapes']
+shape_check, check_shapes = _INVENTORY['shape_check'], _INVENTORY['check_shapes']
 
 TEST_EXECUTION_REFERENCE_MODELS = {
     ("simulate", "TestExecution"): "simulate_test_execution"
@@ -247,7 +247,7 @@ def bounds():
 
 PREPARE = (
     COMMON
-    + SHAPE_CHECK
+    + shape_check("test_execution")
     + "\nINVENTORY = "
     + repr(TEST_EXECUTION_INVENTORY)
     + """
@@ -264,7 +264,7 @@ with connection.cursor() as cursor:
         mapped={f.column for f in fields}
         assert mapped<=columns, 'test_execution_reference: missing physical column '+kind
         if kind=='Test':
-            inventory_shape(model,INVENTORY['TestExecution'],'test_execution')
+            inventory_shape(model,INVENTORY['TestExecution'])
             assert mapped==columns, 'test_execution_reference: execution source inventory drift'
         constraints[kind]=connection.introspection.get_constraints(cursor,table)
         assert model._meta.pk.column in {c for key in constraints[kind].values() if key['primary_key'] for c in key['columns']}, 'test_execution_reference: physical pk drift '+kind
@@ -623,7 +623,7 @@ def bounds():
 
 CALL_PREPARE = (
     CALL_COMMON
-    + SHAPE_CHECK
+    + shape_check("call_execution")
     + "\nINVENTORY = "
     + repr(CALL_EXECUTION_INVENTORY)
     + """
@@ -642,7 +642,7 @@ with connection.cursor() as cursor:
         mapped={f.column for f in fields}
         assert mapped<=columns, 'call_execution_reference: missing physical column '+kind
         if kind=='Call':
-            inventory_shape(model,INVENTORY['CallExecution'],'call_execution')
+            inventory_shape(model,INVENTORY['CallExecution'])
             assert mapped==columns, 'call_execution_reference: call source inventory drift'
         constraints[kind]=connection.introspection.get_constraints(cursor,table)
         assert model._meta.pk.column in {c for key in constraints[kind].values() if key['primary_key'] for c in key['columns']}, 'call_execution_reference: physical pk drift '+kind

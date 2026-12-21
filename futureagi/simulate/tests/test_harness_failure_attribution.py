@@ -3231,3 +3231,21 @@ class TestRemoteCuaAndSurfaceMismatchAttribution:
         assert pub["code"] == "cua_endpoint_auth_failed"
         assert pub["title"] == "Your CUA endpoint needs a change"
         assert pub["charge_waived"] is False
+
+
+def test_service_schema_change_refused_maps_to_expected_copy_without_error_codes():
+    from simulate.services import harness_failure_attribution
+
+    expected = (
+        "This environment's service tried to change the database schema, "
+        "which isn't allowed while it runs. Move the schema change into "
+        "the environment's setup."
+    )
+    assert harness_failure_attribution.COPY["service_schema_change_refused"] == expected
+    assert "42501" not in expected
+    assert harness_failure_attribution._GUEST_V1_CAUSE_MAP[
+        "service_schema_change_refused"
+    ] == (
+        harness_failure_attribution.Attribution.USER_ACTIONABLE,
+        "service_schema_change_refused",
+    )

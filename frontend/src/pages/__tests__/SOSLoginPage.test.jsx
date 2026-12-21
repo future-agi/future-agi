@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React, { StrictMode } from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -215,5 +216,29 @@ describe("SOSLoginPage", () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
     expect(localStorage.getItem("accessToken")).toBeNull();
     expect(localStorage.getItem("refreshToken")).toBeNull();
+  });
+
+  it("clears the react-query cache when starting a support session in a signed-in tab", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(["previous-account"], { id: "old-user" });
+    const clearSpy = vi.spyOn(queryClient, "clear");
+    const initialize = vi.fn().mockResolvedValue(undefined);
+    globalThis.fetch = vi.fn(() => answer(200, { access: "support-access" }));
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={{ initialize }}>
+          <MemoryRouter initialEntries={[SOS_PATH]}>
+            <Routes>
+              <Route path="/sos" element={<SOSLoginPage />} />
+              <Route path="/dashboard/develop" element={<div />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(clearSpy).toHaveBeenCalledTimes(1));
+    expect(queryClient.getQueryData(["previous-account"])).toBeUndefined();
   });
 });

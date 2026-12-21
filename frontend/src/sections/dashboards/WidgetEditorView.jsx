@@ -4465,6 +4465,16 @@ function WidgetEditorBody() {
     () => previewSeries.some((s) => s.breakdownName !== "total"),
     [previewSeries],
   );
+  const hasCombinedTotalSeriesData = useMemo(
+    () =>
+      previewSeries.some(
+        (s) =>
+          s.breakdownName === "total" &&
+          Array.isArray(s.data) &&
+          s.data.some((pt) => pt?.y !== null && pt?.y !== undefined),
+      ),
+    [previewSeries],
+  );
   // From previewSeries, not the top-10-filtered chartSeries: a global cap can
   // starve one metric of every slice, and groupPieSeries caps per metric.
   const pieGroups = useMemo(
@@ -8351,6 +8361,32 @@ function WidgetEditorBody() {
                         )}
                     </Box>
                   ))}
+                  {hasBreakdown &&
+                    !queryMutation.isPending &&
+                    hasCombinedTotalSeriesData &&
+                    !pieHasBreakdown && (
+                      <Alert
+                        severity="info"
+                        variant="outlined"
+                        role="note"
+                        aria-live="polite"
+                        sx={{
+                          mt: 1,
+                          py: 0.5,
+                          px: 1.25,
+                          "& .MuiAlert-message": { py: 0.25 },
+                        }}
+                      >
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          sx={{ display: "block", lineHeight: 1.4 }}
+                        >
+                          No distinct breakdown values found for the current
+                          query; the chart shows a single combined series.
+                        </Typography>
+                      </Alert>
+                    )}
                 </Box>
               </Box>
             )}

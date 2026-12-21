@@ -98,6 +98,7 @@ from simulate.services.code_archives import (
     stored_commit_archive,
 )
 from simulate.services.harness_alk_features import alk_features
+from simulate.services.harness_build_overrides import NATIVE_PYTHONS
 from simulate.services.harness_credential_probes import (
     AGENTCC_BASE_ALIASES,
     AGENTCC_DEFAULT_HOST,
@@ -5142,7 +5143,8 @@ _OTEL_EXPORT_NAMES = frozenset(
     {"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}
 )
 # Customer Future AGI URLs or credentials conflict with traceAI export because
-# simulation_mark.customer_code_environment sets FI_BASE_URL to the collector host.
+# simulation_mark.customer_code_environment sets FI_TRACES_URL and FI_BASE_URL
+# to the collector host (FI_TRACES_URL for newer traceAI, FI_BASE_URL for older).
 _TRACEAI_CUSTOMER_FI_EXACT = frozenset(
     {"FI_BASE_URL", "FI_TRACES_URL", "FI_API_KEY", "FI_SECRET_KEY"}
 )
@@ -5164,7 +5166,7 @@ _QUIET_EXPORT_REASONS = frozenset(
         "not_instrumented",
     }
 )
-_MARK_NAME = re.compile(r"(OTEL_|FI_SIMULATION_|FI_BASE_URL$)[A-Z0-9_]*")
+_MARK_NAME = re.compile(r"(OTEL_|FI_SIMULATION_|FI_TRACES_URL$|FI_BASE_URL$)[A-Z0-9_]*")
 # Credentials ride as sandbox secrets; a document that named them would put them in job.json.
 _MARK_FORBIDDEN_NAMES = frozenset(
     {
@@ -6499,6 +6501,21 @@ _PYTHON_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
     "pypi.org",
     "files.pythonhosted.org",
 )
+_PYTHON_DOWNLOAD_EGRESS_DOMAINS: tuple[str, ...] = (
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+)
+_BUNDLED_PYTHON_MINORS: tuple[tuple[int, int], ...] = tuple(
+    sorted(
+        (int(major), int(minor))
+        for major, minor in (ver.split(".", 1) for ver in NATIVE_PYTHONS)
+    )
+)
+_PYTHON_SPEC_CLAUSE_RE = re.compile(
+    r"^(==|!=|<=|>=|~=|<|>)?\s*(\d+)\.(\d+)(?:\.(\d+|\*))?$"
+)
+_PYTHON_RUNTIME_LANGUAGES: frozenset[str] = frozenset({"python", "python3", "py"})
 _NODE_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
     "registry.npmjs.org",
     "registry.yarnpkg.com",
@@ -6506,6 +6523,96 @@ _NODE_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
 _NODE_RUNTIME_LANGUAGES: frozenset[str] = frozenset(
     {"node", "nodejs", "javascript", "js", "typescript", "ts"}
 )
+
+
+def _bundled_python_satisfies(spec: str) -> bool:
+    """True when at least one bundled Python minor satisfies ``spec``.
+
+    Comparisons are evaluated at the ``(major, minor)`` level only; patch-level
+    pins (for example ``3.12.4`` or ``~=3.12.1``) match the bundled interpreter
+    for that minor rather than checking the exact bundled patch release.
+    """
+    raw = spec.strip()
+    if not raw:
+        return True
+    if raw.endswith("+") and not any(ch in raw for ch in "<>=!~,*"):
+        raw = f">={raw[:-1].strip()}"
+    clauses = [part.strip() for part in raw.split(",") if part.strip()]
+    if not clauses:
+        return True
+    parsed: list[tuple[str, tuple[int, int], str | None]] = []
+    for clause in clauses:
+        match = _PYTHON_SPEC_CLAUSE_RE.fullmatch(clause)
+        if not match:
+            return True
+        op, maj, minor, patch = match.groups()
+        parsed.append((op or "==", (int(maj), int(minor)), patch))
+
+    for candidate in _BUNDLED_PYTHON_MINORS:
+        ok = True
+        for op, target, patch in parsed:
+            if op == "==":
+                ok = candidate == target
+            elif op == "~=":
+                # PEP 440 compatible release: ~=X.Y means >=X.Y, ==X.*;
+                # ~=X.Y.Z means >=X.Y.Z, ==X.Y.* (compared at minor level).
+                if patch and patch != "*":
+                    ok = candidate == target
+                else:
+                    ok = candidate[0] == target[0] and candidate[1] >= target[1]
+            elif op == "!=":
+                ok = candidate != target
+            elif op == ">=":
+                ok = candidate >= target
+            elif op == ">":
+                ok = (
+                    candidate >= target
+                    if patch and patch != "*"
+                    else candidate > target
+                )
+            elif op == "<=":
+                ok = candidate <= target
+            elif op == "<":
+                ok = (
+                    candidate <= target
+                    if patch and patch not in ("*", "0")
+                    else candidate < target
+                )
+            if not ok:
+                break
+        if ok:
+            return True
+    return False
+
+
+def _code_agent_requires_python_download(payload: Mapping[str, Any] | None) -> bool:
+    """True when a Python agent declares a version outside bundled Python minors."""
+    if not isinstance(payload, Mapping):
+        return False
+    if _code_agent_runtime_language(payload) not in _PYTHON_RUNTIME_LANGUAGES:
+        return False
+    metadata = payload.get("metadata")
+    candidates: list[Any] = []
+    if isinstance(metadata, Mapping):
+        code_agent = metadata.get("code_agent")
+        if isinstance(code_agent, Mapping):
+            runtime = code_agent.get("runtime")
+            if isinstance(runtime, Mapping):
+                candidates.append(runtime.get("version"))
+                candidates.append(runtime.get("python_version"))
+        meta_runtime = metadata.get("runtime")
+        if isinstance(meta_runtime, Mapping):
+            candidates.append(meta_runtime.get("version"))
+            candidates.append(meta_runtime.get("python_version"))
+        candidates.append(metadata.get("python_version"))
+    payload_runtime = payload.get("runtime")
+    if isinstance(payload_runtime, Mapping):
+        candidates.append(payload_runtime.get("version"))
+        candidates.append(payload_runtime.get("python_version"))
+    for raw in candidates:
+        if isinstance(raw, str) and raw.strip():
+            return not _bundled_python_satisfies(raw)
+    return False
 
 
 def _code_agent_runtime_language(payload: Mapping[str, Any] | None) -> str:
@@ -6534,12 +6641,18 @@ def _code_agent_runtime_language(payload: Mapping[str, Any] | None) -> str:
     return "python"
 
 
-def _default_package_install_egress_domains(language: str | None = None) -> list[str]:
+def _default_package_install_egress_domains(
+    language: str | None = None,
+    *,
+    include_python_downloads: bool = False,
+) -> list[str]:
     """Return minimal package index hosts for the detected runtime language."""
     hosts = list(_PYTHON_PACKAGE_EGRESS_DOMAINS)
     normalized = (language or "python").strip().lower()
     if normalized in _NODE_RUNTIME_LANGUAGES:
         hosts.extend(_NODE_PACKAGE_EGRESS_DOMAINS)
+    elif include_python_downloads and normalized in _PYTHON_RUNTIME_LANGUAGES:
+        hosts.extend(_PYTHON_DOWNLOAD_EGRESS_DOMAINS)
     return hosts
 
 
@@ -6601,6 +6714,7 @@ def _authoring_egress_domains(
     job: Any = None,
     language: str | None = None,
     include_source_hosts: bool = True,
+    include_python_downloads: bool | None = None,
 ) -> list[str]:
     """What authoring reaches: the source host, AgentCC and package indexes.
 
@@ -6608,10 +6722,14 @@ def _authoring_egress_domains(
     Daytona caps the domain allow list at 20 entries, so this stays focused and excludes
     call-time media domains (LiveKit/Deepgram) that only the execution sandbox needs.
     """
+    job_payload = getattr(job, "payload", None) if job is not None else None
     resolved_language = language or (
-        _code_agent_runtime_language(getattr(job, "payload", None))
-        if job is not None
-        else "python"
+        _code_agent_runtime_language(job_payload) if job is not None else "python"
+    )
+    needs_python_download = (
+        _code_agent_requires_python_download(job_payload)
+        if include_python_downloads is None
+        else bool(include_python_downloads)
     )
     source_hosts = (
         [
@@ -6624,10 +6742,17 @@ def _authoring_egress_domains(
         if include_source_hosts
         else []
     )
-    default_authoring_egress = [
-        *source_hosts,
-        *_default_package_install_egress_domains(resolved_language),
-    ]
+    default_authoring_egress = list(
+        dict.fromkeys(
+            [
+                *source_hosts,
+                *_default_package_install_egress_domains(
+                    resolved_language,
+                    include_python_downloads=needs_python_download,
+                ),
+            ]
+        )
+    )
     gateway_host = next(
         iter(
             _platform_egress_hosts(
@@ -6664,7 +6789,11 @@ def _authoring_egress_domains(
     return allowed_domains
 
 
-def _package_install_egress_domains(*, language: str | None = None) -> list[str]:
+def _package_install_egress_domains(
+    *,
+    language: str | None = None,
+    include_python_downloads: bool = False,
+) -> list[str]:
     """The package index hosts a code agent's build installs from.
 
     Defaults are derived from the detected runtime language (PyPI for Python; PyPI plus
@@ -6673,7 +6802,9 @@ def _package_install_egress_domains(*, language: str | None = None) -> list[str]
     ``ALK_HOSTED_EXTRA_PACKAGE_EGRESS_DOMAINS`` extends the resolved hosts without
     discarding defaults.
     """
-    defaults = _default_package_install_egress_domains(language)
+    defaults = _default_package_install_egress_domains(
+        language, include_python_downloads=include_python_downloads
+    )
     extra = _extra_package_install_egress_domains()
     configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
     if configured is None:
@@ -6730,6 +6861,7 @@ def _with_certify_egress(
     max_domains: int | None,
     language: str | None = None,
     include_source_hosts: bool = True,
+    include_python_downloads: bool = False,
 ) -> set[str]:
     """A cache miss certifies in the run sandbox, so it also needs authoring's egress."""
     authoring_hosts = _authoring_egress_domains(
@@ -6738,6 +6870,7 @@ def _with_certify_egress(
         provider_profile=False,
         language=language,
         include_source_hosts=include_source_hosts,
+        include_python_downloads=include_python_downloads,
     )
     merged = _compact_egress_domains([*allowed_domains, *authoring_hosts])
     if max_domains is not None and len(merged) > max_domains:
@@ -6756,9 +6889,13 @@ def _with_package_install_egress(
     *,
     max_domains: int | None,
     language: str | None = None,
+    include_python_downloads: bool = False,
 ) -> set[str]:
     """A code agent's build installs its packages, so the run needs the index hosts."""
-    package_hosts = _package_install_egress_domains(language=language)
+    package_hosts = _package_install_egress_domains(
+        language=language,
+        include_python_downloads=include_python_downloads,
+    )
     if not package_hosts:
         # A configured override with no valid host leaves the run no index to install
         # from, so the run fails visibly rather than launching without one.
@@ -8237,6 +8374,9 @@ class HostedHarnessGateway:
                     allowed_domains,
                     max_domains=self.client.max_egress_domains,
                     language=_code_agent_runtime_language(payload),
+                    include_python_downloads=_code_agent_requires_python_download(
+                        payload
+                    ),
                 )
             except HostedHarnessError as exc:
                 install_egress_error = exc
@@ -8335,6 +8475,9 @@ class HostedHarnessGateway:
                         max_domains=self.client.max_egress_domains,
                         language=_code_agent_runtime_language(payload),
                         include_source_hosts=_certify_include_source_hosts(payload),
+                        include_python_downloads=_code_agent_requires_python_download(
+                            payload
+                        ),
                     )
                 except HostedHarnessError as exc:
                     certify_egress_error = exc
