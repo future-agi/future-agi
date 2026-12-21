@@ -178,7 +178,7 @@ const AssignmentPill = ({ datasetId, assignment, meId, canEdit }) => {
           data-testid="assignment-pill"
           sx={{ ...PILL_SX, ...toneSx }}
         >
-          <Iconify icon="solar:user-check-linear" width={14} />
+          <Iconify icon="solar:user-check-linear" width={13} />
           <Box
             component="span"
             sx={{ overflow: "hidden", textOverflow: "ellipsis" }}
@@ -186,7 +186,7 @@ const AssignmentPill = ({ datasetId, assignment, meId, canEdit }) => {
             {pill.text}
           </Box>
           {menuItems.length > 0 && (
-            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={13} />
           )}
         </ButtonBase>
       </CustomTooltip>

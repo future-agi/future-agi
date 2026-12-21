@@ -44,7 +44,7 @@ const ModeIcon = ({ mode }) => {
           flexShrink: 0,
         }}
       >
-        <Iconify icon={m.icon} width={16} />
+        <Iconify icon={m.icon} width={14} />
       </Box>
     </CustomTooltip>
   );
@@ -117,7 +117,7 @@ const MappingRow = ({
         onClick={() => onOverride(null)}
         sx={{ p: 0.25 }}
       >
-        <Iconify icon="solar:close-linear" width={14} />
+        <Iconify icon="solar:close-linear" width={13} />
       </IconButton>
     </CustomTooltip>
   );
@@ -290,7 +290,7 @@ const MappingPane = ({
               ? "solar:danger-circle-linear"
               : "solar:check-circle-linear"
           }
-          width={16}
+          width={14}
           sx={{
             color: unmapped ? "warning.main" : "status.success.fg",
             flexShrink: 0,
@@ -315,7 +315,7 @@ const MappingPane = ({
               icon={
                 open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
               }
-              width={16}
+              width={14}
             />
           }
           sx={{ flexShrink: 0 }}
@@ -445,7 +445,7 @@ export const IncludeFlags = ({
             icon={
               open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
             }
-            width={16}
+            width={14}
           />
         }
         sx={{ px: 0.5 }}

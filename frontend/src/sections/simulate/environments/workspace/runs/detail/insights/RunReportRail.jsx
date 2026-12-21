@@ -98,7 +98,7 @@ export default function RunReportRail({ reports, selectedId, onOpen, onNew }) {
           variant="outlined"
           size="small"
           color="inherit"
-          startIcon={<Iconify icon="solar:add-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-linear" width={13} />}
           onClick={() => onNew("failures")}
         >
           New report
@@ -149,7 +149,7 @@ export default function RunReportRail({ reports, selectedId, onOpen, onNew }) {
         >
           <Iconify
             icon={template.icon}
-            width={14}
+            width={13}
             sx={{ color: "text.tertiary", flexShrink: 0 }}
           />
           <Typography noWrap sx={{ typography: "s1", color: "text.secondary" }}>

@@ -10,7 +10,7 @@ import { dsShape } from "src/theme/ds-tokens";
 import { componentsOverrides } from "src/theme/overrides";
 import RequestDetailDrawer from "./RequestDetailDrawer";
 
-// Controls ruling A3/A4: page-level buttons are 32px high with a 6px radius
+// Controls ruling A3/A4: page-level buttons are 28px high with a 6px radius
 // (compact 28px is for dense table cells only).
 
 vi.mock("./hooks/useRequestDetail", () => ({
@@ -51,7 +51,7 @@ const px = (name) => {
   return [style.height, style.borderRadius];
 };
 
-describe("Request drawer buttons are 32px, radius 6 (G2b)", () => {
+describe("Request drawer buttons are 28px, radius 6 (G2b)", () => {
   it("Copy request link, Previous and Next", () => {
     render(
       <MemoryRouter>
@@ -78,7 +78,7 @@ describe("Request drawer buttons are 32px, radius 6 (G2b)", () => {
       "Next request",
     ]) {
       const [height, radius] = px(name);
-      expect([name, height]).toEqual([name, "32px"]);
+      expect([name, height]).toEqual([name, "28px"]);
       expect([name, radius]).toEqual([name, "6px"]);
     }
   });

@@ -340,7 +340,7 @@ const VersionCard = ({
                 </Box>
               </Box>
               <Typography
-                fontSize={"12px"}
+                fontSize={"11px"}
                 fontWeight={400}
                 color={"text.primary"}
               >
@@ -411,8 +411,8 @@ const VersionCard = ({
                   buttonIcon={
                     <Iconify
                       icon="solar:graph-linear"
-                      width="16px"
-                      height="16px"
+                      width="14px"
+                      height="14px"
                       sx={{
                         cursor: "pointer",
                         color: "text.primary",
@@ -449,9 +449,9 @@ const VersionCard = ({
             >
               <SvgColor
                 src="/assets/icons/ic_variables.svg"
-                sx={{ width: "20px", height: "20px", color: "text.primary" }}
+                sx={{ width: "18px", height: "18px", color: "text.primary" }}
               />
-              <Typography sx={{ fontSize: "12px", fontWeight: 500 }}>
+              <Typography sx={{ fontSize: "11px", fontWeight: 500 }}>
                 Variables :
               </Typography>
 
@@ -470,7 +470,7 @@ const VersionCard = ({
                         bgcolor: "success.lighter",
                         padding: 0.5,
                         color: "success.dark",
-                        fontSize: "12px",
+                        fontSize: "11px",
                         alignItems: "center",
                         fontWeight: 500,
                       }}
@@ -494,7 +494,7 @@ const VersionCard = ({
               <Box sx={{ display: "flex", flexDirection: "row", gap: "2px" }}>
                 <SvgColor
                   src="/assets/icons/ic_commit.svg"
-                  sx={{ width: "20px", height: "20px", color: "text.primary" }}
+                  sx={{ width: "18px", height: "18px", color: "text.primary" }}
                 />
                 <Typography typography="s1" fontWeight="fontWeightMedium">
                   Commit

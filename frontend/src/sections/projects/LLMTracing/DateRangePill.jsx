@@ -24,7 +24,7 @@ export const DATE_OPTION_LABELS = DATE_OPTIONS.reduce((acc, o) => {
 const DEFAULT_PILL_SX = {
   textTransform: "none",
   fontWeight: 500,
-  fontSize: 12,
+  fontSize: 11,
   height: 32,
   borderColor: "divider",
   color: "text.primary",
@@ -82,8 +82,8 @@ const DateRangePill = ({
         ref={dateButtonRef}
         variant="outlined"
         size="small"
-        startIcon={<Iconify icon="solar:calendar-linear" width={16} />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        startIcon={<Iconify icon="solar:calendar-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         onClick={(e) => {
           setDateAnchor(e.currentTarget);
           onMenuChange?.(true);

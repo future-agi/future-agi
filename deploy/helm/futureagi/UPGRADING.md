@@ -77,12 +77,11 @@ Review four release changes before upgrading an existing release:
    (32 random bytes, URL-safe base64). Chart-generated Secrets add and preserve this
    key automatically on upgrade. If you manage your own Secret via
    `secrets.existingSecret` (including Argo CD / Flux installs created with the
-   earlier seven-key template), the chart marks `GATEWAY_POOL_MASTER_KEY` as
-   `optional: true` for self-hosted installs so the gateway pod upgrades cleanly
-   with an ephemeral fallback key instead of stalling in `CreateContainerConfigError`.
-   To persist Connected Accounts across restarts (and before enabling hosted/cloud
-   mode with `CLOUD_DEPLOYMENT`, where the key is mandatory), add
-   `GATEWAY_POOL_MASTER_KEY` to your `secrets.existingSecret` or pass
+   earlier seven-key template), the chart always mounts `GATEWAY_POOL_MASTER_KEY`
+   as a required `secretKeyRef` (never `optional: true`) for both cloud and
+   self-hosted installs so the gateway pod fails fast instead of starting with a
+   per-pod ephemeral key and losing encrypted Connected Accounts on restart. Before
+   upgrading, add `GATEWAY_POOL_MASTER_KEY` to your `secrets.existingSecret` or pass
    `secrets.gatewayPoolMasterKey`.
 2. **Stricter `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` rules.** The chart now
    refuses wildcard `config.allowedHosts: "*"` or `config.corsAllowedOrigins: "*"`

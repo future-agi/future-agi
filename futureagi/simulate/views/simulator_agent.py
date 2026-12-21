@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 
 from model_hub.utils.workspace_scope import (
     request_workspace_filter,
+    require_request_workspace,
 )
 from simulate.models import SimulatorAgent
 from simulate.serializers.simulator_agent import (
@@ -108,7 +109,11 @@ class CreateSimulatorAgentView(APIView):
         validation_error_response=_serializer_error_response,
     )
     def post(self, request):
-        simulator_agent = request.validated_serializer.save()
+        workspace = require_request_workspace(request)
+        simulator_agent = request.validated_serializer.save(
+            organization=workspace.organization,
+            workspace=workspace,
+        )
         return Response(
             SimulatorAgentSerializer(simulator_agent).data,
             status=status.HTTP_201_CREATED,

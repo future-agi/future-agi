@@ -194,7 +194,7 @@ const RemoveFromWorkspaceButton = ({
           {isPending ? (
             <CircularProgress size={16} />
           ) : (
-            <Iconify icon="solar:trash-bin-minimalistic-bold" width={20} />
+            <Iconify icon="solar:trash-bin-minimalistic-bold" width={18} />
           )}
         </IconButton>
       </CustomTooltip>

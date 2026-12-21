@@ -700,7 +700,7 @@ function AttributePicker({ catalog, checked, defaults, onApply }) {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={12}
+          width={11}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       </ButtonBase>
@@ -1043,7 +1043,7 @@ function HurtView({ data, items, limit, open, pairs }) {
           color="inherit"
           onClick={pairs.toggle}
           aria-expanded={pairs.open}
-          startIcon={<Iconify icon={arrow} width={14} />}
+          startIcon={<Iconify icon={arrow} width={13} />}
           sx={{ mt: 1 }}
         >
           {pairs.open ? "Hide all pairs" : "Show all pairs"}
@@ -1597,7 +1597,7 @@ function EvalsActions({ scope }) {
           size="small"
           variant="outlined"
           color="inherit"
-          startIcon={<Iconify icon="solar:magic-stick-3-linear" width={16} />}
+          startIcon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
           endIcon={denied ? <EnterpriseMark compact /> : undefined}
           onClick={ask}
         >
@@ -1607,7 +1607,7 @@ function EvalsActions({ scope }) {
       <Button
         size="small"
         color="inherit"
-        startIcon={<Iconify icon="solar:checklist-linear" width={16} />}
+        startIcon={<Iconify icon="solar:checklist-linear" width={14} />}
         onClick={() => navigate(paths.dashboard.evals)}
       >
         Create eval

@@ -424,15 +424,15 @@ export default function PaymentMethods({ showBillingProfile = false }) {
                           flexShrink: 0,
                         }}
                       >
-                        <Iconify icon={brandIcon} width={28} />
+                        <Iconify icon={brandIcon} width={25} />
                       </Box>
                     ) : (
-                      <Iconify icon={brandIcon} width={28} />
+                      <Iconify icon={brandIcon} width={25} />
                     )}
                     <Box minWidth={0}>
                       <Typography
                         sx={{
-                          fontSize: 13,
+                          fontSize: 12,
                           fontWeight: 600,
                           fontVariantNumeric: "tabular-nums",
                         }}
@@ -479,7 +479,7 @@ export default function PaymentMethods({ showBillingProfile = false }) {
                       disabled={!canEdit}
                       aria-describedby={describedBy}
                     >
-                      <Iconify icon="solar:trash-bin-trash-linear" width={20} />
+                      <Iconify icon="solar:trash-bin-trash-linear" width={18} />
                     </IconButton>
                   </Stack>
                 </Stack>

@@ -229,7 +229,7 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
                             ? "solar:check-linear"
                             : "solar:copy-linear"
                         }
-                        sx={{ width: "18px", height: "18px" }}
+                        sx={{ width: "16px", height: "16px" }}
                       />
                     </IconButton>
                   </Tooltip>

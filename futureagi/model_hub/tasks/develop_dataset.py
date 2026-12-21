@@ -1214,7 +1214,7 @@ def remove_kb_files(files, org, kb_id):
                     deleted_files.update(status=StatusType.DELETING.value)
 
                     kb_file.status = StatusType.PROCESSING.value
-                    kb_file.save()
+                    kb_file.save(update_fields=["status", "updated_at"])
                     kb_files_to_update.append(kb_file)
 
                     result = remove_from_kb(
@@ -1228,7 +1228,7 @@ def remove_kb_files(files, org, kb_id):
                     logger.error(f"Error removing files from KB {kb_file.id}: {str(e)}")
                     kb_file.status = StatusType.FAILED.value
                     kb_file.last_error = str(e)
-                    kb_file.save()
+                    kb_file.save(update_fields=["status", "last_error", "updated_at"])
 
                     deleted_files.update(status=StatusType.FAILED.value)
                     continue
@@ -1266,7 +1266,7 @@ def remove_kb_files(files, org, kb_id):
                 )
                 kb_file.status = StatusType.FAILED.value
                 kb_file.last_error = str(e)
-                kb_file.save()
+                kb_file.save(update_fields=["status", "last_error", "updated_at"])
             except Exception:
                 pass
 

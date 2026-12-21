@@ -135,6 +135,7 @@ from simulate.types import (
     CallActorFacetValue,
 )
 from simulate.utils.processing_outcomes import (
+    CONCURRENCY_LIMIT_REGEX_PATTERN,
     HARNESS_VERDICT_WITHHELD_KEY,
     REASON_INPUT_MISSING,
 )
@@ -982,6 +983,14 @@ def _call_outcome(
         When(agent_harness_error, then=Value("failed")),
         When(harness_error, then=Value("error")),
         When(status__in=list(ERRORED_CALL_STATUSES), then=Value("error")),
+        When(
+            (Q(eval_outputs={}) | Q(eval_outputs__isnull=True))
+            & (
+                Q(ended_reason__iregex=CONCURRENCY_LIMIT_REGEX_PATTERN)
+                | Q(error_message__iregex=CONCURRENCY_LIMIT_REGEX_PATTERN)
+            ),
+            then=Value("error"),
+        ),
         When(~Q(status="completed"), then=Value("inconclusive")),
         *_completed_outcome_whens(
             failed_eval,
