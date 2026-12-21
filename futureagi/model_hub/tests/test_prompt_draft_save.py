@@ -107,13 +107,13 @@ def _post_run_template(client, template, payload):
     )
 
 
-def _assert_saved(version, payload):
+def _assert_saved(version, payload, *, is_draft=True):
     version.refresh_from_db()
     assert version.prompt_config_snapshot == payload["prompt_config"][0]
     assert version.variable_names == payload["variable_names"]
     assert version.placeholders == payload["placeholders"]
     assert version.evaluation_configs == payload["evaluation_configs"]
-    assert version.is_draft is True
+    assert version.is_draft is is_draft
     template = version.original_template
     template.refresh_from_db()
     assert template.variable_names == payload["variable_names"]
@@ -240,7 +240,7 @@ def test_run_version_still_submits_once(
     )
 
     assert response.status_code == 200, response.content
-    _assert_saved(draft_version, draft_payload)
+    _assert_saved(draft_version, draft_payload, is_draft=False)
     execution_hooks.submit.assert_called_once()
     args = execution_hooks.submit.call_args.args
     assert args[1] is execution_hooks.run
