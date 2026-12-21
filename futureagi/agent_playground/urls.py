@@ -1,6 +1,7 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
+from agent_playground.views.code_execution import CodeNodeTestRunView
 from agent_playground.views.dataset_link import GraphDatasetViewSet
 from agent_playground.views.graph import GraphViewSet
 from agent_playground.views.graph_execution import GraphExecutionViewSet
@@ -67,6 +68,7 @@ node_detail = NodeCrudViewSet.as_view(
     }
 )
 node_possible_mappings = NodeCrudViewSet.as_view({"get": "possible_edge_mappings"})
+node_test = NodeCrudViewSet.as_view({"post": "test_run"})
 port_update = PortCrudViewSet.as_view({"patch": "partial_update"})
 nc_create = NodeConnectionCrudViewSet.as_view({"post": "create"})
 nc_delete = NodeConnectionCrudViewSet.as_view({"delete": "destroy"})
@@ -151,6 +153,16 @@ urlpatterns = [
         "graphs/<uuid:pk>/versions/<uuid:version_id>/nodes/<uuid:node_id>/possible-edge-mappings/",
         node_possible_mappings,
         name="node-possible-edge-mappings",
+    ),
+    path(
+        "graphs/<uuid:pk>/versions/<uuid:version_id>/nodes/<uuid:node_id>/test-run/",
+        CodeNodeTestRunView.as_view(),
+        name="graph-version-node-test-run",
+    ),
+    path(
+        "graphs/<uuid:pk>/versions/<uuid:version_id>/nodes/<uuid:node_id>/test/",
+        node_test,
+        name="graph-version-node-test",
     ),
     # ── Port update ──────────────────────────────────────────────────
     path(

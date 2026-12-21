@@ -156,6 +156,32 @@ export function useDeleteEnvironment() {
   });
 }
 
+export function useDeleteEnvironments() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (environments) => {
+      const results = await Promise.allSettled(
+        environments.map((env) => deleteHarnessEnvironment(env.id)),
+      );
+      const deleted = [];
+      const failed = [];
+      results.forEach((result, index) => {
+        const env = environments[index];
+        if (result.status === "fulfilled") {
+          deleted.push(env);
+        } else {
+          failed.push({ env, error: result.reason });
+        }
+      });
+      return { deleted, failed };
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+    },
+  });
+}
+
 // Rename. The only editable field is the name; the response is the full
 // environment detail with `overview.name` updated, so seed the detail cache from it
 // (no refetch) and invalidate the list so the row's name changes there too.

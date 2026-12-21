@@ -124,6 +124,7 @@ from model_hub.services.dataset_table_snapshot import (
     assert_dataset_table_response_within_limits,
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
+from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.services.experiment_agent_versions import resolve_agent_version
 from model_hub.services.experiment_list_filter import (
     PublicQueryError,
@@ -554,6 +555,7 @@ def _scoped_eval_template(organization, template_id, *, request=None):
             _readable_eval_template_filter(request, organization, field_prefix=""),
             id=template_id,
         ).first()
+    return scoped_eval_template(organization, template_id)
 
 
 def _usable_external_template(organization, workspace, template_id):
@@ -3055,9 +3057,14 @@ class ExperimentStatsV2View(APIView):
 
             snapshot_dataset = experiment.snapshot_dataset
             if not experiment.snapshot_dataset_id or snapshot_dataset is None:
-                return self._gm.bad_request(
-                    "This experiment has no snapshot dataset. "
-                    "Use the v1 stats endpoint."
+                if experiment.dataset_id:
+                    return ExperimentStatsView().get(request, experiment_id)
+                return self._gm.success_response(
+                    {
+                        "column_config": [],
+                        "table_data": [],
+                        "metadata": {"is_winner_chosen": False},
+                    }
                 )
 
             # Initialize response structure
@@ -3397,7 +3404,9 @@ class ExperimentStatsV2View(APIView):
             return self._gm.not_found(get_error_message("EXPERIMENT_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in fetching v2 experiment stats: {str(e)}")
-            return self._gm.bad_request(get_error_message("FAILED_TO_GET_EXP_DATA"))
+            return self._gm.internal_server_error_response(
+                get_error_message("FAILED_TO_GET_EXP_DATA")
+            )
 
 
 class ExperimentEvaluationStatsView(APIView):

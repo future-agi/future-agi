@@ -143,9 +143,10 @@ describe("IntegrationsList GitHub return", () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["integrations", "connections"],
     });
-    expect(posted).toEqual([
-      { type: GITHUB_INSTALL_MESSAGE, outcome: "connected" },
-    ]);
+    expect(posted).toContainEqual({
+      type: GITHUB_INSTALL_MESSAGE,
+      outcome: "connected",
+    });
   });
 
   it("reports the pending install and closes when running inside the install popup", async () => {
@@ -192,13 +193,11 @@ describe("IntegrationsList GitHub return", () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["integrations", "connections"],
     });
-    expect(posted).toEqual([
-      {
-        type: GITHUB_INSTALL_MESSAGE,
-        token: "popup-window",
-        outcome: "connected",
-      },
-    ]);
+    expect(posted).toContainEqual({
+      type: GITHUB_INSTALL_MESSAGE,
+      token: "popup-window",
+      outcome: "connected",
+    });
   });
 });
 

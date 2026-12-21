@@ -157,7 +157,9 @@ it("carries edit context AND replacement bytes through the real hook to HTTP", a
     expect(JSON.stringify(responses)).not.toContain(value);
     expect(document.body.textContent).not.toContain(value);
   }
-  await userEvent.click(screen.getByRole("button", { name: "Select all" }));
+  await userEvent.click(
+    screen.getByRole("button", { name: /^Select all \d+$/ }),
+  );
   await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() =>
     expect(requests.some(({ url }) => url.endsWith("update-provider/"))).toBe(

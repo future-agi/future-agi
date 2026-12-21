@@ -668,10 +668,10 @@ func TestPromptCacheTelemetryAnd16ProvidersCatalog(t *testing.T) {
 	caller := Caller{WorkspaceID: "ws-16", UserID: "alice"}
 	adminCaller := Caller{WorkspaceID: "ws-16", UserID: "alice", IsAdmin: true}
 
-	// Verify all 15 official OAuth providers exist (Anthropic subscription OAuth excluded), advertise OAuth-only modes, and carry no retired/unverified placeholders.
+	// Verify all 16 official OAuth providers exist, advertise OAuth-only modes, and carry no retired/unverified placeholders.
 	catalog := OfficialProviderCatalog()
-	if len(catalog) != 15 {
-		t.Fatalf("expected 15 official providers, got %d", len(catalog))
+	if len(catalog) != 16 {
+		t.Fatalf("expected 16 official providers, got %d", len(catalog))
 	}
 	for _, p := range catalog {
 		for _, mode := range p.AuthModes {
@@ -724,7 +724,7 @@ func TestPromptCacheTelemetryAnd16ProvidersCatalog(t *testing.T) {
 	// Verify RefreshModels returns all 16 catalog providers, connected_provider_count=1,
 	// attempt timestamp, and counts only actual pooled models (never faking LastRefreshedAt without live sync).
 	refreshed, err := mgr.RefreshModels(context.Background(), caller)
-	if err != nil || refreshed.ProviderCount != 15 || refreshed.ConnectedProviderCount != 1 || refreshed.ModelCount != len(refreshed.Models) || refreshed.CatalogModelCount < 15 || refreshed.LastAttemptAt.IsZero() {
+	if err != nil || refreshed.ProviderCount != 16 || refreshed.ConnectedProviderCount != 1 || refreshed.ModelCount != len(refreshed.Models) || refreshed.CatalogModelCount < 16 || refreshed.LastAttemptAt.IsZero() {
 		t.Fatalf("RefreshModels mismatch: %+v (err=%v)", refreshed, err)
 	}
 	// Workspace with no connected accounts must report 0 pooled models and 0 connected providers.

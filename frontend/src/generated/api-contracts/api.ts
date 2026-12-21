@@ -469,6 +469,8 @@ import type {
   ClickHouseHealthResponseApi,
   ClientLibrariesResponseApi,
   CloneDatasetRequestApi,
+  CodeTestRunRequestApi,
+  CodeTestRunResponseApi,
   ColumnConfigResponseApi,
   ColumnTypeConversionResponseApi,
   ColumnValuesRequestApi,
@@ -590,6 +592,9 @@ import type {
   DashboardApi,
   DashboardCreateUpdateApi,
   DashboardDetailApi,
+  DashboardDetailResponseApi,
+  DashboardExportPayloadApi,
+  DashboardExportResponseApi,
   DashboardFilterValuesQueryApi,
   DashboardFilterValuesResponseApi,
   DashboardMetricsCatalogQueryApi,
@@ -1104,6 +1109,8 @@ import type {
   HarnessConversationTranscriptAppendApi,
   HarnessConversationTranscriptAppendResponseApi,
   HarnessConversationWorkspaceResponseApi,
+  HarnessCorpusRegisterRequestApi,
+  HarnessCorpusRegisterResponseApi,
   HarnessDefaultMoveApi,
   HarnessDefaultMoveValidatingApi,
   HarnessDesignContinueRequestApi,
@@ -2005,6 +2012,7 @@ import type {
   QuickTestRequestApi,
   QuickTestResponseApi,
   RBACMessageResponseApi,
+  RcaTraceApiResponseApi,
   ReadAttachmentRecordingPreviewParams,
   ReadRecordingManifestParams,
   ReasonApi,
@@ -13801,6 +13809,166 @@ export const agentPlaygroundGraphsVersionsNodesPossibleEdgeMappings = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse200 = {
+  data: CodeTestRunResponseApi;
+  status: 200;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse400 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 400;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse404 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 404;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse500 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 500;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse503 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 503;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500 | 503>;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseSuccess =
+  agentPlaygroundGraphsVersionsNodesTestRunCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseError = (
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse400
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse404
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse500
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse503
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse =
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponseSuccess
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponseError;
+
+export const getAgentPlaygroundGraphsVersionsNodesTestRunCreateUrl = (
+  id: string,
+  versionId: string,
+  nodeId: string,
+) => {
+  return `/agent-playground/graphs/${id}/versions/${versionId}/nodes/${nodeId}/test-run/`;
+};
+
+/**
+ * Runs a code node's saved code once with sample inputs. Nothing is stored.
+ * @summary POST /agent-playground/graphs/{pk}/versions/{version_id}/nodes/{node_id}/test-run/
+ */
+export const agentPlaygroundGraphsVersionsNodesTestRunCreate = async (
+  id: string,
+  versionId: string,
+  nodeId: string,
+  codeTestRunRequestApi: CodeTestRunRequestApi,
+  options?: RequestInit,
+): Promise<agentPlaygroundGraphsVersionsNodesTestRunCreateResponse> => {
+  return apiMutator<agentPlaygroundGraphsVersionsNodesTestRunCreateResponse>(
+    getAgentPlaygroundGraphsVersionsNodesTestRunCreateUrl(
+      id,
+      versionId,
+      nodeId,
+    ),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(codeTestRunRequestApi),
+    },
+  );
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponse201 = {
+  data: NodeReadApi;
+  status: 201;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponse400 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 400;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponse404 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 404;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponse500 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 500;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 404 | 500>;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponseSuccess =
+  agentPlaygroundGraphsVersionsNodesTestRunResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentPlaygroundGraphsVersionsNodesTestRunResponseError = (
+  | agentPlaygroundGraphsVersionsNodesTestRunResponse400
+  | agentPlaygroundGraphsVersionsNodesTestRunResponse404
+  | agentPlaygroundGraphsVersionsNodesTestRunResponse500
+  | agentPlaygroundGraphsVersionsNodesTestRunResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponse =
+  | agentPlaygroundGraphsVersionsNodesTestRunResponseSuccess
+  | agentPlaygroundGraphsVersionsNodesTestRunResponseError;
+
+export const getAgentPlaygroundGraphsVersionsNodesTestRunUrl = (
+  id: string,
+  versionId: string,
+  nodeId: string,
+) => {
+  return `/agent-playground/graphs/${id}/versions/${versionId}/nodes/${nodeId}/test/`;
+};
+
+/**
+ * Runs the node's registered runner with caller-supplied (possibly
+unsaved) configuration and sample inputs, and returns its output.
+
+This never persists anything: it does not write to Node.config,
+create a GraphExecution/ExecutionData record, or otherwise affect
+the saved workflow. It works regardless of version status (draft or
+active) since nothing is mutated.
+ * @summary POST /graphs/{pk}/versions/{version_id}/nodes/{node_id}/test/
+ */
+export const agentPlaygroundGraphsVersionsNodesTestRun = async (
+  id: string,
+  versionId: string,
+  nodeId: string,
+  nodeReadApi: NonReadonly<NodeReadApi>,
+  options?: RequestInit,
+): Promise<agentPlaygroundGraphsVersionsNodesTestRunResponse> => {
+  return apiMutator<agentPlaygroundGraphsVersionsNodesTestRunResponse>(
+    getAgentPlaygroundGraphsVersionsNodesTestRunUrl(id, versionId, nodeId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(nodeReadApi),
     },
   );
 };
@@ -118749,6 +118917,78 @@ export const simulateApiHarnessBenchmarksImportsParityFix = async (
   );
 };
 
+export type simulateApiHarnessCorporaCreateResponse201 = {
+  data: HarnessCorpusRegisterResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessCorporaCreateResponse400 = {
+  data: RlAccessErrorApi;
+  status: 400;
+};
+
+export type simulateApiHarnessCorporaCreateResponse403 = {
+  data: RlAccessErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessCorporaCreateResponse404 = {
+  data: RlAccessErrorApi;
+  status: 404;
+};
+
+export type simulateApiHarnessCorporaCreateResponse409 = {
+  data: RlAccessErrorApi;
+  status: 409;
+};
+
+export type simulateApiHarnessCorporaCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409>;
+};
+
+export type simulateApiHarnessCorporaCreateResponseSuccess =
+  simulateApiHarnessCorporaCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessCorporaCreateResponseError = (
+  | simulateApiHarnessCorporaCreateResponse400
+  | simulateApiHarnessCorporaCreateResponse403
+  | simulateApiHarnessCorporaCreateResponse404
+  | simulateApiHarnessCorporaCreateResponse409
+  | simulateApiHarnessCorporaCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessCorporaCreateResponse =
+  | simulateApiHarnessCorporaCreateResponseSuccess
+  | simulateApiHarnessCorporaCreateResponseError;
+
+export const getSimulateApiHarnessCorporaCreateUrl = () => {
+  return `/simulate/api/harness-corpora/`;
+};
+
+/**
+ * Requires a signed-in user (never an API key alone) so license acknowledgements are
+attributable to a person.
+ * @summary Register a customer's BYO corpus release + bucket source (gated on RL_BYO_CORPORA).
+ */
+export const simulateApiHarnessCorporaCreate = async (
+  harnessCorpusRegisterRequestApi: NonReadonly<HarnessCorpusRegisterRequestApi>,
+  options?: RequestInit,
+): Promise<simulateApiHarnessCorporaCreateResponse> => {
+  return apiMutator<simulateApiHarnessCorporaCreateResponse>(
+    getSimulateApiHarnessCorporaCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessCorpusRegisterRequestApi),
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentDesignsCreateResponse202 = {
   data: HarnessJobReadApi;
   status: 202;
@@ -143018,6 +143258,64 @@ export const tracerDashboardFilterValuesCreate = async (
   );
 };
 
+export type tracerDashboardImportDashboardResponse201 = {
+  data: DashboardDetailResponseApi;
+  status: 201;
+};
+
+export type tracerDashboardImportDashboardResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerDashboardImportDashboardResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerDashboardImportDashboardResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403>;
+};
+
+export type tracerDashboardImportDashboardResponseSuccess =
+  tracerDashboardImportDashboardResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerDashboardImportDashboardResponseError = (
+  | tracerDashboardImportDashboardResponse400
+  | tracerDashboardImportDashboardResponse403
+  | tracerDashboardImportDashboardResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerDashboardImportDashboardResponse =
+  | tracerDashboardImportDashboardResponseSuccess
+  | tracerDashboardImportDashboardResponseError;
+
+export const getTracerDashboardImportDashboardUrl = () => {
+  return `/tracer/dashboard/import/`;
+};
+
+/**
+ * Import a versioned dashboard JSON definition into the active workspace.
+ */
+export const tracerDashboardImportDashboard = async (
+  dashboardExportPayloadApi: DashboardExportPayloadApi,
+  options?: RequestInit,
+): Promise<tracerDashboardImportDashboardResponse> => {
+  return apiMutator<tracerDashboardImportDashboardResponse>(
+    getTracerDashboardImportDashboardUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(dashboardExportPayloadApi),
+    },
+  );
+};
+
 export type tracerDashboardMetricsResponse200 = {
   data: DashboardMetricsCatalogResponseApi;
   status: 200;
@@ -144012,6 +144310,62 @@ export const tracerDashboardDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type tracerDashboardExportResponse200 = {
+  data: DashboardExportResponseApi;
+  status: 200;
+};
+
+export type tracerDashboardExportResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerDashboardExportResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerDashboardExportResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
+};
+
+export type tracerDashboardExportResponseSuccess =
+  tracerDashboardExportResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerDashboardExportResponseError = (
+  | tracerDashboardExportResponse400
+  | tracerDashboardExportResponse404
+  | tracerDashboardExportResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerDashboardExportResponse =
+  | tracerDashboardExportResponseSuccess
+  | tracerDashboardExportResponseError;
+
+export const getTracerDashboardExportUrl = (id: string) => {
+  return `/tracer/dashboard/${id}/export/`;
+};
+
+/**
+ * Export a workspace dashboard and its widgets as versioned JSON.
+ */
+export const tracerDashboardExport = async (
+  id: string,
+  options?: RequestInit,
+): Promise<tracerDashboardExportResponse> => {
+  return apiMutator<tracerDashboardExportResponse>(
+    getTracerDashboardExportUrl(id),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -148537,6 +148891,74 @@ export const tracerFeedIssuesOverviewList = async (
 ): Promise<tracerFeedIssuesOverviewListResponse> => {
   return apiMutator<tracerFeedIssuesOverviewListResponse>(
     getTracerFeedIssuesOverviewListUrl(clusterId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerFeedIssuesRcaTraceListResponse200 = {
+  data: RcaTraceApiResponseApi;
+  status: 200;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerFeedIssuesRcaTraceListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+};
+
+export type tracerFeedIssuesRcaTraceListResponseSuccess =
+  tracerFeedIssuesRcaTraceListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerFeedIssuesRcaTraceListResponseError = (
+  | tracerFeedIssuesRcaTraceListResponse400
+  | tracerFeedIssuesRcaTraceListResponse403
+  | tracerFeedIssuesRcaTraceListResponse404
+  | tracerFeedIssuesRcaTraceListResponse500
+  | tracerFeedIssuesRcaTraceListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse =
+  | tracerFeedIssuesRcaTraceListResponseSuccess
+  | tracerFeedIssuesRcaTraceListResponseError;
+
+export const getTracerFeedIssuesRcaTraceListUrl = (clusterId: string) => {
+  return `/tracer/feed/issues/${clusterId}/rca-trace/`;
+};
+
+/**
+ * GET /tracer/feed/issues/{cluster_id}/rca-trace/
+ */
+export const tracerFeedIssuesRcaTraceList = async (
+  clusterId: string,
+  options?: RequestInit,
+): Promise<tracerFeedIssuesRcaTraceListResponse> => {
+  return apiMutator<tracerFeedIssuesRcaTraceListResponse>(
+    getTracerFeedIssuesRcaTraceListUrl(clusterId),
     {
       ...options,
       method: "GET",

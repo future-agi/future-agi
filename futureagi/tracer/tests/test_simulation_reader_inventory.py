@@ -1774,6 +1774,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.query_builders.user_list": {
         "UserListQueryBuilder._build_candidate_first": _SESSION_OR_USER,
         "UserListQueryBuilder._candidate_page_ctes": _SESSION_OR_USER,
+        "UserListQueryBuilder._eu_remap_seed_cte": _SESSION_OR_USER,
         (
             "UserListQueryBuilder._finite_user_activity_ctes.<locals>.common_prefix"
         ): _SESSION_OR_USER,
@@ -1911,6 +1912,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.v2.id_remap_sql": {
         "bounded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
         "seeded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
+        "single_seed_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
         "survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
     },
     "tracer.services.clickhouse.v2.physical_span_detail_reads": {
