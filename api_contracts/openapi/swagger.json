@@ -104671,7 +104671,8 @@
                             "type": "string",
                             "maxLength": 512,
                             "minLength": 1
-                        }
+                        },
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "budget_credits",

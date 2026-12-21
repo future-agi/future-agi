@@ -69416,22 +69416,40 @@ export const ModelHubSkillsGithubPreviewsReadResponse = zod.object({
   }),
 });
 
+export const modelHubSkillsImportCreateBodyLabelsDefault = `[]`;
+
+export const modelHubSkillsImportCreateBodyAcknowledgeWarningsDefault = false;
+export const modelHubSkillsImportCreateBodyExpectedReleaseRevisionsDefault = `{}`;
+
+export const modelHubSkillsImportCreateBodyAcknowledgedOmissionsDefault = `{}`;
+export const modelHubSkillsImportCreateBodyAcknowledgedOmissionsMax = 100000;
+
 export const ModelHubSkillsImportCreateBody = zod.object({
   files: zod.instanceof(File),
   selected: zod
     .string()
+    .min(1)
     .describe("JSON array of bundle keys returned by preview."),
-  labels: zod.string().optional().describe("JSON array of labels to move."),
-  acknowledge_warnings: zod.boolean().optional(),
+  labels: zod
+    .string()
+    .min(1)
+    .default(modelHubSkillsImportCreateBodyLabelsDefault)
+    .describe("JSON array of labels to move."),
+  acknowledge_warnings: zod
+    .boolean()
+    .default(modelHubSkillsImportCreateBodyAcknowledgeWarningsDefault),
   expected_release_revisions: zod
     .string()
-    .optional()
+    .min(1)
+    .default(modelHubSkillsImportCreateBodyExpectedReleaseRevisionsDefault)
     .describe(
       "JSON object mapping preview bundle keys to reviewed release revisions.",
     ),
   acknowledged_omissions: zod
     .string()
-    .optional()
+    .min(1)
+    .max(modelHubSkillsImportCreateBodyAcknowledgedOmissionsMax)
+    .default(modelHubSkillsImportCreateBodyAcknowledgedOmissionsDefault)
     .describe(
       "JSON object mapping bundle keys to the exact reviewed omitted path/reason pairs. Required to import a supported subset.",
     ),
@@ -83089,13 +83107,15 @@ export const OmegaHubV1ReviewVersionsYankCreateBody = zod.object({
   reason: zod.string(),
 });
 
+export const omegaHubV1SubmissionsCreateBodyNotesMax = 500;
+
 export const OmegaHubV1SubmissionsCreateBody = zod.object({
   bundle: zod.instanceof(File),
   publisher: zod.string().optional(),
-  channel: zod.string().optional(),
+  channel: zod.enum(["cli", "web", "github"]).optional(),
   name: zod.string().optional(),
   version: zod.string().optional(),
-  notes: zod.string().optional(),
+  notes: zod.string().max(omegaHubV1SubmissionsCreateBodyNotesMax).optional(),
   githubCommit: zod.string().optional(),
 });
 
@@ -90333,9 +90353,20 @@ export const SimulateApiAgentFixEngineCandidatesParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiAgentFixEngineCandidatesBodyAttemptMax = 32767;
+
+export const simulateApiAgentFixEngineCandidatesBodySummaryDefault = ``;
+export const simulateApiAgentFixEngineCandidatesBodySummaryMax = 4000;
+
 export const SimulateApiAgentFixEngineCandidatesBody = zod.object({
-  attempt: zod.number(),
-  summary: zod.string().optional(),
+  attempt: zod
+    .number()
+    .min(1)
+    .max(simulateApiAgentFixEngineCandidatesBodyAttemptMax),
+  summary: zod
+    .string()
+    .max(simulateApiAgentFixEngineCandidatesBodySummaryMax)
+    .default(simulateApiAgentFixEngineCandidatesBodySummaryDefault),
   tree: zod.instanceof(File),
 });
 
@@ -90546,8 +90577,12 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
           .object({
             accepted: zod.boolean(),
             reason: zod.string().min(1),
-            target_pass_rate: zod.array(zod.number()).optional(),
-            held_back_pass_rate: zod.array(zod.number()).optional(),
+            target_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
+            held_back_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
             must_pass_regressions: zod.array(zod.string().min(1)),
             must_pass_within_noise: zod
               .array(zod.string().min(1))
@@ -92710,8 +92745,12 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
               zod.object({
                 accepted: zod.boolean(),
                 reason: zod.string().min(1),
-                target_pass_rate: zod.array(zod.number()).optional(),
-                held_back_pass_rate: zod.array(zod.number()).optional(),
+                target_pass_rate: zod
+                  .union([zod.array(zod.number()), zod.null()])
+                  .optional(),
+                held_back_pass_rate: zod
+                  .union([zod.array(zod.number()), zod.null()])
+                  .optional(),
                 must_pass_regressions: zod.array(zod.string().min(1)),
                 must_pass_within_noise: zod
                   .array(zod.string().min(1))
@@ -92952,14 +92991,26 @@ export const SimulateApiAgentFixRunsCreateBody = zod.object({
 checks it as a short Epoch: no model proposes a change, but each check runs the
 agent on the run's cases and uses credits. Read its verdict.
  */
+export const simulateApiAgentFixRunsSubmitAttemptBodySummaryDefault = ``;
+export const simulateApiAgentFixRunsSubmitAttemptBodySummaryMax = 2000;
+
+export const simulateApiAgentFixRunsSubmitAttemptBodyBaseCommitDefault = ``;
+export const simulateApiAgentFixRunsSubmitAttemptBodyBaseCommitMax = 64;
+
 export const simulateApiAgentFixRunsSubmitAttemptBodyLockedPathsItemMax = 512;
+
+export const simulateApiAgentFixRunsSubmitAttemptBodyBudgetCreditsMax = 500;
 
 export const SimulateApiAgentFixRunsSubmitAttemptBody = zod.object({
   source_run_id: zod.guid(),
-  summary: zod.string().optional(),
+  summary: zod
+    .string()
+    .max(simulateApiAgentFixRunsSubmitAttemptBodySummaryMax)
+    .default(simulateApiAgentFixRunsSubmitAttemptBodySummaryDefault),
   base_commit: zod
     .string()
-    .optional()
+    .max(simulateApiAgentFixRunsSubmitAttemptBodyBaseCommitMax)
+    .default(simulateApiAgentFixRunsSubmitAttemptBodyBaseCommitDefault)
     .describe(
       "A GitHub agent's change is refused unless this is the brief's base_commit.",
     ),
@@ -92973,11 +93024,13 @@ export const SimulateApiAgentFixRunsSubmitAttemptBody = zod.object({
     .optional(),
   budget_credits: zod
     .number()
+    .min(1)
+    .max(simulateApiAgentFixRunsSubmitAttemptBodyBudgetCreditsMax)
     .optional()
     .describe(
       "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
     ),
-  tree: zod.instanceof(File),
+  tree: zod.instanceof(Blob),
 });
 
 /**
@@ -94110,8 +94163,12 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
           zod.object({
             accepted: zod.boolean(),
             reason: zod.string().min(1),
-            target_pass_rate: zod.array(zod.number()).optional(),
-            held_back_pass_rate: zod.array(zod.number()).optional(),
+            target_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
+            held_back_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
             must_pass_regressions: zod.array(zod.string().min(1)),
             must_pass_within_noise: zod
               .array(zod.string().min(1))
@@ -94914,8 +94971,12 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
           zod.object({
             accepted: zod.boolean(),
             reason: zod.string().min(1),
-            target_pass_rate: zod.array(zod.number()).optional(),
-            held_back_pass_rate: zod.array(zod.number()).optional(),
+            target_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
+            held_back_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
             must_pass_regressions: zod.array(zod.string().min(1)),
             must_pass_within_noise: zod
               .array(zod.string().min(1))
@@ -95799,8 +95860,12 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
           zod.object({
             accepted: zod.boolean(),
             reason: zod.string().min(1),
-            target_pass_rate: zod.array(zod.number()).optional(),
-            held_back_pass_rate: zod.array(zod.number()).optional(),
+            target_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
+            held_back_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
             must_pass_regressions: zod.array(zod.string().min(1)),
             must_pass_within_noise: zod
               .array(zod.string().min(1))
@@ -96605,12 +96670,31 @@ export const SimulateApiAlkSimulateCallExecutionsRecordingUploadParams =
     call_execution_id: zod.string(),
   });
 
+export const simulateApiAlkSimulateCallExecutionsRecordingUploadBodyFilenameMax = 200;
+
+export const simulateApiAlkSimulateCallExecutionsRecordingUploadBodySha256RegExp =
+  new RegExp("^(?:sha256:)?[0-9a-fA-F]{64}$");
+export const simulateApiAlkSimulateCallExecutionsRecordingUploadBodyKindDefault = `combined`;
+
 export const SimulateApiAlkSimulateCallExecutionsRecordingUploadBody =
   zod.object({
     file: zod.instanceof(File),
-    filename: zod.string().optional(),
-    sha256: zod.string().optional(),
-    kind: zod.string().optional(),
+    filename: zod
+      .string()
+      .max(simulateApiAlkSimulateCallExecutionsRecordingUploadBodyFilenameMax)
+      .optional(),
+    sha256: zod
+      .string()
+      .min(1)
+      .regex(
+        simulateApiAlkSimulateCallExecutionsRecordingUploadBodySha256RegExp,
+      )
+      .optional(),
+    kind: zod
+      .enum(["combined", "stereo", "customer", "assistant"])
+      .default(
+        simulateApiAlkSimulateCallExecutionsRecordingUploadBodyKindDefault,
+      ),
   });
 
 export const simulateApiAlkSimulateCallExecutionsRecordingUploadResponseStatusDefault =
@@ -119423,16 +119507,21 @@ export const SimulateApiHarnessEnvironmentsUploadFileParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiHarnessEnvironmentsUploadFileBodyExpectedRevisionMin = 0;
+
 export const SimulateApiHarnessEnvironmentsUploadFileBody = zod.object({
   file: zod.instanceof(File),
   kind: zod
-    .string()
+    .enum(["knowledge"])
     .describe(
       "What the file is for: `knowledge`, a document an actor may be given to read.",
     ),
-  expected_revision: zod.number().optional(),
+  expected_revision: zod
+    .number()
+    .min(simulateApiHarnessEnvironmentsUploadFileBodyExpectedRevisionMin)
+    .optional(),
   role: zod
-    .string()
+    .enum(["policy", "seed_records", "evaluator_only"])
     .optional()
     .describe(
       "The file's role: `policy` (a policy or reference), `seed_records` (records the world starts with) or `evaluator_only` (kept from the agent and every actor). Left out, the file has no role.",
@@ -123597,16 +123686,38 @@ export const SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadPara
     id: zod.string(),
   });
 
+export const simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyIdempotencyKeyMax = 128;
+
+export const simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTargetTableMax = 255;
+
+export const simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyExpectedDraftRevisionMin = 0;
+
 export const SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBody =
   zod.object({
     import_ref: zod.guid().optional(),
-    expected_revision: zod.number().optional(),
-    idempotency_key: zod.string().optional(),
+    expected_revision: zod.number().min(1).optional(),
+    idempotency_key: zod
+      .string()
+      .min(1)
+      .max(
+        simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyIdempotencyKeyMax,
+      )
+      .optional(),
     expected_environment_version_id: zod.guid(),
-    target_table: zod.string().optional(),
+    target_table: zod
+      .string()
+      .min(1)
+      .max(
+        simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTargetTableMax,
+      )
+      .optional(),
     expected_draft_id: zod.guid().optional(),
-    expected_draft_revision: zod.number(),
-    purpose: zod.string().optional(),
+    expected_draft_revision: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyExpectedDraftRevisionMin,
+      ),
+    purpose: zod.enum(["policy", "reference", "seed_records"]).optional(),
     file: zod.instanceof(File).optional(),
     files: zod.instanceof(File).optional(),
   });
@@ -129065,10 +129176,12 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
 selects its managed sandbox runtime.
  * @summary Provider-neutral control plane for hosted ALK harness jobs.
  */
+
 export const SimulateApiHarnessJobsSecretFileUploadBody = zod.object({
   file: zod.instanceof(File),
   environment_name: zod
     .string()
+    .min(1)
     .describe("Environment variable that will point to the mounted file."),
 });
 
