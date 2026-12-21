@@ -465,6 +465,9 @@ export default function CompareDatasetEvalsAddFeedbackForm({
       mutationFn: (formData) =>
         axios.post(endpoints.develop.eval.updateFeedback, formData),
       onSuccess: () => {
+        queryClient.invalidateQueries({
+          queryKey: ["compare-dataset-row-data"],
+        });
         handleClose();
         enqueueSnackbar("Feedback submitted successfully!", {
           variant: "success",

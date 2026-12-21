@@ -40,6 +40,11 @@ _TOMBSTONE_TRACE_CHUNK = 1000
 _TOMBSTONE_TASK_TRACES = 5000
 # How long a request waits for Temporal to accept a tombstone task.
 _QUEUE_TIMEOUT_SECONDS = 5
+# Membership pages one session tombstone run reads per session id before it
+# hands the rest to a retry. This bounds traces per run, not spans: a page's
+# traces are tombstoned with no span cap, so a very large session can still
+# run past the activity time limit.
+_SESSION_TOMBSTONE_PAGES = 20
 
 
 def span_dual_write_enabled():
@@ -141,8 +146,8 @@ def mirror_stored_spans_on_commit(span_ids, *, previous_spans=()):
     that rolls back sends nothing. The rows are then read back,
     ``_STORED_ROWS_CHUNK`` at a time, and each chunk is one insert, so the
     mirror carries what PG stored, versioned by its ``updated_at``, and holds
-    one chunk at a time. ``previous_spans`` are pre-images whose old key is
-    retired (``mirror_spans_to_clickhouse``). Outside a transaction the rows
+    one chunk at a time. ``previous_spans`` are pre-images whose old identity
+    is retired (``mirror_spans_to_clickhouse``). Outside a transaction the rows
     are read and sent at once. Nothing is read while the flag is off.
     """
     if not span_dual_write_enabled():
@@ -238,6 +243,105 @@ def tombstone_trace_spans(project_id, trace_ids):
     return written
 
 
+def retire_session_spans_on_commit(project_id, session_ids):
+    """After a CH-only session delete commits, queue tombstones for its traces.
+
+    Only the CH-only (collector) session delete calls this; the PG session
+    delete keeps its flag-gated ``retire_trace_spans_on_commit``. A CH-only
+    session has no PG ``TraceSession`` and its delete soft-deletes no PG
+    trace, so without tombstones the deleted session stays in the
+    span-derived reads (list, count, export). Hence this is not gated on the
+    span dual-write flag, only on ClickHouse being configured. Every live
+    ClickHouse trace of the session is tombstoned, including one that also
+    has a PG ``Trace`` row stamped with the session id (that row is left as
+    it is). As with traces, the commit callback only queues
+    ``tombstone_session_spans_task``: membership is read and tombstones are
+    written in the retried worker, never on the request.
+    """
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    if not collector_tombstones.clickhouse_reads_enabled():
+        return
+    ids = list(dict.fromkeys(str(sid) for sid in session_ids if sid))
+    if not ids:
+        return
+    project = str(project_id)
+
+    def retire():
+        from tracer.tasks.span_tombstones import tombstone_session_spans_task
+
+        try:
+            tombstone_session_spans_task.apply_async(
+                args=[project, ids],
+                dispatch_timeout_seconds=_QUEUE_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort; the PG delete stands
+            log.error(
+                "session_span_tombstone_not_queued",
+                n_sessions=len(ids),
+                error_type=type(exc).__name__,
+            )
+
+    transaction.on_commit(retire)
+
+
+def tombstone_session_spans(project_id, session_ids):
+    """Tombstone every live ClickHouse span of the traces in these sessions.
+
+    The body of ``tombstone_session_spans_task``. Each id is widened to its
+    ``trace_session_id_remap`` group (collector spans may carry a new id while
+    the session was deleted under its survivor id). Membership is the public
+    session delete's (``clickhouse_session_trace_ids``), read a page of
+    ``_TOMBSTONE_TASK_TRACES`` at a time; tombstoned traces drop out of the
+    next page. A full page that repeats the previous one (a lagging replica)
+    or a session still holding traces after ``_SESSION_TOMBSTONE_PAGES``
+    pages raises, so the worker retries later and continues where it stopped.
+    Failures are logged with counts and the error class only and raised
+    without their message. Returns the number of tombstones written.
+    """
+    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.public_query.session_traces import (
+        clickhouse_session_trace_ids,
+    )
+
+    ids = list(dict.fromkeys(str(sid) for sid in session_ids if sid))
+    written = 0
+    try:
+        with get_reader() as reader:
+            groups = reader.remap_groups("trace_session_id_remap", ids)
+        # The members of every touched group: the survivor and its aliases.
+        survivors = {groups.get(sid, sid) for sid in ids}
+        aliases = {raw for raw, survivor in groups.items() if survivor in survivors}
+        members = sorted(set(ids) | aliases)
+        for session_id in members:
+            previous: list[str] = []
+            for _ in range(_SESSION_TOMBSTONE_PAGES):
+                trace_ids = sorted(
+                    clickhouse_session_trace_ids(
+                        project_id, session_id, _TOMBSTONE_TASK_TRACES
+                    )
+                )
+                if not trace_ids:
+                    break
+                if trace_ids == previous:
+                    raise RuntimeError("session tombstones are not visible yet")
+                written += tombstone_trace_spans(project_id, trace_ids)
+                if len(trace_ids) < _TOMBSTONE_TASK_TRACES:
+                    break
+                previous = trace_ids
+            else:
+                raise RuntimeError("session still holds traces")
+    except Exception as exc:  # noqa: BLE001 - raised again without the message
+        log.warning(
+            "session_span_tombstone_failed",
+            n_sessions=len(ids),
+            n_spans=written,
+            error_type=type(exc).__name__,
+        )
+        raise RuntimeError("session span tombstones were not written") from None
+    return written
+
+
 def _version(row):
     # PG stores microseconds. Integer arithmetic avoids float timestamp rounding.
     delta = row.updated_at - _EPOCH
@@ -246,9 +350,8 @@ def _version(row):
     ) * 1000
 
 
-def _physical_key(row):
-    # Mirrors the table ORDER BY, including its time bucket/partition. The
-    # synthetic root can move to an earlier hour when another batch arrives.
+def _sort_key(row):
+    # Mirrors the table ORDER BY, including its time bucket/partition.
     return (
         row.project_id,
         row.observation_type,
@@ -259,11 +362,26 @@ def _physical_key(row):
     )
 
 
+def _reader_identity(row):
+    # What the trace-detail and trace-root reads group a span by: the sort key
+    # with the exact start_time, not its hour. A move inside the hour keeps the
+    # sort key but leaves the old identity live until a background merge.
+    return (
+        row.project_id,
+        row.observation_type,
+        row.service_name,
+        row.start_time,
+        row.trace_id,
+        row.id,
+    )
+
+
 def mirror_spans_to_clickhouse(spans, *, previous_spans=()):
     """Insert committed adapter rows with explicit ReplacingMergeTree versions.
 
-    Retire the old physical key when an update changes its time bucket/type;
-    otherwise a synthetic root whose earliest child changed would appear twice.
+    Retire the old identity when an update changes any part of it (exact
+    start_time, trace, type or service); otherwise a synthetic root whose
+    earliest child changed would appear twice, even inside the same hour.
     An explicit span flag overrides the cutover default independently of traces.
     A row the adapter cannot convert is skipped, not the batch. A pre-image it
     cannot convert leaves its old key in place; the current row is still sent.
@@ -271,6 +389,12 @@ def mirror_spans_to_clickhouse(spans, *, previous_spans=()):
     if not span_dual_write_enabled():
         return True
     rows = []
+    # Set when a retired row shares its live row's sort key (a move inside
+    # the hour). Insert-time dedup (optimize_on_insert) keeps one row per sort
+    # key of a block and would drop that tombstone, so such a batch is sent
+    # with the dedup off; the tombstone and its live row stay one insert.
+    # Other batches are sent exactly as before.
+    same_key_retired = False
     skipped = 0
     unretired = 0
     try:
@@ -289,11 +413,13 @@ def mirror_spans_to_clickhouse(spans, *, previous_spans=()):
                 except AdapterError:
                     unretired += 1
                 else:
-                    if _physical_key(old) != _physical_key(current):
+                    if _reader_identity(old) != _reader_identity(current):
                         # One below the live row, which stays the newest
                         # version of the span id, and still above the old
                         # row (a PG revision moves updated_at by >= 1 us).
                         old.is_deleted = 1
+                        if _sort_key(old) == _sort_key(current):
+                            same_key_retired = True
                         rows.append((*row_to_tuple(old), version - 1))
             rows.append((*row_to_tuple(current), version))
         # Counts only: the rows hold span content. PG keeps them.
@@ -302,7 +428,15 @@ def mirror_spans_to_clickhouse(spans, *, previous_spans=()):
         if unretired:
             log.warning("span_dual_write_previous_rows_skipped", n_rows=unretired)
         if rows:
-            trace_writer.insert_rows("spans", rows, list(_COLUMNS))
+            if same_key_retired:
+                trace_writer.insert_rows(
+                    "spans",
+                    rows,
+                    list(_COLUMNS),
+                    settings=trace_writer.NO_INSERT_DEDUP,
+                )
+            else:
+                trace_writer.insert_rows("spans", rows, list(_COLUMNS))
         return True
     except Exception as exc:  # noqa: BLE001 - best-effort by design
         # Best-effort: PG keeps the spans. Nothing re-sends a batch that failed

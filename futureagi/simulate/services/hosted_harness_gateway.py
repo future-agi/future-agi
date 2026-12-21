@@ -4248,6 +4248,8 @@ class FailureCause(StrEnum):
     CHAT_INGRESS_UNSUPPORTED = "chat_ingress_unsupported"
     EGRESS_BLOCKED = "egress_blocked"
     VOICE_TRANSPORT_UNSUPPORTED = "voice_transport_unsupported"
+    VOICE_AGENT_NEVER_ANSWERED = "voice_agent_never_answered"
+    VOICE_AGENT_NEVER_SPOKE = "voice_agent_never_spoke"
     TOOL_NOT_BOUND = "tool_not_bound"
 
 
@@ -5143,7 +5145,8 @@ _OTEL_EXPORT_NAMES = frozenset(
     {"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}
 )
 # Customer Future AGI URLs or credentials conflict with traceAI export because
-# simulation_mark.customer_code_environment sets FI_BASE_URL to the collector host.
+# simulation_mark.customer_code_environment sets FI_TRACES_URL and FI_BASE_URL
+# to the collector host (FI_TRACES_URL for newer traceAI, FI_BASE_URL for older).
 _TRACEAI_CUSTOMER_FI_EXACT = frozenset(
     {"FI_BASE_URL", "FI_TRACES_URL", "FI_API_KEY", "FI_SECRET_KEY"}
 )
@@ -5165,7 +5168,7 @@ _QUIET_EXPORT_REASONS = frozenset(
         "not_instrumented",
     }
 )
-_MARK_NAME = re.compile(r"(OTEL_|FI_SIMULATION_|FI_BASE_URL$)[A-Z0-9_]*")
+_MARK_NAME = re.compile(r"(OTEL_|FI_SIMULATION_|FI_TRACES_URL$|FI_BASE_URL$)[A-Z0-9_]*")
 # Credentials ride as sandbox secrets; a document that named them would put them in job.json.
 _MARK_FORBIDDEN_NAMES = frozenset(
     {
@@ -10713,6 +10716,64 @@ class HostedHarnessGateway:
                     conversation_id,
                 )
 
+    @staticmethod
+    def _read_chat_sandbox_spend(
+        conversation_id: Any,
+        sandbox: Any,
+        *,
+        provider_ref: str | None = None,
+        job: HostedHarnessJob | None = None,
+        attempt: HostedHarnessAttempt | None = None,
+    ) -> None:
+        """Read the guest's spend ledgers from a chat sandbox before deleting it.
+
+        Attempt-scoped leases delegate to ``_read_harness_spend`` so attempt billing
+        captures the final ledger. Chat-only sandboxes (``attempt is None``) are already
+        billed per turn via ``bill_builder_turn`` (``HostedHarnessBuilderTurnUsage``), so
+        their guest ledgers are stored in the non-billed job-level audit map
+        ``harness_spend.chat_sandbox_ledgers`` keyed by ``sandbox_ref`` rather than
+        folded into billed ``attempts[N]`` totals or stages.
+
+        Never raises: a leaked sandbox costs more than the figure it was holding.
+        """
+        from types import SimpleNamespace
+
+        try:
+            if attempt is not None:
+                _read_harness_spend(attempt, sandbox)
+                return
+            target_job = job
+            if target_job is None:
+                conversation = (
+                    HostedHarnessConversation.no_workspace_objects.select_related("job")
+                    .filter(id=conversation_id)
+                    .first()
+                )
+                target_job = getattr(conversation, "job", None)
+            if target_job is None:
+                return
+            sandbox_ref = str(
+                provider_ref or getattr(sandbox, "id", "") or ""
+            ).strip() or str(conversation_id)
+            target = SimpleNamespace(id=f"chat-{conversation_id}")
+            cli = _read_ledger(target, sandbox, _AUTHORING_SPEND_PATH)
+            builder = _read_ledger(target, sandbox, _BUILDER_SPEND_PATH)
+            if cli is None and builder is None:
+                logger.debug(
+                    "no chat sandbox ledger to read conversation=%s sandbox=%s",
+                    conversation_id,
+                    sandbox_ref,
+                )
+                return
+            _record_chat_sandbox_spend(
+                target_job, sandbox_ref, cli=cli, builder=builder
+            )
+        except Exception:  # noqa: BLE001 - never raises; see _read_harness_spend
+            logger.exception(
+                "chat sandbox spend could not be read conversation=%s",
+                conversation_id,
+            )
+
     def _delete_chat_sandbox(
         self,
         provider_ref: str,
@@ -10743,15 +10804,13 @@ class HostedHarnessGateway:
                 ),
             )
         try:
-            deleted = bool(
-                self.client.delete(
-                    self.client.get(
-                        provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
-                    ),
-                    timeout=120,
-                    wait=True,
-                )
+            sandbox = self.client.get(
+                provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
             )
+            self._read_chat_sandbox_spend(
+                conversation_id, sandbox, provider_ref=provider_ref
+            )
+            deleted = bool(self.client.delete(sandbox, timeout=120, wait=True))
         except SandboxNotFoundError:
             deleted = True
         except Exception:
@@ -14787,15 +14846,21 @@ class HostedHarnessGateway:
         ).first()
         if conversation is None:
             return
-        lease = HostedHarnessConversationLease.no_workspace_objects.filter(
-            # A design's chat lives in its attempt's sandbox without being control-only.
-            Q(control_only=True) | Q(attempt__isnull=False),
-            conversation=conversation,
-            state__in=(
-                HostedHarnessConversationLease.State.STARTING,
-                HostedHarnessConversationLease.State.ACTIVE,
-            ),
-        ).first()
+        lease = (
+            HostedHarnessConversationLease.no_workspace_objects.select_related(
+                "attempt"
+            )
+            .filter(
+                # A design's chat lives in its attempt's sandbox without being control-only.
+                Q(control_only=True) | Q(attempt__isnull=False),
+                conversation=conversation,
+                state__in=(
+                    HostedHarnessConversationLease.State.STARTING,
+                    HostedHarnessConversationLease.State.ACTIVE,
+                ),
+            )
+            .first()
+        )
         if lease is None:
             return
         provider_ref = str(lease.provider_ref or "")
@@ -14816,6 +14881,13 @@ class HostedHarnessGateway:
                 return
             else:
                 try:
+                    self._read_chat_sandbox_spend(
+                        conversation.id,
+                        sandbox,
+                        provider_ref=provider_ref,
+                        job=job,
+                        attempt=lease.attempt,
+                    )
                     absent = self.client.delete(sandbox, timeout=120, wait=True)
                     if not absent:
                         try:
@@ -16055,9 +16127,7 @@ def _read_harness_spend(attempt: HostedHarnessAttempt, sandbox) -> None:
         logger.exception("harness ledger could not be recorded attempt=%s", attempt.id)
 
 
-def _read_ledger(
-    attempt: HostedHarnessAttempt, sandbox, path: str
-) -> dict[str, Any] | None:
+def _read_ledger(attempt: Any, sandbox: Any, path: str) -> dict[str, Any] | None:
     """One spend ledger from the sandbox, or None.
 
     No ledger is the ordinary case (an early failure, or an attempt with no builder chat), so
@@ -16204,6 +16274,48 @@ def _ledger_snapshot(ledger: Any) -> dict[str, Any] | None:
     return {"total_usd": total, "unpriced_turns": unpriced, "stages": stages}
 
 
+_STAGE_MONOTONIC_COUNTERS = (
+    "tokens_in",
+    "tokens_out",
+    "tokens_cached",
+    "usd",
+    "turns",
+)
+
+
+def _snapshot_regressed(snapshot: dict[str, Any], kept: dict[str, Any]) -> bool:
+    """Return True when a fresh ledger read shows a reset relative to ``kept``."""
+    if snapshot["total_usd"] < kept["total_usd"]:
+        return True
+    if snapshot["unpriced_turns"] < kept["unpriced_turns"]:
+        return True
+    kept_stages = {
+        stage.get("stage"): stage
+        for stage in kept.get("stages") or []
+        if isinstance(stage, dict)
+    }
+    fresh_stages = {
+        stage.get("stage"): stage
+        for stage in snapshot.get("stages") or []
+        if isinstance(stage, dict)
+    }
+    for stage_name, kept_stage in kept_stages.items():
+        fresh_stage = fresh_stages.get(stage_name)
+        if fresh_stage is None:
+            return True
+        for counter in _STAGE_MONOTONIC_COUNTERS:
+            if counter not in kept_stage:
+                continue
+            try:
+                kept_val = float(kept_stage.get(counter) or 0)
+                fresh_val = float(fresh_stage.get(counter) or 0)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if fresh_val < kept_val:
+                return True
+    return False
+
+
 def _record_harness_spend(
     job: HostedHarnessJob,
     attempt_number: int = 1,
@@ -16243,6 +16355,13 @@ def _record_harness_spend(
             if isinstance(recorded, dict)
             else {}
         )
+        existing_chat_ledgers = (
+            dict(recorded["chat_sandbox_ledgers"])
+            if isinstance(recorded, dict)
+            and isinstance(recorded.get("chat_sandbox_ledgers"), dict)
+            and recorded["chat_sandbox_ledgers"]
+            else None
+        )
         mine = attempts.get(key)
         mine = mine if isinstance(mine, dict) else {}
         held = mine.get("sources")
@@ -16263,11 +16382,14 @@ def _record_harness_spend(
             kept = _ledger_snapshot(sources.get(name))
             if kept is None:
                 sources[name] = snapshot
-            elif authoring_ledger_rank(snapshot) < authoring_ledger_rank(kept):
-                # Fewer stage tokens indicate the in-sandbox process restarted with a
-                # fresh ledger; archive the earlier ledger so it stays billed. Ranking on
-                # token counts keeps the poll pricing-free, and a forged guest total
-                # cannot replace billable stages with an empty ledger.
+            elif authoring_ledger_rank(snapshot) < authoring_ledger_rank(
+                kept
+            ) or _snapshot_regressed(snapshot, kept):
+                # Fewer stage tokens, a lower total, fewer unpriced turns, or regressed
+                # stage counters indicate the in-sandbox process restarted with a fresh
+                # ledger; archive the earlier ledger so its spend and token evidence stay
+                # billed. Ranking on token counts keeps the poll pricing-free, and a forged
+                # guest total cannot replace billable stages with an empty ledger.
                 completed_sources.setdefault(name, []).append(kept)
                 sources[name] = snapshot
             else:
@@ -16298,7 +16420,7 @@ def _record_harness_spend(
         if completed_sources:
             attempt_entry["completed_sources"] = completed_sources
         attempts[key] = attempt_entry
-        updated_spend = {
+        updated_spend: dict[str, Any] = {
             "total_usd": round(
                 sum(float(one.get("total_usd") or 0.0) for one in attempts.values()),
                 6,
@@ -16307,6 +16429,91 @@ def _record_harness_spend(
                 int(one.get("unpriced_turns") or 0) for one in attempts.values()
             ),
             "attempts": attempts,
+        }
+        if existing_chat_ledgers:
+            updated_spend["chat_sandbox_ledgers"] = existing_chat_ledgers
+        if recorded == updated_spend:
+            return False
+        metadata["harness_spend"] = updated_spend
+        payload["metadata"] = metadata
+        locked.payload = payload
+        locked.save(update_fields=["payload", "updated_at"])
+    job.payload = locked.payload
+    job.updated_at = locked.updated_at
+    return True
+
+
+def _record_chat_sandbox_spend(
+    job: HostedHarnessJob,
+    sandbox_ref: str,
+    *,
+    cli: Any = None,
+    builder: Any = None,
+) -> bool:
+    """Persist a chat-only sandbox's guest ledgers in a non-billed job-level audit map.
+
+    Chat-only sandbox turns are already billed once per turn by ``bill_builder_turn``
+    (``HostedHarnessBuilderTurnUsage``). Storing the guest ledger under
+    ``harness_spend.chat_sandbox_ledgers[sandbox_ref]`` keeps the audit snapshot
+    idempotent across retries and attempt numbers without folding it into billed
+    ``attempts[N]`` stages or totals.
+    """
+    from simulate.services.harness_usage import authoring_ledger_rank
+
+    fresh = {
+        name: snapshot
+        for name, ledger in (("cli", cli), ("builder", builder))
+        if (snapshot := _ledger_snapshot(ledger)) is not None
+    }
+    if not fresh:
+        return False
+    ref_key = str(sandbox_ref or "").strip()
+    if not ref_key:
+        return False
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        payload = dict(locked.payload or {})
+        metadata = dict(payload.get("metadata") or {})
+        recorded = metadata.get("harness_spend")
+        attempts = (
+            dict((recorded or {}).get("attempts") or {})
+            if isinstance(recorded, dict)
+            else {}
+        )
+        raw_chat = (
+            recorded.get("chat_sandbox_ledgers") if isinstance(recorded, dict) else None
+        )
+        chat_ledgers = dict(raw_chat) if isinstance(raw_chat, dict) else {}
+        existing = chat_ledgers.get(ref_key)
+        held = existing.get("sources") if isinstance(existing, dict) else None
+        sources = dict(held) if isinstance(held, dict) else {}
+        for name, snapshot in fresh.items():
+            kept = _ledger_snapshot(sources.get(name))
+            if kept is None:
+                sources[name] = snapshot
+            elif authoring_ledger_rank(snapshot) >= authoring_ledger_rank(kept):
+                sources[name] = snapshot
+        combined = _combined_spend(sources.get("cli"), sources.get("builder"))
+        if combined is None:
+            return False
+        chat_ledgers[ref_key] = {
+            "total_usd": round(float(combined.get("total_usd") or 0.0), 6),
+            "unpriced_turns": int(combined.get("unpriced_turns") or 0),
+            "stages": combined.get("stages") or [],
+            "sources": sources,
+        }
+        updated_spend: dict[str, Any] = {
+            "total_usd": round(
+                sum(float(one.get("total_usd") or 0.0) for one in attempts.values()),
+                6,
+            ),
+            "unpriced_turns": sum(
+                int(one.get("unpriced_turns") or 0) for one in attempts.values()
+            ),
+            "attempts": attempts,
+            "chat_sandbox_ledgers": chat_ledgers,
         }
         if recorded == updated_spend:
             return False
