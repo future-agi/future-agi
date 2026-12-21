@@ -100,9 +100,10 @@ class LLMPromptRunner(BaseNodeRunner):
                     "Link a prompt version to this node before execution."
                 )
 
-            prompt_config = ptn.prompt_version.prompt_config_snapshot
-            if not prompt_config:
+            snapshot = ptn.prompt_version.prompt_config_snapshot
+            if not isinstance(snapshot, dict) or not snapshot:
                 raise ValueError("PromptVersion has empty prompt_config_snapshot")
+            prompt_config = snapshot
 
         configuration = prompt_config.get("configuration", {})
 

@@ -80,11 +80,13 @@ export default function TestNodePanel({
         disabled={disabled}
         startIcon={
           <Iconify
-            icon={open ? "eva:chevron-up-fill" : "eva:chevron-down-fill"}
+            icon={
+              open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
+            }
             width={16}
           />
         }
-        sx={{ color: "text.secondary", fontWeight: "fontWeightMedium" }}
+        sx={{ color: "text.secondary" }}
       >
         Test this node
       </Button>

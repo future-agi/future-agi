@@ -62,9 +62,7 @@ class TestTestNodeAPI:
                     {
                         "id": "msg-0",
                         "role": "user",
-                        "content": [
-                            {"type": "text", "text": "Say hi to {{name}}"}
-                        ],
+                        "content": [{"type": "text", "text": "Say hi to {{name}}"}],
                     }
                 ],
                 "model": "gpt-4o-mini",
