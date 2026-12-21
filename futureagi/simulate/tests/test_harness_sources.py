@@ -2864,3 +2864,95 @@ def test_manual_retry_cap_and_per_environment_generation_cap(
         ).count()
         == 2
     )
+
+
+def test_source_reseal_accepts_with_state_stamp_and_rejects_stale_state(monkeypatch):
+    agent_source = "a" * 64
+    old_seal = "sha256:" + "1" * 64
+    new_seal = "sha256:" + "2" * 64
+    schema_digest = "sha256:" + "3" * 64
+    pin = {
+        "id": "snapshot-state",
+        "digest": "sha256:" + "4" * 64,
+        "schema_digest": schema_digest,
+    }
+    default_sealed = {
+        assembly.SEALED_MANIFEST: json.dumps(
+            {"digest": old_seal, "provenance": {"source_digest": agent_source}}
+        ).encode(),
+    }
+    environment = {
+        "contract.json": b'{"version": 1}',
+        "state.json": b'{"seed": 1}',
+        "reviewed-source.json": harness_sources._canonical(pin),
+    }
+    suite = {"scenarios/s1/scenario.json": b'{"scenario_key": "s1"}'}
+    default_split = archives.SplitArchive(
+        environment=environment, suite=suite, sealed=default_sealed
+    )
+    monkeypatch.setattr(drafts, "_default_authoring", lambda _owner: default_split)
+
+    def _run_seal(stamp_for_tree):
+        def _execute(payload):
+            tree = archives.read_archive(
+                base64.b64decode(payload["authoring_archive_base64"])
+            )
+            given = archives.split_authoring(tree)
+            sealed = {
+                assembly.SEALED_MANIFEST: json.dumps(
+                    {
+                        "digest": new_seal,
+                        "provenance": {"source_digest": agent_source},
+                        "metadata": {
+                            "sealed_from": stamp_for_tree(tree),
+                            "reviewed_source": pin,
+                        },
+                    }
+                ).encode(),
+                "environment-bundle/reviewed-source.json": harness_sources._canonical(
+                    pin
+                ),
+            }
+            output = archives.compose(given.environment, given.suite, sealed)
+            return {
+                "ok": True,
+                "result": {
+                    "authoring_archive_base64": base64.b64encode(
+                        archives.pack_archive(output)
+                    ).decode(),
+                    "bundle_digest": new_seal,
+                    "reviewed_source": pin,
+                },
+            }
+
+        monkeypatch.setattr(harness_sources, "execute_source_request", _execute)
+        return harness_source_generation._seal(
+            SimpleNamespace(),
+            environment,
+            suite,
+            snapshot={
+                "data": {"snapshot_id": pin["id"], "snapshot_digest": pin["digest"]}
+            },
+            result={
+                "snapshot_id": pin["id"],
+                "snapshot_digest": pin["digest"],
+                "source_task": "task",
+            },
+            schema_digest=schema_digest,
+            generated_keys=["s1"],
+            requested_count=1,
+        )
+
+    packed, digest = _run_seal(
+        lambda tree: drafts.sealed_from(tree, inputs=drafts._RESEAL_INPUTS_WITH_STATE)
+    )
+    assert digest == new_seal
+    assert b"state.json" in packed or "state.json" in archives.read_archive(packed)
+
+    stale_stamp = drafts.sealed_from(
+        {**environment, **suite, "state.json": b'{"seed": 2}'},
+        inputs=drafts._RESEAL_INPUTS_WITH_STATE,
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        _run_seal(lambda _tree: stale_stamp)
+    assert exc_info.value.code == "source_generation_unsealed"

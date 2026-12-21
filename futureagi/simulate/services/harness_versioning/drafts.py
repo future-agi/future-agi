@@ -516,6 +516,7 @@ UNBUNDLED = frozenset(
 
 # Rolling-deploy transition: accept stamps computed with ``state.json`` alongside
 # ``RESEAL_INPUTS`` before ALK adds ``state.json`` to its ``RESEAL_INPUTS``.
+# TODO(rollout): remove the without-state digest in step 3 once ALK stamps state.json.
 _RESEAL_INPUTS_WITH_STATE = RESEAL_INPUTS | frozenset({"state.json"})
 
 
@@ -536,6 +537,14 @@ def sealed_from(
     )
 
 
+def stamp_matches(stamp: object, files: Mapping[str, bytes]) -> bool:
+    """Whether ``stamp`` matches the reseal-input digest of ``files`` (with or without ``state.json``)."""
+    return isinstance(stamp, str) and stamp in (
+        sealed_from(files),
+        sealed_from(files, inputs=_RESEAL_INPUTS_WITH_STATE),
+    )
+
+
 def _sealed_metadata(split: archives.SplitArchive) -> dict[str, Any]:
     try:
         manifest = json.loads(split.sealed[SEALED_MANIFEST])
@@ -547,13 +556,9 @@ def _sealed_metadata(split: archives.SplitArchive) -> dict[str, Any]:
 
 def _stamped(split: archives.SplitArchive) -> bool:
     """Whether the bundle says it was sealed from this tree's reseal inputs."""
-    stamp = _sealed_metadata(split).get("sealed_from")
-    if not isinstance(stamp, str):
-        return False
-    files = {**split.environment, **split.suite}
-    return stamp in (
-        sealed_from(files),
-        sealed_from(files, inputs=_RESEAL_INPUTS_WITH_STATE),
+    return stamp_matches(
+        _sealed_metadata(split).get("sealed_from"),
+        {**split.environment, **split.suite},
     )
 
 
