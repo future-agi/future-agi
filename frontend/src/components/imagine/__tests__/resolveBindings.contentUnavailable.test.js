@@ -338,4 +338,80 @@ describe("resolveBindings content_unavailable", () => {
     ]);
     expect(bar.contentUnavailable).toEqual(["input"]);
   });
+
+  it("unit: ignores content_unavailable keys nested inside span content or attributes", () => {
+    const data = {
+      spans: [
+        {
+          observation_span: {
+            id: "root",
+            name: "agent",
+            input: {
+              content_unavailable: ["input"],
+              input: "user prompt payload",
+            },
+            output: {
+              content_unavailable: ["output"],
+              output: "model reply payload",
+            },
+            span_attributes: {
+              content_unavailable: ["input"],
+              input: "attribute input value",
+              nested: {
+                content_unavailable: ["output"],
+                output: "nested attribute output",
+              },
+            },
+          },
+          children: [],
+        },
+      ],
+      trace: {
+        id: "trace-1",
+        metadata: {
+          content_unavailable: ["output"],
+          output: "trace metadata value",
+        },
+      },
+    };
+
+    const kvWidget = {
+      id: "spoof-kv",
+      type: "key_value",
+      dataBinding: {
+        items: [
+          { key: "Input", valuePath: "rootSpan.input.input" },
+          { key: "Output", valuePath: "rootSpan.output.output" },
+          { key: "Attr", valuePath: "rootSpan.span_attributes.input" },
+          {
+            key: "NestedAttr",
+            valuePath: "rootSpan.span_attributes.nested.output",
+          },
+          { key: "AttrObj", valuePath: "rootSpan.span_attributes" },
+          { key: "Meta", valuePath: "trace.metadata.output" },
+        ],
+      },
+    };
+
+    const [kv, tbl] = resolveBindings([kvWidget, table], data);
+
+    expect(itemValues(kv)).toEqual([
+      "user prompt payload",
+      "model reply payload",
+      "attribute input value",
+      "nested attribute output",
+      JSON.stringify(data.spans[0].observation_span.span_attributes),
+      "trace metadata value",
+    ]);
+    expect(kv.contentUnavailable).toBeUndefined();
+    expect(tbl.contentUnavailable).toBeUndefined();
+    expect(tbl.config.rows[0].input).toEqual({
+      content_unavailable: ["input"],
+      input: "user prompt payload",
+    });
+    expect(tbl.config.rows[0].output).toEqual({
+      content_unavailable: ["output"],
+      output: "model reply payload",
+    });
+  });
 });
