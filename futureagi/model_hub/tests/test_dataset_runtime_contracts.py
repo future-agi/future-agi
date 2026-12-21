@@ -159,6 +159,19 @@ def test_dataset_table_query_contract_rejects_legacy_camel_query_param_keys():
 
     assert not serializer.is_valid()
     assert "columnConfigOnly" in serializer.errors
+    assert serializer.errors["columnConfigOnly"] == ["Unknown field."]
+
+
+@pytest.mark.parametrize(
+    "param_name", ["page", "page_index", "page_no", "offset", "limit"]
+)
+def test_dataset_table_query_contract_hints_on_unknown_page_params(param_name):
+    serializer = DatasetTableQuerySerializer(data=_query_data({param_name: "2"}))
+
+    assert not serializer.is_valid()
+    assert serializer.errors[param_name] == [
+        "Unknown field. Use page_size and current_page_index (starts at 0)."
+    ]
 
 
 def test_dataset_table_query_contract_rejects_legacy_camel_sort_keys():
@@ -992,3 +1005,33 @@ def test_add_rows_accepts_a_row_without_cells(auth_client, user, workspace):
     assert len(rows) == 2
     assert Cell.objects.get(row=rows[0], column=column).value == ""
     assert Cell.objects.get(row=rows[1], column=column).value == "hi"
+
+
+@pytest.mark.django_db
+def test_dataset_table_rejects_page_param_with_accepted_param_names(
+    auth_client, user, workspace
+):
+    dataset = Dataset.objects.create(
+        name="Pagination Hint Dataset",
+        organization=user.organization,
+        workspace=workspace,
+        user=user,
+        column_order=[],
+        column_config={},
+    )
+
+    response = auth_client.get(
+        f"/model-hub/develops/{dataset.id}/get-dataset-table/",
+        {"page": "2"},
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    body = response.json()
+    assert body["status"] is False
+    assert body["type"] == "validation_error"
+    assert body["details"]["page"] == [
+        "Unknown field. Use page_size and current_page_index (starts at 0)."
+    ]
+    assert "page_size" in body["message"]
+    assert "current_page_index" in body["message"]
+    assert "starts at 0" in body["message"]
