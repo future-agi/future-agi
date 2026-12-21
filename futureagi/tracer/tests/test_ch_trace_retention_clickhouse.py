@@ -12,6 +12,7 @@ from accounts.models import Organization
 from conftest import _ch_test_native_client, _ch_test_owned_database
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
+from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.retention import TABLES_BY_NAME, execute, run
 
 NOW = datetime(2026, 12, 15, 12, tzinfo=UTC)
@@ -105,6 +106,17 @@ def test_policy_run_drops_and_deletes_only_expired_rows(
             (uuid.uuid4(), short.id, datetime(2026, 12, 1)),
         ],
     )
+    pg_expired_drop = Trace.no_workspace_objects.create(project=short, name="drop")
+    pg_expired_delete = Trace.no_workspace_objects.create(project=short, name="delete")
+    pg_long_kept = Trace.no_workspace_objects.create(project=long, name="long-kept")
+    pg_fresh_kept = Trace.no_workspace_objects.create(project=short, name="fresh-kept")
+    for trace_obj, created_at in (
+        (pg_expired_drop, datetime(2026, 11, 1, 1, tzinfo=UTC)),
+        (pg_expired_delete, datetime(2026, 11, 2, 1, tzinfo=UTC)),
+        (pg_long_kept, datetime(2026, 11, 2, 3, tzinfo=UTC)),
+        (pg_fresh_kept, datetime(2026, 12, 10, 1, tzinfo=UTC)),
+    ):
+        Trace.no_workspace_objects.filter(pk=trace_obj.pk).update(created_at=created_at)
     tables = [TABLES_BY_NAME["spans"], TABLES_BY_NAME["traces"]]
     common = {
         "client": ch,
@@ -124,9 +136,15 @@ def test_policy_run_drops_and_deletes_only_expired_rows(
     ]
     assert check["unknown_projects"] == 1
     assert _counts(ch, "spans") == {"20261101": 2, "20261102": 4, "20261210": 1}
+    assert Trace.all_objects.get(pk=pg_expired_drop.pk).deleted is False
 
     summary = run(apply=True, executor=partial(execute, poll_seconds=0.2), **common)
     assert summary["applied"] == 3 and summary["stopped"] is None
+    assert summary["pg_traces_deleted"] == 2
+    assert Trace.all_objects.get(pk=pg_expired_drop.pk).deleted is True
+    assert Trace.all_objects.get(pk=pg_expired_delete.pk).deleted is True
+    assert Trace.all_objects.get(pk=pg_long_kept.pk).deleted is False
+    assert Trace.all_objects.get(pk=pg_fresh_kept.pk).deleted is False
     assert "20261101" not in _parts(ch, "spans")
     assert _counts(ch, "spans") == {"20261102": 2, "20261210": 1}
     assert {
@@ -165,6 +183,7 @@ def test_delete_with_more_project_ids_than_the_default_query_size(ch):
         max_bytes=1024**3,
         tables=[TABLES_BY_NAME["traces"]],
         executor=partial(execute, poll_seconds=0.2),
+        pg_retirer=lambda _action: 0,
     )
     assert summary["applied"] == 1 and summary["stopped"] is None
     assert ch.execute("SELECT toString(project_id) FROM traces") == [(kept,)]

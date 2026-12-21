@@ -26,7 +26,11 @@ def fixed_store(settings):
     with (
         mock.patch.object(retention, "v2_client", return_value=ch),
         mock.patch.object(retention, "enforcement_mode", return_value="fixed"),
+        mock.patch.object(
+            retention, "soft_delete_expired_pg_traces", return_value=0
+        ) as pg_retire,
     ):
+        ch.pg_retire = pg_retire
         yield ch
 
 
@@ -41,12 +45,14 @@ def test_default_is_a_check_that_issues_no_alter(fixed_store):
     assert "spans 20200101 drop" in output
     assert "check only: nothing changed" in output
     assert fixed_store.alters == []
+    fixed_store.pg_retire.assert_not_called()
 
 
 def test_check_flag_issues_no_alter(fixed_store):
     output = _call("--check")
     assert fixed_store.alters == []
     assert "  org=* window=30d cutoff=" in output
+    fixed_store.pg_retire.assert_not_called()
 
 
 def test_org_filter_is_passed_and_validated(fixed_store):
@@ -61,8 +67,11 @@ def test_org_filter_is_passed_and_validated(fixed_store):
 
 
 def test_apply_runs_each_action(fixed_store):
+    fixed_store.pg_retire.return_value = 2
     output = _call("--apply")
     assert "applied: 3 of 3" in output
+    assert "pg_traces_deleted: 6" in output
+    assert fixed_store.pg_retire.call_count == 3
     assert sorted(params["pid"] for _, params, _ in fixed_store.alters) == [
         "202001",
         "20200101",

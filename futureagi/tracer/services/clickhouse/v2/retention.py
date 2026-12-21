@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import time
+import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -27,6 +28,7 @@ logger = structlog.get_logger(__name__)
 Mode = Literal["policy", "fixed", "off"]
 Resolver = Callable[[str], "int | None"]
 ProjectOrgs = Callable[[Iterable[str]], Mapping[str, str]]
+PgRetirer = Callable[["PartitionAction"], int]
 
 UNLIMITED = -1
 # Org column of a fixed-window action, which applies to every org.
@@ -37,6 +39,9 @@ DISK_HEADROOM = 3
 QUERY_SETTINGS = {"max_query_size": 64 * 1024**2}
 PARTITION_ID = re.compile(r"^\d{6}(\d{2})?$")
 _TIME_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
+_PG_TRACE_TABLES = frozenset({"spans", "traces"})
+_PG_DELETE_BATCH_SIZE = 2000
+_PG_PROJECT_CHUNK = 1000
 
 
 @dataclass(frozen=True)
@@ -520,6 +525,145 @@ def _log(event: str, action: PartitionAction) -> None:
     logger.info(event, **action.describe())
 
 
+def _valid_uuids(values: Iterable[str]) -> list[uuid.UUID]:
+    parsed: list[uuid.UUID] = []
+    seen: set[uuid.UUID] = set()
+    for raw in values:
+        try:
+            parsed_id = uuid.UUID(str(raw))
+        except (ValueError, TypeError):
+            continue
+        if parsed_id not in seen:
+            seen.add(parsed_id)
+            parsed.append(parsed_id)
+    return parsed
+
+
+def _expired_pg_slices(
+    action: PartitionAction,
+) -> list[tuple[tuple[str, ...] | None, datetime, datetime]]:
+    """Return ``(project_ids_or_none, start, upper)`` slices removed by ``action``.
+
+    ``None`` for ``project_ids_or_none`` occurs only for fixed-mode partition
+    drops (``ALL_ORGS``). Non-primary tables (rollups, dead-letter) return empty.
+    """
+    if action.table.name not in _PG_TRACE_TABLES:
+        return []
+    start, end = partition_bounds(action.table, action.partition_id)
+    if action.kind == "drop":
+        if action.projects:
+            return [(tuple(sorted(action.projects)), start, end)]
+        if any(org == ALL_ORGS for org, _, _ in action.windows):
+            return [(None, start, end)]
+        return []
+    slices: list[tuple[tuple[str, ...] | None, datetime, datetime]] = []
+    index = 0
+    while f"p{index}" in action.params and f"c{index}" in action.params:
+        projects = tuple(str(project_id) for project_id in action.params[f"p{index}"])
+        cutoff = datetime.strptime(action.params[f"c{index}"], _TIME_FORMAT).replace(
+            tzinfo=UTC
+        )
+        upper = min(end, cutoff)
+        if projects and upper > start:
+            slices.append((projects, start, upper))
+        index += 1
+    return slices
+
+
+def soft_delete_expired_pg_traces(
+    action: PartitionAction,
+    *,
+    now: datetime | None = None,
+    batch_size: int = _PG_DELETE_BATCH_SIZE,
+) -> int:
+    """Soft-delete Postgres ``Trace`` rows (and their PG spans) matching the
+    expired ClickHouse partition slice just removed by ``action``.
+
+    Scoped strictly to the partition's ``[start, min(end, cutoff))`` window and
+    expired project ids so ``--partition`` and ``--max-gb`` runs never retire
+    Postgres rows whose ClickHouse partition has not been removed yet.
+    """
+    slices = _expired_pg_slices(action)
+    if not slices:
+        return 0
+
+    from django.db import ProgrammingError, transaction
+    from django.utils import timezone
+
+    from tracer.models.observation_span import ObservationSpan
+    from tracer.models.trace import Trace
+
+    deleted_at = now or timezone.now()
+    deleted_total = 0
+    spans_table_missing = False
+
+    for projects, start, upper in slices:
+        project_batches: list[list[uuid.UUID] | None]
+        if projects is None:
+            project_batches = [None]
+        else:
+            valid_projects = _valid_uuids(projects)
+            if not valid_projects:
+                continue
+            project_batches = [
+                valid_projects[offset : offset + _PG_PROJECT_CHUNK]
+                for offset in range(0, len(valid_projects), _PG_PROJECT_CHUNK)
+            ]
+
+        for project_batch in project_batches:
+            base_qs = Trace.no_workspace_objects.using("default").filter(
+                deleted=False,
+                created_at__gte=start,
+                created_at__lt=upper,
+            )
+            if project_batch is not None:
+                base_qs = base_qs.filter(project_id__in=project_batch)
+
+            while True:
+                batch_ids = list(
+                    base_qs.order_by("id").values_list("id", flat=True)[:batch_size]
+                )
+                if not batch_ids:
+                    break
+                if not spans_table_missing:
+                    try:
+                        with transaction.atomic(using="default"):
+                            ObservationSpan.no_workspace_objects.using(
+                                "default"
+                            ).filter(
+                                trace_id__in=batch_ids,
+                                deleted=False,
+                            ).update(deleted=True, deleted_at=deleted_at)
+                    except ProgrammingError as exc:
+                        spans_table_missing = True
+                        logger.warning(
+                            "ch_trace_retention_pg_spans_skipped",
+                            table=action.table.name,
+                            partition=action.partition_id,
+                            error_type=type(exc).__name__,
+                        )
+                updated = (
+                    Trace.no_workspace_objects.using("default")
+                    .filter(
+                        id__in=batch_ids,
+                        deleted=False,
+                    )
+                    .update(deleted=True, deleted_at=deleted_at)
+                )
+                deleted_total += int(updated)
+                if len(batch_ids) < batch_size:
+                    break
+
+    if deleted_total:
+        logger.info(
+            "ch_trace_retention_pg_traces_deleted",
+            table=action.table.name,
+            partition=action.partition_id,
+            deleted_traces=deleted_total,
+        )
+    return deleted_total
+
+
 def v2_client() -> Any:
     """A native client on the v2 trace schema (``CH25_*``), not ``CH_*``."""
     from clickhouse_driver import Client
@@ -553,6 +697,7 @@ def run(
     resolver: Resolver | None = None,
     project_orgs: ProjectOrgs | None = None,
     executor: Callable[..., None] = execute,
+    pg_retirer: PgRetirer | None = None,
 ) -> dict[str, Any]:
     """Plan every table; with ``apply`` run the actions one at a time.
 
@@ -564,6 +709,9 @@ def run(
     try:
         mode = mode or enforcement_mode()
         cluster = settings.TRACE_RETENTION_CH_CLUSTER if cluster is None else cluster
+        retire_pg = (
+            soft_delete_expired_pg_traces if pg_retirer is None else pg_retirer
+        )
         planner = Planner(
             client,
             mode=mode,
@@ -588,6 +736,7 @@ def run(
             ],
             "applied": 0,
             "skipped": 0,
+            "pg_traces_deleted": 0,
             "stopped": None,
             **planner.stats.counts(),
         }
@@ -618,6 +767,16 @@ def run(
                 break
             removed += action.bytes_on_disk
             summary["applied"] += 1
+            try:
+                summary["pg_traces_deleted"] += int(retire_pg(action))
+            except Exception as exc:
+                logger.error(
+                    "ch_trace_retention_pg_traces_failed",
+                    table=action.table.name,
+                    partition=action.partition_id,
+                    error_type=type(exc).__name__,
+                )
+                raise
         return summary
     finally:
         if owned:
