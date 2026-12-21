@@ -23,6 +23,7 @@ const ViewFullTranscript = ({
   transcript,
   agentName,
   simulatorName,
+  callType,
   simulationCallType,
 }) => {
   return (
@@ -35,8 +36,8 @@ const ViewFullTranscript = ({
     >
       <DialogTitle sx={{ display: "flex", justifyContent: "space-between" }}>
         Call Transcript
-        <IconButton onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={16} height={16} />
+        <IconButton onClick={onClose} aria-label="Close">
+          <Iconify icon="solar:close-linear" width={14} height={14} />
         </IconButton>
       </DialogTitle>
       <DialogContent sx={{ maxHeight: 300, overflowY: "auto" }}>
@@ -54,41 +55,45 @@ const ViewFullTranscript = ({
               No transcript available
             </Typography>
           </ShowComponent>
-          {transcript?.map(
-            ({
+          {transcript?.map((entry, index) => {
+            if (!entry) return null;
+            const {
               id,
               speaker_role: speakerRole,
-              content: rawContent,
-              messages,
-              createdAt,
-              endTimeSeconds,
-              startTimeSeconds,
               role,
-            }) => {
-              const content = getContentMessage(
-                simulationCallType === AGENT_TYPES.CHAT
-                  ? { messages }
-                  : { rawContent },
-                simulationCallType,
-              );
+              created_at: createdAtSnake,
+              createdAt,
+              end_time_seconds: endTimeSnake,
+              endTimeSeconds,
+              start_time_seconds: startTimeSnake,
+              startTimeSeconds,
+            } = entry;
+            const resolvedRole = speakerRole ?? role;
+            const content = getContentMessage(entry, simulationCallType);
+            const startSec = startTimeSnake ?? startTimeSeconds;
+            const endSec = endTimeSnake ?? endTimeSeconds;
+            const duration =
+              typeof startSec === "number" &&
+              typeof endSec === "number" &&
+              Number.isFinite(endSec - startSec)
+                ? Math.floor((endSec - startSec) / 1000)
+                : undefined;
 
-              return (
-                <ConversationCard
-                  key={id}
-                  role={speakerRole ?? role}
-                  content={content}
-                  align={speakerRole === "user" ? "flex-end" : "flex-start"}
-                  timeStamp={createdAt}
-                  duration={Math.floor(
-                    (endTimeSeconds - startTimeSeconds) / 1000,
-                  )}
-                  agentName={agentName}
-                  simulatorName={simulatorName}
-                  simulationCallType={simulationCallType}
-                />
-              );
-            },
-          )}
+            return (
+              <ConversationCard
+                key={id ?? index}
+                role={resolvedRole}
+                content={content}
+                align={resolvedRole === "user" ? "flex-end" : "flex-start"}
+                timeStamp={createdAtSnake ?? createdAt}
+                duration={duration}
+                agentName={agentName}
+                simulatorName={simulatorName}
+                callType={callType}
+                simulationCallType={simulationCallType}
+              />
+            );
+          })}
         </Box>
       </DialogContent>
       <DialogActions>
@@ -111,6 +116,7 @@ ViewFullTranscript.propTypes = {
   transcript: PropTypes.array,
   agentName: PropTypes.string,
   simulatorName: PropTypes.string,
+  callType: PropTypes.string,
   simulationCallType: PropTypes.string,
 };
 

@@ -69,7 +69,7 @@ export const PanelIconButton = ({
           }),
         }}
       >
-        <Iconify icon={icon} width={18} />
+        <Iconify icon={icon} width={16} />
       </IconButton>
     </span>
   </CustomTooltip>
@@ -108,7 +108,7 @@ const TabLabel = ({ label, badge }) => (
           color: "text.secondary",
           typography: "s3",
           fontWeight: 600,
-          lineHeight: "18px",
+          lineHeight: "16px",
           textAlign: "center",
           fontVariantNumeric: "tabular-nums",
         }}
@@ -147,7 +147,7 @@ const OffTabLabel = ({ label, line, lineId }) => (
       }}
     >
       {label}
-      <Iconify icon="solar:lock-linear" width={14} aria-hidden="true" />
+      <Iconify icon="solar:lock-linear" width={13} aria-hidden="true" />
       <Box component="span" id={lineId} sx={visuallyHidden}>
         {line}
       </Box>
@@ -331,7 +331,7 @@ const RowPanelShell = ({
             size="small"
             aria-label="Back to rows"
             onClick={onClose}
-            startIcon={<Iconify icon="solar:arrow-left-linear" width={18} />}
+            startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
             sx={{ color: "text.primary", minWidth: 0, px: 1 }}
           >
             Back

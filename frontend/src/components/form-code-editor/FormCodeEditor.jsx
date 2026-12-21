@@ -140,7 +140,7 @@ export const FormCodeEditor = ({
                     fontStyle: "italic",
                     pointerEvents: "none",
                     zIndex: 1,
-                    fontSize: 12,
+                    fontSize: 11,
                   }}
                 >
                   {placeholder}

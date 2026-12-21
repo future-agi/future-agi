@@ -30,7 +30,7 @@ const ContentUnavailableChip = ({
   const label = previewShown
     ? CONTENT_UNAVAILABLE_LABEL
     : CONTENT_UNAVAILABLE_VALUE;
-  const icon = <Iconify icon="solar:danger-triangle-linear" width={14} />;
+  const icon = <Iconify icon="solar:danger-triangle-linear" width={13} />;
 
   if (compact) {
     return (

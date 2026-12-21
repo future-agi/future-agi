@@ -135,7 +135,7 @@ const AddDataset = ({
               <Typography
                 sx={{
                   fontWeight: 500,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                   paddingLeft: "5px",
                 }}
@@ -152,7 +152,7 @@ const AddDataset = ({
               <Typography
                 sx={{
                   fontWeight: 500,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                   paddingLeft: "5px",
                 }}

@@ -9,7 +9,7 @@ import SvgColor from "src/components/svg-color";
 const getIconForLogs = (type) => {
   if (type === AGENT_TYPES.CHAT) {
     return (
-      <SvgColor src="/assets/icons/ic_chat_single.svg" width={18} height={18} />
+      <SvgColor src="/assets/icons/ic_chat_single.svg" width={16} height={16} />
     );
   }
 
@@ -17,8 +17,8 @@ const getIconForLogs = (type) => {
     return (
       <SvgColor
         src="/assets/icons/ic_call_inbound.svg"
-        width={18}
-        height={18}
+        width={16}
+        height={16}
       />
     );
   }
@@ -27,8 +27,8 @@ const getIconForLogs = (type) => {
     return (
       <SvgColor
         src="/assets/icons/ic_call_outbound.svg"
-        width={18}
-        height={18}
+        width={16}
+        height={16}
       />
     );
   }
@@ -37,7 +37,7 @@ const getIconForLogs = (type) => {
   return (
     <Iconify
       icon="solar:chat-round-line-linear"
-      sx={{ width: 20, height: 20, color: "status.success.fg" }}
+      sx={{ width: 18, height: 18, color: "status.success.fg" }}
     />
   );
 };

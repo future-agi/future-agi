@@ -509,7 +509,7 @@ const RowFieldsTab = ({
               InputProps={{
                 startAdornment: (
                   <InputAdornment position="start">
-                    <Iconify icon="solar:magnifer-linear" width={16} />
+                    <Iconify icon="solar:magnifer-linear" width={14} />
                   </InputAdornment>
                 ),
               }}
@@ -557,7 +557,7 @@ const RowFieldsTab = ({
                   px: 0.75,
                   borderRadius: 0.5,
                   typography: "s3",
-                  lineHeight: "20px",
+                  lineHeight: "18px",
                   bgcolor: "action.hover",
                   color: "text.primary",
                   whiteSpace: "nowrap",

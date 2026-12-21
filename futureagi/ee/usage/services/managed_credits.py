@@ -2130,12 +2130,15 @@ def _spend_fields(record: dict[str, Any]) -> tuple[str, int, dict[str, Any]]:
         # occurred_at is the settle time: never replaced by the time of a late
         # retry, which could land the spend in another period.
         raise InvalidSettlementRecord("ts_ms is required")
-    fields["occurred_at"] = (
-        datetime.fromtimestamp(ts_ms // 1000, tz=UTC)
-        + timedelta(milliseconds=ts_ms % 1000)
-        if ts_ms is not None
-        else timezone.now()
-    )
+    if ts_ms is not None:
+        try:
+            fields["occurred_at"] = datetime.fromtimestamp(
+                ts_ms // 1000, tz=UTC
+            ) + timedelta(milliseconds=ts_ms % 1000)
+        except (OverflowError, OSError, ValueError) as exc:
+            raise InvalidSettlementRecord(f"ts_ms out of range: {ts_ms}") from exc
+    else:
+        fields["occurred_at"] = timezone.now()
     if shape == SHAPE_TOOL:
         _tool_fields(record, fields)
     return str(org_id), billed, fields

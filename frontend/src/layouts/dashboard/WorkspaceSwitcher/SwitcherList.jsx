@@ -4,12 +4,12 @@ import { ButtonBase, InputBase, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 
 // Shared pieces of the workspace and organization lists in the switcher menu
-// (SHELL-CONTRACT-1122 sections 3 and 4): one-line rows with 13px text,
+// (SHELL-CONTRACT-1122 sections 3 and 4): one-line rows with 11px text,
 // the current item filled with a check at the right, the person's role in
-// 12px muted text, and a search box once a list holds more than 8 items.
+// 10px muted text, and a search box once a list holds more than 8 items.
 
 export const SEARCH_THRESHOLD = 8;
-export const ROW_HEIGHT = 32;
+export const ROW_HEIGHT = 28;
 export const NARROW_SWITCHER_QUERY = "(max-width:639.95px)";
 export const rowHeightSx = {
   height: ROW_HEIGHT,
@@ -53,15 +53,15 @@ export function filterByName(items, query, getName) {
 }
 
 export const rowTextSx = {
-  fontSize: 13,
-  lineHeight: "20px",
+  fontSize: 11,
+  lineHeight: "16px",
   fontWeight: 400,
   color: "text.primary",
 };
 
 export const roleTextSx = {
-  fontSize: 12,
-  lineHeight: "16px",
+  fontSize: 10,
+  lineHeight: "14px",
   fontWeight: 400,
   color: "text.tertiary",
   flexShrink: 0,
@@ -147,7 +147,7 @@ export function SwitcherRow({ name, role, current, disabled, onClick }) {
       {current && (
         <Iconify
           icon="solar:check-linear"
-          sx={{ width: 16, height: 16, color: "primary.main", flexShrink: 0 }}
+          sx={{ width: 14, height: 14, color: "primary.main", flexShrink: 0 }}
         />
       )}
     </ButtonBase>
@@ -172,14 +172,14 @@ export function SwitcherSearch({ label, value, onChange }) {
       startAdornment={
         <Iconify
           icon="solar:magnifier-linear"
-          sx={{ width: 16, height: 16, color: "text.disabled", mr: 1 }}
+          sx={{ width: 14, height: 14, color: "text.disabled", mr: 1 }}
         />
       }
       sx={{
         ...rowHeightSx,
         flexShrink: 0,
         px: 1,
-        fontSize: 13,
+        fontSize: 12,
         borderRadius: "6px",
         border: "1px solid",
         borderColor: "divider",

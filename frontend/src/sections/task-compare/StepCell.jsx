@@ -202,7 +202,7 @@ function StepSummary({ line, open, wrap, isBase = false }) {
           textAlign: "right",
           fontVariantNumeric: "tabular-nums",
           fontWeight: 600,
-          lineHeight: "20px",
+          lineHeight: "18px",
           color: line.firstWrong ? "error.main" : "text.disabled",
         }}
       >
@@ -225,7 +225,7 @@ function StepSummary({ line, open, wrap, isBase = false }) {
             flexShrink: 0,
             ml: -0.25,
             fontWeight: 600,
-            lineHeight: "20px",
+            lineHeight: "18px",
             color: "warning.main",
           }}
         >
@@ -239,7 +239,7 @@ function StepSummary({ line, open, wrap, isBase = false }) {
         sx={{
           minWidth: 0,
           flex: 1,
-          lineHeight: "20px",
+          lineHeight: "18px",
           color: "text.primary",
           wordBreak: "break-word",
           ...(wrap
@@ -281,7 +281,7 @@ function StepSummary({ line, open, wrap, isBase = false }) {
           flexShrink: 0,
           color: "text.secondary",
           fontVariantNumeric: "tabular-nums",
-          lineHeight: "20px",
+          lineHeight: "18px",
           whiteSpace: "nowrap",
         }}
       >
@@ -289,7 +289,7 @@ function StepSummary({ line, open, wrap, isBase = false }) {
       </Typography>
       <Iconify
         icon={g.icon}
-        width={14}
+        width={13}
         aria-label={line.final ? `${line.final}: the run ended here` : g.label}
         sx={{
           flexShrink: 0,
@@ -476,7 +476,7 @@ function ExactStep({
           <Button
             size="small"
             onClick={() => setPromptOpen(true)}
-            startIcon={<Iconify icon="solar:document-text-linear" width={14} />}
+            startIcon={<Iconify icon="solar:document-text-linear" width={13} />}
             sx={{ typography: "s3", px: 0.5, mt: 0.25, minWidth: 0 }}
           >
             Prompt
@@ -591,7 +591,7 @@ export function OneStep({
         >
           <Iconify
             icon="solar:close-circle-linear"
-            width={14}
+            width={13}
             sx={{ verticalAlign: "text-bottom", mr: 0.5 }}
           />
           <Term k="firstWrongStep">First wrong step</Term>: {keepIds(note)}
@@ -600,7 +600,7 @@ export function OneStep({
               size="small"
               color="error"
               onClick={(e) => (e.stopPropagation(), onFixStep())}
-              startIcon={<Iconify icon="solar:settings-linear" width={14} />}
+              startIcon={<Iconify icon="solar:settings-linear" width={13} />}
               sx={{ typography: "s3", ml: 1, px: 0.75, py: 0, minWidth: 0 }}
               data-testid="fix-this-step"
             >
@@ -616,7 +616,7 @@ export function OneStep({
         >
           <Iconify
             icon="solar:close-circle-linear"
-            width={14}
+            width={13}
             sx={{ verticalAlign: "text-bottom", mr: 0.5 }}
           />
           {line.failed.map(checkName).join(", ")} failed here

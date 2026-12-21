@@ -231,7 +231,7 @@ export default function StepsView({
             icon={
               next ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-up-linear"
             }
-            width={18}
+            width={16}
           />
         </IconButton>
       </CustomTooltip>
@@ -292,7 +292,7 @@ export default function StepsView({
           startAdornment={
             <Iconify
               icon="solar:magnifer-linear"
-              width={16}
+              width={14}
               sx={{ flexShrink: 0, mr: 0.75 }}
             />
           }
@@ -360,7 +360,7 @@ export default function StepsView({
         >
           <Iconify
             icon="solar:magnifier-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />
           <InputBase
@@ -396,7 +396,7 @@ export default function StepsView({
             onClick={(e) => (e.shiftKey ? diffNav.prev() : diffNav.next())}
             endIcon={
               diffNav.total ? (
-                <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
               ) : null
             }
             sx={{

@@ -1439,13 +1439,33 @@ def _resolve_ch_source_object(
 def _resolve_ch_trace_session(source_id, *, organization=None, workspace=None):
     """CH fallback for a collector ``trace_session`` (no PG row): existence +
     project_id from the CH reader, tenant-verified against PG. Returns a duck-typed
-    object (``.id`` / ``.project_id`` / ``.name``) or ``None`` (fail closed)."""
+    object (``.id`` / ``.project_id`` / ``.name``) or ``None`` (fail closed).
+
+    The read is scoped to the organization's live projects, a superset of what
+    :func:`_tenant_scoped_project` admits (that gate also requires the project
+    to be in *organization* and not deleted), so it prunes on the
+    ``trace_sessions`` sort-key prefix without changing which sessions resolve.
+    Without an organization, or with no live project in it, the gate admits
+    nothing; an empty scope would instead mean an unscoped read."""
+    from tracer.models.project import Project
     from tracer.services.clickhouse.v2.trace_session_dict_reader import (
         resolve_session_fields,
     )
 
+    if organization is None:
+        return None
+    org_project_ids = [
+        str(value)
+        for value in Project.no_workspace_objects.filter(
+            organization=organization, deleted=False
+        ).values_list("id", flat=True)
+    ]
+    if not org_project_ids:
+        return None
     try:
-        fields = resolve_session_fields([str(source_id)]).get(str(source_id))
+        fields = resolve_session_fields(
+            [str(source_id)], project_ids=org_project_ids
+        ).get(str(source_id))
     except Exception as exc:  # narrow: CH read failure → deny
         logger.warning(
             "ch_session_resolve_error",

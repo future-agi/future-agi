@@ -235,7 +235,7 @@ function AgentIcon({ agent }: { agent: AgentChoice }) {
   return icon ? (
     <Iconify
       icon={icon}
-      width={16}
+      width={14}
       sx={{ color: "text.tertiary", flexShrink: 0, mt: 0.25 }}
     />
   ) : (

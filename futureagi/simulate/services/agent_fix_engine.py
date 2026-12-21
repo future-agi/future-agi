@@ -44,12 +44,14 @@ from simulate.pydantic_schemas.agent_fix import (
     Ending,
     EngineReport,
     FailureOwner,
+    FixRequest,
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     VARIATIONS_LABEL,
     answers_request,
     check_run_parallelism,
+    check_run_status,
     committed_usd,
     effective_usd_per_execution,
     fix_lineage,
@@ -81,6 +83,7 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
+from simulate.utils.verdicts import eval_config_revision
 from simulate.utils.websocket_notifications import (
     notify_epoch_update,
     schedule_epoch_update,
@@ -762,6 +765,92 @@ def archive_tree(body: bytes) -> ArchiveTree:
 
 
 _PACKED_LABEL_TRIALS = re.compile(r"-r\d+x(\d+)(?:-again)?$")
+_VERIFY_CHECK_LABEL = re.compile(
+    r"^(?:c\d+-(?:held-back|finalist|confirm|verify)|verify)(?:-r\d+(?:x\d+)?)?(?:-again)?$",
+    re.IGNORECASE,
+)
+
+
+def _held_back_label_allowed(label: str) -> bool:
+    """Whether ``label`` is allowed to run held-back scenarios on a candidate."""
+    return is_graded_label(label) or bool(_VERIFY_CHECK_LABEL.match(label.strip()))
+
+
+def _enforce_held_back_check_run_gate(
+    fix_run: AgentFixRun, request: CheckRunRequest
+) -> None:
+    """Restrict held-back scenario keys on candidate runs to held-back screen, finalist, or verify labels."""
+    fix_req = FixRequest.model_validate(fix_run.request)
+    held_back = set(fix_req.held_back_scenario_keys)
+    if not held_back:
+        return
+    if str(request.agent_version_id) == str(fix_run.base_agent_version_id):
+        return
+    requested_held = held_back.intersection(request.scenario_keys)
+    if not requested_held:
+        return
+    if not _held_back_label_allowed(request.label):
+        raise HostedHarnessError(
+            "fix_held_back_search_refused",
+            "held-back scenarios may only run under a held-back screen, finalist, or verify check label",
+            status_code=422,
+        )
+
+
+def _judged_held_back_keys(
+    runs: list[HostedHarnessJob],
+    fix_run: AgentFixRun,
+    scenario_keys: list[str],
+) -> set[str]:
+    """Return the subset of ``scenario_keys`` with at least one ok trial in completed runs."""
+    wanted = set(scenario_keys)
+    judged: set[str] = set()
+    for run in runs:
+        if run.state != HostedHarnessJob.State.COMPLETED:
+            continue
+        status = check_run_status(run, reader=fix_run)
+        for rec in status.records:
+            if rec.scenario_key in wanted and rec.status == "ok":
+                judged.add(rec.scenario_key)
+    return judged
+
+
+def _confirm_winner_verdict(
+    fix_run: AgentFixRun,
+    winner_id: UUID,
+    report: EngineReport,
+) -> None:
+    """Confirm a ready winner has completed finalist check-run coverage on held-back cases."""
+    if report.ending != Ending.READY:
+        return
+    fix_req = FixRequest.model_validate(fix_run.request)
+    held_keys = list(fix_req.held_back_scenario_keys)
+    if not held_keys:
+        return
+    winner = AgentFixCandidate.no_workspace_objects.filter(
+        fix_run=fix_run, id=winner_id
+    ).first()
+    if winner is None:
+        return
+    _, final_runs = graded_check_runs(fix_run, winner)
+    completed_final = [
+        run for run in final_runs if run.state == HostedHarnessJob.State.COMPLETED
+    ]
+    if not completed_final:
+        raise HostedHarnessError(
+            "fix_winner_unconfirmed",
+            "a winner requires a completed finalist check run for held-back cases",
+            status_code=422,
+        )
+    from simulate.services.agent_fix_verify import _below_valid_floor
+
+    judged = _judged_held_back_keys(completed_final, fix_run, held_keys)
+    if _below_valid_floor(len(judged), len(set(held_keys))):
+        raise HostedHarnessError(
+            "fix_winner_unconfirmed",
+            "the winner's finalist check runs did not judge enough held-back cases",
+            status_code=422,
+        )
 
 
 def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHarnessJob:
@@ -779,6 +868,7 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
             "check runs may use the base version or this fix's candidates",
             status_code=422,
         )
+    _enforce_held_back_check_run_gate(fix_run, request)
     packed_match = _PACKED_LABEL_TRIALS.search(request.label)
     if packed_match is not None:
         label_trials = int(packed_match.group(1))
@@ -1062,11 +1152,11 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
     """Queue the platform's evals of the baseline and the winner's final check, the runs its
     warnings compare. A fix's check runs are graded only now, so a fix with no winner pays
     for none. Called inside the report's transaction: the jobs start once it commits."""
-    configs = list(
-        runnable_eval_configs(fix_run.environment.run_test_id).order_by(
-            "created_at", "id"
-        )
-    )
+    configs_qs = runnable_eval_configs(fix_run.environment.run_test_id)
+    if hasattr(configs_qs, "select_related"):
+        configs_qs = configs_qs.select_related("eval_template")
+    configs = list(configs_qs.order_by("created_at", "id"))
+    revisions = {str(one.id): eval_config_revision(one) for one in configs}
     if configs:
         winner = AgentFixCandidate.no_workspace_objects.get(
             fix_run=fix_run, id=winner_id
@@ -1074,13 +1164,16 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
         base, final = graded_check_runs(fix_run, winner)
         # A baseline an earlier winner claimed stays that winner's, in its read and in the
         # bill of its own grading. It is queued and priced again only where a finished call
-        # lacks a verdict of a current eval: a grading that failed or never reached it, or
-        # an eval added since. The queue skips every sealed verdict, so that top-up grades
-        # only what is missing, and this fix pays for it (AgentFixEvalTopUp).
+        # lacks a verdict of a current eval: a grading that failed or never reached it,
+        # an eval added since, or an evaluator edited to a new revision. The queue skips
+        # every current verdict, so that top-up grades only what is missing or stale, and
+        # this fix pays for it (AgentFixEvalTopUp).
         claimed = [
             run for run in base if fix_run.id not in (run.fix_run_id, run.graded_for_id)
         ]
-        lacking = runs_lacking_verdicts(claimed, [str(one.id) for one in configs])
+        lacking = runs_lacking_verdicts(
+            claimed, [str(one.id) for one in configs], revisions=revisions
+        )
         runs = [
             run
             for run in (*base, *final)
@@ -1113,6 +1206,7 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
                 configs,
                 keep_replaced=False,
                 bill_to=fix_run.id if run.id in lacking else None,
+                expected_revisions=revisions,
             )
         except ValueError:
             # A cancelled run is never graded; its evals read as not finished.
@@ -1209,6 +1303,8 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
     """Record the engine's progress; a report with an ending closes the run."""
     with transaction.atomic():
         locked = _locked_running(fix_run.id)
+        if report.ending == Ending.READY and report.winner_candidate_id:
+            _confirm_winner_verdict(locked, report.winner_candidate_id, report)
         prev_stage = locked.stage
         prev_step = locked.step
         prev_plan = locked.plan

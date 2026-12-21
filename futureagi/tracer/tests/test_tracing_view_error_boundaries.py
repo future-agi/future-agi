@@ -267,11 +267,12 @@ def test_list_boundaries_preserve_typed_timeout_response(monkeypatch, call_bound
 @pytest.mark.parametrize(
     "call_boundary",
     [
+        _trace_version_list_call,
         _trace_list_call,
         _span_list_call,
         _session_list_call,
     ],
-    ids=["traces", "spans", "sessions"],
+    ids=["version-traces", "traces", "spans", "sessions"],
 )
 @pytest.mark.parametrize(
     "exc",
@@ -293,8 +294,8 @@ def test_observe_list_boundaries_return_sanitized_500_for_query_defects(
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "call_boundary",
-    [_trace_list_call, _span_list_call, _session_list_call],
-    ids=["traces", "spans", "sessions"],
+    [_trace_version_list_call, _trace_list_call, _span_list_call, _session_list_call],
+    ids=["version-traces", "traces", "spans", "sessions"],
 )
 @pytest.mark.parametrize(
     "exc",

@@ -293,7 +293,7 @@ export default function AskTrialsComposer({
             <Button
               variant="outlined"
               size="small"
-              startIcon={<Iconify icon="solar:add-linear" width={14} />}
+              startIcon={<Iconify icon="solar:add-linear" width={13} />}
               onClick={() => setQuestions((current) => [...current, blank()])}
               sx={{ color: "text.primary" }}
             >

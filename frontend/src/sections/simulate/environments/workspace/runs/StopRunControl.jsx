@@ -76,7 +76,7 @@ function StopRunButton({ executionId, label }) {
           aria-label="Stop simulation"
           disabled={!canRun || cancel.isPending}
           onClick={() => setConfirming(true)}
-          startIcon={<Iconify icon="solar:stop-circle-linear" width={12} />}
+          startIcon={<Iconify icon="solar:stop-circle-linear" width={11} />}
           sx={{
             flexShrink: 0,
             whiteSpace: "nowrap",

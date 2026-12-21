@@ -307,7 +307,7 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
             >
               <AccordionSummary
                 expandIcon={
-                  <Iconify icon="solar:alt-arrow-down-linear" width={20} />
+                  <Iconify icon="solar:alt-arrow-down-linear" width={18} />
                 }
               >
                 <Stack

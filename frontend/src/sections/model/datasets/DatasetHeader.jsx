@@ -8,7 +8,7 @@ import PropTypes from "prop-types";
 const ActionButtons = styled(Button)(({ theme }) => ({
   [`&.${buttonClasses.text}`]: {
     color: theme.palette.text.disabled,
-    fontSize: "12px",
+    fontSize: "11px",
     fontWeight: 400,
   },
 }));
@@ -56,7 +56,7 @@ const DatasetHeader = forwardRef(
             InputProps={{
               startAdornment: (
                 <InputAdornment position="start">
-                  <Iconify icon="solar:magnifier-linear" width={16} sx={{ color: "divider" }} />
+                  <Iconify icon="solar:magnifier-linear" width={14} sx={{ color: "divider" }} />
                 </InputAdornment>
               ),
             }}

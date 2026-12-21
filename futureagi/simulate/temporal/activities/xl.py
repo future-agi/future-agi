@@ -85,6 +85,7 @@ from simulate.utils.test_execution_utils import (
     eval_source,
 )
 from simulate.utils.verdicts import (
+    eval_config_revision,
     has_stored_verdict,
     is_pending_placeholder,
     store_eval_row,
@@ -510,6 +511,29 @@ def sealed_tool_call_lines(provider_call_data) -> list[str]:
     return lines
 
 
+def _bound_eval_transcript(text: str, *, max_chars: int | None = None) -> str:
+    """Bound an evaluation transcript to ``max_chars`` while keeping opening and end.
+
+    Defaults to ``harness_call_context.MAX_TRANSCRIPT_CHARS`` (40,000 chars) so
+    long conversations stay within the per-eval cost hold and judge context window.
+    """
+    if not text:
+        return text
+    if max_chars is None:
+        from simulate.services.harness_call_context import MAX_TRANSCRIPT_CHARS
+
+        max_chars = MAX_TRANSCRIPT_CHARS
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    marker = "\n... [transcript truncated to fit evaluation budget] ...\n"
+    if max_chars <= len(marker) + 2:
+        return text[:max_chars]
+    remaining = max_chars - len(marker)
+    head_len = remaining // 2
+    tail_len = remaining - head_len
+    return f"{text[:head_len]}{marker}{text[-tail_len:]}"
+
+
 _PROVIDER_USER_ROLES = frozenset({"user", "human", "customer", "caller", "client"})
 _PROVIDER_ASSISTANT_ROLES = frozenset({"assistant", "agent", "bot", "ai", "model"})
 
@@ -740,12 +764,14 @@ def _build_transcript_data(call_execution):
                 transcript_text.append("=== TOOL CALLS ===")
                 transcript_text.extend(tool_lines)
 
-            transcript_data["transcript"] = "\n".join(transcript_text)
-            transcript_data["user_chat_transcript"] = "\n".join(
-                user_chat_transcript_text
+            transcript_data["transcript"] = _bound_eval_transcript(
+                "\n".join(transcript_text)
             )
-            transcript_data["assistant_chat_transcript"] = "\n".join(
-                assistant_chat_transcript_text
+            transcript_data["user_chat_transcript"] = _bound_eval_transcript(
+                "\n".join(user_chat_transcript_text)
+            )
+            transcript_data["assistant_chat_transcript"] = _bound_eval_transcript(
+                "\n".join(assistant_chat_transcript_text)
             )
 
         # Read recording URLs from call_execution fields (already stored by Phase 4)
@@ -1530,12 +1556,14 @@ def _run_single_evaluation(
             call_context_for,
             is_harness_call,
         )
+        from simulate.services.harness_evals import resolve_simulation_eval_model
 
+        effective_model = resolve_simulation_eval_model(
+            eval_config.model, eval_config.mapping
+        )
         if is_harness_call(call_execution):
             _call_context = (
-                call_context_for(
-                    call_execution, config, eval_template, eval_config.model
-                )
+                call_context_for(call_execution, config, eval_template, effective_model)
                 or _call_context
             )
 
@@ -1564,7 +1592,7 @@ def _run_single_evaluation(
                 mappings=updated_mapping,
                 template=eval_template,
                 org=organization,
-                model=eval_config.model,
+                model=effective_model,
                 kb_id=resolve_eval_config_kb_id(eval_config),
                 error_localizer=eval_config.error_localizer and not check_run,
                 workspace=call_execution.test_execution.run_test.workspace,
@@ -1604,6 +1632,7 @@ def _run_single_evaluation(
                 "reason": eval_reason,
                 "output_type": eval_result.get("output_type"),
                 "name": eval_config.name,
+                "eval_revision": eval_config_revision(eval_config),
             }
 
             if _is_persisted_call_execution(call_execution):

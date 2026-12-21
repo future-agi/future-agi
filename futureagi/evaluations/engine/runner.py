@@ -233,6 +233,45 @@ def _protect_runtime_verdict(value, response, eval_template):
     return value
 
 
+def _resolve_effective_multi_choice(
+    eval_instance: Any,
+    eval_template: Any,
+    request: EvalRequest | None = None,
+    *,
+    runtime_config: dict[str, Any] | None = None,
+    config_overrides: dict[str, Any] | None = None,
+) -> bool:
+    """Resolve effective multi_choice matching instance creation."""
+    for attr in ("_multi_choice", "multi_choice"):
+        val = getattr(eval_instance, attr, None)
+        if isinstance(val, bool):
+            return val
+    effective_runtime_config = (
+        runtime_config
+        if runtime_config is not None
+        else (request.runtime_config if request is not None else None)
+    )
+    run_config = (
+        effective_runtime_config.get("run_config")
+        if isinstance(effective_runtime_config, dict)
+        else None
+    )
+    if isinstance(run_config, dict):
+        run_mc = run_config.get("multi_choice")
+        if isinstance(run_mc, bool):
+            return run_mc
+    effective_overrides = (
+        config_overrides
+        if config_overrides is not None
+        else (request.config_overrides if request is not None else None)
+    )
+    if isinstance(effective_overrides, dict):
+        override_mc = effective_overrides.get("multi_choice")
+        if isinstance(override_mc, bool):
+            return override_mc
+    return bool(getattr(eval_template, "multi_choice", False))
+
+
 def run_eval(request: EvalRequest) -> EvalResult:
     """
     Run a single evaluation.
@@ -396,10 +435,15 @@ def run_eval(request: EvalRequest) -> EvalResult:
     response["duration"] = end_time - start_time
 
     formatter = getattr(eval_instance, "format_result", None)
+    effective_multi_choice = _resolve_effective_multi_choice(
+        eval_instance, eval_template, request
+    )
     value = (
         formatter(response, eval_template)
         if callable(formatter)
-        else format_eval_value(response, eval_template)
+        else format_eval_value(
+            response, eval_template, multi_choice=effective_multi_choice
+        )
     )
     if request.protect_runtime:
         value = _protect_runtime_verdict(value, response, eval_template)

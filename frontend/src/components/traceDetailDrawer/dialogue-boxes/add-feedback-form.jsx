@@ -360,7 +360,7 @@ const AddFeedbackForm = (props) => {
           >
             <Iconify
               icon="solar:close-linear"
-              width={24}
+              width={22}
               color="text.primary"
             />
           </IconButton>
@@ -394,7 +394,7 @@ const AddFeedbackForm = (props) => {
                 fontWeight: 500,
                 mb: 1,
                 color: "text.primary",
-                fontSize: "12px",
+                fontSize: "11px",
               }}
             >
               Explanation
@@ -422,7 +422,7 @@ const AddFeedbackForm = (props) => {
                 fontWeight: 500,
                 mb: 1,
                 color: "text.primary",
-                fontSize: "12px",
+                fontSize: "11px",
               }}
             >
               {outputType === OUTPUT_TYPES.BOOL ||
@@ -441,7 +441,7 @@ const AddFeedbackForm = (props) => {
                 mb: 1,
                 mt: 1,
                 color: "text.primary",
-                fontSize: "12px",
+                fontSize: "11px",
               }}
             >
               What would you like to improve
