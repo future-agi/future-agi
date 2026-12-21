@@ -573,19 +573,6 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(data=payload)
         if serializer.is_valid():
             validated_data = serializer.validated_data
-            if not validated_data.get("config_json") and validated_data.get("key"):
-                from model_hub.utils.provider_key_probe import (
-                    ProviderKeyValidationError,
-                    validate_provider_api_key,
-                )
-
-                try:
-                    validate_provider_api_key(
-                        validated_data["provider"], validated_data["key"]
-                    )
-                except ProviderKeyValidationError as error:
-                    return self._gm.bad_request(str(error))
-
             from model_hub.utils.provider_key_probe import (
                 KEY_VERIFICATION_NOT_VERIFIED,
                 ProviderKeyValidationError,
