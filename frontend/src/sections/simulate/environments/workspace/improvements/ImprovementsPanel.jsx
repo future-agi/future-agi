@@ -322,9 +322,6 @@ function EnvRunEpochDrawer({ envId, onClose }) {
         label="Source run"
         value={activeRunId ?? ""}
         onChange={(e) => setSelectedRunId(e.target.value)}
-        SelectProps={{
-          SelectDisplayProps: { "aria-label": "Source run" },
-        }}
         data-testid="env-run-epoch-source-run"
         sx={{
           "& .MuiSelect-select": {
