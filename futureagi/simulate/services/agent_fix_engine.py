@@ -40,16 +40,19 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix import (
     CandidateOutcome,
+    CandidateVerdict,
     CheckRunRequest,
     Ending,
     EngineReport,
     FailureOwner,
+    FixRequest,
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     VARIATIONS_LABEL,
     answers_request,
     check_run_parallelism,
+    check_run_status,
     committed_usd,
     effective_usd_per_execution,
     fix_lineage,
@@ -762,6 +765,152 @@ def archive_tree(body: bytes) -> ArchiveTree:
 
 
 _PACKED_LABEL_TRIALS = re.compile(r"-r\d+x(\d+)(?:-again)?$")
+_VERIFY_CHECK_LABEL = re.compile(
+    r"^(?:c\d+-(?:finalist|confirm|verify)|verify)(?:-r\d+(?:x\d+)?)?(?:-again)?$",
+    re.IGNORECASE,
+)
+_PASS_RATE_TOLERANCE = 0.05
+
+
+def _held_back_label_allowed(label: str) -> bool:
+    """Whether ``label`` is allowed to run held-back scenarios on a candidate."""
+    return is_graded_label(label) or bool(_VERIFY_CHECK_LABEL.match(label.strip()))
+
+
+def _enforce_held_back_check_run_gate(
+    fix_run: AgentFixRun, request: CheckRunRequest
+) -> None:
+    """Restrict held-back scenario keys on candidate runs to finalist/verify labels."""
+    fix_req = FixRequest.model_validate(fix_run.request)
+    held_back = set(fix_req.held_back_scenario_keys)
+    if not held_back:
+        return
+    if str(request.agent_version_id) == str(fix_run.base_agent_version_id):
+        return
+    requested_held = held_back.intersection(request.scenario_keys)
+    if not requested_held:
+        return
+    if not _held_back_label_allowed(request.label):
+        raise HostedHarnessError(
+            "fix_held_back_search_refused",
+            "held-back scenarios may only run under a finalist or verify check label",
+            status_code=422,
+        )
+
+
+def _check_run_pass_rate(
+    runs: list[HostedHarnessJob],
+    fix_run: AgentFixRun,
+    scenario_keys: list[str],
+) -> tuple[float | None, dict[str, tuple[int, int]]]:
+    """Compute scenario pass rate and per-scenario ``(passed, judged)`` counts."""
+    wanted = set(scenario_keys)
+    counts: dict[str, list[int]] = {}
+    for run in runs:
+        if run.state != HostedHarnessJob.State.COMPLETED:
+            continue
+        status = check_run_status(run, reader=fix_run)
+        for rec in status.records:
+            if rec.scenario_key not in wanted or rec.status != "ok":
+                continue
+            bucket = counts.setdefault(rec.scenario_key, [0, 0])
+            bucket[1] += 1
+            if rec.sub_goals and all(rec.sub_goals.values()):
+                bucket[0] += 1
+    per_scenario = {key: (pair[0], pair[1]) for key, pair in counts.items()}
+    if not per_scenario:
+        return None, per_scenario
+    passed = sum(1 for ok, total in per_scenario.values() if ok * 2 > total)
+    return passed / len(per_scenario), per_scenario
+
+
+def _confirm_winner_verdict(
+    fix_run: AgentFixRun,
+    winner_id: UUID,
+    report: EngineReport,
+) -> None:
+    """Confirm a winner's held-back and must-pass results against check runs."""
+    fix_req = FixRequest.model_validate(fix_run.request)
+    held_keys = list(fix_req.held_back_scenario_keys)
+    protected_keys = list(fix_req.protected_scenario_keys)
+    if not held_keys and not protected_keys:
+        return
+    winner = AgentFixCandidate.no_workspace_objects.filter(
+        fix_run=fix_run, id=winner_id
+    ).first()
+    if winner is None:
+        return
+    winner_update = next(
+        (one for one in report.candidates if one.candidate_id == winner_id),
+        None,
+    )
+    verdict: CandidateVerdict | None = (
+        winner_update.verdict
+        if winner_update is not None and winner_update.verdict is not None
+        else (
+            CandidateVerdict.model_validate(winner.verdict)
+            if isinstance(winner.verdict, Mapping)
+            else None
+        )
+    )
+    if verdict is None and report.ending != Ending.READY:
+        return
+    base_runs, final_runs = graded_check_runs(fix_run, winner)
+    completed_final = [
+        run for run in final_runs if run.state == HostedHarnessJob.State.COMPLETED
+    ]
+    if held_keys:
+        if not completed_final:
+            raise HostedHarnessError(
+                "fix_winner_unconfirmed",
+                "a winner requires a completed finalist check run for held-back cases",
+                status_code=422,
+            )
+        cand_held_rate, cand_held = _check_run_pass_rate(
+            completed_final, fix_run, held_keys
+        )
+        if cand_held_rate is None or not set(held_keys).issubset(cand_held):
+            raise HostedHarnessError(
+                "fix_winner_unconfirmed",
+                "the winner's finalist check runs did not judge all held-back cases",
+                status_code=422,
+            )
+        if verdict is not None and verdict.held_back_pass_rate is not None:
+            reported_cand_held = verdict.held_back_pass_rate[1]
+            if abs(reported_cand_held - cand_held_rate) > _PASS_RATE_TOLERANCE:
+                raise HostedHarnessError(
+                    "fix_verdict_mismatch",
+                    "reported held-back pass rate does not match platform check runs",
+                    status_code=422,
+                )
+    if protected_keys and completed_final:
+        _, cand_protected = _check_run_pass_rate(
+            completed_final, fix_run, protected_keys
+        )
+        _, base_protected = _check_run_pass_rate(base_runs, fix_run, protected_keys)
+        if cand_protected:
+            unreported_regressions = [
+                key
+                for key in protected_keys
+                if key in cand_protected
+                and cand_protected[key][0] * 2 <= cand_protected[key][1]
+                and (
+                    key not in base_protected
+                    or base_protected[key][0] * 2 > base_protected[key][1]
+                )
+            ]
+            if (
+                verdict is not None
+                and verdict.accepted
+                and unreported_regressions
+                and not verdict.must_pass_regressions
+                and not verdict.must_pass_within_noise
+            ):
+                raise HostedHarnessError(
+                    "fix_verdict_mismatch",
+                    "reported must-pass verdict disagrees with platform check runs",
+                    status_code=422,
+                )
 
 
 def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHarnessJob:
@@ -779,6 +928,7 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
             "check runs may use the base version or this fix's candidates",
             status_code=422,
         )
+    _enforce_held_back_check_run_gate(fix_run, request)
     packed_match = _PACKED_LABEL_TRIALS.search(request.label)
     if packed_match is not None:
         label_trials = int(packed_match.group(1))
@@ -1209,6 +1359,8 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
     """Record the engine's progress; a report with an ending closes the run."""
     with transaction.atomic():
         locked = _locked_running(fix_run.id)
+        if report.winner_candidate_id:
+            _confirm_winner_verdict(locked, report.winner_candidate_id, report)
         prev_stage = locked.stage
         prev_step = locked.step
         prev_plan = locked.plan
