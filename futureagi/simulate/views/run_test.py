@@ -68,6 +68,7 @@ from simulate.models import (
     CallExecution,
     CallLogEntry,
     ChatMessageModel,
+    HostedHarnessJob,
     RunTest,
     Scenarios,
     SimulateEvalConfig,
@@ -398,6 +399,15 @@ def _filter_run_test_list(
         pattern = rf"(?i){re.escape(search)}"
         queryset = queryset.filter(
             Q(name__regex=pattern) | Q(agent_definition__agent_name__regex=pattern)
+        )
+
+    if query_data.get("environment_runs"):
+        queryset = queryset.filter(
+            Exists(
+                HostedHarnessJob.no_workspace_objects.filter(
+                    run_test_id=OuterRef("pk")
+                )
+            )
         )
 
     agent_type = query_data.get("agent_type")
@@ -809,6 +819,8 @@ class RunTestListView(APIView):
         - agent_type: filter by agent type ('voice' or 'text'); 'text' also
             matches prompt simulations
         - summary: return the bounded list-card representation
+        - environment_runs: when true, return only run tests owned by a hosted
+            harness environment
         """
         try:
             # Get the organization of the logged-in user
@@ -2141,6 +2153,8 @@ class RunTestAPIView(APIView):
         - agent_type: filter by agent type ('voice' or 'text'); 'text' also
             matches prompt simulations
         - summary: return the bounded list-card representation
+        - environment_runs: when true, return only run tests owned by a hosted
+            harness environment
         """
         try:
             # Get the organization of the logged-in user
