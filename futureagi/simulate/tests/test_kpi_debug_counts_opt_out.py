@@ -41,9 +41,7 @@ def test_kpis_include_debug_counts_by_default(
     has_analysis = MagicMock(return_value=True)
     monkeypatch.setattr(run_test_views, "connected_call_count", connected)
     monkeypatch.setattr(run_test_views, "failing_call_count", failing)
-    monkeypatch.setattr(
-        run_test_views, "has_debug_failures_analysis", has_analysis
-    )
+    monkeypatch.setattr(run_test_views, "has_debug_failures_analysis", has_analysis)
 
     response = auth_client.get(
         f"/simulate/test-executions/{finished_execution.id}/kpis/"
@@ -68,9 +66,7 @@ def test_kpis_opt_out_skips_debug_count_queries(
     has_analysis = MagicMock(return_value=True)
     monkeypatch.setattr(run_test_views, "connected_call_count", connected)
     monkeypatch.setattr(run_test_views, "failing_call_count", failing)
-    monkeypatch.setattr(
-        run_test_views, "has_debug_failures_analysis", has_analysis
-    )
+    monkeypatch.setattr(run_test_views, "has_debug_failures_analysis", has_analysis)
 
     response = auth_client.get(
         f"/simulate/test-executions/{finished_execution.id}/kpis/",

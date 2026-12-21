@@ -2804,12 +2804,9 @@ class RunTestKPIsView(APIView):
                 # A hosted run whose calls have not been made yet: its job knows how many scenarios it runs.
                 scenario_count = planned_scenario_count(test_execution_id)
 
-            include_debug_counts = (
-                str(request.query_params.get("include_debug_counts", "true"))
-                .strip()
-                .lower()
-                not in {"0", "false", "no"}
-            )
+            include_debug_counts = str(
+                request.query_params.get("include_debug_counts", "true")
+            ).strip().lower() not in {"0", "false", "no"}
             compute_debug_counts = (
                 include_debug_counts
                 and test_executor.status in _FINISHED_EXECUTION_STATUSES
@@ -2868,9 +2865,7 @@ class RunTestKPIsView(APIView):
                     else None
                 ),
                 "failing_calls": (
-                    failing_call_count(test_executor)
-                    if compute_debug_counts
-                    else None
+                    failing_call_count(test_executor) if compute_debug_counts else None
                 ),
                 # Debug failures opens a run's earlier analysis even when the rule
                 # would refuse a new one.
