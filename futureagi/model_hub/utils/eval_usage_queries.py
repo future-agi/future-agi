@@ -31,12 +31,8 @@ def get_all_usage_templates(
         and " " in search_name
         and not any(char in search_name for char in "%_\\")
     ):
-        underscored = SQLQueryHandler.build_ilike_pattern(
-            search_name.replace(" ", "_")
-        )
-        hyphenated = SQLQueryHandler.build_ilike_pattern(
-            search_name.replace(" ", "-")
-        )
+        underscored = SQLQueryHandler.build_ilike_pattern(search_name.replace(" ", "_"))
+        hyphenated = SQLQueryHandler.build_ilike_pattern(search_name.replace(" ", "-"))
 
     query = f"""
     WITH filtered_templates AS (
