@@ -221,6 +221,10 @@ def test_every_pooled_name_is_a_registered_activity():
 
     from tfc.temporal.common import registry
 
+    # Some activities (the Topics drain's among them) are registered with
+    # their workflows, as the worker does before it asks for activities.
+    for queue in ("tasks_s", "tasks_l"):
+        registry.get_workflows_for_queue(queue)
     registered = {
         activity._Definition.must_from_callable(fn).name
         for queue in ("tasks_s", "tasks_l")
@@ -943,7 +947,9 @@ def test_one_topics_warm_runs_at_a_time_and_the_eval_steps_never_wait_for_it():
                 timeout=5,
             )
             answer = await asyncio.wait_for(
-                inbound.execute_activity(_call("run_eval_entry_activity", _thread_name)),
+                inbound.execute_activity(
+                    _call("run_eval_entry_activity", _thread_name)
+                ),
                 timeout=5,
             )
             elapsed = time.perf_counter() - started
