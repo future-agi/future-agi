@@ -1083,9 +1083,28 @@ def _next_batch(evidence_import_id: str, *, settled: bool) -> None:
     no other call counts it), and start the next one. Never raises: the sweep
     starts a batch this could not."""
     if settled:
-        EvidenceImport._base_manager.filter(id=evidence_import_id).update(
+        updated = EvidenceImport._base_manager.filter(id=evidence_import_id).update(
             drafting_batches_done=F("drafting_batches_done") + 1
         )
+        if updated:
+            meta = (
+                EvidenceImport._base_manager.filter(id=evidence_import_id)
+                .values("organization_id", "workspace_id", "environment_id")
+                .first()
+            )
+            if meta is not None:
+                from simulate.utils.websocket_notifications import (
+                    EnvironmentUpdateResource,
+                    schedule_environment_update,
+                )
+
+                schedule_environment_update(
+                    organization_id=meta["organization_id"],
+                    workspace_id=meta["workspace_id"],
+                    resource=EnvironmentUpdateResource.EVIDENCE_IMPORT,
+                    environment_id=meta["environment_id"],
+                    import_id=evidence_import_id,
+                )
     try:
         started = start_next_batch(evidence_import_id)
     except Exception:  # noqa: BLE001 - the sweep starts it on its next pass
@@ -1268,7 +1287,7 @@ def forget(evidence_import_id: str, drafting_job_id: str | None = None) -> None:
     job. Deferred callers pass the job ID they observed so a retry cannot touch a
     later draft on the same import."""
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
-    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils.private_storage import list_private_objects, remove_private_object
     from tfc.utils.storage_client import get_storage_client
 
     # A deleted import too: its environment's deletion leaves its drafting here.
@@ -1311,10 +1330,9 @@ def forget(evidence_import_id: str, drafting_job_id: str | None = None) -> None:
         prefix = (
             f"harness-conversations/{conversation.organization_id}/{conversation.id}/"
         )
-        for stored in client.list_objects(
-            UPLOAD_BUCKET_NAME, prefix=prefix, recursive=True
-        ):
-            client.remove_object(UPLOAD_BUCKET_NAME, stored.object_name)
+        for stored in list_private_objects(prefix, recursive=True, client=client):
+            if stored.object_name:
+                remove_private_object(stored.object_name, client=client)
         with transaction.atomic():
             environment = HostedHarnessJob._base_manager.select_for_update().get(
                 id=evidence_import.environment_id

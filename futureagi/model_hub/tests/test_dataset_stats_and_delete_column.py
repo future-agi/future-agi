@@ -50,8 +50,8 @@ def test_get_prompt_stats_reconciles_legacy_seconds_and_excludes_untimed_cells(
     organization, workspace, user, monkeypatch
 ):
     monkeypatch.setattr(
-        "tfc.utils.functions.calculate_total_cost",
-        lambda *_a, **_kw: {"total_cost": 0.01},
+        "tfc.utils.functions.run_prompt_cells_cost",
+        lambda *_a, **_kw: 0.01,
     )
     dataset = _make_dataset(organization, workspace, user, name="timing-ds")
     rp = RunPrompter.objects.create(

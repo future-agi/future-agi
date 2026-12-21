@@ -131,6 +131,7 @@ def main() -> int:
     max_render_chars: int = int(req["max_render_chars"])
     max_memory_bytes: int = int(req["max_memory_bytes"])
     max_cpu_seconds: int = int(req["max_cpu_seconds"])
+    strict = req.get("strict") is True
 
     _apply_limits(max_memory_bytes, max_cpu_seconds)
 
@@ -139,7 +140,12 @@ def main() -> int:
             template_str,
             variables,
             max_render_chars=max_render_chars,
+            strict=strict,
         )
+    except sandbox.UnresolvedTemplateNamesError as error:
+        # Only the missing names (template identifiers) cross the boundary.
+        _write_response({"ok": False, "error": "unresolved", "names": error.names})
+        return 0
     except (sandbox.PromptRenderLimitError, MemoryError, RecursionError):
         _write_response({"ok": False, "error": "limit"})
         return 0
