@@ -622,5 +622,68 @@ describe("PostHog session replay network capture and page titles", () => {
     });
     expect(rowSent.properties.title).toBe("Dataset Row");
     expect(rowSent.properties.title).not.toContain("Customer Billing Dataset");
+
+    const datasetSent = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/develop/ds-1",
+        title: "Customer Billing Dataset · Data · Future AGI",
+      },
+    });
+    expect(datasetSent.properties.title).toBe("Dataset");
+    expect(datasetSent.properties.title).not.toContain(
+      "Customer Billing Dataset",
+    );
+
+    const compareSent = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/develop/ds-1",
+        title: "Compare · Customer Billing Dataset · Future AGI",
+      },
+    });
+    expect(compareSent.properties.title).toBe("Dataset");
+    expect(compareSent.properties.title).not.toContain(
+      "Customer Billing Dataset",
+    );
+  });
+
+  it("sanitizes stale record titles from $prev_pageview_pathname and additional record-named pages", async () => {
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    const send = mocks.posthog.init.mock.calls[0][1].before_send;
+
+    const prevRouteSent = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/develop",
+        $prev_pageview_pathname: "/dashboard/models/m1/datasets/Acme Eval",
+        title: "Acme Eval",
+      },
+    });
+    expect(prevRouteSent.properties.title).toBe("Dataset Detail");
+    expect(prevRouteSent.properties.title).not.toContain("Acme Eval");
+
+    const cases = [
+      ["Quarterly Revenue Analysis | Chat", "Chat", "Quarterly Revenue Analysis"],
+      ["Shared dataset — Customer Churn", "Shared View", "Customer Churn"],
+      ["Shared Trace — tr-99999", "Shared View", "tr-99999"],
+      ["Prod Billing API · Deployments", "Deployments", "Prod Billing API"],
+      ["Staging Runner · Sandboxes", "Sandboxes", "Staging Runner"],
+      ["Agent · Support Triage Bot", "Agent", "Support Triage Bot"],
+      ["Acme Custom FineTune · Models", "Model", "Acme Custom FineTune"],
+    ];
+
+    for (const [rawTitle, expected, secret] of cases) {
+      const sent = send({
+        event: "$pageview",
+        properties: {
+          $pathname: "/dashboard/develop",
+          title: rawTitle,
+        },
+      });
+      expect(sent.properties.title).toBe(expected);
+      expect(sent.properties.title).not.toContain(secret);
+    }
   });
 });

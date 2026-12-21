@@ -506,6 +506,10 @@ const DYNAMIC_TITLE_ROUTES = [
     title: "Voice call",
   },
   {
+    pattern: /^\/dashboard\/develop\/[^/]+(?:\/|$)/,
+    title: "Dataset",
+  },
+  {
     pattern: /^\/dashboard\/models\/[^/]+\/datasets\/[^/]+(?:\/|$)/,
     title: "Dataset Detail",
   },
@@ -529,22 +533,36 @@ const DYNAMIC_TITLE_PATTERNS = [
     pattern: /^(?:Row \d+|New row) · .+ · Future AGI$/,
     title: "Dataset Row",
   },
+  {
+    pattern: /^.+ · (?:Data|Experiments|Summary|Optimization) · Future AGI$/,
+    title: "Dataset",
+  },
+  { pattern: /^Compare · .+ · Future AGI$/, title: "Dataset" },
+  { pattern: /^.+ \| Chat$/, title: "Chat" },
+  { pattern: /^Shared (?:dataset|Trace) — .*$/, title: "Shared View" },
+  { pattern: /^.+ · Deployments$/, title: "Deployments" },
+  { pattern: /^.+ · Sandboxes$/, title: "Sandboxes" },
+  { pattern: /^Agent · .+$/, title: "Agent" },
+  { pattern: /^.+ · Models$/, title: "Model" },
   { pattern: /^.+ \| Webhooks$/, title: "Webhooks" },
   { pattern: /^.+ · Agents$/, title: "Agents" },
 ];
 
-export const sanitizePageTitle = (title, pathname = "") => {
+export const sanitizePageTitle = (title, pathname = "", prevPathname = "") => {
   if (typeof title !== "string" || !title) return title;
-  if (typeof pathname === "string" && pathname) {
-    const routeMatch = DYNAMIC_TITLE_ROUTES.find(({ pattern }) =>
-      pattern.test(pathname),
-    );
-    if (routeMatch) return routeMatch.title;
-  }
   const titleMatch = DYNAMIC_TITLE_PATTERNS.find(({ pattern }) =>
     pattern.test(title),
   );
-  return titleMatch ? titleMatch.title : title;
+  if (titleMatch) return titleMatch.title;
+  for (const candidate of [pathname, prevPathname]) {
+    if (typeof candidate === "string" && candidate) {
+      const routeMatch = DYNAMIC_TITLE_ROUTES.find(({ pattern }) =>
+        pattern.test(candidate),
+      );
+      if (routeMatch) return routeMatch.title;
+    }
+  }
+  return title;
 };
 
 export const withoutRecordTitles = (event) => {
@@ -555,11 +573,15 @@ export const withoutRecordTitles = (event) => {
   const hasDollarTitle = typeof props.$title === "string";
   if (!hasTitle && !hasDollarTitle) return event;
   const pathname = eventPathname(event);
+  const prevPathname =
+    typeof props.$prev_pageview_pathname === "string"
+      ? props.$prev_pageview_pathname
+      : "";
   const nextTitle = hasTitle
-    ? sanitizePageTitle(props.title, pathname)
+    ? sanitizePageTitle(props.title, pathname, prevPathname)
     : props.title;
   const nextDollarTitle = hasDollarTitle
-    ? sanitizePageTitle(props.$title, pathname)
+    ? sanitizePageTitle(props.$title, pathname, prevPathname)
     : props.$title;
   if (nextTitle === props.title && nextDollarTitle === props.$title) {
     return event;
