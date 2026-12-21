@@ -1653,7 +1653,9 @@ class TestExecutor:
         return ""
 
     @classmethod
-    def _format_conversation_branch_section(cls, row_data: dict[str, Any] | None) -> str:
+    def _format_conversation_branch_section(
+        cls, row_data: dict[str, Any] | None
+    ) -> str:
         branch = cls._extract_conversation_branch(row_data)
         if not branch:
             return ""
