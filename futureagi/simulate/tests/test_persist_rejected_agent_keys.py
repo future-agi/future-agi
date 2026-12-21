@@ -66,6 +66,7 @@ def test_refuse_rejected_values_persists_to_db_so_stored_rejections_reads_it(
     version = AgentVersion.objects.create(
         agent_definition=definition,
         version_number=1,
+        commit_message="Initial version",
         status=AgentVersion.StatusChoices.ACTIVE,
         organization=organization,
         workspace=workspace,
