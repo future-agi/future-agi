@@ -25,7 +25,7 @@ import { useSingleImageViewContext } from "src/sections/develop-detail/Common/Si
 import {
   shouldRenderAsJson,
   shouldRenderAsImage,
-  isValidUrl,
+  getValidImageSrc,
 } from "src/utils/utils";
 import { FormSearchSelectFieldState } from "src/components/FromSearchSelectField";
 import {
@@ -132,29 +132,33 @@ const MultiResult = ({
                   />
                 );
               }
-              if (text && !isValidUrl(text)) {
-                return (
-                  <Typography
-                    component={"pre"}
-                    sx={{
-                      overflow: "hidden",
-                      wordWrap: "break-word",
-                      whiteSpace: "pre-wrap",
-                    }}
-                    typography={"m3"}
-                    fontWeight={"fontWeightRegular"}
-                  >
-                    {text}
-                  </Typography>
-                );
+              const imageSrc = getValidImageSrc(text);
+              if (!imageSrc) {
+                if (typeof text === "string" && text.trim()) {
+                  return (
+                    <Typography
+                      component={"pre"}
+                      sx={{
+                        overflow: "hidden",
+                        wordWrap: "break-word",
+                        whiteSpace: "pre-wrap",
+                      }}
+                      typography={"m3"}
+                      fontWeight={"fontWeightRegular"}
+                    >
+                      {text}
+                    </Typography>
+                  );
+                }
+                return null;
               }
               return (
                 <GridIcon
-                  src={text}
+                  src={imageSrc}
                   alt="Generated image"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setImageUrl?.(text);
+                    setImageUrl?.(imageSrc);
                   }}
                   sx={{
                     cursor: "pointer",

@@ -58,7 +58,16 @@ function buildContext(traceData) {
   // Shortcut for voice calls — traceData.transcript or traceData.trace.transcript
   const transcript = traceData.transcript || trace.transcript || [];
 
-  return { spans, summary, trace, rootSpan, transcript };
+  // Only server-built trace and span nodes may carry authoritative
+  // `content_unavailable` markers; keys of the same name inside span content
+  // or attribute bags are user data and must not trigger redaction or chips.
+  const serverNodes = new WeakSet();
+  for (const span of spans) {
+    if (span && typeof span === "object") serverNodes.add(span);
+  }
+  if (trace && typeof trace === "object") serverNodes.add(trace);
+
+  return { spans, summary, trace, rootSpan, transcript, serverNodes };
 }
 
 // ---------------------------------------------------------------------------
@@ -75,8 +84,12 @@ function listedUnavailableSides(node) {
 
 // The side listed on `node` that the remaining path `parts` reads, else null.
 // A leading attribute bag segment is dropped, so `span_attributes.input.value`
-// is judged as `input.value`.
-function unavailableSideAt(node, parts) {
+// is judged as `input.value`. When `serverNodes` is provided, only server-built
+// nodes are consulted so nested span content or attributes cannot spoof chips.
+function unavailableSideAt(node, parts, serverNodes) {
+  if (serverNodes && (!node || typeof node !== "object" || !serverNodes.has(node))) {
+    return null;
+  }
   const sides = listedUnavailableSides(node);
   if (sides == null) return null;
   const keys = parts.map(toSnakeCase);
@@ -87,13 +100,13 @@ function unavailableSideAt(node, parts) {
 // Reads `path` from `obj`. A path that reads a side its object lists under
 // `content_unavailable` yields CONTENT_UNAVAILABLE_VALUE, never the stored
 // preview, and reports the side to `onUnavailable`.
-function getPath(obj, path, onUnavailable) {
+function getPath(obj, path, onUnavailable, serverNodes) {
   if (!obj || !path) return undefined;
   const parts = path.split(".");
   let current = obj;
   for (let i = 0; i < parts.length; i += 1) {
     if (current == null) return undefined;
-    const side = unavailableSideAt(current, parts.slice(i));
+    const side = unavailableSideAt(current, parts.slice(i), serverNodes);
     if (side) {
       if (typeof onUnavailable === "function") onUnavailable(side);
       return CONTENT_UNAVAILABLE_VALUE;
@@ -116,21 +129,29 @@ function readerFor(ctx) {
 // reported to `onUnavailable`. A key is judged against `value` itself and,
 // when given, against `holder`, the node that holds `value` under `key` (a
 // span's attribute bag lists nothing itself). Nothing is changed in place.
-function redactUnavailable(value, onUnavailable, holder, key) {
+function redactUnavailable(value, onUnavailable, holder, key, serverNodes) {
   if (value == null || typeof value !== "object") return value;
   if (Array.isArray(value)) {
-    return value.map((item) => redactUnavailable(item, onUnavailable));
+    return value.map((item) =>
+      redactUnavailable(item, onUnavailable, undefined, undefined, serverNodes),
+    );
   }
   const out = {};
   for (const [childKey, child] of Object.entries(value)) {
     const side =
-      unavailableSideAt(value, [childKey]) ??
-      unavailableSideAt(holder, [key, childKey]);
+      unavailableSideAt(value, [childKey], serverNodes) ??
+      unavailableSideAt(holder, [key, childKey], serverNodes);
     if (side) {
       if (typeof onUnavailable === "function") onUnavailable(side);
       out[childKey] = CONTENT_UNAVAILABLE_VALUE;
     } else {
-      out[childKey] = redactUnavailable(child, onUnavailable, value, childKey);
+      out[childKey] = redactUnavailable(
+        child,
+        onUnavailable,
+        value,
+        childKey,
+        serverNodes,
+      );
     }
   }
   return out;
@@ -145,8 +166,16 @@ function readShown(ctx, obj, path) {
   if (value == null || typeof value !== "object") return value;
   const parts = path.split(".");
   const key = parts.pop();
-  const holder = parts.length ? getPath(obj, parts.join(".")) : obj;
-  return redactUnavailable(value, ctx?.onUnavailable, holder, key);
+  const holder = parts.length
+    ? getPath(obj, parts.join("."), undefined, ctx?.serverNodes)
+    : obj;
+  return redactUnavailable(
+    value,
+    ctx?.onUnavailable,
+    holder,
+    key,
+    ctx?.serverNodes,
+  );
 }
 
 function toSnakeCase(str) {
@@ -614,7 +643,8 @@ export function resolveBindings(
     const ctx = {
       ...baseCtx,
       onUnavailable,
-      read: (obj, path) => getPath(obj, path, onUnavailable),
+      read: (obj, path) =>
+        getPath(obj, path, onUnavailable, baseCtx.serverNodes),
     };
 
     const baseConfig = isBoundWidget(widget)

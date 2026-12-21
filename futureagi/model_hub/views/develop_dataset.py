@@ -12307,22 +12307,17 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
         try:
             # Replace variables in condition with actual values
             if isinstance(condition, str) and re.search(r"\{{.*?\}}", condition):
+                from model_hub.views.dynamic_columns import AddApiColumnView
+
                 matches = re.findall(r"\{{(.*?)\}}", condition)
                 for match in matches:
                     try:
-                        cell = Cell.objects.get(column__id=match, row=row)
-                        value = cell.value
-                        if value:
-                            try:
-                                json_data = json.loads(value)
-                                value = json.dumps(
-                                    json_data
-                                )  # Keep JSON data as string for evaluation
-                            except json.JSONDecodeError:
-                                value = str(value).strip().lower()
+                        resolved_value = AddApiColumnView._resolve_cell_value(
+                            match, row
+                        )
                         condition = condition.replace(
                             f"{{{{{match}}}}}",
-                            str(cell.value) if cell.value is not None else "",
+                            str(resolved_value) if resolved_value is not None else "",
                         )
                     except Exception as e:
                         logger.error(f"Error replacing variable in condition: {str(e)}")
