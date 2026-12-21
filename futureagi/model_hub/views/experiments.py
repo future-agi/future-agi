@@ -4800,30 +4800,6 @@ class DownloadExperimentsView(APIView):
                 metric_id = _column_eval_metric_id(column)
                 return bool(metric_id and metric_id in deleted_metric_ids)
 
-            q_filter = Q(source__in=ALLOWED_DATASET_COLUMN_SOURCES)
-            if experiment.column:
-                q_filter |= Q(id=experiment.column.id)
-            if active_metric_ids:
-                q_filter |= Q(source_id__in=list(active_metric_ids))
-                q_filter |= Q(source__in=list(EVAL_COLUMN_SOURCES))
-
-            candidate_base_columns = list(
-                Column.no_workspace_objects.filter(
-                    q_filter,
-                    deleted=False,
-                    dataset=export_dataset,
-                ).order_by("created_at", "id")
-            )
-            dataset_other_columns = []
-            for column in candidate_base_columns:
-                if _is_deleted_eval_column(column):
-                    continue
-                if column.source in EVAL_COLUMN_SOURCES:
-                    metric_id = _column_eval_metric_id(column)
-                    if active_metric_ids and metric_id not in active_metric_ids:
-                        continue
-                dataset_other_columns.append(column)
-
             # V2 creation links variants by FK, not the legacy M2M relation.
             is_v2 = bool(experiment.snapshot_dataset_id)
             variants_qs = (
@@ -4852,6 +4828,50 @@ class DownloadExperimentsView(APIView):
                 for column in exp_dataset.columns.all()
                 if not _is_deleted_eval_column(column)
             }
+
+            q_filter = Q(source__in=ALLOWED_DATASET_COLUMN_SOURCES)
+            if experiment.column:
+                q_filter |= Q(id=experiment.column.id)
+            if active_metric_ids:
+                q_filter |= Q(
+                    source=SourceChoices.EVALUATION.value,
+                    source_id__in=list(active_metric_ids),
+                )
+                q_filter |= Q(source=SourceChoices.EVALUATION_REASON.value)
+
+            candidate_base_columns = list(
+                Column.no_workspace_objects.filter(
+                    q_filter,
+                    deleted=False,
+                    dataset=export_dataset,
+                ).order_by("created_at", "id")
+            )
+            base_eval_column_ids = {
+                str(column.id)
+                for column in candidate_base_columns
+                if column.source == SourceChoices.EVALUATION.value
+                and not _is_deleted_eval_column(column)
+                and str(column.source_id or "") in active_metric_ids
+            }
+            dataset_other_columns = []
+            for column in candidate_base_columns:
+                if _is_deleted_eval_column(column):
+                    continue
+                if column.source == SourceChoices.EVALUATION.value:
+                    if str(column.source_id or "") not in active_metric_ids:
+                        continue
+                elif column.source == SourceChoices.EVALUATION_REASON.value:
+                    metric_id = _column_eval_metric_id(column)
+                    if not metric_id or metric_id not in active_metric_ids:
+                        continue
+                    raw_source_id = str(column.source_id or "")
+                    if "-sourceid-" in raw_source_id:
+                        parent_col_id = raw_source_id.split("-sourceid-", 1)[0]
+                        if parent_col_id not in base_eval_column_ids:
+                            continue
+                    elif not is_v2:
+                        continue
+                dataset_other_columns.append(column)
 
             used_headers: set[str] = set()
 
@@ -4956,14 +4976,15 @@ class DownloadExperimentsView(APIView):
                         if cost is not None and cost != {}:
                             if isinstance(cost, dict):
                                 total_cost = cost.get("total_cost")
-                                costs[idx] = (
-                                    total_cost
-                                    if total_cost is not None
-                                    else json.dumps(cost, sort_keys=True)
-                                )
+                                if total_cost is not None:
+                                    costs[idx] = total_cost
+                                    has_cost = True
+                                elif cost.get("pricing_source") == "unknown":
+                                    costs[idx] = "Price unknown"
+                                    has_cost = True
                             else:
                                 costs[idx] = cost
-                            has_cost = True
+                                has_cost = True
 
                 export_data[header] = values
                 if has_rt:
