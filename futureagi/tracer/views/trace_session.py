@@ -1525,6 +1525,17 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             retire_analysis_sources(
                 project_id=project_id, session_ids=[canonical_session_id]
             )
+            # The session list, count and export aggregate live spans, so the
+            # session only leaves them once its spans are tombstoned, as the
+            # public thread delete does. Queued on commit; the task widens the
+            # survivor id to its remap group. Only the PG overlay marker and
+            # these ClickHouse tombstones are written: PG Trace rows stamped
+            # with this session id (if any) are not soft-deleted here.
+            from tracer.services.clickhouse.v2 import span_writer
+
+            span_writer.retire_session_spans_on_commit(
+                project_id, [canonical_session_id]
+            )
 
         # Mark as deleted in the CH trace_sessions RMT: INSERT a row with
         # is_deleted=1 and a newer version so FINAL picks it up.

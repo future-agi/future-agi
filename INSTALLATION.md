@@ -1092,7 +1092,8 @@ things:
    `VITE_HOST_API=http://<host>:8000` (or your API's https URL) in `.env` and
    run `docker compose up -d`. Once `FI_UI_BIND` exposes the UI, the installer
    prints the exact line for your LAN address. The API accepts any origin by
-   default (see `CORS_ALLOWED_ORIGINS`).
+   default until `FRONTEND_URL` or `APP_URL` names a public host; from then on
+   it accepts only the UI's origins and those in `CORS_ALLOWED_ORIGINS`.
 3. **A route to object storage.** Object storage (9005) listens on `127.0.0.1`
    only, in both Compose setups (`./bin/dev --distributed` excepted), because
    its API accepts the root credentials. Every link to a stored file (dataset

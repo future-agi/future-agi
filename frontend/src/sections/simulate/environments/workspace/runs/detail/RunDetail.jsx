@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -9,6 +9,7 @@ import {
   Box,
   ButtonBase,
   Chip,
+  CircularProgress,
   ListItemIcon,
   ListItemText,
   Menu,
@@ -403,12 +404,20 @@ export default function RunDetail({
   });
   // Allow opening the drawer to retry when the initial read of an existing
   // diagnosis failed; only block when we confirmed no diagnosis exists yet.
+  const debugChecking = Boolean(
+    access.canRun && !live && (runPending || (ruleBlocked && diagnosis.isLoading)),
+  );
   const debugBlocked =
     ruleBlocked &&
+    !diagnosis.isLoading &&
     !diagnosis.loadError &&
     diagnosis.analysis.status === "not_requested"
       ? ruleBlocked
       : null;
+  const debugBlockedReasonId = useId();
+  const showDebugBlockedReason = Boolean(
+    !fixRun && access.canRun && !live && debugBlocked,
+  );
   const debugTooltip = debugFailuresTooltip({
     canRun: access.canRun,
     live,
@@ -1020,6 +1029,9 @@ export default function RunDetail({
                 <Box
                   component="span"
                   tabIndex={debugBlocked ? 0 : undefined}
+                  aria-describedby={
+                    showDebugBlockedReason ? debugBlockedReasonId : undefined
+                  }
                   sx={{ display: "inline-flex" }}
                 >
                   <Button
@@ -1029,10 +1041,19 @@ export default function RunDetail({
                     onClick={() => setDebugging(true)}
                     // Until the run's counts arrive, the rule can't be judged.
                     disabled={
-                      !access.canRun || live || !!debugBlocked || !identity
+                      !access.canRun ||
+                      live ||
+                      !!debugBlocked ||
+                      !identity ||
+                      debugChecking
                     }
+                    aria-busy={debugChecking || undefined}
                     startIcon={
-                      <Iconify icon="solar:magnifer-linear" width={15} />
+                      debugChecking ? (
+                        <CircularProgress size={14} color="inherit" />
+                      ) : (
+                        <Iconify icon="solar:magnifer-linear" width={15} />
+                      )
                     }
                   >
                     Debug failures
@@ -1043,6 +1064,16 @@ export default function RunDetail({
           )}
         </Stack>
       </Stack>
+      {showDebugBlockedReason && (
+        <Typography
+          id={debugBlockedReasonId}
+          variant="caption"
+          color="text.secondary"
+          sx={{ display: "block", textAlign: "right", mt: -1, mb: 1.5 }}
+        >
+          {debugBlocked}
+        </Typography>
+      )}
       {creditBanner}
 
       {!fixRun && (
