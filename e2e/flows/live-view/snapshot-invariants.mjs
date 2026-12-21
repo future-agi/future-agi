@@ -30,6 +30,7 @@ const CAPABILITY_URL_SCAN_PATTERN = new RegExp(CAPABILITY_URL_PATTERN.source, 'g
 const STATIC_ASSET_PLACEHOLDER_URLS = new Set([
   'wss://your-project.livekit.cloud',
   'https://api.grayswan.ai/cygnal/monitor',
+  'https://steel.dev/docs/control/mcp-server.md',
 ]);
 
 const CAPABILITY_KEY_NAMES_SOURCE =
@@ -50,12 +51,22 @@ const STATIC_ASSET_HARMLESS_KEY_LABELS = new Set([
 ]);
 
 function isAllowedStaticPlaceholderUrlMatch(text, matchStart, matchText) {
-  if (!STATIC_ASSET_PLACEHOLDER_URLS.has(matchText.toLowerCase())) {
+  const normalized = matchText.endsWith('\\') ? matchText.slice(0, -1) : matchText;
+  if (!STATIC_ASSET_PLACEHOLDER_URLS.has(normalized.toLowerCase())) {
     return false;
   }
   const before = matchStart > 0 ? text[matchStart - 1] : '';
-  const after = text[matchStart + matchText.length] ?? '';
+  const after = text[matchStart + normalized.length] ?? '';
   if ((before === '"' || before === "'" || before === '`') && after === before) {
+    return true;
+  }
+  if (
+    before === '"' &&
+    matchStart >= 2 &&
+    text[matchStart - 2] === '\\' &&
+    after === '\\' &&
+    text[matchStart + normalized.length + 1] === '"'
+  ) {
     return true;
   }
   return before === ' ' && after === ')';

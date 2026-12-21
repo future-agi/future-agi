@@ -226,8 +226,9 @@ def extract_run_plan_blockers(
         if isinstance(last_attempt, Mapping):
             _scan_payload_mapping(last_attempt, collected)
 
-    if isinstance(environment.failure, Mapping):
-        _scan_payload_mapping(environment.failure, collected)
+    env_failure = getattr(environment, "failure", None)
+    if isinstance(env_failure, Mapping):
+        _scan_payload_mapping(env_failure, collected)
 
     for row in readiness_rows:
         row_id = str(row.get("id") or "")
@@ -334,14 +335,20 @@ def _unversioned_cancel_reading(
 
     from simulate.services.harness_cancel import is_unchecked
 
+    if not isinstance(environment, HostedHarnessJob):
+        return Reading(
+            "not_run", "stop_not_observed", "No run of this agent stopped yet"
+        )
+
     filters: dict[str, Any] = {
         "job__cancel_requested_at__isnull": False,
         "job__environment_id__isnull": False,
         "attempt_number": F("job__current_attempt_number"),
         "provider_ref__isnull": False,
     }
-    if environment.agent_version_id is not None:
-        filters["job__agent_version_id"] = environment.agent_version_id
+    env_agent_version_id = getattr(environment, "agent_version_id", None)
+    if env_agent_version_id is not None:
+        filters["job__agent_version_id"] = env_agent_version_id
     else:
         filters["job__environment_id"] = environment.id
 
@@ -472,6 +479,15 @@ def _unversioned_runnable_count(
     scenario_keys: list[str] | None,
     hidden: tuple[str, ...],
 ) -> int:
+    if not isinstance(environment, HostedHarnessJob):
+        if scenario_keys is not None:
+            return len(
+                [key for key in dict.fromkeys(scenario_keys) if key not in hidden]
+            )
+        registrations = getattr(environment, "scenario_registrations", None)
+        if registrations is not None and hasattr(registrations, "exclude"):
+            return int(registrations.exclude(hidden_at__isnull=False).count())
+        return 0
     archived_keys = set(
         HostedHarnessScenario.no_workspace_objects.filter(
             job=environment, archived_at__isnull=False
@@ -603,7 +619,8 @@ def build_run_plan_additions(
             )
             if (
                 pins.agent_version is not None
-                and pins.agent_version.id == environment.agent_version_id
+                and pins.agent_version.id
+                == getattr(environment, "agent_version_id", None)
             )
             else None
         )
@@ -694,13 +711,14 @@ def build_run_plan_additions(
             "blockers": blockers,
         }
 
+    env_agent_version_id = getattr(environment, "agent_version_id", None)
     runtime = (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=environment.agent_version_id
+            agent_version_id=env_agent_version_id
         )
         .defer("credential_blob")
         .first()
-        if environment.agent_version_id is not None
+        if env_agent_version_id is not None
         else None
     )
     fallback_rows = _unversioned_readiness_rows(environment, runtime)

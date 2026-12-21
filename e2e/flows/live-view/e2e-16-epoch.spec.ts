@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { test, expect } from './live-view-fixture';
+import { licensedLiveViewTest as test, expect } from './live-view-fixture';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
   assertSnapshotInvariants,

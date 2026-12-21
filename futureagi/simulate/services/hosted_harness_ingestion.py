@@ -709,13 +709,39 @@ def _put_artifact_object(
             object_key, data, size, content_type=content_type, client=storage
         )
         return
-    storage.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=object_key,
-        data=cast(BinaryIO, data),
-        length=size,
-        content_type=content_type,
-    )
+    try:
+        storage.put_object(
+            bucket_name=UPLOAD_BUCKET_NAME,
+            object_name=object_key,
+            data=cast(BinaryIO, data),
+            length=size,
+            content_type=content_type,
+        )
+    except S3Error as exc:
+        if (
+            getattr(exc, "code", None) != "NoSuchBucket"
+            or str(getattr(settings, "ENV_TYPE", "") or "").strip().lower()
+            not in ("local", "test", "development")
+            or not hasattr(storage, "make_bucket")
+        ):
+            raise
+        try:
+            storage.make_bucket(UPLOAD_BUCKET_NAME)
+        except S3Error as mk_exc:
+            if getattr(mk_exc, "code", None) not in (
+                "BucketAlreadyOwnedByYou",
+                "BucketAlreadyExists",
+            ):
+                raise
+        if hasattr(data, "seek"):
+            data.seek(0)
+        storage.put_object(
+            bucket_name=UPLOAD_BUCKET_NAME,
+            object_name=object_key,
+            data=cast(BinaryIO, data),
+            length=size,
+            content_type=content_type,
+        )
 
 
 def _remove_artifact_object(object_key: str, client: Any = None) -> None:
@@ -3615,9 +3641,10 @@ def _apply_receipt_to_call(
         if tool_trace is not None and tool_calls is not None:
             if all(artifact.id != tool_trace.id for artifact in artifacts):
                 artifacts.append(tool_trace)
-            metadata["hosted_harness_artifacts"][tool_trace.kind] = _artifact_entry(
-                tool_trace
-            )
+            tool_trace_entry = _artifact_entry(tool_trace)
+            if body.get("attempt_id"):
+                tool_trace_entry["attempt_id"] = str(body["attempt_id"])
+            metadata["hosted_harness_artifacts"][tool_trace.kind] = tool_trace_entry
         if tool_calls is not None:
             provider_data = dict(call.provider_call_data or {})
             livekit_data = dict(provider_data.get("livekit") or {})

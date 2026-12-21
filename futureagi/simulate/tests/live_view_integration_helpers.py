@@ -1091,7 +1091,9 @@ def assert_share_lifecycle(
         + report_counts["interrupted"]
         + report_counts["not_started"]
     )
-    assert report_counts == dict(expected_counts)
+    assert report_counts == dict(expected_counts), (
+        f"report_counts={report_counts} != expected_counts={dict(expected_counts)}"
+    )
     assert_no_listen_url_leak(
         report,
         forbidden_urls=forbidden_listen_urls,

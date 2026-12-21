@@ -1127,6 +1127,7 @@ def test_t17_listen_url_ttl_bounds_and_expired_handling(organization) -> None:
 
 def test_t17_listen_url_cleared_on_grading_receipt_terminal_and_cancel(
     organization,
+    django_capture_on_commit_callbacks,
 ) -> None:
     # A. Cleared on scenario_grading (per-trial isolation) and not resurrected by duplicate redelivery.
     job_a, cap_a = _setup_running_attempt(
@@ -1330,7 +1331,8 @@ def test_t17_listen_url_cleared_on_grading_receipt_terminal_and_cancel(
         )
         == _SECRET_LISTEN_URL
     )
-    request_cancellation(job_c, "user_canceled")
+    with django_capture_on_commit_callbacks(execute=True):
+        request_cancellation(job_c, "user_canceled")
     assert (
         get_listen_url(
             execution_id=job_c.test_execution_id,

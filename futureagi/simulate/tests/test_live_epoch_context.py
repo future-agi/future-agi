@@ -1151,6 +1151,7 @@ class TestLiveEpochQueryBudgetAndCacheInvalidation:
                 name="Case 1",
                 passed=False,
                 failing_sub_goals=["refund_verified"],
+                trial_outcomes=["failed"],
             )
         ]
         cand_results = [
@@ -1159,6 +1160,7 @@ class TestLiveEpochQueryBudgetAndCacheInvalidation:
                 name="Case 1",
                 passed=True,
                 failing_sub_goals=[],
+                trial_outcomes=["passed"],
             )
         ]
 

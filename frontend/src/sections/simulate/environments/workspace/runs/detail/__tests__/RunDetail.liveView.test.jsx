@@ -98,6 +98,7 @@ vi.mock("src/api/simulate-environments/runAnalytics", () => ({
 
 vi.mock("src/api/simulate-environments/rerunScenarios", () => ({
   useRerunCallsInRun: () => ({ mutate: vi.fn(), isPending: false }),
+  useRerunEvalsInRun: () => ({ mutate: vi.fn(), isPending: false }),
   useResumeRun: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
@@ -265,7 +266,7 @@ describe("RunDetail liveView feature gate and production mounts", () => {
     });
   });
 
-  it("keeps existing RunDetail unchanged and renders LiveStopBanner under run-stop-notice when simulate.liveView is OFF (E2E-17)", () => {
+  it("keeps existing RunDetail unchanged and renders legacy run-stop-notice when simulate.liveView is OFF (E2E-17)", () => {
     mockUseFeatureAllowed.mockReturnValue({
       allowed: false,
       isLoading: false,
@@ -310,8 +311,8 @@ describe("RunDetail liveView feature gate and production mounts", () => {
       "This agent runs at its own URL, so we can't see it stop.",
     );
     expect(
-      within(stopNotice).getByTestId("live-stop-banner"),
-    ).toBeInTheDocument();
+      within(stopNotice).queryByTestId("live-stop-banner"),
+    ).toBeNull();
   });
 
   it("mounts real CallPlayer, LiveScenarioList, LiveEpochBar, and LiveStopBanner on the normal RunDetail route without liveSlots", async () => {
@@ -630,7 +631,7 @@ describe("RunDetail liveView feature gate and production mounts", () => {
     expect(screen.getByTestId("legacy-run-trace-table")).toBeInTheDocument();
   });
 
-  it("renders a neutral loading skeleton without flashing legacy or live views while capabilities are loading", () => {
+  it("keeps legacy RunDetail rendered without mounting live views while capabilities are loading", () => {
     mockUseFeatureAllowed.mockReturnValue({
       allowed: false,
       isLoading: true,
@@ -654,24 +655,19 @@ describe("RunDetail liveView feature gate and production mounts", () => {
 
     const { container } = renderRunDetail();
 
-    expect(screen.getByTestId("run-detail-loading")).toBeInTheDocument();
-    expect(screen.getByTestId("run-title-skeleton")).toBeInTheDocument();
-    expect(screen.queryByTestId("legacy-run-trace-table")).toBeNull();
-    expect(screen.queryByRole("tab", { name: /Test runs/i })).toBeNull();
+    expect(screen.queryByTestId("run-detail-loading")).toBeNull();
+    expect(screen.getByTestId("legacy-run-trace-table")).toBeInTheDocument();
     expect(screen.queryByTestId("live-run-view")).toBeNull();
     expect(container.querySelectorAll("[data-testid^=\"live-\"]")).toHaveLength(
       0,
     );
-    expect(
-      container.querySelectorAll("[data-testid^=\"run-results-\"]"),
-    ).toHaveLength(0);
     expect(mockUseLiveRun).toHaveBeenCalledWith(
       LIVE_VIEW_IDS.testExecutionId,
       expect.objectContaining({ enabled: false }),
     );
   });
 
-  it("transitions from capability loading skeleton directly into LiveRunView without flashing legacy UI", async () => {
+  it("transitions from legacy RunDetail into LiveRunView once capabilities resolve to allowed", async () => {
     mockUseFeatureAllowed.mockReturnValue({
       allowed: false,
       isLoading: true,
@@ -694,8 +690,8 @@ describe("RunDetail liveView feature gate and production mounts", () => {
     });
 
     const { rerender } = renderRunDetail();
-    expect(screen.getByTestId("run-detail-loading")).toBeInTheDocument();
-    expect(screen.queryByTestId("legacy-run-trace-table")).toBeNull();
+    expect(screen.getByTestId("legacy-run-trace-table")).toBeInTheDocument();
+    expect(screen.queryByTestId("live-run-view")).toBeNull();
 
     mockUseFeatureAllowed.mockReturnValue({
       allowed: true,

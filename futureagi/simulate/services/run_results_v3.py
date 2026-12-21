@@ -512,15 +512,17 @@ def _harness_scenarios(
     # all_objects, as the sub-goal filter and facet joins do: a pruned
     # scenario still describes the calls it ran.
     # One row per call either way, so no ordering is needed.
-    executions = list(
+    executions_qs = (
         HostedHarnessExecution.all_objects.filter(call_execution_id__in=call_ids)
         .order_by()
         .select_related("source_scenario")
-        .annotate(
+    )
+    if hasattr(executions_qs, "annotate"):
+        executions_qs = executions_qs.annotate(
             job_attempt_number=F("job__current_attempt_number"),
             job_organization_id=F("job__organization_id"),
         )
-    )
+    executions = list(executions_qs)
     org_ids_by_call: dict[str, Any] = {}
     for execution in executions:
         call_key = str(execution.call_execution_id)
@@ -528,11 +530,14 @@ def _harness_scenarios(
         scenarios[call_key] = execution.source_scenario
         org_ids_by_call[call_key] = execution.job_organization_id
     _attach_harness_attempt_numbers(calls, executions)
-    for scenario in (
-        HostedHarnessScenario.all_objects.filter(call_execution_id__in=call_ids)
-        .annotate(job_organization_id=F("job__organization_id"))
-        .order_by()
-    ):
+    scenario_qs = HostedHarnessScenario.all_objects.filter(
+        call_execution_id__in=call_ids
+    )
+    if hasattr(scenario_qs, "annotate"):
+        scenario_qs = scenario_qs.annotate(
+            job_organization_id=F("job__organization_id")
+        )
+    for scenario in scenario_qs.order_by():
         call_key = str(scenario.call_execution_id)
         scenario._job_organization_id = scenario.job_organization_id  # type: ignore[attr-defined]
         scenarios.setdefault(call_key, scenario)

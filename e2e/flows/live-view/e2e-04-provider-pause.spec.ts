@@ -68,12 +68,12 @@ test(
     let testExecutionId: string = randomUUID();
 
     if (mode === LiveViewExecutionMode.STACK) {
-      // Speed 0.2 stretches the 2s pause delay in voice_provider_429.yaml to 10s so browser and API reliably catch the paused banner.
+      // Speed 0.1 stretches the 2s pause delay in voice_provider_429.yaml to 20s so browser and API reliably catch the paused banner.
       const seeded = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.VOICE_PROVIDER_429,
-        speed: 0.2,
+        speed: 0.1,
       });
       environmentId = seeded.environmentId;
       const created = await submitEnvironmentRun(actor.api, seeded);

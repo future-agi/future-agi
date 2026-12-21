@@ -973,7 +973,8 @@ def test_trial_scope_finished_keeps_done_unmeasured_error_receipt_and_excludes_u
     assert page1.status_code == status.HTTP_200_OK
     body1 = page1.json()
     assert body1["count"] == 101
-    assert body1["total_pages"] == 3
+    # Grouped pagination keeps a single group ("Rebooking") together on one page.
+    assert body1["total_pages"] == 1
     assert body1["summary"]["total"] == 101
     assert body1["status_counts"]["passed"] == 99
     assert body1["status_counts"]["failed"] == 1
@@ -995,6 +996,7 @@ def test_trial_scope_finished_keeps_done_unmeasured_error_receipt_and_excludes_u
         filters=json.dumps({"trial_scope": ["finished"]}),
     )
     assert page3.status_code == status.HTTP_200_OK
+    assert page3.json()["total_pages"] == 3
     assert len(page3.json()["results"]) == 1
 
     all_matching = _get(

@@ -695,6 +695,40 @@ def _derive_trial_outcome(
                 else None
             )
             return LiveTrialState.DONE, LiveTrialVerdict.FAILED, failed_reason
+        call_meta = (
+            call.call_metadata if isinstance(call.call_metadata, Mapping) else {}
+        )
+        meta_receipt = call_meta.get("hosted_harness_receipt")
+        receipt_status = (
+            str(
+                receipt_body.get("status")
+                or (
+                    meta_receipt.get("status")
+                    if isinstance(meta_receipt, Mapping)
+                    else ""
+                )
+                or ""
+            )
+            .strip()
+            .lower()
+        )
+        harness_outcome = (
+            str(call_meta.get("harness_outcome_status") or "").strip().lower()
+        )
+        if (
+            outcome == "inconclusive"
+            and receipt_status == "passed"
+            and harness_outcome
+            not in {
+                "unmeasured",
+                "no_score",
+                "inconclusive",
+                "error",
+                "errored",
+                "skipped",
+            }
+        ):
+            return LiveTrialState.DONE, LiveTrialVerdict.PASSED, None
         unmeasured_reason = (
             _safe_ended_reason(
                 code=str(receipt_failure.get("code") or outcome),

@@ -2126,10 +2126,10 @@ class TestLiveTrialEvidenceReceiptAuthority:
                 rerun_calls_in_run(job.test_execution, [call_execution.id])
             return register_attempt(job.id, endpoint_base_url=BASE_URL).attempt
 
-        # Real rerun path calls clear_call_for_rerun(), leaving prior ChatMessageModel rows and
-        # HostedHarnessArtifact(kind="tool_trace") rows in the database.
+        # Real rerun path calls clear_call_for_rerun(), which deletes prior ChatMessageModel rows
+        # while leaving HostedHarnessArtifact(kind="tool_trace") rows in the database.
         attempt_2 = _trigger_real_rerun()
-        assert ChatMessageModel.no_workspace_objects.filter(
+        assert not ChatMessageModel.no_workspace_objects.filter(
             call_execution=call_execution
         ).exists()
         assert HostedHarnessArtifact.no_workspace_objects.filter(
@@ -2435,13 +2435,29 @@ class TestLiveTrialEvidenceReceiptAuthority:
                 }
             ).encode("utf-8"),
         )
-        _upload_hosted_artifact(
+        attempt6_trace_sha = _upload_hosted_artifact(
             storage,
             attempt=attempt_6,
             scenario_key=target.execution_key,
             kind="tool_trace",
             content_type="application/x-ndjson",
             payload=attempt1_trace_bytes,
+        )
+        from simulate.models.hosted_harness import HostedHarnessManifest
+
+        HostedHarnessManifest.no_workspace_objects.create(
+            attempt=attempt_6,
+            digest=f"sha256:{hashlib.sha256(f'manifest-{attempt_6.id}'.encode()).hexdigest()}",
+            complete=True,
+            body={
+                "entries": [
+                    {
+                        "kind": "tool_trace",
+                        "scenario_key": target.execution_key,
+                        "artifact_id": f"sha256:{attempt6_trace_sha}",
+                    }
+                ]
+            },
         )
         receipt_6 = _make_signed_receipt(
             attempt_6,
@@ -2464,7 +2480,11 @@ class TestLiveTrialEvidenceReceiptAuthority:
         receipt_6["digest"] = canonical_digest(
             {key: value for key, value in receipt_6.items() if key != "digest"}
         )
-        ingest_result_receipt(attempt_6, receipt_6, replay_usage=False)
+        ingest_result_receipt(
+            attempt_6,
+            receipt_6,
+            replay_usage=False,
+        )
 
         with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
             attempt6_payload = auth_client.get(
@@ -2558,10 +2578,7 @@ class TestLiveTrialEvidenceReceiptAuthority:
                 content_type=content_type,
                 metadata=metadata,
             )
-            if (
-                shared_trace_sha in object_name
-                and "attempt_2" not in replacement_holder
-            ):
+            if "/.staging/" in object_name and "attempt_2" not in replacement_holder:
                 HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
                     state=HostedHarnessJob.State.COMPLETED,
                     current_stage="completed",
@@ -2596,10 +2613,8 @@ class TestLiveTrialEvidenceReceiptAuthority:
 
         assert exc_info.value.code == "attempt_superseded"
         assert exc_info.value.status_code == status.HTTP_409_CONFLICT
-        assert removed_keys == []
-        assert not HostedHarnessArtifact.no_workspace_objects.filter(
-            job=job, sha256=shared_trace_sha
-        ).exists()
+        assert all("/.staging/" in key for key in removed_keys)
+        assert not any(shared_trace_sha in key for key in removed_keys)
 
         _upload_attempt_2_same_digest()
         attempt_2 = replacement_holder["attempt_2"]

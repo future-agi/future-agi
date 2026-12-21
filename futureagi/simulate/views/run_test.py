@@ -2009,18 +2009,13 @@ class TestExecutionCancelView(APIView):
                     hosted_job.id,
                     exc,
                 )
-            from simulate.services.live_view_flag import live_view_enabled
             from simulate.tasks.hosted_harness_cancel import (
                 schedule_deferred_harness_cancel,
             )
 
-            # With live view on, cleanup is retried by a deferred workflow; otherwise
-            # (or when it cannot be scheduled) it runs here.
-            if not live_view_enabled(
-                org=getattr(hosted_job, "organization_id", None)
-            ) or not schedule_deferred_harness_cancel(
-                str(hosted_job.id), reason=reason
-            ):
+            # Cleanup is retried by a deferred workflow; when it cannot be
+            # scheduled, it runs directly here.
+            if not schedule_deferred_harness_cancel(str(hosted_job.id), reason=reason):
                 from simulate.services.hosted_harness_gateway import (
                     HostedHarnessGateway,
                 )
