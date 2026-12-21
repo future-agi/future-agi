@@ -215,6 +215,9 @@ class ALKSimulateRecordingUploadResponseSerializer(serializers.Serializer):
 
 class ALKSimulateProvisionPersonaSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    scenario_key = serializers.CharField(
+        required=False, allow_blank=True, max_length=255
+    )
     scenario_name = serializers.CharField(
         required=False, allow_blank=True, max_length=255
     )

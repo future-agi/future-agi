@@ -1378,8 +1378,8 @@
     },
     {
       "path": "futureagi/tfc/temporal/backfill/minimal_backfill.py",
-      "before_sha256": "617d3a8254db8c429cb70a9f6ac6ed541c1d2066b12ce6524a14d24752a4f53a",
-      "after_sha256": "cd1cd126207ddaaeb40260c8c36d790ca987aa2418f8b33f8dd3e274957b5393",
+      "before_sha256": "cd1cd126207ddaaeb40260c8c36d790ca987aa2418f8b33f8dd3e274957b5393",
+      "after_sha256": "ffcccdd7445f140ff513a5089b54695ef969a661ee6fb89a9b0455af48896345",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -1390,9 +1390,27 @@
           "clickhouse:spans",
           "clickhouse:backfill_mapping"
         ],
-        "mitigation": "Operator-run only, on the opt-in backfill queue polled by the dedicated single-slot worker; nothing runs on deploy, migrate or update. Per run it creates one staging MergeTree table named backfill_mapping_<run_id>_<shard> (run_id limited to [A-Za-z0-9_], no TTL) and drops it with DROP TABLE IF EXISTS on that table only when the workflow completes, is cancelled by signal or fails its proof gate; a run that fails or is hard-cancelled leaves its staging table until an operator drops it. Changed spans are re-inserted from spans joined to the staging table with a higher _version so ReplacingMergeTree supersedes the old row: no ALTER or mutation, at most batch_size<=100 spans per activity, filtered by project_id and is_deleted=0, mapUpdate keeps all other attribute keys. Reads use FINAL with PREWHERE project_id and capped memory, threads and execution time. Optional proof gate (10/100/1000 rows) compares rows before and after. Rollback: cancel the workflow, drop the staging table, re-insert prior rows with a higher _version if needed. Large-volume rehearsal required before production-scale runs.",
-        "review": "https://github.com/future-agi/future-agi/pull/13767#discussion_r4996086642",
+        "mitigation": "Operator-run only, on the opt-in backfill queue polled by the dedicated single-slot worker; nothing runs on deploy, migrate or update. Per run it creates one staging MergeTree table named backfill_mapping_<run_id>_<shard> (run_id limited to [A-Za-z0-9_], no TTL) and drops it with DROP TABLE IF EXISTS on that table whenever the run ends: completed, cancelled by signal, failed proof gate, a batch that failed after its retries, or a cancel through Temporal (CancelledError); continue-as-new keeps it for the next run. The drop activity retries at most 5 times (2s to 1min backoff, 2min per attempt); if it still fails, a warning is logged, the run ends with its own error and the staging table stays until an operator drops it. Only a terminated or timed-out workflow, which runs no workflow code, leaves its staging table until an operator drops it. Changed spans are re-inserted from spans joined to the staging table with a higher _version so ReplacingMergeTree supersedes the old row: no ALTER or mutation, at most batch_size<=100 spans per activity, filtered by project_id and is_deleted=0, mapUpdate keeps all other attribute keys. Reads use FINAL with PREWHERE project_id and capped memory, threads and execution time. Optional proof gate (10/100/1000 rows) compares rows before and after. Rollback: cancel the workflow, drop the staging table, re-insert prior rows with a higher _version if needed. Large-volume rehearsal required before production-scale runs.",
+        "review": "https://github.com/future-agi/future-agi/pull/13869#discussion_r4997918429",
         "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/model_hub/utils/clickhouse.py",
+      "before_sha256": "666f8c40470de179001e8dd2aa2de52b887261ba04d9156a6e37294c352be577",
+      "after_sha256": "68c5b378f2b30fe53ec3a439a0a0a82ad9a3894ab9ec8f7f31261039c3c54647",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:events"
+        ],
+        "mitigation": "No DDL or mutation statement change: the two ALTER TABLE {table_name} UPDATE deleted = 1 statements at lines 51 and 140 are untouched, and every caller on dev passes 'events' (clickhouse:events). Only the missing-record branch in update_eval_record changed to raise ValueError instead of inserting a UUID-only row; rollback is a revert.",
+        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/13916#discussion_r4997949791",
         "large_volume_rehearsal": true
       }
     }

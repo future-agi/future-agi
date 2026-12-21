@@ -278,6 +278,12 @@ def _turn_off(client, provider):
     )
 
 
+def _turn_on(client, provider):
+    return client.patch(
+        f"{PROVIDERS_PATH}{provider.id}/", data={"enabled": True}, format="json"
+    )
+
+
 def _delete(client, provider):
     return client.delete(f"{PROVIDERS_PATH}{provider.id}/")
 
@@ -296,6 +302,61 @@ def test_the_poller_of_an_agent_an_environment_made_is_refused(
     body = response.json()
     assert (body["code"], body["message"]) == ("managed_by_environment", MANAGED)
     assert _stored(provider) == (True, False)
+
+
+@pytest.mark.django_db
+def test_reenabling_the_poller_of_an_environment_agent_is_refused(
+    auth_client, observe_project
+):
+    provider = _poller(observe_project)
+    provider.enabled = False
+    provider.save(update_fields=["enabled"])
+    _agent_on(provider, owner="environment")
+
+    response = _turn_on(auth_client, provider)
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert (body["code"], body["message"]) == ("managed_by_environment", MANAGED)
+    assert _stored(provider) == (False, False)
+
+
+@pytest.mark.django_db
+def test_reenabling_a_non_environment_poller_reuses_single_org_scoped_agent_lookup(
+    auth_client, observe_project, monkeypatch
+):
+    from tracer.views import observability_provider as view_mod
+
+    provider = _poller(observe_project)
+    provider.enabled = False
+    provider.save(update_fields=["enabled"])
+    agent = _agent_on(provider, owner="connected")
+
+    filter_calls: list[dict] = []
+    real_filter = AgentDefinition.no_workspace_objects.filter
+
+    def tracked_filter(*args, **kwargs):
+        filter_calls.append(kwargs)
+        return real_filter(*args, **kwargs)
+
+    checked_agents: list[AgentDefinition] = []
+    monkeypatch.setattr(
+        view_mod.AgentDefinition.no_workspace_objects, "filter", tracked_filter
+    )
+    monkeypatch.setattr(
+        view_mod,
+        "check_observability_prerequisites",
+        lambda linked: checked_agents.append(linked),
+    )
+
+    response = _turn_on(auth_client, provider)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert result(response)["enabled"] is True
+    assert _stored(provider) == (True, False)
+    assert checked_agents == [agent]
+    assert len(filter_calls) == 1
+    assert filter_calls[0]["organization_id"] == provider.organization_id
 
 
 @pytest.mark.django_db
