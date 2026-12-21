@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from model_hub.serializers.annotation_queues import (
-    QueueExportAnnotationsResponseSerializer,
     QueueExportAnnotationSerializer,
+    QueueExportAnnotationsResponseSerializer,
     QueueExportReviewSerializer,
     QueueExportRowSerializer,
 )
