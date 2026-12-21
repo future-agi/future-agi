@@ -6,7 +6,9 @@ from datetime import datetime
 from typing import Any, NamedTuple
 from uuid import UUID
 
+from asgiref.sync import sync_to_async
 from django.core.exceptions import ValidationError
+from django.db import connection, transaction
 from django.db.models import Exists, F, JSONField, OuterRef, Q
 from django.db.models.expressions import RawSQL
 
@@ -161,8 +163,57 @@ class CallExecutionRepository:
         return updated > 0
 
     @staticmethod
+    async def merge_provider_call_data(
+        call_id: UUID | str,
+        provider_key: str,
+        updates: dict[str, Any],
+        *,
+        preserve_keys: tuple[str, ...] = ("workflow_id",),
+        scalar_updates: dict[str, Any] | None = None,
+        only_if_unset_scalars: dict[str, Any] | None = None,
+    ) -> bool:
+        """Atomically merge subkeys into ``provider_call_data[provider_key]`` under a row lock.
+
+        Preserves concurrently written keys (notably ``livekit.workflow_id`` on reruns)
+        so a late first-run finish cannot overwrite a newer dispatch's binding.
+        """
+
+        def _merge_sync() -> bool:
+            with transaction.atomic():
+                try:
+                    ce = CallExecution.objects.select_for_update().get(id=call_id)
+                except CallExecution.DoesNotExist:
+                    return False
+                update_fields: list[str] = []
+                if updates:
+                    existing = dict(ce.provider_call_data or {})
+                    bucket = existing.get(provider_key)
+                    merged_bucket = dict(bucket) if isinstance(bucket, dict) else {}
+                    for k, v in updates.items():
+                        if k in preserve_keys and merged_bucket.get(k):
+                            continue
+                        merged_bucket[k] = v
+                    existing[provider_key] = merged_bucket
+                    ce.provider_call_data = existing
+                    update_fields.append("provider_call_data")
+                for field, value in (scalar_updates or {}).items():
+                    setattr(ce, field, value)
+                    if field not in update_fields:
+                        update_fields.append(field)
+                for field, value in (only_if_unset_scalars or {}).items():
+                    if not getattr(ce, field, None):
+                        setattr(ce, field, value)
+                        if field not in update_fields:
+                            update_fields.append(field)
+                if update_fields:
+                    ce.save(update_fields=update_fields)
+                return True
+
+        return await sync_to_async(_merge_sync)()
+
+    @staticmethod
     async def update_lifecycle(
-        call_id: UUID,
+        call_id: UUID | str,
         *,
         provider_call_data: dict[str, Any] | None = None,
         started_at: datetime | None = None,
@@ -171,50 +222,184 @@ class CallExecutionRepository:
         duration_seconds: int | None = None,
         ended_reason: str | None = None,
         service_provider_call_id: str | None = None,
+        token_guard: dict[str, Any] | None = None,
+        skip_if_room_finished: bool = False,
+        room_finished_sid: str = "",
     ) -> bool:
-        """Update lifecycle fields on a CallExecution.
+        """Update lifecycle fields on a CallExecution atomically under a row lock.
 
-        Only fields that are not None are updated. Returns True if the
-        row was found and updated, False otherwise.
+        When ``token_guard`` is supplied (call-token PATCH path), acquires a
+        transaction-scoped advisory lock per SIP room being bound before locking
+        the ``CallExecution`` row, then re-verifies workflow binding, set-once
+        identifiers (``room_name``, ``service_provider_call_id``, ``egress_id``,
+        ``bridge_room_sid``), room/bridge consistency, and cross-call room
+        uniqueness against the committed row snapshot before writing.
         """
-        try:
-            ce = await CallExecution.objects.aget(id=call_id)
-        except CallExecution.DoesNotExist:
-            return False
 
-        update_fields: list[str] = []
+        def _update_sync() -> bool:
+            from rest_framework.exceptions import PermissionDenied
 
-        if provider_call_data is not None:
-            # Deep-merge into existing data so agent worker can add keys
-            # (e.g. egress_id) without overwriting backend-set values.
-            existing = ce.provider_call_data or {}
-            for key, val in provider_call_data.items():
-                if isinstance(val, dict) and isinstance(existing.get(key), dict):
-                    existing[key].update(val)
-                else:
-                    existing[key] = val
-            ce.provider_call_data = existing
-            update_fields.append("provider_call_data")
-        if started_at is not None:
-            ce.started_at = started_at
-            update_fields.append("started_at")
-        if completed_at is not None:
-            ce.completed_at = completed_at
-            update_fields.append("completed_at")
-        if ended_at is not None:
-            ce.ended_at = ended_at
-            update_fields.append("ended_at")
-        if duration_seconds is not None:
-            ce.duration_seconds = duration_seconds
-            update_fields.append("duration_seconds")
-        if ended_reason is not None:
-            ce.ended_reason = ended_reason
-            update_fields.append("ended_reason")
-        if service_provider_call_id is not None:
-            ce.service_provider_call_id = service_provider_call_id
-            update_fields.append("service_provider_call_id")
+            with transaction.atomic():
+                if token_guard:
+                    sip_rooms = sorted(
+                        {
+                            room
+                            for room in (token_guard.get("sip_rooms_to_bind") or ())
+                            if isinstance(room, str) and room
+                        }
+                    )
+                    if sip_rooms and connection.vendor == "postgresql":
+                        with connection.cursor() as cursor:
+                            for room in sip_rooms:
+                                cursor.execute(
+                                    "SELECT pg_advisory_xact_lock(hashtext(%s))",
+                                    [f"voice_room_bind:{room}"],
+                                )
+                try:
+                    ce = CallExecution.objects.select_for_update().get(id=call_id)
+                except CallExecution.DoesNotExist:
+                    return False
 
-        if update_fields:
-            await ce.asave(update_fields=update_fields)
+                if token_guard is not None:
+                    refused_msg = token_guard.get(
+                        "refused_message",
+                        "This token cannot make that change",
+                    )
+                    existing_data = ce.provider_call_data or {}
+                    livekit_stored = existing_data.get("livekit")
+                    if not isinstance(livekit_stored, dict):
+                        livekit_stored = {}
+                    stored_wf = livekit_stored.get("workflow_id")
+                    if not isinstance(stored_wf, str):
+                        stored_wf = ""
+                    expected_wf = token_guard.get("expected_workflow_id", "")
+                    if stored_wf != expected_wf:
+                        raise PermissionDenied(
+                            "The token is from an earlier dispatch of this call"
+                        )
 
-        return True
+                    dispatch_room = token_guard.get("dispatch_room", f"call_{call_id}")
+                    sip_prefix = token_guard.get("sip_prefix", "sip_")
+                    old_id = ce.service_provider_call_id or ""
+                    bridge_room = old_id if old_id.startswith(sip_prefix) else ""
+                    stored_room = livekit_stored.get("room_name")
+                    stored_egress = livekit_stored.get("egress_id")
+                    stored_bridge_sid = livekit_stored.get("bridge_room_sid")
+
+                    req_room = token_guard.get("room_name")
+                    if req_room is not None and req_room != stored_room:
+                        if not (
+                            stored_room in (None, "") or stored_room == dispatch_room
+                        ):
+                            raise PermissionDenied(refused_msg)
+                        if (
+                            req_room != dispatch_room
+                            and bridge_room
+                            and req_room != bridge_room
+                        ):
+                            raise PermissionDenied(refused_msg)
+
+                    effective_room = (
+                        req_room
+                        if req_room is not None
+                        else (stored_room or dispatch_room)
+                    )
+
+                    req_provider_id = token_guard.get("service_provider_call_id")
+                    if req_provider_id is not None and req_provider_id != old_id:
+                        if old_id and old_id != dispatch_room:
+                            raise PermissionDenied(refused_msg)
+                        if (
+                            req_provider_id != effective_room
+                            and effective_room != dispatch_room
+                        ):
+                            raise PermissionDenied(refused_msg)
+
+                    req_egress = token_guard.get("egress_id")
+                    if req_egress is not None and req_egress != stored_egress:
+                        if stored_egress not in (None, ""):
+                            raise PermissionDenied(refused_msg)
+
+                    req_bridge_sid = token_guard.get("bridge_room_sid")
+                    if (
+                        req_bridge_sid
+                        and stored_bridge_sid
+                        and req_bridge_sid != stored_bridge_sid
+                    ):
+                        raise PermissionDenied(refused_msg)
+
+                    try:
+                        call_uuid = UUID(str(call_id))
+                    except ValueError:
+                        raise PermissionDenied(
+                            "The room belongs to another call"
+                        ) from None
+                    for room in token_guard.get("sip_rooms_to_bind") or ():
+                        already_held = (
+                            CallExecution.objects.filter(
+                                Q(service_provider_call_id=room)
+                                | Q(provider_call_data__livekit__room_name=room)
+                            )
+                            .exclude(id=call_uuid)
+                            .exists()
+                        )
+                        if already_held:
+                            raise PermissionDenied("The room belongs to another call")
+
+                if skip_if_room_finished:
+                    livekit_existing = (ce.provider_call_data or {}).get("livekit")
+                    if isinstance(livekit_existing, dict) and livekit_existing.get(
+                        "room_finished_recorded"
+                    ):
+                        recorded_sid = str(
+                            livekit_existing.get("room_finished_sid") or ""
+                        ).strip()
+                        if not (
+                            recorded_sid
+                            and room_finished_sid
+                            and recorded_sid != room_finished_sid
+                        ):
+                            return False
+
+                update_fields: list[str] = []
+
+                if provider_call_data is not None:
+                    # Deep-merge into freshly locked data so concurrent writers do
+                    # not clobber unrelated keys.
+                    existing = dict(ce.provider_call_data or {})
+                    for key, val in provider_call_data.items():
+                        if isinstance(val, dict) and isinstance(
+                            existing.get(key), dict
+                        ):
+                            merged = dict(existing[key])
+                            merged.update(val)
+                            existing[key] = merged
+                        else:
+                            existing[key] = val
+                    ce.provider_call_data = existing
+                    update_fields.append("provider_call_data")
+                if started_at is not None:
+                    ce.started_at = started_at
+                    update_fields.append("started_at")
+                if completed_at is not None:
+                    ce.completed_at = completed_at
+                    update_fields.append("completed_at")
+                if ended_at is not None:
+                    ce.ended_at = ended_at
+                    update_fields.append("ended_at")
+                if duration_seconds is not None:
+                    ce.duration_seconds = duration_seconds
+                    update_fields.append("duration_seconds")
+                if ended_reason is not None:
+                    ce.ended_reason = ended_reason
+                    update_fields.append("ended_reason")
+                if service_provider_call_id is not None:
+                    ce.service_provider_call_id = service_provider_call_id
+                    update_fields.append("service_provider_call_id")
+
+                if update_fields:
+                    ce.save(update_fields=update_fields)
+
+                return True
+
+        return await sync_to_async(_update_sync)()

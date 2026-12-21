@@ -1,11 +1,14 @@
 import uuid
 
+from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from tfc.utils.base_model import BaseModel
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
+from tracer.services.eval_tasks.selection_failure import SelectionFailure
 
 
 class RunType(models.TextChoices):
@@ -64,6 +67,18 @@ class EvalTask(BaseModel):
     filters = models.JSONField(default=dict, blank=True, null=True)
     sampling_rate = models.FloatField(default=100.0, blank=True, null=True)
     sampling_policy = models.JSONField(default=None, blank=True, null=True)
+    run_condition = models.JSONField(default=None, blank=True, null=True)
+    weekly_spend_limit_usd = models.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+    )
+    webhook_url = models.URLField(
+        max_length=2048, blank=True, default="", db_default=""
+    )
+    webhook_condition = models.JSONField(default=None, blank=True, null=True)
     last_run = models.DateTimeField(blank=True, null=True)
     spans_limit = models.IntegerField(default=1000, blank=True, null=True)
     run_type = models.CharField(
@@ -71,6 +86,13 @@ class EvalTask(BaseModel):
     )
     status = models.CharField(
         max_length=255, choices=EvalTaskStatus.choices, blank=True, null=True
+    )
+    # Store the selector code, not the mutable public copy or the exception text.
+    failure_reason = models.CharField(
+        max_length=32,
+        choices=[(reason.name, reason.name) for reason in SelectionFailure],
+        blank=True,
+        null=True,
     )
     start_time = models.DateTimeField(blank=True, null=True)
     end_time = models.DateTimeField(blank=True, null=True)
@@ -100,12 +122,42 @@ class EvalTask(BaseModel):
         db_index=True,
     )
 
+    @property
+    def visible_failure_reason(self) -> str | None:
+        if self.status != EvalTaskStatus.FAILED or not self.failure_reason:
+            return None
+        reason = SelectionFailure.__members__.get(self.failure_reason)
+        return reason.value if reason is not None else None
+
     def __str__(self):
         return f"Eval Task {self.id}"
 
     class Meta:
         db_table = "tracer_eval_task"
         ordering = ["-created_at"]
+
+
+class EvalTaskCost(models.Model):
+    """Append-only evaluator USD cost, once per billable execution.
+
+    Plain IDs deliberately survive result/task deletion. A retry never updates
+    cost or incurred_at. NULL cost means unknown, not a free evaluation.
+    """
+
+    id = models.BigAutoField(primary_key=True)
+    task_id = models.UUIDField()
+    entry_id = models.UUIDField()
+    billable_run_id = models.UUIDField(unique=True)
+    cost = models.DecimalField(max_digits=24, decimal_places=12, null=True)
+    incurred_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "tracer_eval_task_cost"
+        indexes = [
+            models.Index(
+                fields=["task_id", "incurred_at"], name="eval_task_cost_week_idx"
+            )
+        ]
 
 
 class EvalTaskLogger(BaseModel):

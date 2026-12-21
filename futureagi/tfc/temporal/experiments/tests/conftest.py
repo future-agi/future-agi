@@ -163,11 +163,32 @@ def mock_process_row():
         yield
 
 
+# Fixtures that give a test database access; any fixture that depends on one
+# (organization, workspace, ...) brings it into the test's fixture closure.
+_DB_ACCESS_FIXTURES = frozenset({"db", "transactional_db"})
+
+
+def _has_db_access(request) -> bool:
+    return request.node.get_closest_marker("django_db") is not None or bool(
+        _DB_ACCESS_FIXTURES.intersection(request.fixturenames)
+    )
+
+
 @pytest.fixture(autouse=True)
-def cleanup_db_connections():
-    """Close stale DB connections after each test."""
+def cleanup_db_connections(request, django_db_blocker):
+    """Close stale DB connections after each test that may use the database.
+
+    A test without database access cannot open a connection, and calling
+    close_old_connections() there checks the connection an earlier database
+    test on the same worker left open, which pytest-django's blocker refuses
+    ("Database access not allowed"). A test that takes the db fixture has it
+    torn down, and the blocker back on, before this fixture's teardown, so
+    the close is allowed explicitly.
+    """
     yield
-    close_old_connections()
+    if _has_db_access(request):
+        with django_db_blocker.unblock():
+            close_old_connections()
 
 
 # =============================================================================
@@ -650,9 +671,9 @@ def llm_prompt_template(db):
             "description": "Test LLM prompt template",
             "categories": ["testing"],
             "input_definition": [],
-            "output_definition": [],
+            "output_definition": [{"key": "response", "data_schema": {}}],
             "input_mode": PortMode.DYNAMIC,
-            "output_mode": PortMode.DYNAMIC,
+            "output_mode": PortMode.STRICT,
             "config_schema": {},
         },
     )
@@ -684,9 +705,10 @@ def single_node_graph(db, organization, workspace, user, llm_prompt_template):
         name="LLM Node",
         config={},
     )
-    # llm_prompt template is DYNAMIC mode: port `key` must be "custom", and
-    # the user-facing name goes in `display_name` (per agent_playground Port
-    # validator — see agent_playground/models/port.py).
+    # The llm_prompt template has dynamic inputs and one strict output: input
+    # ports use key "custom" with the user-facing name in `display_name`, and the
+    # output port uses the template's own key, "response" (see
+    # agent_playground/templates/llm_prompt.py and agent_playground/models/port.py).
     Port.no_workspace_objects.create(
         node=node,
         key="custom",
@@ -696,7 +718,7 @@ def single_node_graph(db, organization, workspace, user, llm_prompt_template):
     )
     Port.no_workspace_objects.create(
         node=node,
-        key="custom",
+        key="response",
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema={"type": "string"},
@@ -734,7 +756,7 @@ def two_node_graph(db, organization, workspace, user, llm_prompt_template):
         name="Summarizer",
         config={},
     )
-    # llm_prompt template is DYNAMIC mode: port `key` must be "custom".
+    # llm_prompt: dynamic inputs (key "custom"), one strict output (key "response").
     Port.no_workspace_objects.create(
         node=node1,
         key="custom",
@@ -744,7 +766,7 @@ def two_node_graph(db, organization, workspace, user, llm_prompt_template):
     )
     p1_out = Port.no_workspace_objects.create(
         node=node1,
-        key="custom",
+        key="response",
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema={"type": "string"},
@@ -767,7 +789,7 @@ def two_node_graph(db, organization, workspace, user, llm_prompt_template):
     )
     Port.no_workspace_objects.create(
         node=node2,
-        key="custom",
+        key="response",
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema={"type": "string"},

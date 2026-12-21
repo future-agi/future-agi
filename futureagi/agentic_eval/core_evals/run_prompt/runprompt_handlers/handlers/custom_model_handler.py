@@ -62,13 +62,19 @@ class CustomModelHandler(BaseModelHandler):
             ValueError: If custom model not found or invalid config
         """
         try:
-            from model_hub.models.custom_models import CustomAIModel
-
-            custom_model = CustomAIModel.objects.get(
-                organization_id=self.context.organization_id,
-                user_model_id=self.context.model,
-                deleted=False,
+            from agentic_eval.core_evals.run_prompt.litellm_models import (
+                resolve_scoped_custom_model,
             )
+
+            custom_model = resolve_scoped_custom_model(
+                self.context.organization_id,
+                self.context.model,
+                workspace_id=getattr(self.context, "workspace_id", None),
+            )
+            if custom_model is None:
+                raise ValueError(
+                    f"Custom model {self.context.model} not found in workspace"
+                )
 
             # Get decrypted key_config
             key_config = custom_model.actual_json
@@ -126,10 +132,12 @@ class CustomModelHandler(BaseModelHandler):
             custom_goes_to_http=True,
         )
 
-        # Remove provider-specific fields that build_llm_payload might have added
+        # Remove provider-specific and client-control fields that build_llm_payload might have added
         payload.pop("custom_llm_provider", None)
         payload.pop("api_key", None)
         payload.pop("vertex_credentials", None)
+        payload.pop("timeout", None)
+        payload.pop("num_retries", None)
 
         # Custom models don't support streaming
         payload["stream"] = False
@@ -250,11 +258,15 @@ class CustomModelHandler(BaseModelHandler):
             )
 
             # Make POST request to custom endpoint
-            response = post_custom_endpoint(
-                url=endpoint_url,
-                headers=headers,
-                payload=payload,
-            )
+            post_kwargs: dict[str, Any] = {
+                "url": endpoint_url,
+                "headers": headers,
+                "payload": payload,
+            }
+            timeout = getattr(self.context, "timeout", None)
+            if timeout is not None:
+                post_kwargs["timeout"] = timeout
+            response = post_custom_endpoint(**post_kwargs)
 
             if response.status_code >= 400:
                 raise CustomEndpointError(

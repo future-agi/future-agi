@@ -20,10 +20,10 @@
 //     --input_format_skip_unknown_fields=1 --input_format_null_as_default=1
 //     -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl`, with
 //     <db> the writer's Config.Database (the README's "Replaying the
-//     dead-letter file" section is the source of truth). There is no replay
-//     command in the collector; pass both settings explicitly rather than
-//     relying on the server's or profile's defaults (see the next item for
-//     why).
+//     dead-letter file" section is the source of truth). Prefer the
+//     fi-dead-letter-replay command, which skips rows ClickHouse already
+//     has; by hand, pass both settings explicitly rather than relying on the
+//     server's or profile's defaults (see the next item for why).
 //   - A row that cannot be JSON-encoded (a NaN/±Inf float, an unsupported
 //     type) is left out of its insert, counted (Stats.RowsUnencodable), and
 //     dead-lettered with those values as null (left out of a float map) plus
@@ -77,6 +77,11 @@ type Config struct {
 	// Optional basic-auth credentials. Empty disables.
 	Username string `yaml:"username"`
 	Password string `yaml:"password"`
+	// Optional authentication mode ("password" [default] or "token") and path to
+	// a mounted token file re-read on each request so secret rotations apply
+	// without restarting the collector.
+	AuthMode  string `yaml:"auth_mode"`
+	TokenFile string `yaml:"token_file"`
 	// Database + table. The exporter pins the table because schema is owned
 	// by the migration runner — runtime config can't change shape.
 	Database string `yaml:"database"`
@@ -275,6 +280,9 @@ func New(cfg Config) (*Writer, error) {
 	if _, err := url.Parse(cfg.URL); err != nil {
 		return nil, fmt.Errorf("chwriter: URL cannot be parsed (not shown: it may hold a password)")
 	}
+	if err := validateAuthConfig(cfg.AuthMode, cfg.TokenFile); err != nil {
+		return nil, err
+	}
 	if cfg.Database == "" {
 		cfg.Database = "default"
 	}
@@ -354,7 +362,7 @@ func (w *Writer) restrictDeadLetterModes() {
 
 	if w.cfg.DeadLetterFile == defaultDeadLetterFile {
 		if err := restrictOwnedMode(dfd, unix.S_IFDIR, 0o700); err != nil {
-			w.logger().Warn("chwriter: could not restrict dead-letter directory permissions")
+			w.logDeadLetterDirMode(dfd)
 		}
 	}
 	for _, path := range []string{w.cfg.DeadLetterFile, w.curatedDeadLetterFile()} {
@@ -370,6 +378,31 @@ func (w *Writer) restrictDeadLetterModes() {
 			w.logger().Warn("chwriter: could not restrict existing dead-letter file permissions")
 		}
 	}
+}
+
+// logDeadLetterDirMode reports a dead-letter directory whose mode was left
+// as is, with its owner and mode but never its path. A directory owned by
+// another user that others cannot write (a volume mount root, owned by root
+// with an fsGroup) is expected and logged at INFO: the files in it are still
+// kept 0600. Anything else is a WARN.
+func (w *Writer) logDeadLetterDirMode(dfd int) {
+	var st unix.Stat_t
+	if err := unix.Fstat(dfd, &st); err != nil {
+		w.logger().Warn("chwriter: could not restrict dead-letter directory permissions")
+		return
+	}
+	level, msg := deadLetterDirModeLevel(st, os.Geteuid())
+	w.logger().Log(context.Background(), level, msg,
+		"event", "chwriter_dead_letter_dir_mode", "owner_uid", st.Uid, "mode", fmt.Sprintf("%04o", st.Mode&0o7777))
+}
+
+// deadLetterDirModeLevel is the level and message logDeadLetterDirMode uses
+// for a directory with stat st, seen by a collector running as euid.
+func deadLetterDirModeLevel(st unix.Stat_t, euid int) (slog.Level, string) {
+	if int(st.Uid) != euid && uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR && st.Mode&0o002 == 0 {
+		return slog.LevelInfo, "chwriter: dead-letter directory is owned by another user (a volume mount root?); its mode is left as is, dead-letter files stay 0600"
+	}
+	return slog.LevelWarn, "chwriter: could not restrict dead-letter directory permissions"
 }
 
 // Check the same inode we chmod. Even a privileged collector must leave
@@ -402,7 +435,7 @@ func restrictOwnedMode(fd int, kind, mode uint32) error {
 // dead-letter is preferable to blocking the receiver loop indefinitely.
 func (w *Writer) Insert(ctx context.Context, rows []map[string]any) error {
 	// Hot path: use the pre-built URL (no per-batch string-concat).
-	return w.insert(ctx, w.url, rows, nil, nil)
+	return w.insert(ctx, w.url, rows, nil, nil, nil)
 }
 
 // InsertConfirmed has Insert's retry/dead-letter semantics, and additionally
@@ -432,6 +465,11 @@ type InsertOptions struct {
 	// failure is dead-lettered as usual, and a row left out as unencodable
 	// is dead-lettered, never held.
 	HoldSchemaRefusals bool
+	// DeadLetterRow, when set, gives the form each row is written to the
+	// dead-letter file in, instead of the row itself. It must not change its
+	// argument and may be called from concurrent inserts. The spans drain
+	// uses it so the file holds self-contained inline rows.
+	DeadLetterRow func(map[string]any) map[string]any
 }
 
 // InsertConfirmedWith is InsertConfirmed with options. held is nil unless
@@ -446,7 +484,7 @@ func (w *Writer) InsertConfirmedWith(ctx context.Context, rows []map[string]any,
 	if opts.HoldSchemaRefusals {
 		held = make([]bool, len(rows))
 	}
-	err = w.insert(ctx, target, rows, confirmed, held)
+	err = w.insert(ctx, target, rows, confirmed, held, opts.DeadLetterRow)
 	return confirmed, held, err
 }
 
@@ -572,7 +610,7 @@ func (w *Writer) deadLetterCurated(table string, rows []map[string]any, cause er
 		maps.Copy(lines[i], r)
 		lines[i][deadLetterTableKey] = table
 	}
-	if _, err := w.writeDeadLetterTo(&w.curatedDL, w.curatedDeadLetterFile(), lines); err != nil {
+	if _, err := w.writeDeadLetterTo(&w.curatedDL, w.curatedDeadLetterFile(), lines, nil); err != nil {
 		atomic.AddUint64(&w.stats.CuratedRowsLost, uint64(len(rows)))
 		return fmt.Errorf("chwriter: curated insert into %s failed and %d rows were lost: %w (insert: %w)", table, len(rows), deadLetterWriteError{err}, cause)
 	}
@@ -696,13 +734,14 @@ func (w *Writer) insertTableChunk(ctx context.Context, table, insertURL string, 
 // POST with retry/backoff → dead-letter on exhaustion, one chunk of about
 // maxInsertBytes at a time. `url` selects the target table. The curated path
 // (InsertBestEffort) has its own retry budget and dead-letter file. A non-nil
-// held holds schema refusals (InsertOptions.HoldSchemaRefusals).
-func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, confirmed, held []bool) error {
+// held holds schema refusals (InsertOptions.HoldSchemaRefusals). A non-nil dl
+// gives the form each dead-lettered row is written in.
+func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, confirmed, held []bool, dl func(map[string]any) map[string]any) error {
 	if len(rows) == 0 {
 		return nil
 	}
 	if w.inserts != nil {
-		return w.insertConcurrently(ctx, url, rows, confirmed, held)
+		return w.insertConcurrently(ctx, url, rows, confirmed, held, dl)
 	}
 	limit := w.maxInsertBytes
 	// Estimate ~512 B/row so we avoid 5+ buffer-grow re-allocs; with chunks,
@@ -738,7 +777,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 		// The insert's rows are encoded: dead-letter its unencodable ones in
 		// one write before it is sent (or the batch stops).
 		if len(excluded) > 0 {
-			dropErr = errors.Join(dropErr, w.excludeUnencodable(excluded))
+			dropErr = errors.Join(dropErr, w.excludeUnencodable(excluded, dl))
 			excluded = nil
 		}
 		if buf.Len() == 0 {
@@ -746,7 +785,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 			start, nskip = i+1, 0
 			continue
 		}
-		unavailable, refused, err := w.insertChunk(ctx, url, buf.Bytes(), keptRows(rows, start, i+1, skip, nskip), held != nil)
+		unavailable, refused, err := w.insertChunk(ctx, url, buf.Bytes(), keptRows(rows, start, i+1, skip, nskip), held != nil, dl)
 		if err == nil {
 			w.confirm(confirmed, start, i+1, skip)
 		}
@@ -763,7 +802,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 			// (or the drain was cancelled): each remaining insert
 			// would wait as long. Dead-letter the rest of the batch
 			// now, so the drain ends and its rows' memory is freed.
-			return errors.Join(firstErr, dropErr, w.deadLetterUnsent(rows[i+1:]))
+			return errors.Join(firstErr, dropErr, w.deadLetterUnsent(rows[i+1:], dl))
 		}
 		// A new buffer, not Reset: when ClickHouse answers before it has
 		// read a whole body, the HTTP transport may still be reading
@@ -785,7 +824,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 // fails). Once an insert is refused because of the table's columns (with a
 // non-nil held), the rows not sent yet are held instead. It returns only
 // when every insert it started has ended.
-func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[string]any, confirmed, held []bool) error {
+func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[string]any, confirmed, held []bool, dl func(map[string]any) map[string]any) error {
 	limit := w.maxInsertBytes
 	size := len(rows) * 512
 	if limit > 0 {
@@ -830,7 +869,7 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 			continue
 		}
 		if len(excluded) > 0 {
-			dropErr = errors.Join(dropErr, w.excludeUnencodable(excluded))
+			dropErr = errors.Join(dropErr, w.excludeUnencodable(excluded, dl))
 			excluded = nil
 		}
 		if buf.Len() == 0 {
@@ -863,7 +902,7 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 			if nskip > 0 {
 				rest = append(part[:len(part):len(part)], rows[i+1:]...)
 			}
-			return errors.Join(firstErr, dropErr, w.deadLetterUnsent(rest))
+			return errors.Join(firstErr, dropErr, w.deadLetterUnsent(rest, dl))
 		}
 		body := buf.Bytes()
 		first, end, partSkip := start, i+1, skip
@@ -871,7 +910,7 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 		go func() {
 			defer wg.Done()
 			defer w.inserts.Release(1)
-			gaveUp, wasRefused, err := w.insertChunk(ctx, url, body, part, held != nil)
+			gaveUp, wasRefused, err := w.insertChunk(ctx, url, body, part, held != nil, dl)
 			if err != nil {
 				fail(err)
 			} else {
@@ -924,8 +963,8 @@ func keepInsertError(kept, err error) error {
 }
 
 // deadLetterUnsent dead-letters rows that were never sent.
-func (w *Writer) deadLetterUnsent(rows []map[string]any) error {
-	if err := w.appendDeadLetter(rows); err != nil {
+func (w *Writer) deadLetterUnsent(rows []map[string]any, dl func(map[string]any) map[string]any) error {
+	if err := w.appendDeadLetter(rows, dl); err != nil {
 		return fmt.Errorf("chwriter: dead-letter write failed for %d unsent rows: %w", len(rows), err)
 	}
 	atomic.AddUint64(&w.stats.BatchesFailed, 1)
@@ -960,14 +999,18 @@ func newUnencodableRow(r map[string]any, pos int) unencodableRow {
 // one write with the values that could not be encoded as null. Each is logged
 // once that write is done: as dead-lettered, or as lost with the write's
 // failure. The rest of the batch is sent as usual. The returned error names
-// positions and columns only.
-func (w *Writer) excludeUnencodable(excluded []unencodableRow) error {
+// positions and columns only. A non-nil dl gives the form each row is written
+// in: it is called on the row itself, and its result made encodable.
+func (w *Writer) excludeUnencodable(excluded []unencodableRow, dl func(map[string]any) map[string]any) error {
 	atomic.AddUint64(&w.stats.RowsUnencodable, uint64(len(excluded)))
 	safe := make([]map[string]any, len(excluded))
 	for i, u := range excluded {
 		safe[i] = u.safe
+		if dl != nil {
+			safe[i], _ = deadLetterSafe(dl(u.row))
+		}
 	}
-	if err := w.appendDeadLetter(safe); err != nil {
+	if err := w.appendDeadLetter(safe, nil); err != nil {
 		for _, u := range excluded {
 			w.logUnencodable(w.cfg.Table, u.row, u.columns, "span row left out of the insert; its dead-letter write failed", err)
 		}
@@ -1121,7 +1164,7 @@ func encodableValue(v any) any {
 // context ended, not because of this body. With hold, a refusal because of
 // the table's columns (IsSchemaMismatch) is not dead-lettered: refused
 // reports it and the caller owns the rows.
-func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows []map[string]any, hold bool) (unavailable, refused bool, err error) {
+func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows []map[string]any, hold bool, dl func(map[string]any) map[string]any) (unavailable, refused bool, err error) {
 	var lastErr error
 	attempts := 0
 	unavailable = true
@@ -1162,7 +1205,7 @@ func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows 
 
 	// Exhausted retries — persist verbatim and surface error so the caller
 	// (and any /healthz reader) sees the failure.
-	if dlErr := w.appendDeadLetter(rows); dlErr != nil {
+	if dlErr := w.appendDeadLetter(rows, dl); dlErr != nil {
 		return unavailable, false, fmt.Errorf("chwriter: terminal failure and dead-letter write failed: %w (original: %w)", dlErr, lastErr)
 	}
 	atomic.AddUint64(&w.stats.BatchesFailed, 1)
@@ -1203,8 +1246,8 @@ func (w *Writer) doRequest(ctx context.Context, url string, body []byte) (int, e
 	if err != nil {
 		return 0, err
 	}
-	if w.cfg.Username != "" {
-		req.SetBasicAuth(w.cfg.Username, w.cfg.Password)
+	if err := w.applyAuth(req); err != nil {
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/x-ndjson")
 	req.Header.Set("X-ClickHouse-Format", "JSONEachRow")
@@ -1267,7 +1310,10 @@ func (w *Writer) sleepBackoff(ctx context.Context, attempt int) error {
 // appendDeadLetter atomically appends each row as a single JSON line to the
 // dead-letter file. Atomicity is per-line; concurrent batches are serialized
 // behind dlMu so two batches' rows don't interleave mid-line. On disk we
-// keep this file uncompressed for grep-ability; rotation is left to logrotate.
+// keep this file uncompressed for grep-ability. A file renamed away (by
+// fi-dead-letter-replay --rotate, or logrotate without copytruncate) is
+// noticed on the next write, which starts a new file at the path.
+// A non-nil dl gives the form each row is written in.
 //
 // A row that cannot be encoded (an unsent row of a batch given up on) is
 // written with those values as null instead of ending the file write there;
@@ -1281,8 +1327,8 @@ func (w *Writer) sleepBackoff(ctx context.Context, attempt int) error {
 //
 // A failed write is logged (rate-limited, never the rows) and its error
 // matches ErrDeadLetterWrite.
-func (w *Writer) appendDeadLetter(rows []map[string]any) error {
-	converted, err := w.writeDeadLetter(rows)
+func (w *Writer) appendDeadLetter(rows []map[string]any, dl func(map[string]any) map[string]any) error {
+	converted, err := w.writeDeadLetter(rows, dl)
 	if err != nil {
 		atomic.AddUint64(&w.stats.DeadLetterWriteFailures, 1)
 		atomic.AddUint64(&w.stats.RowsLost, uint64(len(rows)))
@@ -1317,17 +1363,24 @@ func (e deadLetterWriteError) Is(target error) bool { return target == ErrDeadLe
 
 // writeDeadLetter is appendDeadLetter under dlMu, without the logging. It
 // returns the rows it wrote with values replaced by null.
-func (w *Writer) writeDeadLetter(rows []map[string]any) (converted []unencodableRow, err error) {
-	return w.writeDeadLetterTo(&w.dlFile, w.cfg.DeadLetterFile, rows)
+// A non-nil dl gives the form each row is written in.
+func (w *Writer) writeDeadLetter(rows []map[string]any, dl func(map[string]any) map[string]any) (converted []unencodableRow, err error) {
+	return w.writeDeadLetterTo(&w.dlFile, w.cfg.DeadLetterFile, rows, dl)
 }
 
 // writeDeadLetterTo is writeDeadLetter into the file at path, kept open in
-// *dl (guarded by dlMu).
-func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]any) (converted []unencodableRow, err error) {
+// *file (guarded by dlMu). A non-nil dl gives the form each row is written in.
+func (w *Writer) writeDeadLetterTo(file **os.File, path string, rows []map[string]any, dl func(map[string]any) map[string]any) (converted []unencodableRow, err error) {
 	w.dlMu.Lock()
 	defer w.dlMu.Unlock()
 
-	if *dl == nil {
+	if *file != nil && movedFrom(*file, path) {
+		// The file was renamed away (a replay snapshot) or replaced: append to
+		// a new file at path. Every write was synced, so nothing is pending.
+		(*file).Close()
+		*file = nil
+	}
+	if *file == nil {
 		// Never follow a symlink in place of the file name, as at startup, and
 		// never block on a FIFO planted there: only a regular file is used.
 		f, err := os.OpenFile(path,
@@ -1348,10 +1401,13 @@ func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]
 		if err := restrictOwnedMode(int(f.Fd()), unix.S_IFREG, 0o600); err != nil {
 			w.logger().Warn("dead-letter file mode could not be restricted to 0600; appending anyway")
 		}
-		*dl = f
+		*file = f
 	}
 
 	for i, r := range rows {
+		if dl != nil {
+			r = dl(r)
+		}
 		// One line per row, as json.Encoder writes it.
 		b, err := json.Marshal(r)
 		if err != nil {
@@ -1362,14 +1418,26 @@ func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]
 			atomic.AddUint64(&w.stats.RowsUnencodable, 1)
 			converted = append(converted, u)
 		}
-		if _, err := (*dl).Write(append(b, '\n')); err != nil {
+		if _, err := (*file).Write(append(b, '\n')); err != nil {
 			return converted, err
 		}
 	}
 	// Sync the dead-letter before reporting the upstream error. A crash before
 	// this completes can lose these rows; this is not a durable pre-ack queue
 	// and does not provide automatic replay or an exactly-once guarantee.
-	return converted, (*dl).Sync()
+	return converted, (*file).Sync()
+}
+
+// movedFrom reports whether path no longer names the open file f, without
+// following a symlink at path. A file that cannot be stat'ed is kept: its
+// write fails and is reported as before.
+func movedFrom(f *os.File, path string) bool {
+	open, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	at, err := os.Lstat(path)
+	return err != nil || !os.SameFile(open, at)
 }
 
 // Close flushes the dead-letter files. The HTTP client transport doesn't
@@ -1413,6 +1481,21 @@ func (w *Writer) Policy() Policy {
 	return Policy{Table: w.cfg.Table, InsertSettings: settings, MaxRetries: w.cfg.MaxRetries,
 		InitialBackoffMS: w.cfg.InitialBackoff.Milliseconds(), MaxBackoffMS: w.cfg.MaxBackoff.Milliseconds(),
 		RequestTimeoutMS: w.cfg.RequestTimeout.Milliseconds(), DeadLetter: true}
+}
+
+// DeadLetterBytes is the current size of the dead-letter file: 0 when it
+// does not exist (nothing was dead-lettered since it was last replayed), -1
+// when it cannot be read. The path is never reported.
+func (w *Writer) DeadLetterBytes() int64 {
+	info, err := os.Stat(w.cfg.DeadLetterFile)
+	switch {
+	case err == nil:
+		return info.Size()
+	case os.IsNotExist(err):
+		return 0
+	default:
+		return -1
+	}
 }
 
 // CountAccepted adds n span rows acknowledged to a client and parked for this

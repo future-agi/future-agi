@@ -5,33 +5,18 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// A credential from the gateway's own config never reaches the caller through
-// a GenAI error body or stream error chunk; the rest of the message is kept.
-func TestErrorMessagesOmitConfiguredCredential(t *testing.T) {
-	configKey := "genaifmt-config-credential-" + strings.Repeat("6", 16)
-	models.AddConfigSecrets(configKey)
-	message := "upstream rejected credential " + configKey
-	apiErr := &models.APIError{Status: http.StatusUnauthorized, Type: models.ErrTypeAuthentication, Message: message}
-
-	written := httptest.NewRecorder()
-	WriteError(written, http.StatusUnauthorized, "UNAUTHENTICATED", message)
-	fromAPIError := httptest.NewRecorder()
-	WriteAPIError(fromAPIError, apiErr)
-
-	for name, out := range map[string]string{
-		"WriteError":       written.Body.String(),
-		"WriteAPIError":    fromAPIError.Body.String(),
-		"StreamErrorEvent": string(StreamErrorEvent(apiErr)),
-	} {
-		if strings.Contains(out, configKey) {
-			t.Errorf("%s kept the configured credential", name)
-		}
-		if !strings.Contains(out, "upstream rejected credential") {
-			t.Errorf("%s lost the message: %s", name, strings.ReplaceAll(out, configKey, "<config>"))
-		}
+// An error leaving in Google's format carries no credential from a URL in its message.
+func TestWriteError_RedactsCredentialsInURLs(t *testing.T) {
+	w := httptest.NewRecorder()
+	WriteError(w, http.StatusBadGateway, "UNAVAILABLE",
+		`Post "https://user:pw-0001@upstream.example/v1beta/models/m:generateContent?key=fixture-value-0001&alt=sse": dial tcp: refused`)
+	body := w.Body.String()
+	if strings.Contains(body, "fixture-value-0001") || strings.Contains(body, "pw-0001") {
+		t.Fatalf("body carries a credential: %s", body)
+	}
+	if !strings.Contains(body, "REDACTED") || !strings.Contains(body, "alt=sse") || !strings.Contains(body, "dial tcp: refused") {
+		t.Errorf("body %s, want the credentials REDACTED and the rest of the message kept", body)
 	}
 }

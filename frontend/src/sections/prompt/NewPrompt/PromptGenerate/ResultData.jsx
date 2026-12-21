@@ -1,5 +1,5 @@
 import { Box, IconButton, Tooltip } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, { useMemo, useRef } from "react";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
@@ -32,7 +32,7 @@ const RESULT_DATA_THEME_PARAMS = {
   checkboxBorderRadius: 2,
   checkboxBorderWidth: 1.5,
   rowBorder: true,
-  headerFontSize: "13px",
+  headerFontSize: "12px",
   headerColumnBorder: { width: "1px" },
   headerRowBorder: { width: "1px" },
   wrapperBorderRadius: 1,

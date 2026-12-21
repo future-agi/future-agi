@@ -22,7 +22,7 @@ from simulate.models.run_test import RunTest
 from simulate.services import run_results_v3_page as page_module
 from simulate.services import run_results_v3_scan as scan_module
 from simulate.services.harness_scenarios import AuthoredPick
-from simulate.services.run_results_v3 import build_call_rows
+from simulate.services.run_results_v3 import build_call_rows, call_outcome
 from simulate.services.run_results_v3_page import (
     CALL_VALUE_FIELDS,
     SCENARIO_ORDERINGS,
@@ -36,7 +36,7 @@ from simulate.services.run_results_v3_queries import (
     run_call_facets,
     run_calls_queryset,
 )
-from simulate.services.run_results_v3_scan import scan_call_values
+from simulate.services.run_results_v3_scan import scan_call_values, scan_run_verdicts
 from simulate.services.run_results_v3_scoring import (
     judge_stored_eval,
     resolve_eval_scoring_spec,
@@ -48,6 +48,7 @@ from simulate.tests.eval_corpus import (
     CORPUS_SPECS,
     _corpus_entries,
 )
+from simulate.utils.processing_outcomes import SILENT_AGENT_SKIP_REASON
 from simulate.views.run_results_v3 import RunCallsV3QuerySerializer
 
 
@@ -775,6 +776,8 @@ def _page(execution, query, monkeypatch=None, scan=True):
         {"group_by": "goal"},
         {"search": "Scan"},
         {"filters": {"status": ["passed"]}},
+        {"ordering": "started_at", "filters": {"status": ["passed"]}},
+        {"ordering": "started_at", "filters": {"status_not": ["failed"]}},
         {"group_by": "status", "group_key": "inconclusive"},
         {"ordering": "-duration_seconds"},
     ],
@@ -817,6 +820,8 @@ def test_filtered_views_sum_the_run_like_the_default_view(run):
     for query in (
         {"search": "Scan"},
         {"filters": {"status": ["passed"]}},
+        {"ordering": "started_at", "filters": {"status": ["passed"]}},
+        {"ordering": "started_at", "filters": {"status_not": ["failed"]}},
         {"group_by": "status", "group_key": "inconclusive"},
     ):
         _assert_identical(_page(execution, query)["execution_summary"], default)
@@ -1118,6 +1123,108 @@ def test_a_no_score_receipt_with_an_undecided_eval_reads_no_score(run, organizat
     scanned = scan_call_values(execution, columns, "-started_at")
     _assert_identical(scanned, _orm_rows(execution, columns, "-started_at"))
     assert [row["result_outcome"] for row in scanned] == ["no_score"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("skipped", "expected", "expected_harness_passed"),
+    [
+        (True, "inconclusive", False),
+        (False, "passed", True),
+        ("true", "passed", True),
+        (None, "passed", True),
+    ],
+)
+def test_a_skipped_call_with_a_harness_pass_is_inconclusive_in_all_four_copies(
+    run, skipped, expected, expected_harness_passed
+):
+    execution, scenario = run
+    metadata = {"harness_outcome_status": "passed"}
+    if skipped is not None:
+        metadata["harness_verdict_withheld"] = skipped
+        metadata["processing_skipped"] = True
+        metadata["processing_skip_reason"] = SILENT_AGENT_SKIP_REASON
+    call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status="completed",
+        started_at=timezone.now(),
+        call_metadata=metadata,
+        eval_outputs={},
+    )
+    scanned = scan_call_values(execution, [], "-started_at")
+    assert [row["result_outcome"] for row in scanned] == [expected]
+    assert [row["result_harness_passed"] for row in scanned] == [
+        expected_harness_passed
+    ]
+    orm = _orm_rows(execution, [], "-started_at")
+    assert [row["result_outcome"] for row in orm] == [expected]
+    _assert_identical(scanned, orm)
+    assert call_outcome(call, {}) == expected
+    verdicts = scan_run_verdicts([execution])[execution.id]
+    assert verdicts["graded_passed"] == (1 if expected == "passed" else 0)
+    assert verdicts["graded_measured"] == (1 if expected == "passed" else 0)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("withheld", "reason", "harness_status", "expected"),
+    [
+        (True, SILENT_AGENT_SKIP_REASON, "failed", "failed"),
+        (True, SILENT_AGENT_SKIP_REASON, "passed", "inconclusive"),
+        (True, "Call too short to process.", "passed", "inconclusive"),
+        (
+            True,
+            "We could not find enough conversation from either side to process this call.",
+            "passed",
+            "inconclusive",
+        ),
+        (
+            False,
+            "We could not find enough customer conversation to process this call.",
+            "failed",
+            "failed",
+        ),
+        (
+            False,
+            "We could not find enough customer conversation to process this call.",
+            "passed",
+            "passed",
+        ),
+        (False, SILENT_AGENT_SKIP_REASON, "passed", "passed"),
+        (False, "Call too short to process.", "failed", "failed"),
+        (False, None, "failed", "failed"),
+        (False, None, "passed", "passed"),
+    ],
+)
+def test_a_skip_never_hides_a_harness_failure_in_all_four_copies(
+    run, withheld, reason, harness_status, expected
+):
+    execution, scenario = run
+    call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status="completed",
+        started_at=timezone.now(),
+        call_metadata={
+            "harness_outcome_status": harness_status,
+            "harness_verdict_withheld": withheld,
+            "processing_skipped": True,
+            "processing_skip_reason": reason,
+        },
+        eval_outputs={},
+    )
+    scanned = scan_call_values(execution, [], "-started_at")
+    assert [row["result_outcome"] for row in scanned] == [expected]
+    orm = _orm_rows(execution, [], "-started_at")
+    assert [row["result_outcome"] for row in orm] == [expected]
+    _assert_identical(scanned, orm)
+    assert call_outcome(call, {}) == expected
+    verdicts = scan_run_verdicts([execution])[execution.id]
+    expected_passed = 1 if expected == "passed" else 0
+    expected_measured = 1 if expected in ("passed", "failed") else 0
+    assert verdicts["graded_passed"] == expected_passed
+    assert verdicts["graded_measured"] == expected_measured
 
 
 ORDERING_CHOICES = list(RunCallsV3QuerySerializer().fields["ordering"].choices)

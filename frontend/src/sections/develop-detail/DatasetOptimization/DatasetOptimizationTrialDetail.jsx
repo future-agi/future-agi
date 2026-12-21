@@ -8,7 +8,7 @@ import {
   Tab,
 } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import axios, { endpoints } from "src/utils/axios";
 import SvgColor from "src/components/svg-color";
@@ -184,7 +184,8 @@ const DatasetOptimizationTrialDetail = ({
 
   // Get trial name from API response
   const trialName = trialData?.trialName || trialData?.trial_name;
-  const optimizationName = trialData?.optimizationName;
+  const optimizationName =
+    trialData?.optimization_name ?? trialData?.optimizationName;
   const scorePercentageChange =
     trialData?.scorePercentageChange || trialData?.score_percentage_change;
   const basePrompt = trialData?.basePrompt || trialData?.base_prompt;
@@ -213,7 +214,7 @@ const DatasetOptimizationTrialDetail = ({
         separator={
           <SvgColor
             src="/assets/icons/custom/lucide--chevron-right.svg"
-            sx={{ width: 16, height: 16, bgcolor: "text.primary" }}
+            sx={{ width: 14, height: 14, bgcolor: "text.primary" }}
           />
         }
       >
@@ -302,7 +303,7 @@ const DatasetOptimizationTrialDetail = ({
             >
               <SvgColor
                 src="/assets/icons/ic_info.svg"
-                sx={{ width: 16, height: 16 }}
+                sx={{ width: 14, height: 14 }}
               />
             </CustomTooltip>
           </Box>
@@ -358,7 +359,7 @@ const DatasetOptimizationTrialDetail = ({
             >
               <SvgColor
                 src="/assets/icons/ic_info.svg"
-                sx={{ width: 16, height: 16, color: "status.info.fg" }}
+                sx={{ width: 14, height: 14, color: "status.info.fg" }}
               />
               <Typography typography="s2">
                 Iterations ran to optimize the prompt

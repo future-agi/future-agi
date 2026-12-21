@@ -8,6 +8,7 @@ import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "src/utils/axios";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import PropTypes from "prop-types";
+import { withClassicDensity } from "src/theme/classic-density";
 import { formatNumberWithCommas } from "../projects/UsersView/common";
 
 const SORT_FIELD_MAP = {
@@ -69,15 +70,11 @@ const ExperimentListView = React.forwardRef(
 
     // Sync selection → parent's selectedRowsData (array of IDs)
     const handleRowSelectionChange = useCallback(
-      (newSelection) => {
+      (newSelection, selected) => {
         setRowSelection(newSelection);
-        const ids = Object.keys(newSelection)
-          .filter((k) => newSelection[k])
-          .map((k) => items[parseInt(k, 10)]?.id)
-          .filter(Boolean);
-        setSelectedRowsData(ids);
+        setSelectedRowsData(selected.map((row) => row.id));
       },
-      [items, setSelectedRowsData],
+      [setSelectedRowsData],
     );
 
     const handleSortingChange = useCallback((newSorting) => {
@@ -187,6 +184,7 @@ const ExperimentListView = React.forwardRef(
           sorting={sorting}
           onSortingChange={handleSortingChange}
           rowSelection={rowSelection}
+          selectionScope={[page, pageSize, searchQuery, debouncedSearchQuery]}
           onRowSelectionChange={handleRowSelectionChange}
           onRowClick={(row) => {
             navigate(`/dashboard/prototype/${row.id}`, {
@@ -229,4 +227,5 @@ ExperimentListView.defaultProps = {
   searchQuery: "",
 };
 
-export default ExperimentListView;
+// The projects list keeps its pre-density look (8px spacing, original sizes).
+export default withClassicDensity(ExperimentListView);

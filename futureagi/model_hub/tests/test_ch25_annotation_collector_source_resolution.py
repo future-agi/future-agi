@@ -39,6 +39,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -168,8 +169,27 @@ class _ReaderCM:
             return {}
         if self._span.parent_span_id:  # roots only
             return {}
+        if project_ids is not None and str(self._span.project_id) not in {
+            str(p) for p in project_ids
+        }:
+            return {}
         pid = str(self._span.project_id) if self._span.project_id else None
         return {str(self._span.trace_id): (str(self._span.id), pid)}
+
+    def scope_by_ids(self, span_ids, *, project_ids=None):
+        ids = {str(s) for s in span_ids}
+        if self._span is None or str(self._span.id) not in ids:
+            return {}
+        if project_ids is not None and str(self._span.project_id) not in {
+            str(p) for p in project_ids
+        }:
+            return {}
+        return {
+            str(self._span.id): SimpleNamespace(
+                project_id=str(self._span.project_id),
+                trace_id=str(self._span.trace_id),
+            )
+        }
 
     def list_by_trace(self, trace_id, *, project_id=None):
         if self._span is None:
@@ -654,6 +674,59 @@ def test_collector_session_cross_project_denied(organization, workspace):
             organization=organization,
         )
     assert resolved is None
+
+
+@pytest.mark.django_db
+def test_collector_session_read_is_scoped_to_the_organization(organization, workspace):
+    """The CH session read is scoped to the org's live projects: a superset of
+    the PG tenant gate, which still runs on the result."""
+    from accounts.models.organization import Organization
+
+    project = _make_project(organization=organization, workspace=workspace)
+    deleted_project = _make_project(organization=organization, workspace=workspace)
+    Project.all_objects.filter(id=deleted_project.id).update(deleted=True)
+    other_org = Organization.objects.create(name="Other Org Session Scope")
+    other_project = _make_project(organization=other_org, workspace=None)
+    session_id = str(uuid.uuid4())
+    fields = {
+        session_id: {
+            "external_session_id": "ext-scoped",
+            "first_seen": None,
+            "project_id": str(project.id),
+            "bookmarked": False,
+            "display_name": None,
+        }
+    }
+
+    with mock.patch(SESSION_FIELDS_PATH, return_value=fields) as read:
+        resolved = helpers.resolve_source_object(
+            QueueItemSourceType.TRACE_SESSION.value,
+            session_id,
+            organization=organization,
+            workspace=workspace,
+        )
+
+    assert resolved is not None
+    assert str(resolved.project_id) == str(project.id)
+    read.assert_called_once()
+    assert read.call_args.args[0] == [session_id]
+    scope = set(read.call_args.kwargs["project_ids"])
+    assert str(project.id) in scope
+    assert str(deleted_project.id) not in scope
+    assert str(other_project.id) not in scope
+    assert "project_id" not in read.call_args.kwargs
+
+
+@pytest.mark.django_db
+def test_collector_session_without_organization_skips_the_unscoped_read():
+    """No organization: the tenant gate admits nothing, so no CH read runs."""
+    with mock.patch(SESSION_FIELDS_PATH) as read:
+        resolved = helpers.resolve_source_object(
+            QueueItemSourceType.TRACE_SESSION.value, str(uuid.uuid4())
+        )
+
+    assert resolved is None
+    read.assert_not_called()
 
 
 @pytest.mark.django_db

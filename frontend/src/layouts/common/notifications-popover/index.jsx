@@ -18,8 +18,6 @@ import Typography from "@mui/material/Typography";
 import { useBoolean } from "src/hooks/use-boolean";
 import { useResponsive } from "src/hooks/use-responsive";
 
-// import { _notifications } from "src/_mock";
-
 import Label from "src/components/label";
 import Iconify from "src/components/iconify";
 import Scrollbar from "src/components/scrollbar";
@@ -156,7 +154,7 @@ export default function NotificationsPopover() {
         onClick={drawer.onTrue}
       >
         <Badge badgeContent={totalUnRead} color="error">
-          <Iconify icon="solar:bell-bing-bold-duotone" width={24} />
+          <Iconify icon="solar:bell-bing-bold-duotone" width={22} />
         </Badge>
       </IconButton>
 

@@ -22,7 +22,7 @@ function StatusIcon({ status }) {
     return (
       <Iconify
         icon="solar:check-linear"
-        width={14}
+        width={13}
         sx={{ color: "success.main" }}
       />
     );
@@ -31,7 +31,7 @@ function StatusIcon({ status }) {
     return (
       <Iconify
         icon="solar:close-linear"
-        width={14}
+        width={13}
         sx={{ color: "error.main" }}
       />
     );
@@ -50,6 +50,8 @@ export default function ToolCallCard({ toolCall }) {
   // Support both snake_case (WebSocket streaming) and camelCase (API history)
   const call_id = toolCall.call_id;
   const tool_name = toolCall.tool_name;
+  // IT-R3 G2 P4 (additive): `Looked up experiments`, not the raw tool name.
+  const tool_label = toolCall.tool_label;
   const tool_description = toolCall.tool_description;
   const params = toolCall.params;
   const status = toolCall.status;
@@ -99,23 +101,25 @@ export default function ToolCallCard({ toolCall }) {
 
         <Typography
           variant="body2"
+          title={tool_label ? tool_name : undefined}
           sx={{
-            fontFamily:
-              "'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace",
+            fontFamily: tool_label
+              ? undefined
+              : "'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace",
             fontWeight: 500,
-            fontSize: 12,
+            fontSize: 11,
             flex: 1,
             color: "text.secondary",
           }}
         >
-          {tool_name}
+          {tool_label || tool_name}
         </Typography>
 
         {isRunning && (
           <Typography
             variant="caption"
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.disabled",
               fontStyle: "italic",
             }}
@@ -131,7 +135,7 @@ export default function ToolCallCard({ toolCall }) {
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={16}
+            width={14}
             sx={{ color: "text.disabled" }}
           />
         )}
@@ -143,7 +147,7 @@ export default function ToolCallCard({ toolCall }) {
           <Typography
             variant="caption"
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: isError ? "error.main" : "text.disabled",
               lineHeight: 1.4,
               wordBreak: "break-word",
@@ -174,7 +178,7 @@ export default function ToolCallCard({ toolCall }) {
                 display: "block",
                 mt: 1,
                 mb: 1,
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.disabled",
                 fontStyle: "italic",
               }}
@@ -209,13 +213,13 @@ export default function ToolCallCard({ toolCall }) {
                       ? "solar:alt-arrow-down-linear"
                       : "solar:alt-arrow-right-linear"
                   }
-                  width={14}
+                  width={13}
                   sx={{ color: "text.disabled" }}
                 />
                 <Typography
                   variant="caption"
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.disabled",
                     fontWeight: 600,
                     textTransform: "none",
@@ -229,7 +233,7 @@ export default function ToolCallCard({ toolCall }) {
                 <Box
                   component="pre"
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     fontFamily:
                       "'SF Mono', 'Fira Code', Menlo, Consolas, monospace",
                     bgcolor: "background.neutral",
@@ -255,7 +259,7 @@ export default function ToolCallCard({ toolCall }) {
               <Typography
                 variant="caption"
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.disabled",
                   fontWeight: 600,
                   textTransform: "none",
@@ -269,7 +273,7 @@ export default function ToolCallCard({ toolCall }) {
               <Typography
                 variant="caption"
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: isError ? "error.main" : "text.secondary",
                   lineHeight: 1.5,
                   wordBreak: "break-word",
@@ -288,7 +292,7 @@ export default function ToolCallCard({ toolCall }) {
               <Typography
                 variant="caption"
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.disabled",
                   fontWeight: 600,
                   textTransform: "none",
@@ -324,6 +328,7 @@ ToolCallCard.propTypes = {
   toolCall: PropTypes.shape({
     call_id: PropTypes.string,
     tool_name: PropTypes.string,
+    tool_label: PropTypes.string,
     tool_description: PropTypes.string,
     params: PropTypes.object,
     status: PropTypes.string,

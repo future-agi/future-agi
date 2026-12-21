@@ -1,0 +1,98 @@
+# Typeform's hosted MCP server (US accounts). OAuth from api.typeform.com, which
+# registers clients by a client ID metadata document or dynamically. EU accounts
+# use a different endpoint that is not listed here. The server does not let a
+# person pick scopes: its docs say a connection is granted all of them, and its
+# protected-resource metadata lists them (offline_access is the refresh scope
+# its authorization server adds).
+schema: "connector-manifest/v1#provider"
+app: typeform
+id: mcp
+version: 2.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.typeform.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://admin.typeform.com/oauth/authorize
+    tokenUrl: https://api.typeform.com/oauth/token
+    scopes: [accounts:read, automations:read, automations:write, contacts:read, contacts:write, forms:read, forms:write, pages:read, pages:write, responses:read, responses:write, insights:read, packages:read, subscriptions:read, webhooks:read, webhooks:write, workspaces:read, workspaces:write, offline_access]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [cimd, dcr]
+    clientGroup: typeform-mcp
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.typeform.com/developers/mcp/
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://www.typeform.com/developers/mcp/
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://www.typeform.com/developers/mcp/
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://api.typeform.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://api.typeform.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://api.typeform.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://api.typeform.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://api.typeform.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://www.typeform.com/developers/mcp/
+    fetchedAt: 2026-11-19
+# OSS: excluded: omega mcp login cannot register a client itself (cimd/dcr only).
+x-omega: { oss: exclude, ee: exclude }
+
+# Webhook descriptors do not provision a webhook or reuse the MCP OAuth credential; the webhook secret is set per webhook in Typeform.
+# Evidence: https://www.typeform.com/developers/webhooks/secure-your-webhooks/ (fetchedAt 2026-11-21).
+# "Using the HMAC SHA-256 algorithm, create a hash (using secret as a key) of the entire received payload as binary. Encode the binary hash in base64 format. Add prefix sha256= to the binary hash."
+# Evidence: https://www.typeform.com/developers/webhooks/example-payload/ documents event_id and event_type as top-level body fields.
+triggers:
+  events:
+    - event: form_response
+      description: "Webhooks deliver the responses to your typeforms in JSON format."
+      delivery: webhook
+      signature:
+        scheme: "hmac-sha256"
+        header: "Typeform-Signature"
+        prefix: "sha256="
+        format: "raw"
+        encoding: "base64"
+      payload:
+        eventIdPointer: "/event_id"
+        eventTypePointer: "/event_type"
+        identitySource: "payload"
+      sources:
+        - { fact: event, url: https://www.typeform.com/developers/webhooks/example-payload/, fetchedAt: 2026-11-21 }
+        - { fact: description, url: https://www.typeform.com/developers/webhooks/example-payload/, fetchedAt: 2026-11-21 }
+        - { fact: delivery, url: https://www.typeform.com/developers/webhooks/secure-your-webhooks/, fetchedAt: 2026-11-21 }
+        - { fact: signature.scheme, url: https://www.typeform.com/developers/webhooks/secure-your-webhooks/, fetchedAt: 2026-11-21 }
+        - { fact: signature.header, url: https://www.typeform.com/developers/webhooks/secure-your-webhooks/, fetchedAt: 2026-11-21 }
+        - { fact: signature.prefix, url: https://www.typeform.com/developers/webhooks/secure-your-webhooks/, fetchedAt: 2026-11-21 }
+        - { fact: signature.format, url: https://www.typeform.com/developers/webhooks/secure-your-webhooks/, fetchedAt: 2026-11-21 }
+        - { fact: signature.encoding, url: https://www.typeform.com/developers/webhooks/secure-your-webhooks/, fetchedAt: 2026-11-21 }
+        - { fact: payload.eventIdPointer, url: https://www.typeform.com/developers/webhooks/example-payload/, fetchedAt: 2026-11-21 }
+        - { fact: payload.eventTypePointer, url: https://www.typeform.com/developers/webhooks/example-payload/, fetchedAt: 2026-11-21 }
+        - { fact: payload.identitySource, url: https://www.typeform.com/developers/webhooks/example-payload/, fetchedAt: 2026-11-21 }

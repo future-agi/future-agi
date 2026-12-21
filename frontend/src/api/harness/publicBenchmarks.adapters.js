@@ -105,6 +105,18 @@ export const benchmarkCatalogEntryFromApi = (raw) => {
     accessStatus: raw.access_status || "available",
     accessLabel: raw.access_label || null,
     accessNote: raw.access_note || null,
+    licenseSpdx: raw.license_spdx || null,
+    licenseLabel: raw.license_label || null,
+    commercialUse:
+      typeof raw.commercial_use === "boolean" ? raw.commercial_use : null,
+    backedTaskCount:
+      typeof raw.backed_task_count === "number" ? raw.backed_task_count : null,
+    evaluationOnly:
+      typeof raw.evaluation_only === "boolean"
+        ? raw.evaluation_only
+        : Boolean(raw.test_only),
+    module: raw.module || null,
+    attribution: raw.attribution || null,
     defaultRuntimeConfig: raw.default_runtime_config || null,
     upstreamRuntimeConfig: raw.upstream_runtime_config || null,
     knownFailureTask: raw.known_failure_task || null,
@@ -166,6 +178,22 @@ export const benchmarkImportFromApi = (raw) => {
     rlAllowed: Boolean(raw.rl_allowed),
     rlMessage: raw.rl_message || null,
     runtimeConfig: raw.runtime_config || null,
+    // Optional: tasks the import couldn't adapt and graders it swapped in.
+    // Shown in the "About this import" panel when the API sends them.
+    unadaptedTasks: Array.isArray(raw.unadapted_tasks)
+      ? raw.unadapted_tasks.map((item) =>
+          typeof item === "string"
+            ? { task: item, reason: null }
+            : { task: item?.task || null, reason: item?.reason || null },
+        )
+      : [],
+    graderSubstitutions: Array.isArray(raw.grader_substitutions)
+      ? raw.grader_substitutions.map((item) => ({
+          original: item?.original || null,
+          used: item?.used || null,
+          reason: item?.reason || null,
+        }))
+      : [],
     parityMatched: Boolean(raw.parity_matched),
     determinism: raw.determinism || null,
     deterministicChecks: Array.isArray(raw.deterministic_checks)
@@ -199,6 +227,7 @@ export const benchmarkImportFromApi = (raw) => {
 export const ACTIVE_BENCHMARK_JOB_STATUSES = new Set([
   "received",
   "queued",
+  "waiting_for_capacity",
   "admitted",
   "provisioning",
   "running",
@@ -227,6 +256,10 @@ export const benchmarkReleaseFromApi = (raw) => {
     benchmarkId: raw.benchmark_id || null,
     benchmarkName: raw.benchmark_name || null,
     releaseId: raw.release_id || null,
+    environmentReleaseId: raw.environment_release_id || null,
+    environmentReleaseDigest: raw.environment_release_digest || null,
+    suiteReleaseId: raw.suite_release_id || null,
+    suiteReleaseDigest: raw.suite_release_digest || null,
     upstream: raw.upstream || null,
     upstreamUrl: raw.upstream_url || null,
     upstreamRevision: raw.upstream_revision || null,
@@ -246,6 +279,19 @@ export const benchmarkReleaseFromApi = (raw) => {
     metricName: raw.metric_name || null,
     repeats: raw.repeats ?? null,
     license: raw.license || null,
+    licenseSpdx: raw.license_spdx || null,
+    licenseLabel: raw.license_label || null,
+    commercialUse:
+      typeof raw.commercial_use === "boolean" ? raw.commercial_use : null,
+    backedTaskCount:
+      typeof raw.backed_task_count === "number" ? raw.backed_task_count : null,
+    evaluationOnly:
+      typeof raw.evaluation_only === "boolean"
+        ? raw.evaluation_only
+        : Boolean(raw.test_only),
+    domain: raw.domain || null,
+    module: raw.module || null,
+    attribution: raw.attribution || null,
     isSubset: Boolean(raw.is_subset),
     subsetLabel: raw.subset_label || null,
     upstreamTotalTasks: raw.upstream_total_tasks ?? null,

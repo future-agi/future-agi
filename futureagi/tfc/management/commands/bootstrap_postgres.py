@@ -1,8 +1,8 @@
 """One-shot Postgres bootstrap for SERVICE_TYPE=bootstrap in entrypoint.sh.
 
 Consolidates wait-for-Postgres, createcachetable, migrate, seed_system_evals,
-seed_system_personas, seed_ready_environments, optional deployment checks, and
-optional Temporal schedule registration into a single Django process so
+seed_system_personas, seed_ready_environments, seed_rl_catalog, optional deployment
+checks, and optional Temporal schedule registration into a single Django process so
 distributed stacks do not pay 6-8 separate Python/Django cold starts.
 """
 
@@ -92,8 +92,27 @@ def seed_ready_environments(log: Callable[[str], None]) -> None:
         log(f"ready environments skipped ({type(exc).__name__}: {exc})")
 
 
+def seed_rl_catalog(log: Callable[[str], None]) -> None:
+    """Seed pinned RL catalog metadata and stage hosted bundles (advisory, matches ready envs)."""
+    try:
+        call("seed_rl_catalog", log, download_bundles=True)
+    except BootstrapError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - advisory step, matches seed_ready_environments
+        log(f"rl catalog skipped: {type(exc).__name__}: {exc}")
+
+
+def sync_billing_config_if_installed(log: Callable[[str], None]) -> None:
+    """Sync billing.yaml plan entitlements on deploy when ee.usage is present."""
+    from django.apps import apps
+
+    if not apps.is_installed("ee.usage"):
+        return
+    call("sync_billing_config", log)
+
+
 def migrate_and_seed_postgres(log: Callable[[str], None]) -> None:
-    """Run cache table, migrations, and built-in seeds in entrypoint.sh order."""
+    """Run cache table, migrations, billing sync, and built-in seeds in entrypoint.sh order."""
     try:
         call("createcachetable", log, database="default")
     except BootstrapError:
@@ -101,9 +120,12 @@ def migrate_and_seed_postgres(log: Callable[[str], None]) -> None:
     except Exception as exc:  # noqa: BLE001 - non-fatal, as in entrypoint.sh
         log(f"createcachetable failed (continuing): {exc}")
     call("migrate", log, interactive=False, verbosity=1)
+    sync_billing_config_if_installed(log)
+    call("migrate_simulate_credit_caps", log)
     call("seed_system_evals", log)
     call("seed_system_personas", log)
     seed_ready_environments(log)
+    seed_rl_catalog(log)
 
 
 def validate_deploy(log: Callable[[str], None]) -> None:

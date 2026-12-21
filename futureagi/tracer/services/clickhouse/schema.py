@@ -336,6 +336,8 @@ CREATE TABLE IF NOT EXISTS tracer_eval_logger (
     config_hash Nullable(String),
     skipped_reason Nullable(String),
     attempts Int32 DEFAULT 0,
+    next_attempt_at Nullable(DateTime64(6)),
+    upstream_wait Nullable(String),
 
     -- Explanation / metadata
     eval_explanation Nullable(String),
@@ -455,6 +457,7 @@ CREATE TABLE IF NOT EXISTS model_hub_score (
     label_id UUID,
     value String DEFAULT '{}',
     value_history String DEFAULT '[]',
+    value_updated_at Nullable(DateTime64(6)),
 
     -- Who scored it
     annotator_id Nullable(UUID),
@@ -1111,6 +1114,10 @@ CDC_MODEL_HUB_DATASET = """
 CREATE TABLE IF NOT EXISTS model_hub_dataset (
     id UUID,
     name String,
+    description String,
+    metadata String,
+    tags String,
+    folder_id Nullable(UUID),
     source String,
     organization_id UUID,
     workspace_id UUID,
@@ -1123,6 +1130,8 @@ CREATE TABLE IF NOT EXISTS model_hub_dataset (
     eval_reasons String DEFAULT '{}',
     eval_reason_last_updated Nullable(DateTime64(3)),
     eval_reason_status Nullable(String),
+    status String,
+    failure_reason Nullable(String),
     created_at DateTime64(6),
     updated_at DateTime64(6),
     deleted UInt8 DEFAULT 0,
@@ -1413,6 +1422,7 @@ CREATE TABLE IF NOT EXISTS simulate_call_execution (
     customer_call_id Nullable(String),
     provider_call_data String DEFAULT '{}',
     service_provider_call_id Nullable(String),
+    surface_measurement_status Nullable(String),
 
     -- Soft-delete
     deleted_at Nullable(DateTime64(3)),
@@ -1975,8 +1985,7 @@ POST_DDL_ALTERS: list[str] = [
     # drains.
     "ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS "
     "skipped_reason Nullable(String)",
-    "ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS "
-    "attempts Int32 DEFAULT 0",
+    "ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS attempts Int32 DEFAULT 0",
     # Strip the legacy 365d TTL from the v1 hourly rollup tables. The CREATE
     # strings above no longer declare TTL, but existing prod clusters carry
     # the original TTL on the live tables — these ALTERs remove it.

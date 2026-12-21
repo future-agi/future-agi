@@ -1,0 +1,575 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://uploadcare.com/api-refs/rest-api/",
+    "sha256": "ecb8c9d4fa35281abd94a07d6df90bf085e137a5c586088ce5243aced3d5671b"
+  },
+  "tools": [
+    {
+      "name": "list_uc_files",
+      "title": "List Uploadcare uc files",
+      "description": "Retrieve a paginated list of uc files from Uploadcare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uc files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uc_file",
+      "title": "Get Uploadcare uc file",
+      "description": "Fetch full details for one Uploadcare uc file by uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/files/{uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "Uploadcare uc file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_uc_file",
+      "title": "Update Uploadcare uc file",
+      "description": "Update fields on an existing Uploadcare uc file.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/files/{uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "Uploadcare uc file identifier"
+          },
+          "store": {
+            "type": "boolean",
+            "description": "Persist uploaded file permanently"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_uc_file",
+      "title": "Delete Uploadcare uc file",
+      "description": "Permanently delete a uc file from Uploadcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/files/{uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "Uploadcare uc file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_file_groups",
+      "title": "List Uploadcare file groups",
+      "description": "Retrieve a paginated list of file groups from Uploadcare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum file groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_file_group",
+      "title": "Get Uploadcare file group",
+      "description": "Fetch full details for one Uploadcare file group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Uploadcare file group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_file_group",
+      "title": "Create Uploadcare file group",
+      "description": "Create a new file group record in Uploadcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "description": "List of Uploadcare file UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com",
+        "required": [
+          "files"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_file_group",
+      "title": "Delete Uploadcare file group",
+      "description": "Permanently delete a file group from Uploadcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Uploadcare file group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_doc_conversions",
+      "title": "List Uploadcare doc conversions",
+      "description": "Retrieve a paginated list of doc conversions from Uploadcare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/convert/document"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum doc conversions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_doc_conversion",
+      "title": "Get Uploadcare doc conversion",
+      "description": "Fetch full details for one Uploadcare doc conversion by token.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/convert/document/{token}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Uploadcare doc conversion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com",
+        "required": [
+          "token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_doc_conversion",
+      "title": "Create Uploadcare doc conversion",
+      "description": "Create a new doc conversion record in Uploadcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/convert/document"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "description": "File UUIDs with target format specs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "store": {
+            "type": "boolean",
+            "description": "Save converted output"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com",
+        "required": [
+          "paths"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_video_encodes",
+      "title": "List Uploadcare video encodes",
+      "description": "Retrieve a paginated list of video encodes from Uploadcare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/convert/video"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum video encodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_video_encode",
+      "title": "Get Uploadcare video encode",
+      "description": "Fetch full details for one Uploadcare video encode by job_token.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/convert/video/{job_token}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_token": {
+            "type": "string",
+            "description": "Uploadcare video encode identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com",
+        "required": [
+          "job_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_video_encode",
+      "title": "Create Uploadcare video encode",
+      "description": "Create a new video encode record in Uploadcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/convert/video"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "description": "Video UUIDs and transcode specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com",
+        "required": [
+          "paths"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scan_uc_malware",
+      "title": "Scan Uploadcare file for malware",
+      "description": "Trigger ClamAV security scanning on an uploaded user media file.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/addons/uc_clamav_virus_scan/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "Uploadcare file UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com",
+        "required": [
+          "target"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "detect_aws_labels",
+      "title": "Run AI image tagging in Uploadcare",
+      "description": "Detect objects and moderation labels on an uploaded image.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/addons/aws_rekognition_detect_labels/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "Uploadcare image UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com",
+        "required": [
+          "target"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uc_project_info",
+      "title": "Get Uploadcare project settings",
+      "description": "Read active CDN domain, auto-store mode, and collaborator info.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/project/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.uploadcare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -10,6 +10,25 @@ import { agentIconOf, agentMetaOf, uiOnlyToast } from "./startUtils";
 
 const AGENTS_LIMIT = 100;
 
+const formatShortDate = (value) => {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+};
+
+const duplicateAgentMetaOf = (agent) => {
+  const base = agentMetaOf(agent);
+  const created = formatShortDate(agent.createdAt);
+  const shortId = agent.id ? `#${String(agent.id).slice(0, 6)}` : null;
+  return [base, created ? `added ${created}` : null, shortId]
+    .filter(Boolean)
+    .join(" · ");
+};
+
 // `meta` replaces the line under the name.
 export function AgentRow({
   agent,
@@ -43,7 +62,7 @@ export function AgentRow({
     >
       <Iconify
         icon={agentIconOf(agent)}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Box flex={1} minWidth={0}>
@@ -66,9 +85,9 @@ export function AgentRow({
       </Box>
       <Iconify
         icon={selected ? "solar:check-circle-bold" : "solar:circle-linear"}
-        width={16}
+        width={14}
         sx={{
-          color: selected ? "text.primary" : "text.disabled",
+          color: selected ? "primary.main" : "text.disabled",
           flexShrink: 0,
         }}
       />
@@ -98,7 +117,10 @@ export function useWorldAgents(
     persistedOnly ? { refetchOnWindowFocus: "always" } : undefined,
   );
   const samples = useConnectNewAgent()?.samples;
-  const all = [...((!persistedOnly && samples) || []), ...(data?.items || [])];
+  const all = [
+    ...((!persistedOnly && samples) || []),
+    ...(data?.items || []),
+  ].filter((a) => a.source !== "public_benchmark");
   return {
     agents: modality ? all.filter((a) => a.modality === modality) : all,
     isLoading,
@@ -142,6 +164,10 @@ export default function AgentPicker({
       onConnected: (agent) => onChangeRef.current(agent.id),
     });
   };
+  const nameCount = new Map();
+  agents.forEach((a) => {
+    nameCount.set(a.name, (nameCount.get(a.name) || 0) + 1);
+  });
   return (
     <Box>
       <Stack
@@ -159,7 +185,7 @@ export default function AgentPicker({
               ? `Your ${typeWord} agents. This world is for ${typeWord} agents.`
               : "The environment belongs to this agent in Agents.")}
         </Typography>
-        <Button
+        <Button variant="outlined"
           size="small"
           disabled={disabled}
           {...(connectHref
@@ -169,7 +195,7 @@ export default function AgentPicker({
                 rel: "noopener noreferrer",
               }
             : { onClick: onConnect || connectAgent })}
-          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={13} />}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         >
           {connectHref ? "Connect in Agents (new tab)" : "Connect a new agent"}
@@ -185,6 +211,9 @@ export default function AgentPicker({
             <AgentRow
               key={a.id}
               agent={a}
+              meta={
+                nameCount.get(a.name) > 1 ? duplicateAgentMetaOf(a) : undefined
+              }
               divider={i > 0}
               selected={a.id === value}
               disabled={disabled}

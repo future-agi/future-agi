@@ -1,6 +1,6 @@
 import React, { useMemo } from "react";
 import { Box } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { computeSpanInfo } from "./common";
 import AnnotationValueCellRenderer from "../traceDetailDrawer/CustomRenderer/AnnotationValueCellRenderer";

@@ -5,10 +5,11 @@ Tests the ModelConfigs pattern for consistency, resolution, and integration.
 """
 
 import pytest
+
 from agentic_eval.core.utils.model_config import (
+    LiteLlmProvider,
     ModelConfig,
     ModelConfigs,
-    LiteLlmProvider,
 )
 
 

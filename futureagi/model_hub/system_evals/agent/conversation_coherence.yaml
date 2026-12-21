@@ -1,5 +1,6 @@
 eval_id: 1
 name: conversation_coherence
+display_name: "Conversation Coherence"
 description: Evaluates if a conversation flows logically and maintains context throughout
 criteria: "You are evaluating whether the conversation flows logically and maintains consistency across all turns.\n\n## Criteria\n\
   \n1. Turn-level coherence: Each response should logically follow the previous message.\n   - Pass: \"What's your name?\"\

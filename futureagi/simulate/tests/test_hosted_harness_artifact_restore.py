@@ -8,7 +8,11 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 from minio.error import S3Error
 
-from simulate.models import HostedHarnessArtifact, HostedHarnessJob
+from simulate.models import (
+    HostedHarnessArtifact,
+    HostedHarnessAttempt,
+    HostedHarnessJob,
+)
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     create_hosted_job,
@@ -57,6 +61,8 @@ def test_same_digest_upload_restores_a_missing_object(capability):
     assert created
     job = HostedHarnessJob.no_workspace_objects.get(id=capability.attempt.job_id)
     job_bytes = job.uploaded_artifact_bytes
+    attempt = HostedHarnessAttempt.no_workspace_objects.get(id=capability.attempt.id)
+    attempt_bytes = attempt.uploaded_artifact_bytes
 
     storage = MagicMock()
     storage.stat_object.side_effect = _missing()
@@ -73,6 +79,8 @@ def test_same_digest_upload_restores_a_missing_object(capability):
     # The row was already counted, so a restore must not count it again.
     job = HostedHarnessJob.no_workspace_objects.get(id=capability.attempt.job_id)
     assert job.uploaded_artifact_bytes == job_bytes
+    attempt = HostedHarnessAttempt.no_workspace_objects.get(id=capability.attempt.id)
+    assert attempt.uploaded_artifact_bytes == attempt_bytes
 
 
 def test_same_digest_upload_stores_nothing_when_the_object_exists(capability):

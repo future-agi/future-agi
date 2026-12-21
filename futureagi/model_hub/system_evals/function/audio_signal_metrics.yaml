@@ -1,5 +1,6 @@
 eval_id: 219
 name: audio_signal_metrics
+display_name: "Audio Signal Metrics"
 description: Checks deterministic voiced pitch and estimated signal-to-noise ratio for a single-speaker audio recording.
 criteria: Return Passed when the decoded audio has a voiced pitch and estimated SNR inside the configured bounds; otherwise return Failed with the measured values.
 eval_tags:
@@ -56,8 +57,8 @@ config:
             min_pitch = float(kwargs.get("min_pitch_hz", 80.0))
             max_pitch = float(kwargs.get("max_pitch_hz", 400.0))
             min_snr = float(kwargs.get("min_snr_db", 6.0))
-        except (TypeError, ValueError):
-            return {"score": 0.0, "reason": "Invalid audio-metrics thresholds"}
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"Invalid audio-metrics thresholds: {e}") from e
 
         pitch_passed = min_pitch <= float(pitch) <= max_pitch
         snr_passed = float(snr) >= min_snr

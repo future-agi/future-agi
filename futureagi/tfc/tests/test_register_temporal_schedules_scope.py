@@ -64,7 +64,14 @@ async def test_full_registration_only_cleans_orphans_when_requested(
     register = AsyncMock()
     monkeypatch.setattr(command_module, "ALL_SCHEDULES", [schedule])
     monkeypatch.setattr(command_module, "get_client", get_client)
+    reconcile = AsyncMock(return_value={"paused": [], "unpaused": []})
     monkeypatch.setattr(command_module, "a_register_schedules", register)
+    # An installed ee.cloud adds its own schedules (contract invoicing on
+    # Billing V2); this test is about the base list only.
+    monkeypatch.setattr("tfc.temporal.schedules.get_ee_cloud_schedules", lambda: [])
+    monkeypatch.setattr(
+        command_module, "a_reconcile_stale_task_runner_schedules", reconcile
+    )
 
     await command_module.Command()._handle_async(
         _options(cleanup_orphans=cleanup_orphans)
@@ -191,3 +198,40 @@ async def test_model_hub_scope_conflicts_fail_before_temporal_client(
         await command_module.Command()._handle_async(options)
 
     get_client.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stale_task_runner_reconciliation_runs_only_on_normal_full_registration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    schedule = ScheduleConfig(
+        schedule_id="regular-schedule",
+        activity_name="regular_activity",
+        interval_seconds=120,
+        queue="regular-queue",
+    )
+    client = object()
+    monkeypatch.setattr(command_module, "ALL_SCHEDULES", [schedule])
+    monkeypatch.setattr(command_module, "MODEL_HUB_SCHEDULES", [schedule])
+    monkeypatch.setattr(command_module, "get_client", AsyncMock(return_value=client))
+    monkeypatch.setattr(command_module, "a_register_schedules", AsyncMock())
+
+    reconcile = AsyncMock(return_value={"paused": [], "unpaused": []})
+    monkeypatch.setattr(
+        command_module, "a_reconcile_stale_task_runner_schedules", reconcile
+    )
+    await command_module.Command()._handle_async(
+        _options(cleanup_orphans=False, model_hub_only=False)
+    )
+    reconcile.assert_awaited_once_with(client)
+
+    reconcile.reset_mock()
+    await command_module.Command()._handle_async(
+        _options(cleanup_orphans=True, model_hub_only=False)
+    )
+    reconcile.assert_not_awaited()
+
+    await command_module.Command()._handle_async(
+        _options(cleanup_orphans=False, model_hub_only=True)
+    )
+    reconcile.assert_not_awaited()

@@ -2,6 +2,7 @@
 
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from copy import deepcopy
 from unittest.mock import patch
 
@@ -18,12 +19,23 @@ from agentcc.serializers.org_config import AgentccOrgConfigWriteSerializer
 from agentcc.services.config_push import (
     _build_payload,
     _transform_guardrails,
+    clear_last_bulk_sync,
     push_org_config,
+    remember_last_bulk_sync,
 )
 from agentcc.services.guardrail_sync import (
     ActiveVersionConflictError,
     sync_guardrail_policies,
 )
+
+
+@contextmanager
+def _bulk_served(org):
+    remember_last_bulk_sync([org.id])
+    try:
+        yield
+    finally:
+        clear_last_bulk_sync()
 
 
 @pytest.mark.unit
@@ -536,17 +548,24 @@ def _pushed_guardrails(client, organization):
     return payload["guardrails"]
 
 
-def _assert_settings_kept_and_checks_replaced(organization, client):
+def _assert_settings_kept_and_checks_replaced(
+    organization, client, *, expected_rules=None
+):
     config = _active_config(organization)
     guardrails = config.guardrails
     assert {key: guardrails[key] for key in PIPELINE_SETTINGS} == PIPELINE_SETTINGS
     assert isinstance(guardrails["checks"], list)
     assert [check["name"] for check in guardrails["checks"]] == ["pii-detector"]
-    assert "rules" not in guardrails
+    if expected_rules is None:
+        assert "rules" not in guardrails
+        expected_wire_checks = {"pii-detection"}
+    else:
+        assert guardrails["rules"] == expected_rules
+        expected_wire_checks = {"pii-detection"} | {r["name"] for r in expected_rules}
     wire = _pushed_guardrails(client, organization)
     _assert_canonical(wire, True, "sequential")
     assert wire["timeout_ms"] == 1500
-    assert set(wire["checks"]) == {"pii-detection"}
+    assert set(wire["checks"]) == expected_wire_checks
 
 
 @pytest.mark.integration
@@ -588,10 +607,15 @@ def test_manual_policy_sync_keeps_pipeline_settings(client, auth_client, user):
         },
     )
     _global_policy(user.organization)
-    response = auth_client.post("/agentcc/guardrail-policies/sync/")
+    with _bulk_served(user.organization):
+        response = auth_client.post("/agentcc/guardrail-policies/sync/")
     assert response.status_code == 200, response.json()
     assert response.json()["result"]["gateway_synced"] is True
-    _assert_settings_kept_and_checks_replaced(user.organization, client)
+    _assert_settings_kept_and_checks_replaced(
+        user.organization,
+        client,
+        expected_rules=[{"name": "keyword-blocklist", "action": "block"}],
+    )
 
 
 @pytest.mark.integration
@@ -605,7 +629,8 @@ def test_manual_sync_keeps_legacy_settings_with_empty_rules(client, auth_client,
         is_active=True,
         guardrails={**settings, "rules": [], "timeout_ms": ""},
     )
-    response = auth_client.post("/agentcc/guardrail-policies/sync/")
+    with _bulk_served(user.organization):
+        response = auth_client.post("/agentcc/guardrail-policies/sync/")
     assert response.status_code == 200, response.json()
     assert response.json()["result"]["gateway_synced"] is True
     config.refresh_from_db()
@@ -618,20 +643,39 @@ def test_manual_sync_keeps_legacy_settings_with_empty_rules(client, auth_client,
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "saved,expected",
+    "saved,expected,expect_empty_wire_checks",
     [
-        ({"checks": SETTINGS_CHECKS}, {"checks": {}}),
-        ({"enabled": False, "checks": []}, {"checks": {}}),
+        # Direct (non-policy) org-wide checks and rules are preserved across sync.
+        ({"checks": SETTINGS_CHECKS}, {"checks": SETTINGS_CHECKS}, False),
+        (
+            {
+                "checks": {
+                    "keyword-blocklist": {
+                        "enabled": True,
+                        "action": "block",
+                        "_policy": "removed-policy",
+                    }
+                }
+            },
+            {"checks": {}},
+            True,
+        ),
+        ({"enabled": False, "checks": []}, {"checks": {}}, True),
         (
             {"rules": [{"name": "keyword-blocklist", "action": "block"}]},
-            {"checks": {}},
+            {
+                "rules": [{"name": "keyword-blocklist", "action": "block"}],
+                "checks": {},
+            },
+            False,
         ),
         (
             {**PIPELINE_SETTINGS, "checks": SETTINGS_CHECKS},
-            {**PIPELINE_SETTINGS, "checks": {}},
+            {**PIPELINE_SETTINGS, "checks": SETTINGS_CHECKS},
+            False,
         ),
-        # Only pipeline settings survive: other saved keys are rebuilt from the
-        # policies, as before, so nothing skips the checks it was saved under.
+        # Only pipeline settings, direct org-wide checks, and org-wide rules
+        # survive: inline key policies and unknown keys are stripped.
         (
             {
                 **PIPELINE_SETTINGS,
@@ -639,11 +683,12 @@ def test_manual_sync_keeps_legacy_settings_with_empty_rules(client, auth_client,
                 "key_policies": [{"id": "inline", "checks": {}}],
             },
             {**PIPELINE_SETTINGS, "checks": {}},
+            True,
         ),
     ],
 )
 def test_sync_without_global_policies_stores_the_empty_checks_shape(
-    user, saved, expected
+    user, saved, expected, expect_empty_wire_checks
 ):
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,
@@ -655,7 +700,10 @@ def test_sync_without_global_policies_stores_the_empty_checks_shape(
     assert synced.guardrails == expected
     assert _active_config(user.organization).guardrails == expected
     wire = _build_payload(str(user.organization_id), synced)["guardrails"]
-    assert wire["checks"] == {}
+    if expect_empty_wire_checks:
+        assert wire["checks"] == {}
+    else:
+        assert wire["checks"] != {}
     assert wire.get("timeout_ms") == expected.get("timeout_ms")
 
 
@@ -708,7 +756,8 @@ def test_delivery_locks_the_committed_config(
             observations.append(pool.submit(_read_during_delivery, org_id))
 
     client.return_value.set_org_config.side_effect = record
-    response = auth_client.post(url, body, format="json")
+    with _bulk_served(organization):
+        response = auth_client.post(url, body, format="json")
     assert response.status_code == 200, response.json()
     assert response.json()["result"]["gateway_synced"] is True
     (observation,) = observations
@@ -828,11 +877,12 @@ def test_settings_save_reports_not_synced_when_a_newer_save_is_delivered(
 
     post_save.connect(schedule_newer_save, sender=AgentccOrgConfig)
     try:
-        response = auth_client.post(
-            "/agentcc/org-configs/",
-            {"guardrails": {"fail_open": False}},
-            format="json",
-        )
+        with _bulk_served(organization):
+            response = auth_client.post(
+                "/agentcc/org-configs/",
+                {"guardrails": {"fail_open": False}},
+                format="json",
+            )
     finally:
         post_save.disconnect(schedule_newer_save, sender=AgentccOrgConfig)
 
@@ -864,37 +914,38 @@ def test_sync_delivers_the_admins_saved_failure_policy(
     client, logger, auth_client, organization, save_at_sync_commit
 ):
     _saved_version(organization, {"fail_open": True})
-    assert sync_guardrail_policies(organization) is True
-
-    def save_settings():
-        saved = auth_client.post(
-            "/agentcc/org-configs/",
-            {"guardrails": {"fail_open": False}},
-            format="json",
-        )
-        assert saved.status_code == 200, saved.json()
-        assert saved.json()["result"]["gateway_synced"] is True
-        assert saved.json()["result"]["guardrails"]["fail_open"] is False
-
-    scheduled = []
-
-    def schedule_settings_save(sender, created, **kwargs):
-        # Once only, so the Settings save cannot schedule another one.
-        if not created and not scheduled:
-            scheduled.append(True)
-            transaction.on_commit(save_settings)
-
-    if save_at_sync_commit:
-        # Commit Settings between the sync's in-place write and its delivery.
-        post_save.connect(schedule_settings_save, sender=AgentccOrgConfig)
-        try:
-            assert sync_guardrail_policies(organization) is True
-        finally:
-            post_save.disconnect(schedule_settings_save, sender=AgentccOrgConfig)
-        assert scheduled == [True]
-    else:
-        save_settings()
+    with _bulk_served(organization):
         assert sync_guardrail_policies(organization) is True
+
+        def save_settings():
+            saved = auth_client.post(
+                "/agentcc/org-configs/",
+                {"guardrails": {"fail_open": False}},
+                format="json",
+            )
+            assert saved.status_code == 200, saved.json()
+            assert saved.json()["result"]["gateway_synced"] is True
+            assert saved.json()["result"]["guardrails"]["fail_open"] is False
+
+        scheduled = []
+
+        def schedule_settings_save(sender, created, **kwargs):
+            # Once only, so the Settings save cannot schedule another one.
+            if not created and not scheduled:
+                scheduled.append(True)
+                transaction.on_commit(save_settings)
+
+        if save_at_sync_commit:
+            # Commit Settings between the sync's in-place write and its delivery.
+            post_save.connect(schedule_settings_save, sender=AgentccOrgConfig)
+            try:
+                assert sync_guardrail_policies(organization) is True
+            finally:
+                post_save.disconnect(schedule_settings_save, sender=AgentccOrgConfig)
+            assert scheduled == [True]
+        else:
+            save_settings()
+            assert sync_guardrail_policies(organization) is True
 
     active = _active_config(organization)
     assert active.version == 2
@@ -930,7 +981,7 @@ def test_sync_waiting_on_a_replaced_version_updates_and_delivers_its_successor(
         finally:
             connections.close_all()
 
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    with _bulk_served(organization), ThreadPoolExecutor(max_workers=1) as pool:
         with transaction.atomic():
             old.is_active = False
             old.save(update_fields=["is_active"])
@@ -1017,7 +1068,8 @@ def test_policy_save_racing_a_settings_save_delivers_the_newer_value(
 
     post_save.connect(schedule_settings_save, sender=AgentccOrgConfig)
     try:
-        response = _save_global_policy(auth_client)
+        with _bulk_served(organization):
+            response = _save_global_policy(auth_client)
     finally:
         post_save.disconnect(schedule_settings_save, sender=AgentccOrgConfig)
 

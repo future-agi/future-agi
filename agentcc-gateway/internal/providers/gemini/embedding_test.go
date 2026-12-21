@@ -96,11 +96,10 @@ func TestTranslateSingleEmbedResponse(t *testing.T) {
 		t.Errorf("embedding length = %d, want 3", len(values))
 	}
 
-	if resp.Usage == nil {
-		t.Fatal("Usage should not be nil")
-	}
-	if resp.Usage.PromptTokens != 0 { // Gemini doesn't provide token counts
-		t.Errorf("PromptTokens = %d, want 0", resp.Usage.PromptTokens)
+	// The upstream reported no usage: none is invented here (the handler
+	// asks EstimateEmbeddingUsage for an estimate it marks as one).
+	if resp.Usage != nil {
+		t.Errorf("Usage = %+v, want nil when the upstream reports none", *resp.Usage)
 	}
 }
 
@@ -143,12 +142,9 @@ func TestTranslateBatchEmbedResponse(t *testing.T) {
 		t.Errorf("Data[1].Index = %d, want 1", resp.Data[1].Index)
 	}
 
-	if resp.Usage == nil {
-		t.Fatal("Usage should not be nil")
-	}
-	// Gemini doesn't provide token counts — expect 0.
-	if resp.Usage.TotalTokens != 0 {
-		t.Errorf("TotalTokens = %d, want 0", resp.Usage.TotalTokens)
+	// The upstream reported no usage: none is invented here.
+	if resp.Usage != nil {
+		t.Errorf("Usage = %+v, want nil when the upstream reports none", *resp.Usage)
 	}
 }
 
@@ -339,6 +335,49 @@ func TestIntegration_CreateEmbedding_EmptyArray(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected error for empty array input")
+	}
+}
+
+func TestIntegration_CreateEmbedding_EmptyText(t *testing.T) {
+	testCases := []struct {
+		name  string
+		input json.RawMessage
+	}{
+		{name: "single empty string", input: json.RawMessage(`""`)},
+		{name: "batch containing empty string", input: json.RawMessage(`["a",""]`)},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				t.Error("should not reach the server for empty text input")
+				writer.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer server.Close()
+
+			provider := newTestProvider(t, server.URL)
+
+			_, err := provider.CreateEmbedding(context.Background(), &models.EmbeddingRequest{
+				Model: "text-embedding-004",
+				Input: testCase.input,
+			})
+			if err == nil {
+				t.Fatal("expected error for empty text input")
+			}
+			apiErr, ok := err.(*models.APIError)
+			if !ok {
+				t.Fatalf("expected *models.APIError, got %T (%v)", err, err)
+			}
+			if apiErr.Status != http.StatusBadRequest {
+				t.Errorf("status = %d, want %d", apiErr.Status, http.StatusBadRequest)
+			}
+			if apiErr.Type != models.ErrTypeInvalidRequest {
+				t.Errorf("type = %q, want %q", apiErr.Type, models.ErrTypeInvalidRequest)
+			}
+			if apiErr.Code != "empty_input" {
+				t.Errorf("code = %q, want %q", apiErr.Code, "empty_input")
+			}
+		})
 	}
 }
 

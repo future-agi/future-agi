@@ -57,7 +57,7 @@ function KnowChip({ tag, label, onRemove, danger }) {
         onClick={onRemove}
         sx={{ p: 0.25 }}
       >
-        <Iconify icon="solar:close-linear" width={12} />
+        <Iconify icon="solar:close-linear" width={11} />
       </IconButton>
     </Stack>
   );
@@ -72,8 +72,9 @@ KnowChip.propTypes = {
 function AddButton({ icon = "solar:add-circle-linear", children, ...rest }) {
   return (
     <Button
+      variant="outlined"
       size="small"
-      startIcon={<Iconify icon={icon} width={14} />}
+      startIcon={<Iconify icon={icon} width={13} />}
       sx={{ color: "text.secondary" }}
       {...rest}
     >
@@ -120,7 +121,7 @@ function SourceRow({ label, on, disabled, note, onClick }) {
           </Typography>
         )}
       </Box>
-      {on && <Iconify icon="solar:check-read-linear" width={16} />}
+      {on && <Iconify icon="solar:check-read-linear" width={14} />}
     </ButtonBase>
   );
 }
@@ -244,7 +245,7 @@ export default function ActorKnowledgeFields({
             sx={{
               typography: "s2",
               color: "text.secondary",
-              lineHeight: "26px",
+              lineHeight: "23px",
             }}
           >
             {F.knowsNothing}
@@ -253,7 +254,7 @@ export default function ActorKnowledgeFields({
       </Stack>
       <Stack
         direction="row"
-        sx={{ flexWrap: "wrap", gap: 0.25, mt: 0.75, ml: -1 }}
+        sx={{ flexWrap: "wrap", gap: 1, mt: 0.75 }}
       >
         <AddButton onClick={() => setFactDraft("")}>{F.addFact}</AddButton>
         <AddButton

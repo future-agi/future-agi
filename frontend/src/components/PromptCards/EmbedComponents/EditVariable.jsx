@@ -16,7 +16,7 @@ const EditVariable = ({ openVariableEditor, fromBlock = false }) => {
           style={{
             color: "var(--mention-invalid-color)",
             fontWeight: "500",
-            fontSize: "12px",
+            fontSize: "11px",
             backgroundColor: "var(--mention-invalid-bg)",
           }}
         >{`}`}</span>

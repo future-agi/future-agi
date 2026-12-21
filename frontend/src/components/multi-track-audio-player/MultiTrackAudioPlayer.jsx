@@ -19,7 +19,7 @@ import { ShowComponent } from "../show";
 import Iconify from "../iconify";
 
 export const MemoizedBarsIcon = memo(() => (
-  <Iconify icon="svg-spinners:bars-scale" width={20} height={20} />
+  <Iconify icon="svg-spinners:bars-scale" width={18} height={18} />
 ));
 
 MemoizedBarsIcon.displayName = "MemoizedBarsIcon";
@@ -187,7 +187,12 @@ const MultiTrackAudioPlayer = ({
     // its own tracks has.
     const readyTracks = new Set();
     multitrack.on("canplay", () => {
-      if (cancelled) return;
+      // Teardown's destroy() came too early to reach the wavesurfers a late
+      // load has just built, so this instance is destroyed again now.
+      if (cancelled) {
+        multitrack.destroy();
+        return;
+      }
       playable.forEach((_, index) => {
         const currentWave = multitrack.wavesurfers?.[index];
         currentWave?.on("ready", () => {
@@ -218,6 +223,15 @@ const MultiTrackAudioPlayer = ({
         if (typeof reported.dispose === "function") reported.dispose();
       }
       multitrack.destroy();
+      // Every element this load owns stops downloading and playing: paused,
+      // its source removed, and reloaded with none so the browser drops the
+      // request. destroy() does not reach them mid-load. Done after destroy(),
+      // which sets src = "" once loaded, so each ends with no source at all.
+      medias.forEach((media) => {
+        media.pause();
+        media.removeAttribute("src");
+        media.load();
+      });
       mtRef.current = null;
     };
     // `load` changes with every input above and with `attempt`, the retry
@@ -365,8 +379,8 @@ const MultiTrackAudioPlayer = ({
           >
             <Icon
               icon={isPlaying ? "solar:pause-linear" : "solar:play-linear"}
-              width={20}
-              height={20}
+              width={18}
+              height={18}
               color="text.primary"
               style={{ pointerEvents: "none" }}
             />

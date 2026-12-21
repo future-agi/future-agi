@@ -1,0 +1,615 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://surescripts.com/network-connections",
+    "sha256": "b5620cd6e89c2cb089ff6d215c85c1b3acbedca0e23f3ed5b8ab9e4737661aaa"
+  },
+  "tools": [
+    {
+      "name": "list_rtpb_quotes",
+      "title": "List Surescripts rtpb quotes",
+      "description": "Retrieve a paginated list of rtpb quotes from Surescripts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rtpb/estimates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rtpb quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rtpb_quote",
+      "title": "Get Surescripts rtpb quote",
+      "description": "Fetch full details for one Surescripts rtpb quote by quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rtpb/estimates/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Surescripts rtpb quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rtpb_quote",
+      "title": "Create Surescripts rtpb quote",
+      "description": "Create a new rtpb quote record in Surescripts.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/rtpb/estimates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "Patient identifier"
+          },
+          "ndc": {
+            "type": "string",
+            "description": "11-digit drug NDC"
+          },
+          "pharmacy_ncpdp": {
+            "type": "string",
+            "description": "Target pharmacy NCPDP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "patient_id",
+          "ndc",
+          "pharmacy_ncpdp"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pbm_histories",
+      "title": "List Surescripts pbm histories",
+      "description": "Retrieve a paginated list of pbm histories from Surescripts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/medhistory/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pbm histories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pbm_history",
+      "title": "Get Surescripts pbm history",
+      "description": "Fetch full details for one Surescripts pbm history by history_req_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/medhistory/requests/{history_req_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "history_req_id": {
+            "type": "string",
+            "description": "Surescripts pbm history identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "history_req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pbm_history",
+      "title": "Create Surescripts pbm history",
+      "description": "Create a new pbm history record in Surescripts.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/medhistory/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_demographics": {
+            "type": "object",
+            "description": "Patient name, DOB, and ZIP"
+          },
+          "consent_flag": {
+            "type": "boolean",
+            "description": "Verified patient consent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "patient_demographics",
+          "consent_flag"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ncpdp_pharmacies",
+      "title": "List Surescripts ncpdp pharmacies",
+      "description": "Retrieve a paginated list of ncpdp pharmacies from Surescripts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/directory/pharmacies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ncpdp pharmacies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ncpdp_pharmacy",
+      "title": "Get Surescripts ncpdp pharmacy",
+      "description": "Fetch full details for one Surescripts ncpdp pharmacy by ncpdp_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/directory/pharmacies/{ncpdp_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ncpdp_id": {
+            "type": "string",
+            "description": "Surescripts ncpdp pharmacy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "ncpdp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ncpdp_pharmacies",
+      "title": "Search Surescripts ncpdp pharmacies",
+      "description": "Search and filter Surescripts ncpdp pharmacies by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/directory/pharmacies/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ncpdp pharmacies"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eprior_auths",
+      "title": "List Surescripts eprior auths",
+      "description": "Retrieve a paginated list of eprior auths from Surescripts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/epa/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eprior auths per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eprior_auth",
+      "title": "Get Surescripts eprior auth",
+      "description": "Fetch full details for one Surescripts eprior auth by epa_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/epa/cases/{epa_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "epa_id": {
+            "type": "string",
+            "description": "Surescripts eprior auth identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "epa_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eprior_auth",
+      "title": "Create Surescripts eprior auth",
+      "description": "Create a new eprior auth record in Surescripts.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/epa/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ndc": {
+            "type": "string",
+            "description": "Drug NDC requiring ePA"
+          },
+          "bin_pcn": {
+            "type": "string",
+            "description": "PBM BIN/PCN routing pair"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "ndc",
+          "bin_pcn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eprior_auth",
+      "title": "Update Surescripts eprior auth",
+      "description": "Update fields on an existing Surescripts eprior auth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/epa/cases/{epa_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "epa_id": {
+            "type": "string",
+            "description": "Surescripts eprior auth identifier"
+          },
+          "ndc": {
+            "type": "string",
+            "description": "Drug NDC requiring ePA"
+          },
+          "bin_pcn": {
+            "type": "string",
+            "description": "PBM BIN/PCN routing pair"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "epa_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eprior_auth",
+      "title": "Delete Surescripts eprior auth",
+      "description": "Permanently delete a eprior auth from Surescripts.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/epa/cases/{epa_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "epa_id": {
+            "type": "string",
+            "description": "Surescripts eprior auth identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "epa_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_formulary_tier",
+      "title": "Check Surescripts formulary tier",
+      "description": "Query health plan formulary tier, step therapy, and therapeutic alternatives.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/formulary/check"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "formulary_id": {
+            "type": "string",
+            "description": "PBM formulary ID"
+          },
+          "ndc_list": {
+            "type": "array",
+            "description": "NDC codes to evaluate",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "formulary_id",
+          "ndc_list"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_epa_questions",
+      "title": "Submit Surescripts ePA answers",
+      "description": "Submit clinician answers to payer electronic prior authorization questions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/epa/cases/{epa_id}/answers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "epa_id": {
+            "type": "string",
+            "description": "ePA case ID"
+          },
+          "answers": {
+            "type": "array",
+            "description": "Structured question-answer list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "epa_id",
+          "answers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_rx_message",
+      "title": "Send CancelRx to pharmacy",
+      "description": "Transmit an electronic CancelRx discontinuation notice to a dispensing pharmacy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/rx/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rx_reference": {
+            "type": "string",
+            "description": "Original script message ID"
+          },
+          "ncpdp_id": {
+            "type": "string",
+            "description": "Dispensing pharmacy NCPDP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surescripts.com",
+        "required": [
+          "rx_reference",
+          "ncpdp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

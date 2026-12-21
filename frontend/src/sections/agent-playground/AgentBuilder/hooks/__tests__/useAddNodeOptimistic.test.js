@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import useAddNodeOptimistic from "../useAddNodeOptimistic";
 import { useAgentPlaygroundStore } from "../../../store";
+import { mapVersionToFormConfig } from "../../../utils/promptVersionUtils";
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -178,6 +179,263 @@ describe("useAddNodeOptimistic", () => {
     expect(returnValue).toEqual({
       nodeId: "node-123",
       position: { x: 100, y: 200 },
+    });
+  });
+
+  it("draft path: persists full seeded LLM prompt config in addNodeApi payload", async () => {
+    mockEnsureDraft.mockResolvedValue("existing-draft");
+    mockAddOptimisticNode.mockReturnValue(defaultOptimisticResult);
+    mockGetNodeById.mockReturnValue({ id: "node-123", type: "llm_prompt" });
+
+    const libraryPromptConfig = {
+      prompt_template_id: null,
+      prompt_version_id: null,
+      outputFormat: "json",
+      templateFormat: "jinja",
+      modelConfig: {
+        model: "gpt-4o-mini",
+        modelDetail: { model_name: "gpt-4o-mini", providers: "openai" },
+        responseFormat: "text",
+        toolChoice: "auto",
+        tools: [{ name: "search" }],
+      },
+      messages: [
+        {
+          id: "msg-user",
+          role: "user",
+          content: [
+            { type: "text", text: "Describe this image" },
+            {
+              type: "image_url",
+              image_url: { url: "https://example.com/image.png" },
+            },
+          ],
+        },
+      ],
+      payload: {
+        promptConfig: [
+          {
+            configuration: {
+              temperature: 0.2,
+              max_tokens: 512,
+              top_p: 0.9,
+              frequency_penalty: 0.1,
+              presence_penalty: 0.3,
+              output_format: "json",
+              template_format: "jinja",
+              tools: [{ name: "search" }],
+              tool_choice: "auto",
+            },
+          },
+        ],
+      },
+    };
+
+    const { result } = renderHook(() => useAddNodeOptimistic());
+
+    await act(async () => {
+      await result.current.addNode({
+        ...defaultPayload,
+        sourceNodeId: undefined,
+        config: libraryPromptConfig,
+      });
+    });
+
+    expect(addNodeApi).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          prompt_template: expect.objectContaining({
+            prompt_template_id: null,
+            prompt_version_id: null,
+            model: "gpt-4o-mini",
+            model_detail: {
+              model_name: "gpt-4o-mini",
+              providers: "openai",
+            },
+            response_format: "text",
+            // Imported "json" is not an engine output format; the node runs
+            // as text and JSON output comes from response_format.
+            output_format: "string",
+            temperature: 0.2,
+            max_tokens: 512,
+            top_p: 0.9,
+            frequency_penalty: 0.1,
+            presence_penalty: 0.3,
+            tools: [{ name: "search" }],
+            tool_choice: "auto",
+            template_format: "jinja",
+            save_prompt_version: false,
+            messages: [
+              {
+                id: "msg-user",
+                role: "user",
+                content: [
+                  { type: "text", text: "Describe this image" },
+                  {
+                    type: "image_url",
+                    image_url: { url: "https://example.com/image.png" },
+                  },
+                ],
+              },
+            ],
+          }),
+        }),
+      }),
+    );
+  });
+
+  it("draft path: keeps a string output port when only the output format is JSON", async () => {
+    const responseSchema = {
+      type: "object",
+      properties: { answer: { type: "string" } },
+    };
+
+    mockEnsureDraft.mockResolvedValue("existing-draft");
+    mockAddOptimisticNode.mockReturnValue({
+      ...defaultOptimisticResult,
+      ports: [
+        {
+          id: "port-response",
+          key: "response",
+          display_name: "response",
+          direction: "output",
+          data_schema: { type: "string" },
+          required: true,
+        },
+      ],
+    });
+    mockGetNodeById.mockReturnValue({ id: "node-123", type: "llm_prompt" });
+
+    const { result } = renderHook(() => useAddNodeOptimistic());
+
+    await act(async () => {
+      await result.current.addNode({
+        ...defaultPayload,
+        config: {
+          outputFormat: "json",
+          modelConfig: { responseSchema },
+        },
+      });
+    });
+
+    expect(addNodeApi).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          ports: [
+            expect.objectContaining({
+              key: "response",
+              data_schema: { type: "string" },
+            }),
+          ],
+        }),
+      }),
+    );
+  });
+
+  it("draft path: sends the imported prompt's template_format to addNodeApi (#2075)", async () => {
+    mockEnsureDraft.mockResolvedValue("existing-draft");
+    mockAddOptimisticNode.mockReturnValue(defaultOptimisticResult);
+    mockGetNodeById.mockReturnValue({ id: "node-123", type: "llm_prompt" });
+
+    const { result } = renderHook(() => useAddNodeOptimistic());
+
+    await act(async () => {
+      await result.current.addNode({
+        ...defaultPayload,
+        config: {
+          prompt_template_id: "pt-1",
+          prompt_version_id: "pv-1",
+          templateFormat: "jinja",
+          messages: [
+            {
+              id: "m-1",
+              role: "user",
+              content: [{ type: "text", text: "{{ topic }}" }],
+            },
+          ],
+        },
+      });
+    });
+
+    expect(addNodeApi).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          prompt_template: expect.objectContaining({
+            template_format: "jinja",
+          }),
+        }),
+      }),
+    );
+  });
+
+  describe("draft path: response format of an imported prompt (#2075)", () => {
+    // A Prompt Playground prompt saved with a custom response schema stores
+    // the whole schema object as configuration.response_format.
+    const customSchema = {
+      id: "6f1c2a9e-0b7d-4c55-9a3e-2f8d1b4c7e10",
+      name: "Answer",
+      schema: {
+        type: "object",
+        properties: { answer: { type: "string" } },
+        required: ["answer"],
+      },
+    };
+
+    const importedConfig = (responseFormat) => ({
+      prompt_template_id: "pt-1",
+      prompt_version_id: "pv-1",
+      ...mapVersionToFormConfig({
+        id: "pv-1",
+        prompt_config_snapshot: {
+          messages: [
+            { role: "user", content: [{ type: "text", text: "{{topic}}" }] },
+          ],
+          configuration: { model: "gpt-4o", response_format: responseFormat },
+        },
+      }),
+    });
+
+    async function addImportedNode(responseFormat) {
+      mockEnsureDraft.mockResolvedValue("existing-draft");
+      mockAddOptimisticNode.mockReturnValue(defaultOptimisticResult);
+      mockGetNodeById.mockReturnValue({ id: "node-123", type: "llm_prompt" });
+
+      const { result } = renderHook(() => useAddNodeOptimistic());
+
+      await act(async () => {
+        await result.current.addNode({
+          ...defaultPayload,
+          config: importedConfig(responseFormat),
+        });
+      });
+    }
+
+    it("sends the selected custom response schema to addNodeApi", async () => {
+      await addImportedNode(customSchema);
+
+      expect(addNodeApi).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            prompt_template: expect.objectContaining({
+              response_format: customSchema,
+            }),
+          }),
+        }),
+      );
+    });
+
+    it("sends a JSON response format to addNodeApi", async () => {
+      await addImportedNode("json");
+
+      expect(addNodeApi).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            prompt_template: expect.objectContaining({
+              response_format: "json",
+            }),
+          }),
+        }),
+      );
     });
   });
 

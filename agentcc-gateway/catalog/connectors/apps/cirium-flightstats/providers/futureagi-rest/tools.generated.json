@@ -1,0 +1,592 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.cirium.com/apis/flightstats-apis",
+    "sha256": "ea84c03d300ceaa89759b149a142e99677fddf5d37ff7b036f33b129d3bad09e"
+  },
+  "tools": [
+    {
+      "name": "list_fids_boards",
+      "title": "List Cirium FlightStats fids boards",
+      "description": "Retrieve a paginated list of fids boards from Cirium FlightStats.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/fids/rest/v1/json/{airport_code}/departures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "airport_code": {
+            "type": "string",
+            "description": "IATA airport code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fids boards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "airport_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fids_board",
+      "title": "Get Cirium FlightStats fids board",
+      "description": "Fetch full details for one Cirium FlightStats fids board by flight_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/fids/rest/v1/json/{airport_code}/departures/{flight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "airport_code": {
+            "type": "string",
+            "description": "IATA airport code"
+          },
+          "flight_id": {
+            "type": "string",
+            "description": "Cirium FlightStats fids board identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "airport_code",
+          "flight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fids_boards",
+      "title": "Search Cirium FlightStats fids boards",
+      "description": "Search and filter Cirium FlightStats fids boards by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/fids/rest/v1/json/{airport_code}/departures/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "airport_code": {
+            "type": "string",
+            "description": "IATA airport code"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fids boards"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "airport_code",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flight_rules",
+      "title": "List Cirium FlightStats flight rules",
+      "description": "Retrieve a paginated list of flight rules from Cirium FlightStats.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/alerts/rest/v1/json/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flight rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flight_rule",
+      "title": "Get Cirium FlightStats flight rule",
+      "description": "Fetch full details for one Cirium FlightStats flight rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/alerts/rest/v1/json/list/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Cirium FlightStats flight rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flight_rule",
+      "title": "Create Cirium FlightStats flight rule",
+      "description": "Create a new flight rule record in Cirium FlightStats.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/flex/alerts/rest/v1/json/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier": {
+            "type": "string",
+            "description": "Airline IATA code"
+          },
+          "flight_number": {
+            "type": "string",
+            "description": "Flight number"
+          },
+          "deliver_to": {
+            "type": "string",
+            "description": "Webhook callback URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "carrier",
+          "flight_number",
+          "deliver_to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flight_rule",
+      "title": "Update Cirium FlightStats flight rule",
+      "description": "Update fields on an existing Cirium FlightStats flight rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/flex/alerts/rest/v1/json/list/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Cirium FlightStats flight rule identifier"
+          },
+          "carrier": {
+            "type": "string",
+            "description": "Airline IATA code"
+          },
+          "flight_number": {
+            "type": "string",
+            "description": "Flight number"
+          },
+          "deliver_to": {
+            "type": "string",
+            "description": "Webhook callback URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flight_rule",
+      "title": "Delete Cirium FlightStats flight rule",
+      "description": "Permanently delete a flight rule from Cirium FlightStats.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/flex/alerts/rest/v1/json/list/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Cirium FlightStats flight rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_airline_ratings",
+      "title": "List Cirium FlightStats airline ratings",
+      "description": "Retrieve a paginated list of airline ratings from Cirium FlightStats.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/ratings/rest/v1/json/flight"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airline ratings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airline_rating",
+      "title": "Get Cirium FlightStats airline rating",
+      "description": "Fetch full details for one Cirium FlightStats airline rating by rating_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/ratings/rest/v1/json/flight/{rating_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rating_id": {
+            "type": "string",
+            "description": "Cirium FlightStats airline rating identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "rating_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_airline_ratings",
+      "title": "Search Cirium FlightStats airline ratings",
+      "description": "Search and filter Cirium FlightStats airline ratings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/ratings/rest/v1/json/flight/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for airline ratings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_airport_weather",
+      "title": "List Cirium FlightStats airport weather",
+      "description": "Retrieve a paginated list of airport weather from Cirium FlightStats.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/weather/rest/v1/json/all"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airport weather per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airport_weather_obs",
+      "title": "Get Cirium FlightStats airport weather obs",
+      "description": "Fetch full details for one Cirium FlightStats airport weather obs by airport_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/weather/rest/v1/json/all/{airport_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "airport_code": {
+            "type": "string",
+            "description": "Cirium FlightStats airport weather obs identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "airport_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_airport_weather",
+      "title": "Search Cirium FlightStats airport weather",
+      "description": "Search and filter Cirium FlightStats airport weather by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/weather/rest/v1/json/all/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for airport weather"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_flight_status",
+      "title": "Fetch Cirium live flight status",
+      "description": "Retrieve exact runway out/off/on/in times, gate assignments, and delay minutes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/flightstatus/rest/v2/json/flight/status/{carrier}/{flight}/{year}/{month}/{day}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier": {
+            "type": "string",
+            "description": "Airline IATA code"
+          },
+          "flight": {
+            "type": "string",
+            "description": "Flight number"
+          },
+          "year": {
+            "type": "integer",
+            "description": "Departure year"
+          },
+          "month": {
+            "type": "integer",
+            "description": "Month 1-12"
+          },
+          "day": {
+            "type": "integer",
+            "description": "Day 1-31"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "carrier",
+          "flight",
+          "year",
+          "month",
+          "day"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_airport_delay_index",
+      "title": "Check Cirium airport delay index",
+      "description": "Inspect real-time 0-5 normalized congestion delay index across airports.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/flex/delayindex/rest/v1/json/airports/{airport_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "airport_code": {
+            "type": "string",
+            "description": "IATA airport code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flightstats.com",
+        "required": [
+          "airport_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

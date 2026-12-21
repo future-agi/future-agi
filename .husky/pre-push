@@ -1,3 +1,4 @@
+#!/usr/bin/env sh
 # Validate the destination branch of each update Git supplies on stdin.
 # Each line is "<local ref> SP <local oid> SP <remote ref> SP <remote oid>".
 # The local ref is the source as written on the command line and may contain

@@ -3,7 +3,6 @@ import {
   Box,
   Button,
   Chip,
-  Drawer,
   IconButton,
   LinearProgress,
   Stack,
@@ -22,7 +21,8 @@ import { ShowComponent } from "src/components/show";
 import ConfirmRunEvaluations from "src/sections/common/EvaluationDrawer/ConfirmRunEvaluations";
 import { getVersionedEvalName } from "src/components/run-tests/common";
 import { EvalPickerDrawer } from "src/sections/common/EvalPicker";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
+import { getEvalRunErrorMessage } from "src/sections/evals/evalRunError";
 
 const isUUID = (str) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
@@ -139,7 +139,7 @@ const ManageExperimentEvalsDrawer = ({
         onClose?.();
       },
       onError: (error) => {
-        enqueueSnackbar(error?.message || "Failed to run evaluations", {
+        enqueueSnackbar(getEvalRunErrorMessage(error, "Failed to run evaluations"), {
           variant: "error",
         });
       },
@@ -181,13 +181,24 @@ const ManageExperimentEvalsDrawer = ({
 
     const templateConfig =
       evalConfig.config || evalConfig.evalTemplate?.config || {};
+    const codeParams =
+      evalConfig.params && Object.keys(evalConfig.params).length > 0
+        ? evalConfig.params
+        : templateConfig.params && Object.keys(templateConfig.params).length > 0
+          ? templateConfig.params
+          : undefined;
 
     const builtEval = {
       templateId: evalConfig.templateId,
       evalTemplateName: evalConfig.name,
       model: evalConfig.model,
       mapping: translatedMapping,
-      config: { ...templateConfig, mapping: translatedMapping },
+      config: {
+        ...templateConfig,
+        mapping: translatedMapping,
+        ...(codeParams ? { params: codeParams } : {}),
+      },
+      ...(codeParams ? { params: codeParams } : {}),
       templateType: evalConfig.templateType,
       ...(evalConfig.templateType === "composite" &&
       evalConfig.compositeWeightOverrides
@@ -271,22 +282,19 @@ const ManageExperimentEvalsDrawer = ({
     ...experimentVirtualColumns,
     ...(allColumns || []),
   ];
-  const covered = useDrawerCovered(open);
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="sm"
         open={open}
-        sx={coveredDrawerSx(covered)}
         onClose={onClose}
         PaperProps={{
           sx: (t) => ({
             height: "100vh",
             position: "fixed",
             zIndex: 10,
-            boxShadow: t.customShadows.drawer,
+            boxShadow: t.customShadows?.drawer,
             borderRadius: "0px !important",
-            backgroundColor: "background.paper",
           }),
         }}
         ModalProps={{
@@ -304,8 +312,7 @@ const ManageExperimentEvalsDrawer = ({
             height: "100%",
             display: "flex",
             flexDirection: "column",
-            width: "31vw",
-            minWidth: "400px",
+            width: "100%",
             backgroundColor: theme.palette.background.paper,
           }}
         >
@@ -316,7 +323,7 @@ const ManageExperimentEvalsDrawer = ({
             alignItems="center"
             mb={2}
           >
-            <Typography fontSize={16} fontWeight={600}>
+            <Typography fontSize={14} fontWeight={600}>
               Add Evaluations
             </Typography>
             <IconButton onClick={onClose} sx={{ p: 0, color: "text.primary" }}>
@@ -352,11 +359,11 @@ const ManageExperimentEvalsDrawer = ({
                 textAlign="center"
                 height="100%"
               >
-                <Typography fontSize={16} fontWeight="600" mb={1}>
+                <Typography fontSize={14} fontWeight="600" mb={1}>
                   No evaluations added
                 </Typography>
                 <Typography
-                  fontSize={12}
+                  fontSize={11}
                   color={theme.palette.text.disabled}
                   mb={2}
                 >
@@ -371,7 +378,7 @@ const ManageExperimentEvalsDrawer = ({
                   }}
                   startIcon={
                     <SvgColor
-                      width={16}
+                      width={14}
                       src="/assets/icons/action_buttons/ic_add.svg"
                       sx={{
                         color: "inherit",
@@ -400,7 +407,7 @@ const ManageExperimentEvalsDrawer = ({
                       alignItems="center"
                       mb={2}
                     >
-                      <Typography fontSize={12} fontWeight={500}>
+                      <Typography fontSize={11} fontWeight={500}>
                         All Evals ({evals.length})
                       </Typography>
                       <Button
@@ -411,7 +418,7 @@ const ManageExperimentEvalsDrawer = ({
                         }}
                         startIcon={
                           <SvgColor
-                            width={16}
+                            width={14}
                             src="/assets/icons/action_buttons/ic_add.svg"
                             sx={{
                               color: "primary.main",
@@ -494,7 +501,7 @@ const ManageExperimentEvalsDrawer = ({
                                   sx={{
                                     backgroundColor: "background.neutral",
                                     borderColor: "divider",
-                                    lineHeight: "16px",
+                                    lineHeight: "14px",
                                     color: "text.primary",
                                     "& .MuiChip-label": { padding: 0 },
                                     ".MuiChip-icon ": { marginRight: "6px" },
@@ -505,7 +512,7 @@ const ManageExperimentEvalsDrawer = ({
                                   }}
                                   icon={
                                     <SvgColor
-                                      width={16}
+                                      width={14}
                                       src="/assets/icons/ic_dashed_square.svg"
                                       sx={{ mr: 1 }}
                                       style={{
@@ -523,7 +530,7 @@ const ManageExperimentEvalsDrawer = ({
                                   sx={{
                                     backgroundColor: "background.neutral",
                                     borderColor: "divider",
-                                    lineHeight: "16px",
+                                    lineHeight: "14px",
                                     color: "text.primary",
                                     "& .MuiChip-label": { padding: 0 },
                                     "&:hover": {
@@ -539,7 +546,7 @@ const ManageExperimentEvalsDrawer = ({
                                 size="small"
                                 icon={
                                   <SvgColor
-                                    width={16}
+                                    width={14}
                                     src="/assets/icons/custom/eval_columns.svg"
                                     style={{
                                       color: theme.palette.text.primary,
@@ -549,7 +556,7 @@ const ManageExperimentEvalsDrawer = ({
                                 sx={{
                                   backgroundColor: "background.neutral",
                                   borderColor: "divider",
-                                  lineHeight: "16px",
+                                  lineHeight: "14px",
                                   color: "text.primary",
                                   "&:hover": {
                                     backgroundColor: "background.neutral",
@@ -572,7 +579,7 @@ const ManageExperimentEvalsDrawer = ({
                           >
                             <SvgColor
                               src="/assets/icons/ic_edit.svg"
-                              sx={{ width: 16, height: 16 }}
+                              sx={{ width: 14, height: 14 }}
                             />
                           </IconButton>
                           <IconButton
@@ -592,7 +599,7 @@ const ManageExperimentEvalsDrawer = ({
                           >
                             <SvgColor
                               src="/assets/icons/ic_stop.svg"
-                              sx={{ width: 16, height: 16 }}
+                              sx={{ width: 14, height: 14 }}
                             />
                           </IconButton>
                           <IconButton
@@ -613,7 +620,7 @@ const ManageExperimentEvalsDrawer = ({
                           >
                             <SvgColor
                               src="/assets/icons/components/ic_delete.svg"
-                              sx={{ width: 16, height: 16 }}
+                              sx={{ width: 14, height: 14 }}
                             />
                           </IconButton>
                         </Box>
@@ -660,7 +667,7 @@ const ManageExperimentEvalsDrawer = ({
             </Button>
           </Box>
         </Box>
-      </Drawer>
+      </SideDrawer>
 
       <ConfirmRunEvaluations
         open={openConfirmRun}

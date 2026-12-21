@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.bitpay.com/reference/concepts",
+    "sha256": "95340c0de7f874c4fa7dc9a47f13754dedf770897d51439a0f875aef39dfc4c7"
+  },
+  "tools": [
+    {
+      "name": "list_bitpay_invoices",
+      "title": "List BitPay bitpay invoices",
+      "description": "Retrieve a paginated list of bitpay invoices from BitPay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "new/paid/confirmed/complete"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bitpay invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bitpay_invoice",
+      "title": "Get BitPay bitpay invoice",
+      "description": "Fetch full details for one BitPay bitpay invoice by bitpay_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/{bitpay_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "new/paid/confirmed/complete"
+          },
+          "bitpay_invoice_id": {
+            "type": "string",
+            "description": "BitPay bitpay invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "bitpay_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bitpay_invoice",
+      "title": "Create BitPay bitpay invoice",
+      "description": "Create a new bitpay invoice record in BitPay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "new/paid/confirmed/complete"
+          },
+          "price": {
+            "type": "number",
+            "description": "Invoice price"
+          },
+          "currency": {
+            "type": "string",
+            "description": "USD/EUR/GBP"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "price",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bitpay_invoice",
+      "title": "Update BitPay bitpay invoice",
+      "description": "Update fields on an existing BitPay bitpay invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/invoices/{bitpay_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "new/paid/confirmed/complete"
+          },
+          "bitpay_invoice_id": {
+            "type": "string",
+            "description": "BitPay bitpay invoice identifier"
+          },
+          "price": {
+            "type": "number",
+            "description": "Invoice price"
+          },
+          "currency": {
+            "type": "string",
+            "description": "USD/EUR/GBP"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "bitpay_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bitpay_payouts",
+      "title": "List BitPay bitpay payouts",
+      "description": "Retrieve a paginated list of bitpay payouts from BitPay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "new/funded/processing/complete"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bitpay payouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bitpay_payout",
+      "title": "Get BitPay bitpay payout",
+      "description": "Fetch full details for one BitPay bitpay payout by bitpay_payout_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payouts/{bitpay_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "new/funded/processing/complete"
+          },
+          "bitpay_payout_id": {
+            "type": "string",
+            "description": "BitPay bitpay payout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "bitpay_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bitpay_payout",
+      "title": "Create BitPay bitpay payout",
+      "description": "Create a new bitpay payout record in BitPay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "new/funded/processing/complete"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payout fiat value"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Reference currency"
+          },
+          "ledger_currency": {
+            "type": "string",
+            "description": "Settlement currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "amount",
+          "currency",
+          "ledger_currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bitpay_payout",
+      "title": "Delete BitPay bitpay payout",
+      "description": "Permanently delete a bitpay payout from BitPay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/payouts/{bitpay_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "new/funded/processing/complete"
+          },
+          "bitpay_payout_id": {
+            "type": "string",
+            "description": "BitPay bitpay payout identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "bitpay_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bitpay_recipients",
+      "title": "List BitPay bitpay recipients",
+      "description": "Retrieve a paginated list of bitpay recipients from BitPay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recipients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "invited/active/paused"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bitpay recipients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bitpay_recipient",
+      "title": "Get BitPay bitpay recipient",
+      "description": "Fetch full details for one BitPay bitpay recipient by bitpay_recipient_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recipients/{bitpay_recipient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "invited/active/paused"
+          },
+          "bitpay_recipient_id": {
+            "type": "string",
+            "description": "BitPay bitpay recipient identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "bitpay_recipient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bitpay_recipient",
+      "title": "Create BitPay bitpay recipient",
+      "description": "Create a new bitpay recipient record in BitPay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/recipients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "invited/active/paused"
+          },
+          "email": {
+            "type": "string",
+            "description": "Recipient email"
+          },
+          "label": {
+            "type": "string",
+            "description": "Payee label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bitpay_recipient",
+      "title": "Delete BitPay bitpay recipient",
+      "description": "Permanently delete a bitpay recipient from BitPay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/recipients/{bitpay_recipient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "invited/active/paused"
+          },
+          "bitpay_recipient_id": {
+            "type": "string",
+            "description": "BitPay bitpay recipient identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "bitpay_recipient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bitpay_settlements",
+      "title": "List BitPay bitpay settlements",
+      "description": "Retrieve a paginated list of bitpay settlements from BitPay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/settlements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "processing/completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bitpay settlements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bitpay_settlement",
+      "title": "Get BitPay bitpay settlement",
+      "description": "Fetch full details for one BitPay bitpay settlement by bitpay_settlement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/settlements/{bitpay_settlement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "processing/completed"
+          },
+          "bitpay_settlement_id": {
+            "type": "string",
+            "description": "BitPay bitpay settlement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "bitpay_settlement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bitpay_settlements",
+      "title": "Search BitPay bitpay settlements",
+      "description": "Search and filter BitPay bitpay settlements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/settlements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "processing/completed"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bitpay settlements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bitpay_rates",
+      "title": "Fetch BitPay Exchange Rates",
+      "description": "Retrieve live BTC, ETH, and stablecoin conversion rates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rates/{base_currency}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_currency": {
+            "type": "string",
+            "description": "Crypto code BTC/ETH/USDC"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "base_currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bitpay_refund",
+      "title": "Request BitPay Crypto Refund",
+      "description": "Initiate a merchant refund for a paid BitPay invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/refunds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "BitPay invoice ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Refund amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bitpay.com",
+        "required": [
+          "invoice_id",
+          "amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

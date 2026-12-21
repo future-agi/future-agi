@@ -62,7 +62,7 @@ def access_token(user):
     return issue_tokens(user)["access"]
 
 
-async def falcon_socket(user, query="", *, path="/ws/falcon-ai/", subprotocol=False):
+async def falcon_socket(user, query="", *, path="/ws/falcon-ai/", subprotocol=True):
     token = await sync_to_async(access_token)(user)
     if subprotocol:
         # The browser handshake: the token travels as a subprotocol offer.
@@ -85,7 +85,9 @@ async def assert_usable(socket):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("subprotocol", [False, True], ids=["legacy", "subprotocol"])
-def test_valid_connection_is_accepted(falcon_environment, subprotocol):
+def test_valid_connection_is_accepted(settings, falcon_environment, subprotocol):
+    if not subprotocol:
+        settings.WS_ALLOW_QUERY_TOKEN_AUTH = True
     _, owner, workspace, _ = create_organization()
 
     async def run():
@@ -149,8 +151,10 @@ def test_malformed_saved_workspace_falls_back_instead_of_failing(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("subprotocol", [False, True], ids=["legacy", "subprotocol"])
 def test_feature_unavailable_is_refused_with_a_visible_code(
-    falcon_environment, subprotocol
+    settings, falcon_environment, subprotocol
 ):
+    if not subprotocol:
+        settings.WS_ALLOW_QUERY_TOKEN_AUTH = True
     _, owner, workspace, _ = create_organization()
     falcon_environment.side_effect = FeatureUnavailable("falcon_ai")
 
@@ -426,14 +430,28 @@ def test_malformed_frames_get_an_error_and_keep_the_socket(falcon_environment):
             frame = await socket.receive_json_from(timeout=10)
             assert frame == {"type": "error", "data": {"error": "Message not found"}}
 
+            await assert_usable(socket)
+
             await socket.send_json_to(
                 {"type": "chat", "conversation_id": "not-a-uuid", "message": "hi"}
             )
             frame = await socket.receive_json_from(timeout=10)
-            assert frame["type"] == "error"
-            assert frame["data"]["error"] == "Conversation not found"
-
-            await assert_usable(socket)
+            assert frame == {
+                "type": "error",
+                "data": {
+                    "code": "workspace_unavailable",
+                    "error": (
+                        "The selected workspace is unavailable. "
+                        "Select an accessible workspace and retry."
+                    ),
+                    "conversation_id": "not-a-uuid",
+                    "client_message_id": None,
+                },
+            }
+            assert await socket.receive_output(timeout=10) == {
+                "type": "websocket.close",
+                "code": 4003,
+            }
         finally:
             await socket.disconnect()
 

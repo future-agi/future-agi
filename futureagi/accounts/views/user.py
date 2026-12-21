@@ -25,12 +25,15 @@ from accounts.authentication import (
     generate_encrypted_message,
     login_service_unavailable_result,
 )
+from accounts.middleware.refresh_cookie import cookie_refresh_token
+from accounts.middleware.require_2fa import org_2fa_grace_end
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     AuthToken,
     AuthTokenType,
 )
+from accounts.models.waitlist import WaitlistEntry
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
 from accounts.serializers import UserSerializer
 from accounts.serializers.contracts import (
@@ -50,20 +53,28 @@ from accounts.services.auth_security_rate import (
     account_attempt_keys,
     account_failure_limit,
     login_attempt_keys,
+    peer_signin_failure_count,
     record_login_failure,
+    record_peer_signin_failure,
     release_account_attempt,
     reserve_account_attempt,
+)
+from accounts.services.organization_access import (
+    select_login_membership as _select_login_membership,
 )
 from accounts.services.simulate_access import restrict_simulate_to_environments
 from accounts.services.token_service import (
     CredentialStateChanged,
+    invalidate_password_reset_tokens,
     issue_tokens,
     lock_current_user,
 )
+from accounts.throttles import TokenRefreshRateThrottle
 
 # from accounts.user_onboard import upload_demo_dataset
 from accounts.utils import record_hubspot_login
 from accounts.views.signup import verify_recaptcha
+from accounts.waitlist import services as waitlist_services
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
@@ -112,7 +123,11 @@ def _finish_password_step(user, remember_me):
             "methods": methods,
         }
     else:
-        result = issue_tokens(user)
+        # The password was checked by the caller of this step.
+        result = issue_tokens(user, interactive=True)
+    from accounts.views.signup import record_confirmed_signup_domain
+
+    record_confirmed_signup_domain(user)
     try:
         with transaction.atomic():
             user.update_config(remember_me=remember_me)
@@ -146,6 +161,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         # account. An email with no account is counted the same way. A
         # verified password clears this peer's count and the account count.
         failures = record_login_failure(email, client_ip)
+        record_peer_signin_failure(client_ip)
         remaining = django_settings.MAX_LOGIN_ATTEMPTS - failures
         # Only this peer's count is reported: the account count includes others.
         account_blocked = account_failures >= account_failure_limit()
@@ -173,7 +189,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             {
                 "error": "Invalid credentials",
                 "error_code": "LOGIN_INVALID_CREDENTIALS",
-                "remaining_attempts": remaining,
             }
         )
 
@@ -194,7 +209,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         reserved_for = None
         try:
             validated_data = request.validated_data
-            email = validated_data["email"].lower()
+            raw_email = validated_data["email"]
+            email = raw_email.lower()
             remember_me = validated_data.get("remember_me", False)
             client_ip = get_auth_peer(request)
 
@@ -232,7 +248,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             try:
                 # Query without an is_active filter: a deactivated account is
                 # reported only once its password has been verified.
-                user = User.objects.select_related("organization").get(email=email)
+                from accounts.services.invite_identity import resolve_account_by_email
+
+                user = resolve_account_by_email(raw_email)
                 account_id = str(user.id)
             except User.DoesNotExist:
                 _hash_unknown_account_password(validated_data["password"])
@@ -285,21 +303,31 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # A verified password clears this peer's attempts and block, and the
             # account's attempts, for a two-factor challenge and a plain sign-in
             # alike.
+            prior_account_peer_failures = int(cache.get(attempts_key) or 0)
             cache.delete_many([block_key, attempts_key, account_attempts_key])
+            prior_source_failures = max(
+                prior_account_peer_failures,
+                peer_signin_failure_count(
+                    client_ip,
+                    reserved=bool(getattr(request, "_auth_admission_reserved", False)),
+                ),
+            )
+            if prior_source_failures > 0:
+                import hashlib
+
+                logger.info(
+                    "signin_verified_after_source_failures",
+                    account_ref=hashlib.sha256(str(user.id).encode()).hexdigest()[:16],
+                    prior_failures=prior_source_failures,
+                    requires_two_factor=bool(tokens.get("requires_two_factor")),
+                )
             reserved_for = None
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
 
-            from accounts.models.organization_membership import OrganizationMembership
+            invalidate_password_reset_tokens(user)
 
-            _first_active_membership = (
-                OrganizationMembership.no_workspace_objects.filter(
-                    user=user, is_active=True
-                )
-                .select_related("organization")
-                .order_by("created_at")
-                .first()
-            )
+            _first_active_membership = _select_login_membership(user)
 
             # If user has no active org membership, signal frontend for org setup
             if not _first_active_membership:
@@ -345,6 +373,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # No-op without HUBSPOT_API_TOKEN; otherwise runs off the request
             # path, so HubSpot can never slow down or fail a login.
             record_hubspot_login(user)
+            from accounts.utils import retry_pending_invite_acceptance_reporting
+
+            retry_pending_invite_acceptance_reporting(user)
 
             properties = get_mixpanel_properties(
                 user=user, mode=MixpanelModes.EMAIL.value
@@ -407,6 +438,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 class CustomTokenRefreshView(APIView):
     _gm = GeneralMethods()
     permission_classes = [AllowAny]
+    throttle_classes = [TokenRefreshRateThrottle]
 
     @validated_request(
         request_serializer=TokenRefreshRequestSerializer,
@@ -426,7 +458,11 @@ class CustomTokenRefreshView(APIView):
                 logger.warning("refresh_recaptcha_failed")
                 return self._gm.bad_request("Verification failed.")
 
-            encrypted_refresh_token = validated_data["refresh"]
+            # The web app's refresh token is in the fi_refresh cookie, which
+            # accounts/middleware/refresh_cookie.py reads; other clients send it.
+            encrypted_refresh_token = validated_data.get(
+                "refresh"
+            ) or cookie_refresh_token(request)
             if not encrypted_refresh_token:
                 return self._gm.bad_request("Refresh token is required.")
 
@@ -494,11 +530,18 @@ class CustomTokenRefreshView(APIView):
                     user=user,
                     auth_type=AuthTokenType.ACCESS.value,
                     auth_origin=refresh_token_obj.auth_origin,
+                    refresh_family=(
+                        refresh_token_obj.refresh_family or refresh_token_obj.id
+                    ),
                     last_used_at=timezone.now(),
                     is_active=True,
                 )
             new_access_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user.id), "id": str(new_access_token.id)}
+                {
+                    "user_id": str(user.id),
+                    "id": str(new_access_token.id),
+                    "refresh_id": str(refresh_token_obj.id),
+                }
             )
             cache.set(
                 f"access_token_{str(new_access_token.id)}",
@@ -540,6 +583,14 @@ def _profile_membership(request, user):
     if getattr(request, "auth_scope", None) or getattr(request, "org_api_key", None):
         return None
     return memberships.order_by("created_at", "pk").first()
+
+
+def _user_info_response(data: dict) -> Response:
+    from tfc.middleware.jwt_auth import WS_AUTH_UID_CAPABILITY_HEADER
+
+    response = Response(data)
+    response[WS_AUTH_UID_CAPABILITY_HEADER] = "1"
+    return response
 
 
 @swagger_auto_schema(
@@ -590,6 +641,10 @@ def get_user_info(request):
     data["get_started_completed"] = get_started_completed
     data["onboarding_completed"] = onboarding_completed
 
+    # Launch waitlist state; read from the DB on every call, never from the token.
+    data["waitlist_status"] = waitlist_services.waitlist_status(current_org)
+    data["profiling_step"] = waitlist_services.profiling_step(user, current_org)
+    data["org_setup_pending"] = waitlist_services.org_setup_pending(user, current_org)
     # Handle org-less users (removed from their org)
     if not current_org:
         data["ws_enabled"] = False
@@ -602,7 +657,7 @@ def get_user_info(request):
         data["ws_level"] = None
         data["effective_level"] = None
         data["restrict_simulate_to_environments"] = False
-        return Response(data)
+        return _user_info_response(data)
 
     # Override the serialized organization with the resolved current org
     # (UserSerializer always serializes user.organization FK which may differ
@@ -682,34 +737,52 @@ def get_user_info(request):
             )
 
         except Workspace.DoesNotExist:
-            # Fallback to default workspace if current workspace not found
+            # Fallback to an accessible workspace if the pinned workspace was removed.
+            fallback_workspace = None
             try:
                 default_workspace = Workspace.objects.get(
                     organization=current_org, is_default=True, is_active=True
                 )
-                if not user.can_access_workspace(default_workspace):
-                    raise Workspace.DoesNotExist
-                data["default_workspace_id"] = str(default_workspace.id)
-                data["default_workspace_name"] = default_workspace.name
+                if user.can_access_workspace(default_workspace):
+                    fallback_workspace = default_workspace
+            except Workspace.DoesNotExist:
+                pass
+
+            if fallback_workspace is None:
+                for ws_mem in (
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=user,
+                        workspace__organization=current_org,
+                        workspace__is_active=True,
+                        workspace__deleted=False,
+                        is_active=True,
+                    )
+                    .select_related("workspace")
+                    .order_by("pk")
+                ):
+                    if user.can_access_workspace(ws_mem.workspace):
+                        fallback_workspace = ws_mem.workspace
+                        break
+
+            if fallback_workspace is not None:
+                data["default_workspace_id"] = str(fallback_workspace.id)
+                data["default_workspace_name"] = fallback_workspace.name
                 data["default_workspace_display_name"] = (
-                    default_workspace.display_name or default_workspace.name
+                    fallback_workspace.display_name or fallback_workspace.name
                 )
 
-                # Get user's role in default workspace
                 try:
                     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                        workspace=default_workspace, user=user, is_active=True
+                        workspace=fallback_workspace, user=user, is_active=True
                     )
                     workspace_role = workspace_membership.role
                 except WorkspaceMembership.DoesNotExist:
                     workspace_role = None
 
-                # Determine effective role based on hierarchy
                 data["default_workspace_role"] = get_effective_workspace_role(
                     current_org_role, workspace_role
                 )
-
-            except Workspace.DoesNotExist:
+            else:
                 data["default_workspace_id"] = None
                 data["default_workspace_name"] = None
                 data["default_workspace_display_name"] = None
@@ -801,15 +874,11 @@ def get_user_info(request):
         and not user.has_2fa_enabled
     ):
         data["org_2fa_required"] = True
-        if current_org.require_2fa_enforced_at:
-            from datetime import timedelta
-
-            grace_end = current_org.require_2fa_enforced_at + timedelta(
-                days=current_org.require_2fa_grace_period_days
-            )
+        grace_end = org_2fa_grace_end(current_org)
+        if grace_end is not None:
             data["org_2fa_grace_ends_at"] = grace_end.isoformat()
 
-    return Response(data)
+    return _user_info_response(data)
 
 
 def _workspace_scope_q(workspace, *, relation_prefix="", organization_id=None):
@@ -886,6 +955,15 @@ def get_user_checks(user, *, organization=None, workspace=None):
     keys_qs = _workspace_scope_queryset(
         keys_qs, workspace, organization_id=organization_id
     )
+    has_provider_key = keys_qs.exists()
+    if not has_provider_key and organization_id:
+        from agentcc.models.provider_credential import AgentccProviderCredential
+
+        has_provider_key = AgentccProviderCredential.no_workspace_objects.filter(
+            organization_id=organization_id,
+            is_active=True,
+            deleted=False,
+        ).exists()
     datasets_qs = _workspace_scope_queryset(
         datasets_qs, workspace, organization_id=organization_id
     )
@@ -918,7 +996,7 @@ def get_user_checks(user, *, organization=None, workspace=None):
         invite_exists = invite_qs.exists()
 
     return {
-        "keys": keys_qs.exists(),
+        "keys": has_provider_key,
         "dataset": datasets_qs.exists(),
         "evaluation": evaluations_qs.exists(),
         "experiment": experiments_qs.exists(),
@@ -956,6 +1034,22 @@ class FirstChecksView(APIView):
             )
 
 
+def _onboarding_context(request) -> dict[str, bool]:
+    """Waitlist profiling mode: the env is on and the user has an entry for the request org."""
+    entry = waitlist_services.profiling_entry(
+        request.user, getattr(request, "organization", None)
+    )
+    return {"waitlist_profiling": entry is not None}
+
+
+def _build_fields(entry) -> dict[str, str]:
+    return {
+        "building": entry.building,
+        "stage": entry.stage,
+        "needed_by": entry.needed_by,
+    }
+
+
 @swagger_auto_schema(
     method="get",
     responses={200: UserOnboardingResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
@@ -968,6 +1062,7 @@ class FirstChecksView(APIView):
 @api_view(["POST", "GET"])
 @permission_classes([IsAuthenticated])
 @validated_api_request(
+    serializer_context=_onboarding_context,
     request_serializer=UserOnboardingSerializer,
     responses={
         200: UserOnboardingSaveResponseSerializer,
@@ -1002,13 +1097,18 @@ def user_onboarding(request):
                 goals = goals if goals else onboarding_data.get("goals", [])
                 completed = onboarding_data.get("completed", False)
 
-            return _gm.success_response(
-                {
-                    "role": role or "",
-                    "goals": goals or [],
-                    "completed": completed,
-                }
+            result = {
+                "role": role or "",
+                "goals": goals or [],
+                "completed": completed,
+            }
+            # Prefill for the build step; only for the user's own waitlist entry.
+            entry = waitlist_services.profiling_entry(
+                user, getattr(request, "organization", None)
             )
+            if entry is not None:
+                result.update(_build_fields(entry))
+            return _gm.success_response(result)
         except User.DoesNotExist:
             return _gm.bad_request("User not found")
         except Exception as e:
@@ -1021,6 +1121,9 @@ def user_onboarding(request):
 
             # Get the user
             user = User.objects.get(id=request.user.id)
+
+            if request.validated_serializer.context.get("waitlist_profiling"):
+                return _save_waitlist_profiling(request, user, validated_data)
 
             # Save to model fields
             user.role = validated_data.get("role")
@@ -1054,3 +1157,41 @@ def user_onboarding(request):
         except Exception as e:
             logger.exception(f"Error saving onboarding data: {e}")
             return _gm.internal_server_error_response("Failed to save onboarding data")
+
+
+def _save_waitlist_profiling(request, user, validated_data):
+    """Waitlist profiling save: only keys present are written, nothing is cleared."""
+    user.role = validated_data["role"]
+    update_fields = ["role"]
+    has_goals = "goals" in validated_data
+    if has_goals:
+        user.goals = validated_data["goals"]
+        update_fields.append("goals")
+    user.save(update_fields=update_fields)
+    if has_goals:
+        user.update_config(onboarding_completed_at=timezone.now().isoformat())
+        try:
+            properties = get_mixpanel_properties(user=user)
+            properties["role"] = user.role
+            properties["goals"] = user.goals
+            track_mixpanel_event("Onboarding Completed", properties)
+        except Exception as e:  # noqa: BLE001 - best-effort analytics event
+            logger.warning("onboarding_event_track_failed", error=str(e))
+
+    entry: WaitlistEntry | None
+    if "building" in validated_data:
+        entry = waitlist_services.save_build_fields(
+            user,
+            request.organization,
+            validated_data["building"],
+            validated_data["stage"],
+            validated_data["needed_by"],
+        )
+    else:
+        entry = waitlist_services.profiling_entry(user, request.organization)
+    data = {"role": user.role, "goals": user.goals or []}
+    if entry is not None:
+        data.update(_build_fields(entry))
+    return GeneralMethods().success_response(
+        {"message": "Onboarding data saved successfully", "data": data}
+    )

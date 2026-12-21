@@ -1,0 +1,678 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.particlehealth.com/",
+    "sha256": "f54f7b2f26be72e884d7fa50f54c2456fc9593d54e54375cdc17afd81627c031"
+  },
+  "tools": [
+    {
+      "name": "list_record_queries",
+      "title": "List Particle Health record queries",
+      "description": "Retrieve a paginated list of record queries from Particle Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/patients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum record queries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_record_query",
+      "title": "Get Particle Health record query",
+      "description": "Fetch full details for one Particle Health record query by particle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/patients/{particle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "particle_id": {
+            "type": "string",
+            "description": "Particle Health record query identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "particle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_record_query",
+      "title": "Create Particle Health record query",
+      "description": "Create a new record query record in Particle Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/patients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "given_name": {
+            "type": "string",
+            "description": "Patient legal first name"
+          },
+          "family_name": {
+            "type": "string",
+            "description": "Patient surname"
+          },
+          "date_of_birth": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "given_name",
+          "family_name",
+          "date_of_birth"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_record_query",
+      "title": "Update Particle Health record query",
+      "description": "Update fields on an existing Particle Health record query.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/patients/{particle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "particle_id": {
+            "type": "string",
+            "description": "Particle Health record query identifier"
+          },
+          "given_name": {
+            "type": "string",
+            "description": "Patient legal first name"
+          },
+          "family_name": {
+            "type": "string",
+            "description": "Patient surname"
+          },
+          "date_of_birth": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "particle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flat_bundles",
+      "title": "List Particle Health flat bundles",
+      "description": "Retrieve a paginated list of flat bundles from Particle Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/patients/{particle_id}/flat"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "particle_id": {
+            "type": "string",
+            "description": "Particle patient UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flat bundles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "particle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flat_bundle",
+      "title": "Get Particle Health flat bundle",
+      "description": "Fetch full details for one Particle Health flat bundle by bundle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/patients/{particle_id}/flat/{bundle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "particle_id": {
+            "type": "string",
+            "description": "Particle patient UUID"
+          },
+          "bundle_id": {
+            "type": "string",
+            "description": "Particle Health flat bundle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "particle_id",
+          "bundle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_flat_bundles",
+      "title": "Search Particle Health flat bundles",
+      "description": "Search and filter Particle Health flat bundles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/patients/{particle_id}/flat/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "particle_id": {
+            "type": "string",
+            "description": "Particle patient UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for flat bundles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "particle_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_signal_alerts",
+      "title": "List Particle Health signal alerts",
+      "description": "Retrieve a paginated list of signal alerts from Particle Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/signal/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum signal alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_signal_alert",
+      "title": "Get Particle Health signal alert",
+      "description": "Fetch full details for one Particle Health signal alert by signal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/signal/subscriptions/{signal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signal_id": {
+            "type": "string",
+            "description": "Particle Health signal alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "signal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_signal_alert",
+      "title": "Create Particle Health signal alert",
+      "description": "Create a new signal alert record in Particle Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/signal/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "particle_id": {
+            "type": "string",
+            "description": "Monitored patient UUID"
+          },
+          "event_types": {
+            "type": "array",
+            "description": "ADT discharge or ED visit triggers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "particle_id",
+          "event_types"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_signal_alert",
+      "title": "Update Particle Health signal alert",
+      "description": "Update fields on an existing Particle Health signal alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/signal/subscriptions/{signal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signal_id": {
+            "type": "string",
+            "description": "Particle Health signal alert identifier"
+          },
+          "particle_id": {
+            "type": "string",
+            "description": "Monitored patient UUID"
+          },
+          "event_types": {
+            "type": "array",
+            "description": "ADT discharge or ED visit triggers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "signal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_signal_alert",
+      "title": "Delete Particle Health signal alert",
+      "description": "Permanently delete a signal alert from Particle Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/signal/subscriptions/{signal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signal_id": {
+            "type": "string",
+            "description": "Particle Health signal alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "signal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ccda_archives",
+      "title": "List Particle Health ccda archives",
+      "description": "Retrieve a paginated list of ccda archives from Particle Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/patients/{particle_id}/ccda"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "particle_id": {
+            "type": "string",
+            "description": "Particle patient UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ccda archives per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "particle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ccda_archive",
+      "title": "Get Particle Health ccda archive",
+      "description": "Fetch full details for one Particle Health ccda archive by archive_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/patients/{particle_id}/ccda/{archive_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "particle_id": {
+            "type": "string",
+            "description": "Particle patient UUID"
+          },
+          "archive_id": {
+            "type": "string",
+            "description": "Particle Health ccda archive identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "particle_id",
+          "archive_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ccda_archive",
+      "title": "Create Particle Health ccda archive",
+      "description": "Create a new ccda archive record in Particle Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/patients/{particle_id}/ccda"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "particle_id": {
+            "type": "string",
+            "description": "Particle patient UUID"
+          },
+          "include_raw_xml": {
+            "type": "boolean",
+            "description": "Include source C-CDA XML files"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "particle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ccda_archive",
+      "title": "Delete Particle Health ccda archive",
+      "description": "Permanently delete a ccda archive from Particle Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/patients/{particle_id}/ccda/{archive_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "particle_id": {
+            "type": "string",
+            "description": "Particle patient UUID"
+          },
+          "archive_id": {
+            "type": "string",
+            "description": "Particle Health ccda archive identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "particle_id",
+          "archive_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "poll_particle_query",
+      "title": "Poll Particle retrieval status",
+      "description": "Check completion state of a nationwide HIE medical record search.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/patients/{particle_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "particle_id": {
+            "type": "string",
+            "description": "Particle patient UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "particle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refresh_patient_records",
+      "title": "Refresh patient HIE records",
+      "description": "Trigger an incremental Carequality delta query for recent encounters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/patients/{particle_id}/refresh"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "particle_id": {
+            "type": "string",
+            "description": "Particle patient UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.particlehealth.com",
+        "required": [
+          "particle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -290,3 +290,86 @@ def test_unschedulable_rerun_fails_only_the_chosen_call(
         _status(TestExecution, finished_run.test_execution)
         == TestExecution.ExecutionStatus.COMPLETED
     )
+
+
+@pytest.mark.django_db
+def test_running_the_saved_suite_again_returns_the_new_run_to_poll(
+    auth_client, finished_run, workflow
+):
+    from simulate.views.run_test import _latest_repository_harness_execution
+
+    _, start = workflow
+    previous = _latest_repository_harness_execution(finished_run.run_test)
+    executions = TestExecution.no_workspace_objects.filter(
+        run_test_id=finished_run.run_test_id
+    )
+    before_ids = set(executions.values_list("id", flat=True))
+    previous_status = _status(TestExecution, previous)
+    previous_calls = list(
+        CallExecution.no_workspace_objects.filter(test_execution_id=previous.id)
+        .order_by("id")
+        .values_list("id", "status", "call_metadata")
+    )
+
+    with (
+        patch("simulate.views.run_test._voice_sim_gate_response", return_value=None),
+        patch("simulate.views.run_test.check_scenarios_incomplete", return_value=None),
+    ):
+        response = auth_client.post(
+            f"/simulate/run-tests/{finished_run.run_test_id}/execute/",
+            {"scenario_ids": [str(value) for value in previous.scenario_ids]},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.content
+    [queued_id] = set(executions.values_list("id", flat=True)) - before_ids
+    assert response.json()["execution_id"] == str(queued_id)
+    assert response.json()["execution_id"] != str(previous.id)
+    assert (
+        TestExecution.no_workspace_objects.get(id=queued_id).status
+        == TestExecution.ExecutionStatus.PENDING
+    )
+    start.assert_called_once()
+    assert _status(TestExecution, previous) == previous_status
+    assert (
+        list(
+            CallExecution.no_workspace_objects.filter(test_execution_id=previous.id)
+            .order_by("id")
+            .values_list("id", "status", "call_metadata")
+        )
+        == previous_calls
+    )
+
+
+@pytest.mark.django_db
+def test_a_rerun_does_not_inherit_a_place_the_old_attempt_lapsed_with(
+    auth_client, finished_run, calls, workflow
+):
+    from datetime import timedelta
+
+    from simulate.models import SandboxSlot
+    from simulate.services import sandbox_admission
+
+    two_days_ago = timezone.now() - timedelta(days=2)
+    lapsed = SandboxSlot.no_workspace_objects.create(
+        organization_id=finished_run.organization_id,
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        owner_id=str(finished_run.id),
+        state=SandboxSlot.State.RELEASED,
+        release_reason="lease_expired",
+        provider_ref="",
+        enqueued_at=two_days_ago,
+        max_wait_alerted_at=two_days_ago,
+        released_at=two_days_ago,
+    )
+    assert sandbox_admission._carried_wait(str(finished_run.id)) == (
+        two_days_ago,
+        two_days_ago,
+    )
+    chosen, _ = calls
+
+    assert _rerun(auth_client, finished_run, chosen).status_code == 202
+
+    lapsed.refresh_from_db()
+    assert lapsed.release_reason != "lease_expired"
+    assert sandbox_admission._carried_wait(str(finished_run.id)) == (None, None)

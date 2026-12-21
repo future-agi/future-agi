@@ -40,6 +40,7 @@ from simulate.constants.harness_environment import (
 from simulate.models import (
     HarnessDesignDocument,
     HarnessEnvironmentRelease,
+    HarnessSourceReview,
     HarnessSuiteRelease,
     HostedHarnessConversation,
     HostedHarnessConversationMessage,
@@ -302,12 +303,22 @@ def dispatch_reviewed_design(job_id, base_url):
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     job = HostedHarnessJob.no_workspace_objects.select_for_update().get(pk=job_id)
+    # PENDING_DISPATCH marks one approval waiting to start; dispatching it moves the
+    # job on, so each approval starts the build once.
     if (
         job.current_stage != PENDING_DISPATCH
-        or job.current_attempt_number
         or job.state != HostedHarnessJob.State.QUEUED
     ):
         return
+    # The build's gateway workflow may have run before even with no attempt on
+    # record, since a run can end before it registers one. So every approval asks
+    # first: while that run is still returning, starting the same workflow id would
+    # attach to it and launch nothing, so the approval stays pending. Once no run is
+    # open, the start may replay a closed one. The stage check above, under the row
+    # lock, starts each approval once, so only a new approval can replay the run.
+    from simulate.services.harness_build_retry import _refuse_while_workflow_exits
+
+    _refuse_while_workflow_exits(job)
     retry = job.payload["retry"]
     try:
         start_hosted_harness_gateway_workflow(
@@ -316,7 +327,7 @@ def dispatch_reviewed_design(job_id, base_url):
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
-            allow_completed_replay=False,
+            allow_completed_replay=True,
         )
     except WorkflowAlreadyStartedError:
         pass
@@ -440,11 +451,23 @@ def annotate_design_phase(
     )
 
 
-def design_phase(job: HostedHarnessJob) -> str | None:
+class _Unset:
+    pass
+
+
+_UNSET = _Unset()
+
+
+def design_phase(
+    job: HostedHarnessJob,
+    *,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
+) -> str | None:
     """Whether an unfinished design is waiting on the person or still being drafted, else None.
 
-    Waiting: its sources are in review, or its design proposal is open. Drafting: the person has
-    not yet chosen "Build this", so nothing is built. After that it is building like any job.
+    Waiting: its sources are ready for review, or its design proposal is open. Reading or
+    failed/needs-repair sources block awaiting_approval. Drafting: the person has not yet
+    chosen "Build this", so nothing is built. After that it is building like any job.
     shortcut: an approval ALK refuses (the proposal still has open dependencies) reads as
     building until the builder proposes again; ALK records no approval the platform can read.
     """
@@ -452,6 +475,21 @@ def design_phase(job: HostedHarnessJob) -> str | None:
     if job.state in _ENDED or design is None:
         return None
     if job.current_stage == AWAITING_REVIEW:
+        from simulate.services.harness_environment import (
+            _source_review_status_for_job,
+            _sources_are_accepting,
+        )
+
+        if not isinstance(source_review, _Unset):
+            gated = _source_review_status_for_job(job, source_review=source_review)
+            accepting = _sources_are_accepting(job, source_review=source_review)
+        else:
+            gated = _source_review_status_for_job(job)
+            accepting = _sources_are_accepting(job)
+        if gated:
+            return gated
+        if accepting:
+            return None
         return STATUS_AWAITING_APPROVAL
     if job.current_stage == PENDING_DISPATCH:
         # Accepted sources, launch not started yet: the stage the chat is held back on.
@@ -863,6 +901,7 @@ def _register(
         output / "environment",
         output / "suite",
         organization=job.organization,
+        workspace=job.workspace,
         expected_design=_expected_design(job, result),
     )
     return {
@@ -1009,6 +1048,11 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     if design_result and (design_result.get("suite") or {}).get("id"):
         from simulate.models import HarnessSuiteRelease
 

@@ -275,7 +275,8 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
         expect(emptyUI.result).toMatchObject({ query_complete: true, query_status: 'complete',
           query_exact: true, ordering_exact: true, has_more: false, next_cursor: null });
         expect(emptyUI.result.table).toEqual([]);
-        await expect(page.getByText('Setup Telemetry', { exact: true })).toBeVisible({ timeout: UI_READY });
+        await expect(page.getByText('Set up telemetry', { exact: true }))
+          .toBeVisible({ timeout: UI_READY });
         await testInfo.attach('empty-users', { body: await page.screenshot(), contentType: 'image/png' });
       });
       await context.close(); context = undefined;

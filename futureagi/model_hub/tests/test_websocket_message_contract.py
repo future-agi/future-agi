@@ -187,6 +187,8 @@ def assert_helper_delivery(message, targeted, target):
 
     async def run():
         # No auth_scope: cover ordinary non-SAML sessions, not just scoped ones.
+        # TARGET stands for a template both synthetic organizations may follow;
+        # template authorization itself is covered in sockets/tests.
         own = await connect_socket(ORG)
         other = await connect_socket(OTHER_ORG)
         try:
@@ -225,7 +227,12 @@ def assert_helper_delivery(message, targeted, target):
                 await socket.send_input({"type": "websocket.disconnect", "code": 1000})
                 await socket.wait()
 
-    with patch("sockets.consumer.resolve_socket_organization", side_effect=resolve_org):
+    allow_template = AsyncMock(return_value=True)
+    with (
+        patch("sockets.consumer.resolve_socket_organization", side_effect=resolve_org),
+        patch("sockets.consumer.template_workspace_access", allow_template),
+        patch("sockets.membership.template_workspace_access", allow_template),
+    ):
         asyncio.run(run())
 
 
@@ -384,6 +391,9 @@ def relay_on_socket(state, data, delivered):
 def authenticated_socket(inner):
     app = JWTAuthMiddleware(inner)
     app.get_user_from_token = AsyncMock(return_value=(object(), None, None))
+    # Transport tests use synthetic authentication, including the DB-backed
+    # support-session lookup. Real bearer classification is tested separately.
+    app.is_support_bearer = AsyncMock(return_value=False)
     return app
 
 

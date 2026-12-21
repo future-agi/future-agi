@@ -170,6 +170,13 @@ class AskAcceptedSerializer(serializers.Serializer):
     # configured eval): it has no estimate, so this number is what the launch is
     # held to. A launch of typed questions only may leave it out.
     answers = serializers.IntegerField(min_value=0, required=False)
+    # Per-question check digests. Required when any question uses a run's eval_config_id
+    # so an edit between check and launch is refused as question_changed.
+    fingerprints = serializers.ListField(
+        child=serializers.CharField(allow_blank=False),
+        required=False,
+        max_length=MAX_QUESTIONS,
+    )
 
 
 class AskLaunchRequestSerializer(AskCheckRequestSerializer):
@@ -219,6 +226,14 @@ class AskKindCountsSerializer(serializers.Serializer):
     not_applicable = serializers.IntegerField()
     # Missing calls by cause (call_evidence.Cause): never uploaded, too large...
     not_captured = serializers.DictField(child=serializers.IntegerField())
+    trials_by_cause = serializers.DictField(
+        child=serializers.ListField(child=serializers.CharField()),
+        required=False,
+    )
+    not_applicable_trials = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+    )
 
 
 class AskCheckedQuestionSerializer(serializers.Serializer):
@@ -228,6 +243,7 @@ class AskCheckedQuestionSerializer(serializers.Serializer):
     unmeasured = serializers.IntegerField()
     not_applicable = serializers.IntegerField()
     by_kind = serializers.DictField(child=AskKindCountsSerializer())
+    fingerprint = serializers.CharField()
 
 
 class AskCheckResponseSerializer(serializers.Serializer):
@@ -270,10 +286,15 @@ class AskCountsSerializer(serializers.Serializer):
 
 
 class AskConfiguredEvalSummarySerializer(serializers.Serializer):
-    """The eval a question ran and what each of its inputs read, by kind."""
+    """The eval a question ran, what each of its inputs read, and the run config
+    settings that were applied."""
 
     name = serializers.CharField()
+    eval_config_id = serializers.UUIDField(allow_null=True)
     mapping = serializers.DictField(child=serializers.CharField())
+    # JSONField (not untyped DictField, which OpenAPI renders as a string map)
+    # because applied settings carry booleans, lists, and nested objects.
+    applied_settings = serializers.JSONField(allow_null=True)
 
 
 class AskQuestionSummarySerializer(serializers.Serializer):

@@ -26,10 +26,12 @@ class CreateWorkspaceTool(BaseTool):
     input_model = CreateWorkspaceInput
 
     def execute(self, params: CreateWorkspaceInput, context: ToolContext) -> ToolResult:
-        from django.db import IntegrityError
+        from django.db import IntegrityError, transaction
 
         from accounts.models.workspace import OrganizationRoles, Workspace
         from accounts.services.organization_access import is_organization_admin
+        from accounts.views.workspace import enforce_workspace_plan_limit
+        from tfc.ee_gating import FeatureUnavailable
 
         org = context.organization
         actor = context.user
@@ -45,25 +47,36 @@ class CreateWorkspaceTool(BaseTool):
             return ToolResult.validation_error("Workspace name cannot be blank.")
 
         try:
-            workspace = Workspace(
-                name=params.name,
-                display_name=params.name,
-                description=params.description or "",
-                organization=org,
-                created_by=actor,
-                is_active=True,
-                is_default=False,
-            )
-            workspace.save()
+            with transaction.atomic():
+                # Refuse past the plan / contract workspace limit (Cloud only);
+                # holds the org row lock until the workspace is created.
+                enforce_workspace_plan_limit(org)
 
-            # Add creator as workspace admin (matches WorkspaceManagementView.post behavior)
-            from accounts.models.workspace import WorkspaceMembership
+                workspace = Workspace(
+                    name=params.name,
+                    display_name=params.name,
+                    description=params.description or "",
+                    organization=org,
+                    created_by=actor,
+                    is_active=True,
+                    is_default=False,
+                )
+                workspace.save()
 
-            WorkspaceMembership.no_workspace_objects.create(
-                workspace=workspace,
-                user=actor,
-                role=OrganizationRoles.WORKSPACE_ADMIN,
-                invited_by=actor,
+                # Add creator as workspace admin (matches WorkspaceManagementView.post behavior)
+                from accounts.models.workspace import WorkspaceMembership
+
+                WorkspaceMembership.no_workspace_objects.create(
+                    workspace=workspace,
+                    user=actor,
+                    role=OrganizationRoles.WORKSPACE_ADMIN,
+                    invited_by=actor,
+                )
+        except FeatureUnavailable as exc:
+            return ToolResult.error(
+                str(exc.detail),
+                data=exc.metadata or None,
+                error_code=exc.error_code,
             )
         except IntegrityError:
             return ToolResult.error(

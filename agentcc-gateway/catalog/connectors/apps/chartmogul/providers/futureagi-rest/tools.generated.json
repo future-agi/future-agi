@@ -1,0 +1,711 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.chartmogul.com/reference/introduction",
+    "sha256": "4d4a6b1e2f9d23fdb6c332c1a7148124cd59bc037941afa71092c4afec57e262"
+  },
+  "tools": [
+    {
+      "name": "list_cm_data_sources",
+      "title": "List ChartMogul cm data sources",
+      "description": "Retrieve a paginated list of cm data sources from ChartMogul.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data_sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system": {
+            "type": "string",
+            "description": "Custom/Stripe/Chargebee"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm data sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_data_source",
+      "title": "Get ChartMogul cm data source",
+      "description": "Fetch full details for one ChartMogul cm data source by cm_data_source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data_sources/{cm_data_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system": {
+            "type": "string",
+            "description": "Custom/Stripe/Chargebee"
+          },
+          "cm_data_source_id": {
+            "type": "string",
+            "description": "ChartMogul cm data source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "cm_data_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_data_source",
+      "title": "Create ChartMogul cm data source",
+      "description": "Create a new cm data source record in ChartMogul.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data_sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system": {
+            "type": "string",
+            "description": "Custom/Stripe/Chargebee"
+          },
+          "name": {
+            "type": "string",
+            "description": "Billing data source name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cm_data_source",
+      "title": "Delete ChartMogul cm data source",
+      "description": "Permanently delete a cm data source from ChartMogul.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/data_sources/{cm_data_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system": {
+            "type": "string",
+            "description": "Custom/Stripe/Chargebee"
+          },
+          "cm_data_source_id": {
+            "type": "string",
+            "description": "ChartMogul cm data source identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "cm_data_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cm_customers",
+      "title": "List ChartMogul cm customers",
+      "description": "Retrieve a paginated list of cm customers from ChartMogul.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Past_Due/Cancelled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_customer",
+      "title": "Get ChartMogul cm customer",
+      "description": "Fetch full details for one ChartMogul cm customer by cm_customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{cm_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Past_Due/Cancelled"
+          },
+          "cm_customer_id": {
+            "type": "string",
+            "description": "ChartMogul cm customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "cm_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cm_customers",
+      "title": "Search ChartMogul cm customers",
+      "description": "Search and filter ChartMogul cm customers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Past_Due/Cancelled"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cm customers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_customer",
+      "title": "Create ChartMogul cm customer",
+      "description": "Create a new cm customer record in ChartMogul.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Past_Due/Cancelled"
+          },
+          "data_source_uuid": {
+            "type": "string",
+            "description": "Data source UUID"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Customer external key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "data_source_uuid",
+          "external_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cm_customer",
+      "title": "Update ChartMogul cm customer",
+      "description": "Update fields on an existing ChartMogul cm customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{cm_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Past_Due/Cancelled"
+          },
+          "cm_customer_id": {
+            "type": "string",
+            "description": "ChartMogul cm customer identifier"
+          },
+          "data_source_uuid": {
+            "type": "string",
+            "description": "Data source UUID"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Customer external key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "cm_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cm_plans",
+      "title": "List ChartMogul cm plans",
+      "description": "Retrieve a paginated list of cm plans from ChartMogul.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_plan",
+      "title": "Get ChartMogul cm plan",
+      "description": "Fetch full details for one ChartMogul cm plan by cm_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/plans/{cm_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cm_plan_id": {
+            "type": "string",
+            "description": "ChartMogul cm plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "cm_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_plan",
+      "title": "Create ChartMogul cm plan",
+      "description": "Create a new cm plan record in ChartMogul.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_source_uuid": {
+            "type": "string",
+            "description": "Data source UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscription plan name"
+          },
+          "interval_count": {
+            "type": "integer",
+            "description": "Interval count"
+          },
+          "interval_unit": {
+            "type": "string",
+            "description": "month or year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "data_source_uuid",
+          "name",
+          "interval_count",
+          "interval_unit"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cm_plan",
+      "title": "Delete ChartMogul cm plan",
+      "description": "Permanently delete a cm plan from ChartMogul.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/plans/{cm_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cm_plan_id": {
+            "type": "string",
+            "description": "ChartMogul cm plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "cm_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cm_invoices",
+      "title": "List ChartMogul cm invoices",
+      "description": "Retrieve a paginated list of cm invoices from ChartMogul.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/import/customers/{customer_uuid}/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_uuid": {
+            "type": "string",
+            "description": "ChartMogul customer uuid parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "paid/open/voided"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "customer_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_invoice",
+      "title": "Get ChartMogul cm invoice",
+      "description": "Fetch full details for one ChartMogul cm invoice by cm_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/import/customers/{customer_uuid}/invoices/{cm_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_uuid": {
+            "type": "string",
+            "description": "ChartMogul customer uuid parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "paid/open/voided"
+          },
+          "cm_invoice_id": {
+            "type": "string",
+            "description": "ChartMogul cm invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "customer_uuid",
+          "cm_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cm_invoice",
+      "title": "Delete ChartMogul cm invoice",
+      "description": "Permanently delete a cm invoice from ChartMogul.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/import/customers/{customer_uuid}/invoices/{cm_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_uuid": {
+            "type": "string",
+            "description": "ChartMogul customer uuid parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "paid/open/voided"
+          },
+          "cm_invoice_id": {
+            "type": "string",
+            "description": "ChartMogul cm invoice identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "customer_uuid",
+          "cm_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cm_mrr_metrics",
+      "title": "Fetch ChartMogul MRR/ARR Metrics",
+      "description": "Retrieve time-series MRR, ARR, ARPA, ASP, churn, and LTV metrics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/metrics/all"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          },
+          "interval": {
+            "type": "string",
+            "description": "month/quarter/year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "start_date",
+          "end_date",
+          "interval"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cm_mrr_movements",
+      "title": "Fetch ChartMogul MRR Movements",
+      "description": "Retrieve new business, expansion, contraction, and churn MRR events.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/metrics/customers/{customer_uuid}/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_uuid": {
+            "type": "string",
+            "description": "Customer UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chartmogul.com",
+        "required": [
+          "customer_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

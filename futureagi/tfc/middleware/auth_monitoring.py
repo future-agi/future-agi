@@ -22,10 +22,15 @@ class AuthMonitoringMiddleware:
         response = self.get_response(request)
 
         if response.status_code in [401, 403]:
+            # Explicit nulls keep request context from restoring identifying values.
             logger.warning(
-                f"Auth failure: {request.path} - "
-                f"User: {getattr(request.user, 'username', 'anonymous')} - "
-                f"IP: {self.get_client_ip(request)}"
+                "auth_failure",
+                status_code=response.status_code,
+                route=getattr(getattr(request, "resolver_match", None), "route", None),
+                http_path=None,
+                client_ip=None,
+                ip=None,
+                user_email=None,
             )
 
         return response

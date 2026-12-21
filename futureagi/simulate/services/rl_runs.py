@@ -20,6 +20,7 @@ and the judge stay on our models, and each episode is graded as any run's is.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Mapping
 from typing import Any
@@ -27,7 +28,8 @@ from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
-from django.db.models import Prefetch
+from django.db.models import F, Prefetch, Window
+from django.db.models.functions import RowNumber
 
 from agentcc.services.url_safety import ensure_public_http_url
 from simulate.models import (
@@ -38,21 +40,30 @@ from simulate.models import (
 )
 from simulate.models.chat_message import ChatMessageModel
 from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
-from simulate.services import rl_sessions
+from simulate.services import rl_harness, rl_sessions
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
 from simulate.services.hosted_harness_gateway import contract_modality
+from simulate.services.hosted_harness_ingress import public_base_url
+from simulate.services.rl_reward_definitions import (
+    KNOWN_REWARD_DEFINITIONS as KNOWN_REWARD_DEFINITIONS,
+)
+from simulate.services.rl_reward_definitions import (
+    KNOWN_WEIGHTED_REWARDS as KNOWN_WEIGHTED_REWARDS,
+)
+from simulate.services.rl_reward_definitions import (
+    REWARD_DEFINITION as REWARD_DEFINITION,
+)
+from simulate.services.rl_reward_definitions import (
+    WEIGHTED_REWARD_V1 as WEIGHTED_REWARD_V1,
+)
 
 logger = structlog.get_logger(__name__)
 
 # The alias the trainer's key has in ``secrets.json``; ALK reads it by its purpose.
 POLICY_SECRET_ALIAS = "FI_POLICY_API_KEY"
 POLICY_SECRET_PURPOSE = "policy_endpoint"
-# As agent-learning-kit ``fi/alk/harness/terminal_verdict.py`` defines them (the web backend does
-# not ship that package): ``reward_for`` gives 1 to passed, 0 to failed and None to anything else,
-# and every reward names the definition that scored it.
-REWARD_DEFINITION = "futureagi.reward.v1"
 REWARDS = {"passed": 1.0, "failed": 0.0}
 POLICY_NOT_CALLED = "policy_not_called"
 POLICY_NOT_ROUTED = "policy_not_routed"
@@ -69,6 +80,8 @@ TRAINER_POLICY_UNREACHABLE_MESSAGE = (
 )
 # A receipt scored under another definition than ours: its verdict is not our reward.
 REWARD_DEFINITION_MISMATCH = "reward_definition_mismatch"
+# A harness run whose receipt did not record a CLI harness execution (e.g. older ALK ran own agent).
+HARNESS_NOT_RUN = "harness_not_run"
 _POLICY_SECRET_PREFIX = "rl-policy:"
 # Source kinds whose code we run in the sandbox. ``remote`` is an HTTP endpoint and ``provider``
 # a provider-hosted agent, whose model we cannot reach.
@@ -155,6 +168,57 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
         + ", so it cannot be run as one.",
         422,
     )
+
+
+def _require_harness_eligible(environment: HostedHarnessJob) -> None:
+    """Refuse a CLI-harness Path B run when the flag is off, egress enforcement is disabled,
+    or the environment is not an eligible coding benchmark (container_shell, repo_patch_swe,
+    or harbor_bundle; never CTF)."""
+    if not getattr(settings, "RL_CLI_HARNESS", False):
+        raise _refuse(
+            "cli_harness_unavailable",
+            "Multi-harness Path B runs are not enabled for this deployment.",
+            422,
+        )
+    if bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)):
+        raise _refuse(
+            "cli_harness_unrestricted_egress_refused",
+            "CLI harness runs require sandbox egress enforcement; disable "
+            "ALK_HOSTED_EGRESS_UNRESTRICTED.",
+            400,
+        )
+    from simulate.services.public_benchmarks import benchmark_release_metadata
+
+    meta = benchmark_release_metadata(environment)
+    if meta is None:
+        raise _refuse(
+            "harness_environment_ineligible",
+            "CLI harness runs require a locked coding benchmark environment "
+            "(container_shell, repo_patch_swe, or harbor_bundle).",
+            422,
+        )
+    benchmark_id = str(meta.get("benchmark_id") or "").strip().lower()
+    category = str(meta.get("category") or "").strip().lower()
+    runner_kind = str(meta.get("runner_kind") or "").strip().lower()
+    world_runtime = str(meta.get("world_runtime") or "").strip().lower()
+    if (
+        benchmark_id in rl_harness.EXCLUDED_BENCHMARK_IDS
+        or "ctf" in benchmark_id
+        or category == "ctf"
+        or "ctf" in world_runtime
+    ):
+        raise _refuse(
+            "harness_ctf_unsupported",
+            "CLI harness runs do not support CTF benchmarks.",
+            422,
+        )
+    if runner_kind not in rl_harness.ELIGIBLE_RUNNER_KINDS:
+        raise _refuse(
+            "harness_environment_ineligible",
+            f"CLI harness runs support container_shell, repo_patch_swe, and harbor_bundle "
+            f"benchmarks; this environment uses {runner_kind or 'unknown'!r}.",
+            422,
+        )
 
 
 def _lock_matches_digest(lock: HarnessLockedVersion, release_digest: str) -> bool:
@@ -291,15 +355,29 @@ def start_run(
     ``body`` is the request serializer's validated data.
 
     A repeated ``Idempotency-Key`` answers with the run it made, keeping that run's endpoint."""
+    from simulate.models import RlTrainingRun
     from simulate.services.hosted_harness import (
         VersionPicks,
         create_selected_harness_run,
         fail_unscheduled_run,
         requeue_unscheduled_run,
     )
+    from simulate.services.rl_training_runs import (
+        join_or_create_training_run,
+        parse_attempt_labels,
+    )
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     rl_sessions.require_admissions_open()
+    training_run_name, round_value, checkpoint = parse_attempt_labels(
+        training_run=body.get("training_run"),
+        round_value=body.get("round"),
+        checkpoint=body.get("checkpoint"),
+        training_run_present="training_run" in body
+        and body.get("training_run") is not None,
+        round_present="round" in body and body.get("round") is not None,
+        checkpoint_present="checkpoint" in body and body.get("checkpoint") is not None,
+    )
     task_specs, trials = body.get("task_specs"), body["trials"]
     base_url, api_key, url_mode, model = _policy(body["policy"])
     raw_lock_id = body.get("lock_id")
@@ -317,9 +395,26 @@ def start_run(
     for task in task_specs or ():
         rl_sessions.require_train_task(roster, task)
     environment = lock.environment
-    _require_eligible(environment)
+    harness = body.get("harness")
+    if harness is not None:
+        _require_harness_eligible(environment)
+    else:
+        _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
+    platform_base_url = public_base_url(request, error_status=503)
+    training_run = None
+    if training_run_name is not None:
+        training_run = join_or_create_training_run(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            name=training_run_name,
+            trains=RlTrainingRun.Trains.AGENT,
+            api_key=getattr(request, "org_api_key", None),
+            round_value=round_value,
+            checkpoint=checkpoint,
+        )
     task_count = (
         len(task_specs)
         if task_specs
@@ -359,6 +454,34 @@ def start_run(
         endpoint["url_mode"] = url_mode
     if model is not None:
         endpoint["model"] = model
+    extra_metadata: dict[str, Any] = {
+        "policy_endpoint": endpoint,
+        # The key that started it: disabling or deleting it stops the run.
+        "rl_api_key_id": _key_id(request),
+    }
+    if harness is not None:
+        selected_tasks = (
+            list(task_specs)
+            if task_specs
+            else sorted(
+                key
+                for key, split_name in roster.items()
+                if split_name == TaskSplit.TRAIN
+            )
+        )
+        harness_assignments = rl_harness.assignments(
+            selected_tasks, roster, harness["names"], trials
+        )
+        extra_metadata["cli_harness"] = rl_harness.build_cli_harness_metadata(
+            harness, harness_assignments
+        )
+    if training_run is not None:
+        extra_metadata["training_run_id"] = str(training_run.id)
+        extra_metadata["training_run"] = training_run.name
+    if round_value is not None:
+        extra_metadata["round"] = round_value
+    if checkpoint:
+        extra_metadata["checkpoint"] = checkpoint
     try:
         run, created = create_selected_harness_run(
             environment,
@@ -369,14 +492,13 @@ def start_run(
             max_trials=20,
             idempotency_key=f"rl-run:{idempotency_key or uuid.uuid4()}",
             picks=VersionPicks(
+                agent_version_id=lock.agent_version_id,
                 environment_version_id=lock.environment_version_id,
                 suite_version_id=lock.suite_version_id,
             ),
-            extra_metadata={
-                "policy_endpoint": endpoint,
-                # The key that started it: disabling or deleting it stops the run.
-                "rl_api_key_id": _key_id(request),
-            },
+            extra_metadata=extra_metadata,
+            max_credits=body.get("max_credits"),
+            apply_policy=True,
         )
     except Exception:
         _forget_policy_key(environment.organization_id, secret.name)
@@ -399,10 +521,7 @@ def start_run(
         retry = run.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(run.id),
-            (
-                getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-                or request.build_absolute_uri("/")
-            ).rstrip("/"),
+            platform_base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
@@ -461,9 +580,13 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
         "task_specs": list(metadata.get("selected_scenario_keys") or []),
         "trials": int(metadata.get("trials") or 1),
         "parallelism": int(runtime.get("parallelism") or 1),
-        "episodes": len(metadata.get("execution_manifest") or []),
+        "episodes": len(metadata.get("execution_manifest") or [])
+        or int(run.scenario_count or 0),
         "policy": policy_view,
         "state": run.state,
+        "training_run": metadata.get("training_run"),
+        "round": metadata.get("round"),
+        "checkpoint": metadata.get("checkpoint"),
         "cancel_reason": cancel_reason,
         "error": error,
     }
@@ -498,6 +621,13 @@ def policy_model(job: HostedHarnessJob) -> str | None:
     return str(model).strip() or None if model else None
 
 
+_ACTIVE_JOB_STATES = tuple(
+    state.value
+    for state in HostedHarnessJob.State
+    if state.value not in TERMINAL_JOB_STATES
+)
+
+
 def forget_ended_policy_keys() -> int:
     """Delete the stored trainer keys of path-B runs and test evaluations that have ended, as a
     terminal run never launches again. Returns how many were deleted."""
@@ -509,12 +639,27 @@ def forget_ended_policy_keys() -> int:
     stored_names = list(stored.values_list("name", flat=True))
     if not stored_names:
         return 0
-    ended_jobs = list(
+    # Scope to the small active-state set (indexed by idx_hjob_state_deadline)
+    # rather than scanning all historical terminal HostedHarnessJob JSONB rows.
+    live_eval_secrets = set(
+        RlEvaluation.no_workspace_objects.filter(
+            state__in=(RlEvaluation.State.PENDING, RlEvaluation.State.RUNNING),
+            policy_secret__in=stored_names,
+        ).values_list("policy_secret", flat=True)
+    )
+    live_job_secrets = set(
         HostedHarnessJob.no_workspace_objects.filter(
-            state__in=TERMINAL_JOB_STATES,
+            state__in=_ACTIVE_JOB_STATES,
+            split=TaskSplit.TRAIN,
             payload__metadata__policy_endpoint__secret__in=stored_names,
         ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
     )
+    in_use = live_eval_secrets | live_job_secrets
+    candidates = [name for name in stored_names if name not in in_use]
+    if not candidates:
+        return 0
+    # Confirm each candidate belongs to an ended evaluation or terminal job
+    # (scoped by the secret's organization so idx_hjob_org_state narrows it).
     ended_evals = list(
         RlEvaluation.no_workspace_objects.filter(
             state__in=(
@@ -522,10 +667,29 @@ def forget_ended_policy_keys() -> int:
                 RlEvaluation.State.FAILED,
                 RlEvaluation.State.CANCELED,
             ),
-            policy_secret__in=stored_names,
+            policy_secret__in=candidates,
         ).values_list("policy_secret", flat=True)
     )
-    deleted, _ = stored.filter(name__in=ended_jobs + ended_evals).delete()
+    remaining = [name for name in candidates if name not in set(ended_evals)]
+    ended_jobs: list[str] = []
+    if remaining:
+        org_ids = list(
+            stored.filter(name__in=remaining)
+            .values_list("organization_id", flat=True)
+            .distinct()
+        )
+        ended_jobs = list(
+            HostedHarnessJob.no_workspace_objects.filter(
+                organization_id__in=org_ids,
+                state__in=TERMINAL_JOB_STATES,
+                split=TaskSplit.TRAIN,
+                payload__metadata__policy_endpoint__secret__in=remaining,
+            ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
+        )
+    to_delete = list(set(ended_jobs) | set(ended_evals))
+    if not to_delete:
+        return 0
+    deleted, _ = stored.filter(name__in=to_delete).delete()
     if ended_evals:
         RlEvaluation.no_workspace_objects.filter(policy_secret__in=ended_evals).update(
             policy_secret=""
@@ -575,13 +739,82 @@ def reward(
     ``policy_calls`` missing on a graded receipt means no relay counted for it: as untrained as
     zero. A receipt naming another ``reward_definition`` than ours was scored by rules this
     mapping does not know, so it earns none; one naming none predates the stamp."""
-    if reward_definition not in (None, REWARD_DEFINITION):
+    if (
+        reward_definition is not None
+        and reward_definition not in KNOWN_REWARD_DEFINITIONS
+    ):
         return None, REWARD_DEFINITION_MISMATCH
     if status in REWARDS and not policy_calls:
         return None, POLICY_NOT_CALLED
     if status == "skipped":
         return None, "skipped"
     return REWARDS.get(status), None
+
+
+def receipt_reward(
+    receipt: Any,
+    *,
+    run: HostedHarnessJob | None = None,
+    call_metadata: Mapping[str, Any] | None = None,
+) -> tuple[float | None, str | None]:
+    """Score a sealed receipt using the same graded outcome as run results.
+
+    Unmeasured or proof-withheld trials earn no reward (``no_score`` /
+    ``inconclusive``); agent-domain errored trials earn ``0.0``; platform-domain
+    errored trials remain ungraded (``None``). Enforces ``harness_not_run`` when
+    the run requested a CLI harness and the receipt reports none.
+    """
+    if receipt is None:
+        return None, None
+    from simulate.services.hosted_harness_ingestion import (
+        graded_call_receipt,
+        receipt_outcome_status,
+    )
+
+    raw_body = getattr(receipt, "body", None) or {}
+    graded_body = (
+        graded_call_receipt(call_metadata)
+        if isinstance(call_metadata, Mapping)
+        and isinstance(call_metadata.get("hosted_harness_receipt"), Mapping)
+        else raw_body
+    )
+    if not isinstance(graded_body, Mapping):
+        graded_body = raw_body
+    call = graded_body.get("call") if isinstance(graded_body, Mapping) else None
+    call = call if isinstance(call, Mapping) else {}
+    failure = graded_body.get("failure") if isinstance(graded_body, Mapping) else None
+    failure = failure if isinstance(failure, Mapping) else {}
+
+    policy_calls = call.get("policy_calls")
+    reward_definition = call.get("reward_definition")
+    if (
+        reward_definition is not None
+        and reward_definition not in KNOWN_REWARD_DEFINITIONS
+    ):
+        return None, REWARD_DEFINITION_MISMATCH
+
+    outcome = (
+        receipt_outcome_status(dict(graded_body))
+        if isinstance(graded_body, Mapping) and "status" in graded_body
+        else str(getattr(receipt, "status", "") or "")
+    )
+    if outcome in ("no_score", "inconclusive"):
+        return None, outcome
+    cli_harness_requested = bool(
+        ((getattr(run, "payload", None) or {}).get("metadata") or {}).get("cli_harness")
+    )
+    if cli_harness_requested and outcome in REWARDS:
+        cli_meta = call.get("cli_harness")
+        if (
+            not isinstance(cli_meta, Mapping)
+            or not str(cli_meta.get("harness") or "").strip()
+        ):
+            return None, HARNESS_NOT_RUN
+    if outcome == "errored" and failure.get("domain") == "agent":
+        if not policy_calls:
+            return None, POLICY_NOT_CALLED
+        return 0.0, None
+    return reward(outcome, policy_calls, reward_definition)
 
 
 def _provenance(run: HostedHarnessJob, task: str) -> dict[str, Any]:
@@ -609,8 +842,20 @@ def _observations(body: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+MAX_EPISODES_WITH_TOOL_CALLS = 50
+MAX_EPISODE_TRANSCRIPT_TURNS = 200
+MAX_EPISODE_TRANSCRIPT_BYTES = 131_072
+TRUNCATED_TRANSCRIPT_MARKER: dict[str, Any] = {
+    "role": "system",
+    "content": "[truncated]",
+}
+
+
 def _episode(
-    run: HostedHarnessJob, execution, *, include_tool_calls: bool = False
+    run: HostedHarnessJob,
+    execution,
+    *,
+    include_tool_calls: bool = False,
 ) -> dict[str, Any]:
     task = execution.source_scenario.scenario_key
     receipt = getattr(execution, "receipt", None)
@@ -625,6 +870,9 @@ def _episode(
         "grading": None,
         "transcript": None,
         "policy_calls": None,
+        "harness": None,
+        "tool_calls": None,
+        "stop_reason": None,
     }
     if receipt is None:
         return episode
@@ -659,40 +907,110 @@ def _episode(
     )
     policy_calls = call.get("policy_calls")
     reward_definition = call.get("reward_definition")
-    value, code = reward(receipt.status, policy_calls, reward_definition)
+    call_metadata = getattr(
+        getattr(execution, "call_execution", None), "call_metadata", None
+    )
+    value, code = receipt_reward(receipt, run=run, call_metadata=call_metadata)
+    harness_name, tool_calls_count, stop_reason = rl_harness.episode_harness_info(body)
+    scored_definition = (
+        reward_definition
+        if code == REWARD_DEFINITION_MISMATCH and reward_definition
+        else REWARD_DEFINITION
+    )
     episode.update(
         attempt_number=attempt_number,
         attempt_id=attempt_id,
         reward=value,
         policy_calls=policy_calls,
+        harness=harness_name,
+        tool_calls=tool_calls_count,
+        stop_reason=stop_reason,
         grading={
             "graded": value is not None,
             "status": receipt.status,
             "code": code or failure.get("code"),
             "detail": failure.get("message") or body.get("reason"),
-            "reward_definition": reward_definition or REWARD_DEFINITION,
+            "reward_definition": scored_definition,
             "provenance": _provenance(run, task),
             # An episode with no label has no sub-goal outcomes to shape from either.
             "observations": _observations(body if value is not None else {}),
         },
         transcript=_transcript(
-            execution.call_execution, include_tool_calls=include_tool_calls
+            execution.call_execution,
+            include_tool_calls=include_tool_calls,
+            max_turns=MAX_EPISODE_TRANSCRIPT_TURNS,
+            max_bytes=MAX_EPISODE_TRANSCRIPT_BYTES,
         ),
     )
     return episode
 
 
-def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any]]:
+def _transcript_entry_bytes(entry: dict[str, Any]) -> int:
+    total = len(str(entry.get("role") or "").encode("utf-8")) + len(
+        str(entry.get("content") or "").encode("utf-8")
+    )
+    if "tool_calls" in entry and entry["tool_calls"] is not None:
+        total += len(
+            json.dumps(entry["tool_calls"], default=str, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
+    return total
+
+
+def _cap_transcript(
+    entries: list[dict[str, Any]],
+    *,
+    max_turns: int | None,
+    max_bytes: int | None,
+) -> list[dict[str, Any]]:
+    if max_turns is None and max_bytes is None:
+        return entries
+    out: list[dict[str, Any]] = []
+    used_bytes = 0
+    truncated = False
+    for entry in entries:
+        if max_turns is not None and len(out) >= max_turns:
+            truncated = True
+            break
+        entry_bytes = _transcript_entry_bytes(entry)
+        if max_bytes is not None and used_bytes + entry_bytes > max_bytes:
+            truncated = True
+            break
+        out.append(entry)
+        used_bytes += entry_bytes
+    if truncated:
+        out.append(dict(TRUNCATED_TRANSCRIPT_MARKER))
+    return out
+
+
+def _transcript(
+    call,
+    *,
+    include_tool_calls: bool = False,
+    max_turns: int | None = None,
+    max_bytes: int | None = None,
+) -> list[dict[str, Any]]:
     """The episode's conversation. A hosted chat run stores it as chat messages, one row per
     exchange with each turn in ``content``; a spoken one as transcript lines."""
+    prefetched = getattr(call, "_prefetched_objects_cache", {})
+    transcripts_qs = (
+        call.transcripts.all()
+        if "transcripts" in prefetched
+        else call.transcripts.order_by("start_time_ms", "id")
+    )
     lines = [
-        {"role": line.speaker_role, "content": line.content}
-        for line in call.transcripts.all()
+        {"role": line.speaker_role, "content": line.content} for line in transcripts_qs
     ]
     if lines:
-        return lines
+        return _cap_transcript(lines, max_turns=max_turns, max_bytes=max_bytes)
     out: list[dict[str, Any]] = []
-    for row in call.chat_messages.all():
+    chat_qs = (
+        call.chat_messages.all()
+        if "chat_messages" in prefetched
+        else call.chat_messages.order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+    )
+    for row in chat_qs:
         saw_tool_calls = False
         for item in row.content or []:
             if not isinstance(item, dict):
@@ -725,7 +1043,7 @@ def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any
                     "tool_calls": row.tool_calls,
                 }
             )
-    return out
+    return _cap_transcript(out, max_turns=max_turns, max_bytes=max_bytes)
 
 
 def _episodes_queryset(run: HostedHarnessJob, *, finished: bool | None):
@@ -770,21 +1088,48 @@ def _episodes_slice(
     offset: int,
     include_tool_calls: bool,
 ) -> list[dict[str, Any]]:
-    effective_limit = 100 if limit is None else max(1, limit)
+    default_limit = MAX_EPISODES_WITH_TOOL_CALLS if include_tool_calls else 100
+    effective_limit = default_limit if limit is None else max(1, limit)
+    if include_tool_calls:
+        effective_limit = min(effective_limit, MAX_EPISODES_WITH_TOOL_CALLS)
     effective_offset = max(0, offset)
+    row_cap = MAX_EPISODE_TRANSCRIPT_TURNS + 1
+    bounded_transcripts = (
+        CallTranscript.objects.annotate(
+            _turn_num=Window(
+                expression=RowNumber(),
+                partition_by=[F("call_execution_id")],
+                order_by=[F("start_time_ms").asc(), F("id").asc()],
+            )
+        )
+        .filter(_turn_num__lte=row_cap)
+        .order_by("start_time_ms", "id")
+        .only("call_execution_id", "speaker_role", "content")
+    )
+    bounded_chat_messages = (
+        ChatMessageModel.objects.annotate(
+            _msg_num=Window(
+                expression=RowNumber(),
+                partition_by=[F("call_execution_id")],
+                order_by=[
+                    F(field).asc() for field in ChatMessageModel.TRANSCRIPT_ORDER
+                ],
+            )
+        )
+        .filter(_msg_num__lte=row_cap)
+        .order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+        .only(
+            "call_execution_id",
+            "role",
+            "content",
+            "tool_calls",
+            "created_at",
+            "receipt_ordinal",
+        )
+    )
     page = executions.prefetch_related(
-        Prefetch(
-            "call_execution__transcripts",
-            queryset=CallTranscript.objects.order_by("start_time_ms", "id").only(
-                "call_execution_id", "speaker_role", "content"
-            ),
-        ),
-        Prefetch(
-            "call_execution__chat_messages",
-            queryset=ChatMessageModel.objects.order_by("created_at", "id").only(
-                "call_execution_id", "role", "content", "tool_calls", "created_at"
-            ),
-        ),
+        Prefetch("call_execution__transcripts", queryset=bounded_transcripts),
+        Prefetch("call_execution__chat_messages", queryset=bounded_chat_messages),
     ).order_by("source_scenario__scenario_key", "trial_index", "id")[
         effective_offset : effective_offset + effective_limit
     ]
@@ -896,7 +1241,54 @@ def cancel_run(run: HostedHarnessJob) -> HostedHarnessJob:
     return run
 
 
-def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | None:
+def receipt_shows_policy_routed(body: dict[str, Any]) -> bool:
+    """True when a single receipt body proves the run reached its policy endpoint."""
+    from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
+
+    if body.get("status") == "skipped":
+        return False
+    failure = body.get("failure")
+    if isinstance(failure, dict) and failure.get("domain") in PLATFORM_FAILURE_DOMAINS:
+        return False
+    call = body.get("call")
+    if not isinstance(call, dict):
+        return False
+    policy_calls = call.get("policy_calls")
+    return (
+        isinstance(policy_calls, (int, float))
+        and not isinstance(policy_calls, bool)
+        and policy_calls > 0
+    )
+
+
+def mark_policy_routed_seen(run: HostedHarnessJob) -> None:
+    """Record once on ``run.payload['metadata']`` that at least one routed receipt was seen
+    so later receipts skip policy-routing receipt scans in O(1)."""
+    from django.db import transaction
+
+    payload = dict(run.payload or {})
+    metadata = dict(payload.get("metadata") or {})
+    if metadata.get("policy_routed_seen"):
+        return
+    with transaction.atomic():
+        locked = (
+            HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
+            .only("id", "payload", "updated_at")
+            .get(id=run.id)
+        )
+        locked_payload = dict(locked.payload or {})
+        locked_metadata = dict(locked_payload.get("metadata") or {})
+        if not locked_metadata.get("policy_routed_seen"):
+            locked_metadata["policy_routed_seen"] = True
+            locked_payload["metadata"] = locked_metadata
+            locked.payload = locked_payload
+            locked.save(update_fields=["payload", "updated_at"])
+        run.payload = locked_payload
+
+
+def fail_fast_if_policy_not_routed(
+    run: HostedHarnessJob, *, remember_routed: bool = False
+) -> HostedHarnessJob | None:
     """Cancel a Path B run early when its first finished non-platform-failed episodes record
     zero policy calls: ``policy_not_routed`` if no calls were attempted, or
     ``trainer_policy_unreachable`` if calls were attempted or the trainer policy was unreachable."""
@@ -914,7 +1306,22 @@ def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | 
     metadata = (run.payload or {}).get("metadata") or {}
     if run.split != TaskSplit.TRAIN or "policy_endpoint" not in metadata:
         return None
+    if metadata.get("policy_routed_seen"):
+        return None
     if run.state in TERMINAL_JOB_STATES or run.cancel_requested_at is not None:
+        return None
+    has_routed = (
+        HostedHarnessReceipt.no_workspace_objects.filter(
+            job=run,
+            body__call__policy_calls__gt=0,
+        )
+        .exclude(status="skipped")
+        .exclude(body__failure__domain__in=sorted(PLATFORM_FAILURE_DOMAINS))
+        .exists()
+    )
+    if has_routed:
+        if remember_routed:
+            mark_policy_routed_seen(run)
         return None
     platform_failed_ids = HostedHarnessReceipt.no_workspace_objects.filter(
         job=run,
@@ -945,6 +1352,8 @@ def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | 
         )
     )
     if (stats["routed_count"] or 0) > 0:
+        if remember_routed:
+            mark_policy_routed_seen(run)
         return None
     has_trainer_unreachable = (stats["trainer_unreachable_count"] or 0) > 0
     has_explicit_bypass = (stats["bypass_count"] or 0) > 0
@@ -955,7 +1364,9 @@ def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | 
     )
     if not relevant_count:
         return None
-    total_episodes = len(metadata.get("execution_manifest") or [])
+    total_episodes = len(metadata.get("execution_manifest") or []) or int(
+        run.scenario_count or 0
+    )
     threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
     if relevant_count < threshold:
         return None
@@ -998,30 +1409,44 @@ def stop_runs() -> dict[str, int]:
     )
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
-    live = _stoppable_runs().exclude(state__in=TERMINAL_JOB_STATES)
-    unlocked = list(live.filter(locked_version__unlocked_at__isnull=False))
+    live_runs = list(
+        _stoppable_runs()
+        .filter(state__in=_ACTIVE_JOB_STATES)
+        .select_related("locked_version")
+    )
+    if not live_runs:
+        return {"rl_unlocked": 0, "rl_key_revoked": 0}
+    unlocked = [
+        run
+        for run in live_runs
+        if run.locked_version is not None and run.locked_version.unlocked_at is not None
+    ]
     unlocked_ids = {run.id for run in unlocked}
+    remaining_runs = [run for run in live_runs if run.id not in unlocked_ids]
     key_ids = {
         str(value)
-        for value in live.exclude(id__in=unlocked_ids).values_list(
-            "payload__metadata__rl_api_key_id", flat=True
-        )
-        if value
+        for run in remaining_runs
+        if (value := ((run.payload or {}).get("metadata") or {}).get("rl_api_key_id"))
     }
     # A key that no longer exists (hard-deleted) is revoked too. Never scoped to a workspace
     # context: one left over from a request must not read a valid key as missing.
-    usable_keys = {
-        str(key_id)
-        for key_id in OrgApiKey.no_workspace_objects.filter(
-            id__in=key_ids, enabled=True, deleted=False
-        ).values_list("id", flat=True)
-    }
-    revoked_keys = key_ids - usable_keys
-    revoked = list(
-        live.exclude(id__in=unlocked_ids).filter(
-            payload__metadata__rl_api_key_id__in=list(revoked_keys)
-        )
+    usable_keys = (
+        {
+            str(key_id)
+            for key_id in OrgApiKey.no_workspace_objects.filter(
+                id__in=key_ids, enabled=True, deleted=False
+            ).values_list("id", flat=True)
+        }
+        if key_ids
+        else set()
     )
+    revoked_keys = key_ids - usable_keys
+    revoked = [
+        run
+        for run in remaining_runs
+        if str(((run.payload or {}).get("metadata") or {}).get("rl_api_key_id") or "")
+        in revoked_keys
+    ]
     stopped = {"rl_unlocked": 0, "rl_key_revoked": 0}
     for runs, reason in (
         (unlocked, RL_UNLOCKED_CANCEL_REASON),
@@ -1048,11 +1473,12 @@ def _attempt_status(
 
     receipt = getattr(execution, "receipt", None)
     value = None
+    code = None
     if receipt is not None:
-        call = (receipt.body or {}).get("call") or {}
-        value, _ = reward(
-            receipt.status, call.get("policy_calls"), call.get("reward_definition")
+        call_metadata = getattr(
+            getattr(execution, "call_execution", None), "call_metadata", None
         )
+        value, code = receipt_reward(receipt, run=run, call_metadata=call_metadata)
     if value is not None:
         return "complete", value, None
     # A cancelled run's unfinished episodes also get a receipt with no reward: the cancel,
@@ -1063,10 +1489,23 @@ def _attempt_status(
     ):
         return "cancelled", None, (run.cancel_reason or run.state)
     if receipt is not None:
-        return "grading_error", None, None
+        if code in ("no_score", "inconclusive"):
+            return code, None, code
+        return "grading_error", None, code
     if run.state in TERMINAL_JOB_STATES:
         return "cancelled", None, (run.cancel_reason or run.state)
     return "running", None, None
+
+
+def receipt_failure_reason(execution) -> str | None:
+    """Why an episode's receipt carries no reward: its failure's code only. The failure's
+    message is built from exception text and is never shown to the person."""
+
+    receipt = getattr(execution, "receipt", None)
+    failure = (receipt.body or {}).get("failure") if receipt is not None else None
+    if not isinstance(failure, dict):
+        return None
+    return str(failure.get("code") or "").strip() or None
 
 
 def attempt_rows(
@@ -1083,7 +1522,7 @@ def attempt_rows(
             Prefetch(
                 "scenario_executions",
                 queryset=HostedHarnessExecution.no_workspace_objects.select_related(
-                    "source_scenario", "receipt"
+                    "source_scenario", "receipt", "call_execution"
                 ).order_by("source_scenario__scenario_key", "trial_index"),
             )
         )
@@ -1134,6 +1573,7 @@ def attempt_rows(
 
 
 __all__ = [
+    "HARNESS_NOT_RUN",
     "POLICY_NOT_CALLED",
     "POLICY_NOT_ROUTED",
     "POLICY_NOT_ROUTED_MESSAGE",
@@ -1149,6 +1589,7 @@ __all__ = [
     "forget_ended_policy_keys",
     "policy_launch",
     "policy_model",
+    "receipt_reward",
     "reward",
     "run_of",
     "run_view",

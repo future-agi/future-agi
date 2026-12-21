@@ -8,6 +8,7 @@ import json
 import re
 import uuid
 from contextlib import contextmanager
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -949,6 +950,120 @@ def test_switch_saves_only_enabled(organization, workspace, user):
         row = _turn(agent, True, user, organization, workspace)
 
     assert _stored(row) == ({"assistant_id": "a1", "written": "meanwhile"}, True)
+
+
+def _retell_age_alerts(pid):
+    from tracer.utils import observability_provider as op
+
+    with patch.object(op, "fetch_logs_for_provider"), capture_logs() as logs:
+        op.fetch_observability_logs._original_func()
+    return [
+        e
+        for e in logs
+        if e["event"] == "retell_watermark_stale" and e["provider_id"] == str(pid)
+    ]
+
+
+def test_retell_poll_grace_changes_only_on_reenable(organization, workspace, user):
+    from tracer.utils import observability_provider as op
+
+    agent = _agent_with_row(organization, workspace, enabled=True, provider="retell")
+    pid = agent.observability_provider_id
+    now = op.timezone.now()
+    old = now - timedelta(days=7)
+    rows = ObservabilityProvider.no_workspace_objects.filter(pk=pid)
+    checkpoint = {"retell": {"bootstrapped": True}}
+    rows.update(
+        provider="retell",
+        created_at=old,
+        updated_at=old,
+        last_fetched_at=old,
+        poll_state=checkpoint,
+    )
+
+    with patch.object(op.timezone, "now", return_value=now):
+        assert _retell_age_alerts(pid)
+        _turn(agent, True, user, organization, workspace)
+        [alert] = _retell_age_alerts(pid)
+        assert alert["log_level"] == "error"
+        assert alert["age_seconds"] == 7 * 24 * 3600
+        _turn(agent, False, user, organization, workspace)
+        with seams(make_summary(agent_definition_id=agent.id, provider="retell")):
+            _turn(agent, True, user, organization, workspace)
+        assert not _retell_age_alerts(pid)
+
+    with patch.object(op.timezone, "now", return_value=now + timedelta(hours=7)):
+        _turn(agent, True, user, organization, workspace)
+        assert _retell_age_alerts(pid)
+        assert rows.get().poll_state == {
+            **checkpoint,
+            "retell_started_at": now.isoformat(),
+        }
+
+
+@pytest.mark.parametrize("enabled_change", [{}, {"enabled": True}])
+def test_patch_to_retell_starts_grace_once(
+    auth_client, organization, workspace, enabled_change
+):
+    from django.utils import timezone
+
+    row = _row(organization, workspace, {})
+    now = timezone.now()
+    rows = ObservabilityProvider.no_workspace_objects.filter(pk=row.pk)
+    checkpoint = {"other": "kept"}
+    rows.update(created_at=now - timedelta(days=7), poll_state=checkpoint)
+    change = {"provider": "retell", **enabled_change}
+
+    with patch.object(timezone, "now", return_value=now):
+        assert _patch(auth_client, row, change).status_code == 200
+        row.refresh_from_db()
+        assert row.enabled and row.provider == ProviderChoices.RETELL
+        assert row.poll_state == {**checkpoint, "retell_started_at": now.isoformat()}
+        assert not _retell_age_alerts(row.pk)
+
+    with patch.object(timezone, "now", return_value=now + timedelta(hours=7)):
+        assert _patch(auth_client, row, change).status_code == 200
+        [alert] = _retell_age_alerts(row.pk)
+        assert alert["log_level"] == "error"
+        assert alert["age_seconds"] == 7 * 3600
+
+
+def test_retell_move_resets_watermark_and_starts_grace(organization, workspace):
+    from django.utils import timezone
+
+    from simulate.services.agent_versions import move_version
+
+    agent = _agent_with_row(organization, workspace, enabled=True, provider="retell")
+    agent.create_version(description="", commit_message="first", status="active")
+    row = agent.observability_provider
+    now = timezone.now()
+    old = now - timedelta(days=7)
+    ObservabilityProvider.no_workspace_objects.filter(pk=row.pk).update(
+        provider=ProviderChoices.RETELL,
+        created_at=old,
+        last_fetched_at=old,
+        poll_state={"retell": {"bootstrapped": True}},
+    )
+
+    with patch.object(timezone, "now", return_value=now):
+        move_version(
+            agent,
+            provider="retell",
+            assistant_id="new-retell-assistant",
+            secret_values={"RETELL_API_KEY": "test-key"},
+        )
+        row.refresh_from_db()
+        assert row.enabled and row.provider == ProviderChoices.RETELL
+        assert row.last_fetched_at is None
+        assert row.poll_state == {"retell_started_at": now.isoformat()}
+        assert not _retell_age_alerts(row.pk)
+
+    expired = now + timedelta(hours=6, seconds=1)
+    with patch.object(timezone, "now", return_value=expired):
+        [alert] = _retell_age_alerts(row.pk)
+        assert alert["log_level"] == "error"
+        assert alert["watermark_missing"] is True
+        assert alert["age_seconds"] == 6 * 3600 + 1
 
 
 def test_switch_saves_only_enabled_when_turning_off(organization, workspace, user):

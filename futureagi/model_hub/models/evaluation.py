@@ -150,13 +150,26 @@ class Evaluation(BaseModel):
         self.output_type = eval_result.get("output")
         self.value = eval_result.get("value")
 
+        update_fields = [
+            "data",
+            "reason",
+            "runtime",
+            "model",
+            "metrics",
+            "metadata",
+            "output_type",
+            "value",
+            "status",
+            "updated_at",
+        ]
         if eval_result.get("failure"):
             self.status = StatusChoices.FAILED
             self.error_message = eval_result.get("failure")
+            update_fields.append("error_message")
         else:
             self.status = StatusChoices.COMPLETED
 
-        self.save()
+        self.save(update_fields=update_fields)
 
     def mark_as_processing(self):
         """Mark evaluation as currently processing."""

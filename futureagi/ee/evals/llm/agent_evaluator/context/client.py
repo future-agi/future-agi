@@ -30,10 +30,8 @@ regions and never sent to the summarizer.
 """
 
 import json
+from contextlib import aclosing
 from typing import TypeGuard
-
-from ee.falcon_ai.context_manager import ContextManager
-from ee.falcon_ai.llm_client import FalconLLMClient
 
 from ee.evals.llm.agent_evaluator.context.budget import (
     COMPACTION_INPUT_CAP_CHARS,
@@ -49,6 +47,8 @@ from ee.evals.llm.agent_evaluator.context.prompts import (
     COMPACTION_PROMPT,
     output_format_instruction,
 )
+from ee.falcon_ai.context_manager import ContextManager
+from ee.falcon_ai.llm_client import FalconLLMClient
 
 
 def content_would_be_cut(content: object) -> TypeGuard[str]:
@@ -132,8 +132,14 @@ class EvalLLMClient(FalconLLMClient):
                     error=str(exc),
                     error_type=type(exc).__name__,
                 )
-        async for chunk in super().stream_completion(messages, tools):
-            yield chunk
+        from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
+
+        messages = sanitize_judge_messages(messages)
+        # Closing this wrapper closes the parent stream at once, in the task
+        # that opened it, instead of leaving it to the loop's finalizer.
+        async with aclosing(super().stream_completion(messages, tools)) as stream:
+            async for chunk in stream:
+                yield chunk
 
     # ── Iteration-budget hint injection ───────────────────────────────
 
@@ -402,14 +408,17 @@ class EvalLLMClient(FalconLLMClient):
         self._compacting = True
         digest = ""
         try:
-            async for chunk in super().stream_completion(
-                compaction_msgs,
-                tools=None,
-            ):
-                for choice in chunk.get("choices") or []:
-                    delta = choice.get("delta") or {}
-                    if delta.get("content"):
-                        digest += delta["content"]
+            async with aclosing(
+                super().stream_completion(
+                    compaction_msgs,
+                    tools=None,
+                )
+            ) as stream:
+                async for chunk in stream:
+                    for choice in chunk.get("choices") or []:
+                        delta = choice.get("delta") or {}
+                        if delta.get("content"):
+                            digest += delta["content"]
         finally:
             self._compacting = False
             self.response_format = saved_response_format

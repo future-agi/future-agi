@@ -27,6 +27,10 @@ from agentic_eval.core.embeddings.serving_client import (
     serving_available,
 )
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.custom_code_pause import (
+    PAUSED_MESSAGE,
+    custom_code_paused,
+)
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
@@ -61,7 +65,16 @@ from model_hub.serializers.develop_dataset_contracts import (
     DynamicColumnMessageResponseSerializer,
     PreviewDatasetOperationResponseSerializer,
 )
+from model_hub.services import column_code
+from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
+from model_hub.utils.api_column_errors import (
+    UNEXPECTED_API_CALL_ERROR,
+    ApiColumnCellError,
+    classify_api_call_error,
+    handled_api_column_error,
+)
 from model_hub.utils.api_column_request import (
+    SECRET_NOT_FOUND_MESSAGE,
     VECTOR_DB_UNAVAILABLE_MESSAGE,
     VECTOR_DB_URL_SUB_TYPES,
     ApiColumnError,
@@ -73,16 +86,26 @@ from model_hub.utils.api_column_request import (
     redirect_message,
     resolve_secret_value,
     response_text,
+    sanitize_operation_metadata,
     scoped_secrets,
     send_api_request,
     vector_db_config_error,
 )
+from model_hub.utils.column_concurrency import bounded_concurrency
 from model_hub.utils.json_path_resolver import parse_json_safely, resolve_json_path
+from model_hub.utils.prompt_config import resolve_prompt_template_format
 from model_hub.utils.utils import (
     contains_sql,
     remove_empty_text_from_messages,
 )
 from model_hub.views.run_prompt import TemplateRenderError, populate_placeholders
+from model_hub.views.utils.disabled_code import (
+    code_execution_disabled_message,
+    code_refusal_applies,
+    conditional_config_uses_code,
+    custom_code_columns_enabled,
+    operation_uses_code,
+)
 
 # Define a Celery task for running the evaluation
 # Define a Celery task for running the evaluation
@@ -115,7 +138,7 @@ def _invalid_embedding_config(embedding_config) -> bool:
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return getattr(request, "organization", None)
 
 
 def _request_organization_id(request):
@@ -127,11 +150,24 @@ def _request_workspace(request):
     return getattr(request, "workspace", None)
 
 
-def _request_workspace_filter(request, field_name="workspace"):
+def _request_workspace_filter(
+    request, field_name="workspace", *, organization_lookup="organization"
+):
+    organization = _request_organization(request)
+    if organization is None or not hasattr(request, "workspace"):
+        return Q(pk__in=[])
+
     workspace = _request_workspace(request)
     if not workspace:
         # Every workspace for an organization Admin or Owner, else none.
-        return no_workspace_q(request)
+        return no_workspace_q(
+            request,
+            organization=organization,
+            organization_lookup=organization_lookup,
+        )
+
+    if workspace.organization_id != organization.pk:
+        return Q(pk__in=[])
 
     if getattr(workspace, "is_default", False):
         return (
@@ -149,19 +185,59 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
-    return Dataset.no_workspace_objects.filter(
-        organization_id=_request_organization_id(request)
-    ).filter(_request_workspace_filter(request))
+    organization_id = _request_organization_id(request)
+    if organization_id is None:
+        return Dataset.no_workspace_objects.none()
+    return Dataset.no_workspace_objects.filter(organization_id=organization_id).filter(
+        _request_workspace_filter(request)
+    )
 
 
 def _request_column_queryset(request):
-    return Column.objects.filter(
-        dataset__organization_id=_request_organization_id(request)
-    ).filter(_request_workspace_filter(request, field_name="dataset__workspace"))
+    organization_id = _request_organization_id(request)
+    if organization_id is None:
+        return Column.objects.none()
+    return Column.objects.filter(dataset__organization_id=organization_id).filter(
+        _request_workspace_filter(
+            request,
+            field_name="dataset__workspace",
+            organization_lookup="dataset__organization",
+        )
+    )
 
 
 def _request_dataset(request, dataset_id):
     return _request_dataset_queryset(request).filter(id=dataset_id).first()
+
+
+def _dataset_column(dataset, column_id):
+    """Return a non-deleted column belonging to ``dataset``, else None."""
+    if dataset is None or not column_id:
+        return None
+    try:
+        parsed_id = uuid.UUID(str(column_id))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return Column.objects.filter(id=parsed_id, dataset=dataset, deleted=False).first()
+
+
+def _conditional_branch_column_ids_valid(config, dataset) -> bool:
+    """Return False if any conditional branch names a column outside ``dataset``."""
+    if not isinstance(config, list):
+        return True
+    for branch in config:
+        if not isinstance(branch, dict):
+            continue
+        node_config = branch.get("branch_node_config")
+        if not isinstance(node_config, dict):
+            continue
+        branch_cfg = node_config.get("config")
+        if not isinstance(branch_cfg, dict):
+            continue
+        branch_col_id = branch_cfg.get("column_id")
+        if branch_col_id and _dataset_column(dataset, branch_col_id) is None:
+            return False
+    return True
 
 
 class AddVectorDBColumnView(APIView):
@@ -197,7 +273,7 @@ class AddVectorDBColumnView(APIView):
             raise ValueError(VECTOR_DB_UNAVAILABLE_MESSAGE)
         require_serving()
         # 1. Set up the embedding model based on config
-        embedding_config = config.get("embedding_config", {})
+        embedding_config = config.get("embedding_config") or {}
         embedding_type = embedding_config.get("type", "")
         if embedding_type == "openai":
             api_key = self._get_api_key_for_provider(
@@ -423,7 +499,7 @@ class AddVectorDBColumnView(APIView):
         weaviate = load_extra("weaviate", "vectordb")
         AuthApiKey = weaviate.AuthApiKey
 
-        embedding_config = config.get("embedding_config", {})
+        embedding_config = config.get("embedding_config") or {}
         embedding_type = embedding_config.get("type", "")
         key = None
         if embedding_type:
@@ -571,6 +647,12 @@ class AddVectorDBColumnView(APIView):
             ).exists():
                 return self._gm.bad_request(get_error_message("COLUMN_NAME_EXISTS"))
 
+            scoped_secret = _resolve_scoped_vector_db_secret(
+                dataset, config.get("api_key")
+            )
+            if not scoped_secret:
+                return self._gm.bad_request("Invalid vector database secret reference.")
+
             new_column = Column.objects.create(
                 name=new_column_name,
                 data_type=DataTypeChoices.ARRAY.value,
@@ -586,7 +668,7 @@ class AddVectorDBColumnView(APIView):
                     "index_name": config.get("index_name"),
                     "top_k": config.get("top_k", 1),
                     "namespace": config.get("namespace"),
-                    "api_key": config.get("api_key"),
+                    "api_key": str(scoped_secret.id),
                     "embedding_config": config.get("embedding_config"),
                     "column_id": str(column_id),
                     "concurrency": concurrency,
@@ -657,17 +739,17 @@ class ExtractJsonColumnView(APIView):
             if not cell.value:
                 return None
 
-            # Parse the string as a Python literal
+            # Parse strict JSON first; fall back to Python literal for legacy cells.
             try:
-                python_obj = ast.literal_eval(cell.value)
-            except (ValueError, SyntaxError) as e:
-                raise ValueError(
-                    f"Invalid data format - cannot parse as JSON: {e}"
-                ) from e
-
-            # Convert Python object to JSON
-            json_data = json.dumps(python_obj)
-            json_data = json.loads(json_data)
+                json_data = json.loads(cell.value)
+            except (json.JSONDecodeError, TypeError):
+                try:
+                    python_obj = ast.literal_eval(cell.value)
+                except (ValueError, SyntaxError) as e:
+                    raise ValueError(
+                        f"Invalid data format - cannot parse as JSON: {e}"
+                    ) from e
+                json_data = json.loads(json.dumps(python_obj))
 
             # Handle nested keys using dot notation (e.g., "key1.key2")
             value = json_data
@@ -1129,6 +1211,7 @@ class AddApiColumnView(APIView):
     @staticmethod
     def _resolve_cell_value(variable_id, row):
         """Resolve a column reference (UUID, optionally followed by a JSON path) to its value."""
+        variable_id = variable_id.strip()
         base_col_id = variable_id
         json_path = None
         if len(variable_id) > 36 and variable_id[36] in (".", "["):
@@ -1171,6 +1254,8 @@ class AddApiColumnView(APIView):
             scope = dataset if dataset is not None else dataset_for_cell(cell)
             return resolve_secret_value(secret_id, scope)
 
+        # Set once the request returns, so a later failure reads as a bad response.
+        response = None
         try:
             # Process parameters
             processed_params = {}
@@ -1251,7 +1336,24 @@ class AddApiColumnView(APIView):
                 return redirect_message(response.status_code), {
                     "response_status": response.status_code
                 }
-            response.raise_for_status()
+            if response.status_code >= 400:
+                reason = (getattr(response, "reason", None) or "").strip()
+                detail = f" ({reason})" if reason else ""
+                message = (
+                    f"API request failed with status {response.status_code}{detail}."
+                )
+                if raise_errors:
+                    raise ApiColumnError(message)
+                http_error = ApiColumnCellError(
+                    "http_error", message, response.status_code
+                )
+                logger.warning(
+                    "api_column_call_failed",
+                    reason=http_error.code,
+                    error_type="HTTPError",
+                    status_code=http_error.status_code,
+                )
+                return http_error.message, http_error.value_infos()
             text = response_text(response)
 
             # Process response based on output_type
@@ -1271,10 +1373,27 @@ class AddApiColumnView(APIView):
         except ApiColumnError as e:
             if raise_errors:
                 raise
-            return str(e), {"response_status": 400}
-        except Exception as e:
-            logger.exception(f"API call error: {str(e)}")
-            return str(e), {"response_status": 400}
+            error = handled_api_column_error(e)
+            return error.message, error.value_infos()
+        except Exception as exc:
+            # A handled per-cell failure: never log or return str(exc), whose
+            # text can hold the request URL with resolved Secret params.
+            classified = classify_api_call_error(
+                exc, after_response=response is not None
+            )
+            if classified is None:
+                logger.exception(
+                    "api_column_call_unexpected_error", error_type=type(exc).__name__
+                )
+                classified = UNEXPECTED_API_CALL_ERROR
+            else:
+                logger.warning(
+                    "api_column_call_failed",
+                    reason=classified.code,
+                    error_type=type(exc).__name__,
+                    status_code=classified.status_code,
+                )
+            return classified.message, classified.value_infos()
 
     @validated_request(
         request_serializer=AddApiColumnRequestSerializer,
@@ -1369,7 +1488,9 @@ class AddApiColumnView(APIView):
             )
 
 
-class ExecutePythonCodeView(APIView):
+class ExecutePythonCodeView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
+    always_runs_code = True
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -1380,6 +1501,10 @@ class ExecutePythonCodeView(APIView):
         for trusted users. Consider implementing proper sandboxing.
         """
         try:
+            if not custom_code_columns_enabled():
+                return None, {"reason": code_execution_disabled_message()}
+            if custom_code_paused():
+                return None, {"reason": PAUSED_MESSAGE}
             if contains_sql(code):
                 return "Raw SQL queries are not allowed in Python code.", {
                     "reason": "Raw SQL queries are not allowed in Python code."
@@ -1417,45 +1542,30 @@ class ExecutePythonCodeView(APIView):
             # Create kwargs from cell data
             kwargs = {cell.column.name: cell.value for cell in cells}
 
-            # Restricted globals - only safe builtins
-            safe_builtins = {
-                "abs": abs,
-                "all": all,
-                "any": any,
-                "bool": bool,
-                "dict": dict,
-                "enumerate": enumerate,
-                "filter": filter,
-                "float": float,
-                "int": int,
-                "len": len,
-                "list": list,
-                "map": map,
-                "max": max,
-                "min": min,
-                "range": range,
-                "round": round,
-                "set": set,
-                "sorted": sorted,
-                "str": str,
-                "sum": sum,
-                "tuple": tuple,
-                "zip": zip,
-            }
-            _global_namespace = {"__builtins__": safe_builtins}
-            local_namespace = {}
+            # Run user code in the sandbox; main(**kwargs) receives row values.
+            from agentic_eval.core_evals.fi_utils.sandbox import (
+                execute_sandboxed_python,
+            )
 
-            # Execute the provided code with restricted globals
-            # WARNING: This still has security implications and should be properly sandboxed
-            # exec(
-            #     code, global_namespace, local_namespace
-            # )  # nosec B102 - sandboxed execution
+            sandbox_result = execute_sandboxed_python(
+                code=code,
+                input_data=kwargs,
+                timeout=30,
+                raw_result=True,
+            )
 
-            # Validate presence of `main()` function
-            if "main" not in local_namespace or not callable(local_namespace["main"]):
-                raise ValueError("Code must define a callable 'main' function.")
+            if (
+                not isinstance(sandbox_result, dict)
+                or sandbox_result.get("status") != "success"
+            ):
+                reason = (
+                    sandbox_result.get("data")
+                    if isinstance(sandbox_result, dict)
+                    else "Sandboxed execution failed."
+                )
+                return str(reason), {"reason": str(reason)}
 
-            result = local_namespace["main"](**kwargs)
+            result = sandbox_result.get("data")
 
             return str(result), None
 
@@ -1485,6 +1595,11 @@ class ExecutePythonCodeView(APIView):
             dataset = _request_dataset(request, dataset_id)
             if not dataset:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            if code_refusal_applies("execute_code"):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
 
             if Column.objects.filter(
                 name=new_column_name, dataset=dataset, deleted=False
@@ -1598,7 +1713,9 @@ def _resolve_branch_tools(tools, dataset):
     ]
 
 
-class ConditionalColumnView(APIView):
+class ConditionalColumnView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
+    conditional_code_check = True
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -1610,19 +1727,12 @@ class ConditionalColumnView(APIView):
                 matches = re.findall(r"\{{(.*?)\}}", condition)
                 for match in matches:
                     try:
-                        cell = Cell.objects.get(column__id=match, row=row)
-                        value = cell.value
-                        if value:
-                            try:
-                                json_data = json.loads(value)
-                                value = json.dumps(
-                                    json_data
-                                )  # Keep JSON data as string for evaluation
-                            except json.JSONDecodeError:
-                                value = str(value).strip().lower()
+                        resolved_value = AddApiColumnView._resolve_cell_value(
+                            match, row
+                        )
                         condition = condition.replace(
                             f"{{{{{match}}}}}",
-                            str(cell.value) if cell.value is not None else "",
+                            str(resolved_value) if resolved_value is not None else "",
                         )
                     except Exception as e:
                         logger.error(f"Error replacing variable in condition: {str(e)}")
@@ -1702,15 +1812,22 @@ class ConditionalColumnView(APIView):
             # Get source column if specified
             source_column = None
             if config.get("column_id"):
-                source_column = Column.objects.get(id=config["column_id"])
+                source_column = _dataset_column(row.dataset, config["column_id"])
+                if source_column is None:
+                    return None, {"reason": get_error_message("COLUMN_NOT_FOUND")}
 
             if output_type == "static_value":
                 return config.get("value"), None
 
             elif output_type == "column_value":
-                if not config.get("column_id"):
+                if not source_column:
                     return None, None
-                cell = Cell.objects.get(column_id=config["column_id"], row=row)
+                cell = Cell.objects.get(
+                    column=source_column,
+                    row=row,
+                    dataset_id=row.dataset_id,
+                    deleted=False,
+                )
                 return cell.value, None
 
             elif output_type == "classification":
@@ -1766,9 +1883,7 @@ class ConditionalColumnView(APIView):
                     row_id=row.id,
                     col_id=column_id,
                     model_name=config.get("model"),
-                    template_format=config.get("configuration", {}).get(
-                        "template_format"
-                    ),
+                    template_format=resolve_prompt_template_format(config),
                 )
                 messages = remove_empty_text_from_messages(messages)
                 try:
@@ -1903,9 +2018,17 @@ class ConditionalColumnView(APIView):
             if not dataset:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
+            if code_refusal_applies("conditional", config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if operation_uses_code("conditional", config) and custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
+
             config_error = conditional_api_config_error(config, dataset)
             if config_error:
                 return self._gm.bad_request(config_error)
+
+            if not _conditional_branch_column_ids_valid(config, dataset):
+                return self._gm.not_found(get_error_message("COLUMN_NOT_FOUND"))
 
             if Column.objects.filter(
                 name=new_column_name, dataset=dataset, deleted=False
@@ -1959,6 +2082,17 @@ class ConditionalColumnView(APIView):
             )
 
 
+def _resolve_scoped_vector_db_secret(dataset, secret_ref):
+    """Return the dataset-scoped SecretModel matching ``secret_ref``, or None."""
+    if not secret_ref:
+        return None
+    try:
+        uuid.UUID(str(secret_ref))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return scoped_secrets(dataset).filter(id=secret_ref).first()
+
+
 class GetOperationConfigView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -1986,7 +2120,7 @@ class GetOperationConfigView(APIView):
             return self._gm.success_response(
                 {
                     "column_id": str(operation_column.id),
-                    "metadata": operation_column.metadata,
+                    "metadata": sanitize_operation_metadata(operation_column),
                 }
             )
 
@@ -1997,7 +2131,8 @@ class GetOperationConfigView(APIView):
             )
 
 
-class RerunOperationView(APIView):
+class RerunOperationView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
     valid_operation_types = {
@@ -2020,7 +2155,12 @@ class RerunOperationView(APIView):
         try:
             data = request.validated_data
             operation_type = data.get("operation_type")
-            metadata = data.get("config", {})
+            metadata = data.get("config")
+            scope = data.get("scope") or "all"
+            if metadata is None:
+                metadata = {}
+            elif not isinstance(metadata, dict):
+                return self._gm.bad_request("config must be a JSON object.")
 
             if not operation_type:
                 return self._gm.bad_request(get_error_message("MISSING_OPERATION_TYPE"))
@@ -2145,12 +2285,12 @@ class RerunOperationView(APIView):
                             "namespace": metadata.get(
                                 "namespace", effective_metadata.get("namespace")
                             ),
-                            "api_key": metadata.get(
-                                "api_key", effective_metadata.get("api_key")
-                            ),
-                            "embedding_config": metadata.get(
-                                "embedding_config",
-                                effective_metadata.get("embedding_config"),
+                            "api_key": metadata.get("api_key")
+                            or effective_metadata.get("api_key"),
+                            "embedding_config": (
+                                metadata["embedding_config"]
+                                if metadata.get("embedding_config") is not None
+                                else effective_metadata.get("embedding_config")
                             ),
                             "column_id": metadata.get(
                                 "column_id", effective_metadata.get("column_id")
@@ -2203,10 +2343,36 @@ class RerunOperationView(APIView):
                 provider_error = vector_db_config_error(provider_config)
                 if provider_error:
                     return self._gm.bad_request(provider_error)
+                effective_api_key = effective_metadata.get("api_key")
+                if effective_api_key:
+                    scoped_secret = _resolve_scoped_vector_db_secret(
+                        column.dataset, effective_api_key
+                    )
+                    if not scoped_secret:
+                        return self._gm.bad_request(
+                            "Invalid vector database secret reference."
+                        )
+                    effective_metadata["api_key"] = str(scoped_secret.id)
 
             config_error = self._rerun_config_error(operation_type, effective_metadata)
             if config_error:
                 return self._gm.bad_request(get_error_message(config_error))
+            if operation_type in {
+                "classify",
+                "extract_entities",
+                "extract_json",
+                "vector_db",
+            }:
+                if (
+                    _dataset_column(column.dataset, effective_metadata.get("column_id"))
+                    is None
+                ):
+                    return self._gm.not_found(get_error_message("COLUMN_NOT_FOUND"))
+            if operation_type == "conditional":
+                if not _conditional_branch_column_ids_valid(
+                    effective_metadata.get("config"), column.dataset
+                ):
+                    return self._gm.not_found(get_error_message("COLUMN_NOT_FOUND"))
             if operation_type == "api_call":
                 api_error = api_config_error(
                     self._api_call_config(effective_metadata), column.dataset
@@ -2224,14 +2390,59 @@ class RerunOperationView(APIView):
             ):
                 return self._gm.bad_request(HUB_MODEL_ID_MESSAGE)
 
+            conditional_config = (
+                effective_metadata.get("config")
+                if operation_type == "conditional"
+                else None
+            )
+            if code_refusal_applies(operation_type, conditional_config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if (
+                operation_uses_code(operation_type, conditional_config)
+                and custom_code_paused()
+            ):
+                return self._gm.bad_request(PAUSED_MESSAGE)
+
             if metadata:
                 column.metadata = effective_metadata
                 column.save(update_fields=["metadata"])
 
-            # Clear existing cell values but keep the cells
-            Cell.objects.filter(column_id=column.id, deleted=False).update(
-                value=None, value_infos=json.dumps({}), status=CellStatus.RUNNING.value
-            )
+            row_ids = None
+            if scope in ("failed", "failed_only"):
+                failed_row_ids = list(
+                    Cell.objects.filter(
+                        column_id=column.id,
+                        deleted=False,
+                        status=CellStatus.ERROR.value,
+                    ).values_list("row_id", flat=True)
+                )
+                if not failed_row_ids:
+                    column.status = StatusType.COMPLETED.value
+                    column.save(update_fields=["status"])
+                    return self._gm.success_response(
+                        {
+                            "message": "No failed cells to rerun",
+                            "column_id": str(column.id),
+                            "status": "completed",
+                        }
+                    )
+                row_ids = [str(rid) for rid in failed_row_ids]
+                Cell.objects.filter(
+                    column_id=column.id,
+                    row_id__in=failed_row_ids,
+                    deleted=False,
+                ).update(
+                    value=None,
+                    value_infos=json.dumps({}),
+                    status=CellStatus.RUNNING.value,
+                )
+            else:
+                # Clear existing cell values but keep the cells
+                Cell.objects.filter(column_id=column.id, deleted=False).update(
+                    value=None,
+                    value_infos=json.dumps({}),
+                    status=CellStatus.RUNNING.value,
+                )
 
             # Reset column status
             column.status = StatusType.RUNNING.value
@@ -2239,31 +2450,31 @@ class RerunOperationView(APIView):
 
             if operation_type == "classify":
                 return self._rerun_classification(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
             elif operation_type == "extract_entities":
                 return self._rerun_entity_extraction(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
             elif operation_type == "extract_json":
                 return self._rerun_json_extraction(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
             elif operation_type == "execute_code":
                 return self._rerun_python_code(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
             elif operation_type == "conditional":
                 return self._rerun_conditional(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
             elif operation_type == "vector_db":
                 return self._rerun_vector_db(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
             elif operation_type == "api_call":
                 return self._rerun_api_call(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
 
         except Exception as e:
@@ -2313,7 +2524,7 @@ class RerunOperationView(APIView):
             "body": metadata.get("body", {}),
         }
 
-    def _rerun_classification(self, column, metadata, dataset_id):
+    def _rerun_classification(self, column, metadata, dataset_id, row_ids=None):
         """Rerun classification operation"""
         try:
             # Extract configuration from metadata
@@ -2328,6 +2539,7 @@ class RerunOperationView(APIView):
                 )
 
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             classify_column_async.delay(
                 source_column_id,
                 labels,
@@ -2336,6 +2548,7 @@ class RerunOperationView(APIView):
                 dataset_id,
                 str(column.id),
                 True,
+                **task_kwargs,
             )
 
             return self._gm.success_response(
@@ -2352,7 +2565,7 @@ class RerunOperationView(APIView):
                 get_error_message("FAILED_TO_RERUN_CLASSIFICATION")
             )
 
-    def _rerun_entity_extraction(self, column, metadata, dataset_id):
+    def _rerun_entity_extraction(self, column, metadata, dataset_id, row_ids=None):
         """Rerun entity extraction operation"""
         try:
             # Extract configuration from metadata
@@ -2366,6 +2579,7 @@ class RerunOperationView(APIView):
                 )
 
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             extract_async.delay(
                 source_column_id,
                 instruction,
@@ -2374,6 +2588,7 @@ class RerunOperationView(APIView):
                 dataset_id,
                 str(column.id),
                 True,
+                **task_kwargs,
             )
 
             return self._gm.success_response(
@@ -2390,7 +2605,7 @@ class RerunOperationView(APIView):
                 get_error_message("FAILED_TO_RERUN_ENTITY_EXTRACTION")
             )
 
-    def _rerun_json_extraction(self, column, metadata, dataset_id):
+    def _rerun_json_extraction(self, column, metadata, dataset_id, row_ids=None):
         """Rerun JSON extraction operation"""
         try:
             # Extract configuration from metadata
@@ -2404,6 +2619,7 @@ class RerunOperationView(APIView):
                 )
 
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             extract_json_async.delay(
                 source_column_id,
                 json_key,
@@ -2411,6 +2627,7 @@ class RerunOperationView(APIView):
                 dataset_id,
                 str(column.id),
                 True,
+                **task_kwargs,
             )
 
             return self._gm.success_response(
@@ -2427,9 +2644,13 @@ class RerunOperationView(APIView):
                 get_error_message("FAILED_TO_RERUN_JSON_EXTRACTION")
             )
 
-    def _rerun_python_code(self, column, metadata, dataset_id):
+    def _rerun_python_code(self, column, metadata, dataset_id, row_ids=None):
         """Rerun Python code execution operation"""
         try:
+            if code_refusal_applies("execute_code"):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
             # Extract configuration from metadata
             code = metadata.get("code")
             concurrency = metadata.get("concurrency", 5)
@@ -2440,8 +2661,9 @@ class RerunOperationView(APIView):
                 )
 
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             execute_python_code_async.delay(
-                code, dataset_id, concurrency, str(column.id), True
+                code, dataset_id, concurrency, str(column.id), True, **task_kwargs
             )
 
             return self._gm.success_response(
@@ -2458,7 +2680,7 @@ class RerunOperationView(APIView):
                 get_error_message("FAILED_TO_RERUN_PYTHON_CODE")
             )
 
-    def _rerun_conditional(self, column, metadata, dataset_id):
+    def _rerun_conditional(self, column, metadata, dataset_id, row_ids=None):
         """Rerun conditional operation"""
         try:
             # Extract configuration from metadata
@@ -2470,9 +2692,23 @@ class RerunOperationView(APIView):
                     get_error_message("INVALID_CONDITIONAL_CONFIGURATION")
                 )
 
+            if code_refusal_applies("conditional", conditional_config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if (
+                operation_uses_code("conditional", conditional_config)
+                and custom_code_paused()
+            ):
+                return self._gm.bad_request(PAUSED_MESSAGE)
+
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             conditional_column_async.delay(
-                conditional_config, dataset_id, concurrency, str(column.id), True
+                conditional_config,
+                dataset_id,
+                concurrency,
+                str(column.id),
+                True,
+                **task_kwargs,
             )
 
             return self._gm.success_response(
@@ -2489,7 +2725,7 @@ class RerunOperationView(APIView):
                 get_error_message("FAILED_TO_RERUN_CONDITIONAL")
             )
 
-    def _rerun_vector_db(self, column, metadata, dataset_id):
+    def _rerun_vector_db(self, column, metadata, dataset_id, row_ids=None):
         """Rerun vector database operation"""
         try:
             # Extract configuration from metadata
@@ -2504,6 +2740,7 @@ class RerunOperationView(APIView):
                 )
 
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             add_vector_db_column_async.delay(
                 vector_db_config,
                 dataset_id,
@@ -2515,6 +2752,7 @@ class RerunOperationView(APIView):
                 if column.dataset.workspace_id
                 else None,
                 True,
+                **task_kwargs,
             )
 
             return self._gm.success_response(
@@ -2531,7 +2769,7 @@ class RerunOperationView(APIView):
                 get_error_message("FAILED_TO_RERUN_VECTOR_DB")
             )
 
-    def _rerun_api_call(self, column, metadata, dataset_id):
+    def _rerun_api_call(self, column, metadata, dataset_id, row_ids=None):
         """Rerun API call operation"""
         try:
             # Extract configuration from metadata
@@ -2550,8 +2788,9 @@ class RerunOperationView(APIView):
                 )
 
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             add_api_column_async.delay(
-                api_config, dataset_id, concurrency, str(column.id), True
+                api_config, dataset_id, concurrency, str(column.id), True, **task_kwargs
             )
 
             return self._gm.success_response(
@@ -2571,15 +2810,29 @@ class RerunOperationView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def classify_column_async(
-    column_id, labels, model, concurrency, dataset_id, new_column_id, is_rerun=False
+    column_id,
+    labels,
+    model,
+    concurrency,
+    dataset_id,
+    new_column_id,
+    is_rerun=False,
+    row_ids=None,
 ):
+    concurrency = bounded_concurrency(concurrency)
     view = ClassifyColumnView()
     # Process cells concurrently with select_related for optimization
-    source_cells = list(
-        Cell.objects.filter(column_id=column_id, deleted=False).select_related(
-            "row", "column"
-        )
-    )
+    source_cells_qs = Cell.objects.filter(
+        column_id=column_id,
+        column__dataset_id=dataset_id,
+        column__deleted=False,
+        dataset_id=dataset_id,
+        row__dataset_id=dataset_id,
+        deleted=False,
+    ).select_related("row", "column")
+    if row_ids is not None:
+        source_cells_qs = source_cells_qs.filter(row_id__in=row_ids)
+    source_cells = list(source_cells_qs)
     total_processed = 0
     failed_cells = 0
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -2610,37 +2863,33 @@ def classify_column_async(
                     classification, value_infos = future.result()
                     existing_cell = existing_cells_map.get(str(cell.row_id))
 
-                    if existing_cell:
-                        if value_infos and "reason" in value_infos:
-                            failed_cells += 1
-                            existing_cell.value = None
-                            existing_cell.value_infos = json.dumps(value_infos)
-                            existing_cell.status = CellStatus.ERROR.value
-                        else:
-                            existing_cell.value = classification
-                            existing_cell.value_infos = json.dumps(
-                                value_infos if value_infos else {}
-                            )
-                            existing_cell.status = CellStatus.PASS.value
-                            total_processed += 1
-                        cells_to_update.append(existing_cell)
+                    is_new_cell = existing_cell is None
+                    target_cell = existing_cell or Cell(
+                        dataset_id=dataset_id,
+                        column_id=new_column_id,
+                        row=cell.row,
+                    )
+                    if value_infos and "reason" in value_infos:
+                        failed_cells += 1
+                        target_cell.value = None
+                        target_cell.value_infos = json.dumps(value_infos)
+                        target_cell.status = CellStatus.ERROR.value
                     else:
-                        # Create new cell if it doesn't exist during rerun
-                        cells_to_create.append(
-                            Cell(
-                                dataset_id=dataset_id,
-                                column_id=new_column_id,
-                                row=cell.row,
-                                value=None,
-                                value_infos=json.dumps(
-                                    value_infos if value_infos else {}
-                                ),
-                                status=CellStatus.PASS.value,
-                            )
+                        target_cell.value = classification
+                        target_cell.value_infos = json.dumps(
+                            value_infos if value_infos else {}
                         )
+                        target_cell.status = CellStatus.PASS.value
+                        total_processed += 1
+                    if is_new_cell:
+                        cells_to_create.append(target_cell)
                         logger.warning(
-                            f"Created new cell for row {cell.row_id} in column {new_column_id} during rerun"
+                            "Created new cell for row %s in column %s during rerun",
+                            cell.row_id,
+                            new_column_id,
                         )
+                    else:
+                        cells_to_update.append(target_cell)
 
                 except Exception as e:
                     failed_cells += 1
@@ -2716,13 +2965,21 @@ def extract_async(
     dataset_id,
     new_column_id,
     is_rerun=False,
+    row_ids=None,
 ):
+    concurrency = bounded_concurrency(concurrency)
     # Process cells concurrently with select_related (optimization)
-    source_cells = list(
-        Cell.objects.filter(column_id=source_column_id, deleted=False).select_related(
-            "row", "column"
-        )
-    )
+    source_cells_qs = Cell.objects.filter(
+        column_id=source_column_id,
+        column__dataset_id=dataset_id,
+        column__deleted=False,
+        dataset_id=dataset_id,
+        row__dataset_id=dataset_id,
+        deleted=False,
+    ).select_related("row", "column")
+    if row_ids is not None:
+        source_cells_qs = source_cells_qs.filter(row_id__in=row_ids)
+    source_cells = list(source_cells_qs)
     total_processed = 0
     failed_cells = 0
     view = ExtractEntitiesView()
@@ -2756,37 +3013,33 @@ def extract_async(
                     entities, value_infos = future.result()
                     existing_cell = existing_cells_map.get(str(cell.row_id))
 
-                    if existing_cell:
-                        if value_infos and "reason" in value_infos:
-                            failed_cells += 1
-                            existing_cell.value = None
-                            existing_cell.value_infos = json.dumps(value_infos)
-                            existing_cell.status = CellStatus.ERROR.value
-                        else:
-                            existing_cell.value = entities
-                            existing_cell.value_infos = json.dumps(
-                                value_infos if value_infos else {}
-                            )
-                            existing_cell.status = CellStatus.PASS.value
-                            total_processed += 1
-                        cells_to_update.append(existing_cell)
+                    is_new_cell = existing_cell is None
+                    target_cell = existing_cell or Cell(
+                        dataset_id=dataset_id,
+                        column_id=new_column_id,
+                        row=cell.row,
+                    )
+                    if value_infos and "reason" in value_infos:
+                        failed_cells += 1
+                        target_cell.value = None
+                        target_cell.value_infos = json.dumps(value_infos)
+                        target_cell.status = CellStatus.ERROR.value
                     else:
-                        # Create new cell if it doesn't exist during rerun
-                        cells_to_create.append(
-                            Cell(
-                                dataset_id=dataset_id,
-                                column_id=new_column_id,
-                                row=cell.row,
-                                value=None,
-                                value_infos=json.dumps(
-                                    value_infos if value_infos else {}
-                                ),
-                                status=CellStatus.PASS.value,
-                            )
+                        target_cell.value = entities
+                        target_cell.value_infos = json.dumps(
+                            value_infos if value_infos else {}
                         )
+                        target_cell.status = CellStatus.PASS.value
+                        total_processed += 1
+                    if is_new_cell:
+                        cells_to_create.append(target_cell)
                         logger.warning(
-                            f"Created new cell for row {cell.row_id} in column {new_column_id} during rerun"
+                            "Created new cell for row %s in column %s during rerun",
+                            cell.row_id,
+                            new_column_id,
                         )
+                    else:
+                        cells_to_update.append(target_cell)
 
                 except Exception as e:
                     traceback.print_exc()
@@ -2859,12 +3112,28 @@ def extract_async(
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def extract_json_async(
-    column_id, json_key, concurrency, dataset_id, new_column_id, is_rerun=False
+    column_id,
+    json_key,
+    concurrency,
+    dataset_id,
+    new_column_id,
+    is_rerun=False,
+    row_ids=None,
 ):
+    concurrency = bounded_concurrency(concurrency)
     view = ExtractJsonColumnView()
     # Process cells concurrently
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
-    source_cells = Cell.objects.filter(column_id=column_id, deleted=False)
+    source_cells = Cell.objects.filter(
+        column_id=column_id,
+        column__dataset_id=dataset_id,
+        column__deleted=False,
+        dataset_id=dataset_id,
+        row__dataset_id=dataset_id,
+        deleted=False,
+    )
+    if row_ids is not None:
+        source_cells = source_cells.filter(row_id__in=row_ids)
     total_processed = 0
     failed_cells = 0
 
@@ -2894,31 +3163,35 @@ def extract_json_async(
                         existing_cell.value = value
                         existing_cell.status = CellStatus.PASS.value
                         existing_cell.save()
-                        total_processed += 1
                     else:
-                        # Create new cell if it doesn't exist during rerun
                         new_cell = Cell(
                             dataset_id=dataset_id,
                             column_id=new_column_id,
                             row=cell.row,
-                            value=None,
-                            value_infos={},
+                            value=value,
+                            value_infos=json.dumps({}),
                             status=CellStatus.PASS.value,
                         )
                         new_cell.save()
-                        logger.error(
-                            f"Created new cell for row {cell.row_id} in column {new_column_id} during rerun"
+                        logger.warning(
+                            "Created new cell for row %s in column %s during rerun",
+                            cell.row_id,
+                            new_column_id,
                         )
+                    total_processed += 1
 
                 except Exception as e:
                     failed_cells += 1
-                    logger.error(f"Error processing cell: {str(e)}")
-                    existing_cell = existing_cells_map.get(str(cell.row_id))
-                    if existing_cell:
-                        existing_cell.value = None
-                        existing_cell.value_infos = json.dumps({"reason": str(e)})
-                        existing_cell.status = CellStatus.ERROR.value
-                        existing_cell.save()
+                    logger.error("Error processing cell: %s", str(e))
+                    target_cell = existing_cells_map.get(str(cell.row_id)) or Cell(
+                        dataset_id=dataset_id,
+                        column_id=new_column_id,
+                        row=cell.row,
+                    )
+                    target_cell.value = None
+                    target_cell.value_infos = json.dumps({"reason": str(e)})
+                    target_cell.status = CellStatus.ERROR.value
+                    target_cell.save()
     else:
         # Create new cells (original behavior)
         new_cells = []
@@ -2972,11 +3245,15 @@ def extract_json_async(
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def execute_python_code_async(
-    code, dataset_id, concurrency, new_column_id, is_rerun=False
+    code, dataset_id, concurrency, new_column_id, is_rerun=False, row_ids=None
 ):
+    column_code.preflight_column_code()
+    concurrency = bounded_concurrency(concurrency)
     view = ExecutePythonCodeView()
     # Process rows concurrently
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
+    if row_ids is not None:
+        rows = rows.filter(id__in=row_ids)
     total_processed = 0
     failed_cells = 0
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -3001,45 +3278,45 @@ def execute_python_code_async(
                     value, value_infos = future.result()
                     existing_cell = existing_cells_map.get(str(row.id))
 
-                    if existing_cell:
-                        if value_infos and "reason" in value_infos:
-                            # Handle case where function returned error
-                            existing_cell.value = None
-                            existing_cell.value_infos = json.dumps(value_infos)
-                            existing_cell.status = CellStatus.ERROR.value
-                            failed_cells += 1
-                        else:
-                            existing_cell.value = value
-                            existing_cell.value_infos = json.dumps(
-                                value_infos if value_infos else {}
-                            )
-                            existing_cell.status = CellStatus.PASS.value
-                            total_processed += 1
-                        existing_cell.save()
+                    is_new_cell = existing_cell is None
+                    target_cell = existing_cell or Cell(
+                        dataset_id=dataset_id,
+                        column_id=new_column_id,
+                        row=row,
+                    )
+                    if value_infos and "reason" in value_infos:
+                        # Handle case where function returned error
+                        target_cell.value = None
+                        target_cell.value_infos = json.dumps(value_infos)
+                        target_cell.status = CellStatus.ERROR.value
+                        failed_cells += 1
                     else:
-                        # Create new cell if it doesn't exist during rerun
-                        new_cell = Cell(
-                            dataset_id=dataset_id,
-                            column_id=new_column_id,
-                            row=row,
-                            value=None,
-                            value_infos=json.dumps(value_infos if value_infos else {}),
-                            status=CellStatus.PASS.value,
+                        target_cell.value = value
+                        target_cell.value_infos = json.dumps(
+                            value_infos if value_infos else {}
                         )
-                        new_cell.save()
-                        logger.error(
-                            f"Created new cell for row {row.id} in column {new_column_id} during rerun"
+                        target_cell.status = CellStatus.PASS.value
+                        total_processed += 1
+                    target_cell.save()
+                    if is_new_cell:
+                        logger.warning(
+                            "Created new cell for row %s in column %s during rerun",
+                            row.id,
+                            new_column_id,
                         )
 
                 except Exception as e:
-                    logger.exception(f"Failed to process row: {str(e)}")
+                    logger.exception("Failed to process row: %s", str(e))
                     failed_cells += 1
-                    existing_cell = existing_cells_map.get(str(row.id))
-                    if existing_cell:
-                        existing_cell.value = None
-                        existing_cell.value_infos = json.dumps({"reason": str(e)})
-                        existing_cell.status = CellStatus.ERROR.value
-                        existing_cell.save()
+                    target_cell = existing_cells_map.get(str(row.id)) or Cell(
+                        dataset_id=dataset_id,
+                        column_id=new_column_id,
+                        row=row,
+                    )
+                    target_cell.value = None
+                    target_cell.value_infos = json.dumps({"reason": str(e)})
+                    target_cell.status = CellStatus.ERROR.value
+                    target_cell.save()
     else:
         # Create new cells (original behavior)
         new_cells = []
@@ -3108,11 +3385,16 @@ def execute_python_code_async(
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def conditional_column_async(
-    config, dataset_id, concurrency, new_column_id, is_rerun=False
+    config, dataset_id, concurrency, new_column_id, is_rerun=False, row_ids=None
 ):
+    if conditional_config_uses_code(config):
+        column_code.preflight_column_code()
+    concurrency = bounded_concurrency(concurrency)
     view = ConditionalColumnView()
     # Process rows
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
+    if row_ids is not None:
+        rows = rows.filter(id__in=row_ids)
     organization_id = Dataset.objects.get(id=dataset_id).organization.id
     total_processed = 0
     failed_cells = 0
@@ -3241,13 +3523,20 @@ def add_vector_db_column_async(
     new_column_id,
     workspace_id=None,
     is_rerun=False,
+    row_ids=None,
 ):
+    concurrency = bounded_concurrency(concurrency)
     # Ensure config is properly deserialized if needed
     if isinstance(config, str):
         config = json.loads(config)
     view = AddVectorDBColumnView()
-    input_column = Column.objects.get(id=input_column_id)
-    rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
+    input_column = Column.objects.filter(
+        id=input_column_id, dataset_id=dataset_id, deleted=False
+    ).first()
+    rows_qs = Row.objects.filter(dataset_id=dataset_id, deleted=False)
+    if row_ids is not None:
+        rows_qs = rows_qs.filter(id__in=row_ids)
+    rows = list(rows_qs)
     total_processed = 0
     failed_cells = 0
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -3260,6 +3549,42 @@ def add_vector_db_column_async(
         if is_rerun
         else {}
     )
+    dataset = Dataset.no_workspace_objects.filter(id=dataset_id).first()
+    refusal_reason = None
+    if input_column is None:
+        refusal_reason = get_error_message("COLUMN_NOT_FOUND")
+    elif config.get("api_key") and (
+        dataset is None
+        or _resolve_scoped_vector_db_secret(dataset, config.get("api_key")) is None
+    ):
+        refusal_reason = SECRET_NOT_FOUND_MESSAGE
+    if refusal_reason is not None:
+        refused_cells = []
+        info_json = json.dumps({"reason": refusal_reason})
+        for row in rows:
+            cell = existing.get(row.id)
+            if cell is None:
+                refused_cells.append(
+                    Cell(
+                        dataset_id=dataset_id,
+                        column_id=new_column_id,
+                        row=row,
+                        value=None,
+                        status=CellStatus.ERROR.value,
+                        value_infos=info_json,
+                    )
+                )
+            else:
+                cell.value = None
+                cell.status = CellStatus.ERROR.value
+                cell.value_infos = info_json
+                cell.save(
+                    update_fields=["value", "status", "value_infos", "updated_at"]
+                )
+        if refused_cells:
+            Cell.objects.bulk_create(refused_cells)
+        Column.objects.filter(id=new_column_id).update(status=StatusType.FAILED.value)
+        return
     new_cells = []
     wrapped_process_row = wrap_for_thread(view._process_row)
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
@@ -3303,8 +3628,9 @@ def add_vector_db_column_async(
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def add_api_column_async(
-    config, dataset_id, concurrency, new_column_id, is_rerun=False
+    config, dataset_id, concurrency, new_column_id, is_rerun=False, row_ids=None
 ):
+    concurrency = bounded_concurrency(concurrency)
     view = AddApiColumnView()
     # Loaded once so secrets are not looked up through each cell's dataset.
     datasets = Dataset.no_workspace_objects.select_related("workspace")
@@ -3312,9 +3638,10 @@ def add_api_column_async(
     # A refused address or a missing secret raises, so the cell is an error.
     make_api_call = partial(view._make_api_call, raise_errors=True)
     # Process all rows ordered by row order
-    rows = list(
-        Row.objects.filter(dataset_id=dataset_id, deleted=False).order_by("order")
-    )
+    rows_qs = Row.objects.filter(dataset_id=dataset_id, deleted=False).order_by("order")
+    if row_ids is not None:
+        rows_qs = rows_qs.filter(id__in=row_ids)
+    rows = list(rows_qs)
     total_processed = 0
     failed_cells = 0
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -3369,6 +3696,12 @@ def add_api_column_async(
                 row = future_to_row[future]
                 try:
                     value, value_infos = future.result()
+                    failed = bool(value_infos) and "reason" in value_infos
+                    if failed:
+                        value = None
+                        cell_status = CellStatus.ERROR.value
+                    else:
+                        cell_status = CellStatus.PASS.value
                     existing_cell = existing_cells_map.get(str(row.id))
 
                     if existing_cell:
@@ -3376,9 +3709,8 @@ def add_api_column_async(
                         existing_cell.value_infos = (
                             json.dumps(value_infos) if value_infos else None
                         )
-                        existing_cell.status = CellStatus.PASS.value
+                        existing_cell.status = cell_status
                         cells_to_update.append(existing_cell)
-                        total_processed += 1
                     else:
                         cells_to_create.append(
                             Cell(
@@ -3389,14 +3721,37 @@ def add_api_column_async(
                                 value_infos=json.dumps(
                                     value_infos if value_infos else {}
                                 ),
-                                status=CellStatus.PASS.value,
+                                status=cell_status,
                             )
                         )
-                        total_processed += 1
                         logger.warning(
                             f"Created new cell for row {row.id} in column {new_column_id} during rerun"
                         )
+                    if failed:
+                        failed_cells += 1
+                    else:
+                        total_processed += 1
 
+                except ApiColumnError as e:
+                    failed_cells += 1
+                    error_infos = json.dumps(handled_api_column_error(e).value_infos())
+                    existing_cell = existing_cells_map.get(str(row.id))
+                    if existing_cell:
+                        existing_cell.value = None
+                        existing_cell.value_infos = error_infos
+                        existing_cell.status = CellStatus.ERROR.value
+                        cells_to_update.append(existing_cell)
+                    else:
+                        cells_to_create.append(
+                            Cell(
+                                dataset_id=dataset_id,
+                                column_id=new_column_id,
+                                row=row,
+                                value=None,
+                                value_infos=error_infos,
+                                status=CellStatus.ERROR.value,
+                            )
+                        )
                 except Exception as e:
                     failed_cells += 1
                     logger.error(f"Error processing cell: {str(e)}")
@@ -3445,6 +3800,12 @@ def add_api_column_async(
                 row = future_to_row[future]
                 try:
                     value, value_infos = future.result()
+                    failed = bool(value_infos) and "reason" in value_infos
+                    if failed:
+                        value = None
+                        cell_status = CellStatus.ERROR.value
+                    else:
+                        cell_status = CellStatus.PASS.value
                     cells_to_create.append(
                         Cell(
                             dataset_id=dataset_id,
@@ -3454,9 +3815,26 @@ def add_api_column_async(
                             value_infos=json.dumps(value_infos)
                             if value_infos
                             else None,
+                            status=cell_status,
                         )
                     )
-                    total_processed += 1
+                    if failed:
+                        failed_cells += 1
+                    else:
+                        total_processed += 1
+                except ApiColumnError as e:
+                    failed_cells += 1
+                    error = handled_api_column_error(e)
+                    cells_to_create.append(
+                        Cell(
+                            dataset_id=dataset_id,
+                            column_id=new_column_id,
+                            row=row,
+                            value=None,
+                            value_infos=json.dumps(error.value_infos()),
+                            status=CellStatus.ERROR.value,
+                        )
+                    )
                 except Exception as e:
                     failed_cells += 1
                     logger.error(f"Error processing cell: {str(e)}")
@@ -3480,10 +3858,16 @@ def add_api_column_async(
             if cells_to_create:
                 Cell.objects.bulk_create(cells_to_create, batch_size=concurrency)
 
-    Column.objects.filter(id=new_column_id).update(status=StatusType.COMPLETED.value)
+    column_status = StatusType.COMPLETED
+    if failed_cells:
+        column_status = (
+            StatusType.PARTIAL_COMPLETED if total_processed else StatusType.FAILED
+        )
+    Column.objects.filter(id=new_column_id).update(status=column_status.value)
 
 
-class PreviewDatasetOperationView(APIView):
+class PreviewDatasetOperationView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -3536,6 +3920,17 @@ class PreviewDatasetOperationView(APIView):
                 api_error = vector_db_config_error(data.get("config", data))
             if api_error:
                 return self._gm.bad_request(api_error)
+
+            conditional_config = (
+                data.get("config") if operation_type == "conditional" else None
+            )
+            if code_refusal_applies(operation_type, conditional_config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if (
+                operation_uses_code(operation_type, conditional_config)
+                and custom_code_paused()
+            ):
+                return self._gm.bad_request(PAUSED_MESSAGE)
 
             # Execute preview
             preview_results = handler(

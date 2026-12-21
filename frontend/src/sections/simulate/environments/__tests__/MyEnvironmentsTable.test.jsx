@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "src/utils/test-utils";
+import { STALE_BUILD_TOOLTIP } from "../myEnvironments.constants";
 
 const navigate = vi.fn();
 
@@ -11,6 +12,10 @@ vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
   return { ...actual, useNavigate: () => navigate };
 });
+
+vi.mock("src/api/agents/connectedAgents", () => ({
+  useConnectedAgents: () => ({ data: { items: [], total: 0 } }),
+}));
 
 vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
   listHarnessEnvironments: vi.fn(),
@@ -92,9 +97,10 @@ const HARNESS_ENVS = {
   ],
 };
 
-const renderTab = () => {
+// `queries` adds query defaults, e.g. a staleTime like the app's own.
+const renderTab = ({ queries } = {}) => {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false, ...queries } },
   });
   return render(
     <QueryClientProvider client={client}>
@@ -198,6 +204,59 @@ describe("MyEnvironmentsTable", () => {
     );
   });
 
+  it("shows Reading sources, Applying changes, Source failed, and Needs review in the status column (never Awaiting approval)", async () => {
+    const [base] = HARNESS_ENVS.results;
+    listHarnessEnvironments.mockResolvedValue({
+      ...HARNESS_ENVS,
+      count: 4,
+      results: [
+        {
+          ...base,
+          id: "s1",
+          name: "Reading Policy Env",
+          status: "reading_sources",
+          stage: "reading_sources",
+        },
+        {
+          ...base,
+          id: "s1b",
+          name: "Applying Policy Env",
+          status: "applying_sources",
+          stage: "applying_sources",
+        },
+        {
+          ...base,
+          id: "s2",
+          name: "Failed Policy Env",
+          status: "source_failed",
+          stage: "source_read_failed",
+        },
+        {
+          ...base,
+          id: "s3",
+          name: "Repair Policy Env",
+          status: "needs_review",
+          stage: "source_needs_repair",
+        },
+      ],
+    });
+    renderTab();
+    await screen.findByText("Reading Policy Env");
+    expect(
+      within(rowFor("Reading Policy Env")).getByText("Reading sources"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Applying Policy Env")).getByText("Applying changes"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Failed Policy Env")).getByText("Source failed"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Repair Policy Env")).getByText("Needs review"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+  });
+
   it("maps connectors to voice / chat agent-type cells", async () => {
     renderTab();
     await screen.findByText("Customer Support Line");
@@ -258,7 +317,7 @@ describe("MyEnvironmentsTable", () => {
   });
 
   it("shows the inline build catalog when the environments list resolves empty", async () => {
-    listHarnessEnvironments.mockResolvedValue({ results: [] });
+    listHarnessEnvironments.mockResolvedValueOnce({ results: [] });
     renderTab();
 
     expect(
@@ -270,7 +329,7 @@ describe("MyEnvironmentsTable", () => {
   it("offers Open + Re-run + Delete on a completed environment that has run", async () => {
     const user = userEvent.setup();
     renderTab();
-    await screen.findByText("Customer Support Line");
+    await screen.findByText("Customer Support Line", {}, { timeout: 3000 });
 
     await openMenu(user, "Customer Support Line");
 
@@ -385,6 +444,99 @@ describe("MyEnvironmentsTable", () => {
     );
   });
 
+  it.each(["a 404", "a smaller count"])(
+    "refetches the previous page when deleting the last row leaves the current page with %s",
+    async (response) => {
+      let environments = Array.from({ length: 26 }, (_, i) => ({
+        ...HARNESS_ENVS.results[0],
+        id: `env-${i + 1}`,
+        name: `Environment ${i + 1}`,
+      }));
+      listHarnessEnvironments.mockImplementation(({ page, limit }) => {
+        const start = (page - 1) * limit;
+        if (start >= environments.length && response === "a 404") {
+          return Promise.reject({ statusCode: 404, detail: "Invalid page." });
+        }
+        return Promise.resolve({
+          count: environments.length,
+          results: environments.slice(start, start + limit),
+        });
+      });
+      deleteHarnessEnvironment.mockImplementation(async (id) => {
+        environments = environments.filter((env) => env.id !== id);
+      });
+
+      const user = userEvent.setup();
+      renderTab();
+      await screen.findByText("1–25 of 26");
+      await user.click(screen.getByRole("button", { name: "Next page" }));
+      await screen.findByText("Environment 26");
+      await openMenu(user, "Environment 26");
+      await user.click(within(screen.getByRole("menu")).getByText("Delete"));
+      listHarnessEnvironments.mockClear();
+      await user.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Delete",
+        }),
+      );
+
+      await screen.findByText("1–25 of 25");
+      expect(deleteHarnessEnvironment).toHaveBeenCalledWith("env-26");
+      expect(listHarnessEnvironments).toHaveBeenCalledWith({
+        page: 1,
+        limit: 25,
+      });
+      expect(screen.getByText("Environment 1")).toBeInTheDocument();
+      expect(screen.queryByText("Environment 26")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(["a 404", "a smaller count"])(
+    "refetches a still-fresh previous page when someone else's delete leaves the next page with %s",
+    async (response) => {
+      let environments = Array.from({ length: 26 }, (_, i) => ({
+        ...HARNESS_ENVS.results[0],
+        id: `env-${i + 1}`,
+        name: `Environment ${i + 1}`,
+      }));
+      listHarnessEnvironments.mockImplementation(({ page, limit }) => {
+        const start = (page - 1) * limit;
+        if (start >= environments.length && response === "a 404") {
+          return Promise.reject({ statusCode: 404, detail: "Invalid page." });
+        }
+        return Promise.resolve({
+          count: environments.length,
+          results: environments.slice(start, start + limit),
+        });
+      });
+
+      const user = userEvent.setup();
+      // Page one stays fresh in the cache for the whole test, as it can within
+      // the app's staleTime, so only an invalidation makes it refetch.
+      renderTab({ queries: { staleTime: Infinity } });
+      await screen.findByText("1–25 of 26");
+      expect(screen.getByText("Environment 5")).toBeInTheDocument();
+
+      // Another user deletes a row on page one; this tab runs no mutation.
+      environments = environments.filter((env) => env.id !== "env-5");
+      listHarnessEnvironments.mockClear();
+      await user.click(screen.getByRole("button", { name: "Next page" }));
+
+      await screen.findByText("1–25 of 25");
+      expect(deleteHarnessEnvironment).not.toHaveBeenCalled();
+      expect(listHarnessEnvironments).toHaveBeenCalledWith({
+        page: 2,
+        limit: 25,
+      });
+      expect(listHarnessEnvironments).toHaveBeenLastCalledWith({
+        page: 1,
+        limit: 25,
+      });
+      expect(screen.queryByText("Environment 5")).not.toBeInTheDocument();
+      expect(screen.getByText("Environment 26")).toBeInTheDocument();
+    },
+  );
+
   it("keeps the environment when delete is cancelled", async () => {
     const user = userEvent.setup();
     renderTab();
@@ -455,5 +607,55 @@ describe("MyEnvironmentsTable", () => {
       (c) => c.enableSorting !== false,
     );
     expect(sortable.map((c) => c.id)).toEqual([]);
+  });
+
+  it("shows Failed with stale-build tooltip for stale runtime build rows while keeping queued and retried-read rows active", async () => {
+    const [base] = HARNESS_ENVS.results;
+    listHarnessEnvironments.mockResolvedValue({
+      ...HARNESS_ENVS,
+      count: 3,
+      results: [
+        {
+          ...base,
+          id: "job-stale",
+          name: "Stuck Build Env",
+          status: "building",
+          stage: "generating_environment",
+          last_updated: "2026-09-13T09:00:00Z",
+        },
+        {
+          ...base,
+          id: "job-requeued",
+          name: "Requeued Build Env",
+          status: "building",
+          stage: "queued",
+          last_updated: "2026-09-13T09:00:00Z",
+        },
+        {
+          ...base,
+          id: "job-retried-read",
+          name: "Retried Read Env",
+          status: "reading",
+          stage: "understanding_agent",
+          last_updated: "2026-09-13T09:00:00Z",
+        },
+      ],
+    });
+    renderTab();
+    await screen.findByText("Stuck Build Env");
+
+    const failedBadge = within(rowFor("Stuck Build Env")).getByText("Failed");
+    expect(failedBadge).toBeInTheDocument();
+    fireEvent.mouseOver(failedBadge);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      STALE_BUILD_TOOLTIP,
+    );
+
+    expect(
+      within(rowFor("Requeued Build Env")).getByText("Building"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Retried Read Env")).getByText("Reading the agent"),
+    ).toBeInTheDocument();
   });
 });

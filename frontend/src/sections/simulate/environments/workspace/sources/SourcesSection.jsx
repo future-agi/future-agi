@@ -41,6 +41,8 @@ import AddSourceMenu from "./AddSourceMenu";
 import KnowledgeBasePicker from "./KnowledgeBasePicker";
 import SourcesTable from "./SourcesTable";
 import {
+  isKbFileMissing,
+  KB_FILE_MISSING_COPY,
   missingSnapshotMessage,
   overUploadLimit,
   POLICY_LABEL,
@@ -241,7 +243,7 @@ export default function SourcesSection({ env, locked }) {
       action={
         <Stack direction="row" spacing={1}>
           {(pendingReview || resumable) && (
-            <Button
+            <Button variant="outlined"
               size="small"
               onClick={() => {
                 if (!pendingReview) setReviewId(resumable);
@@ -259,7 +261,7 @@ export default function SourcesSection({ env, locked }) {
                   variant="outlined"
                   disabled={Boolean(addHold)}
                   startIcon={
-                    <Iconify icon="solar:add-circle-linear" width={16} />
+                    <Iconify icon="solar:add-circle-linear" width={14} />
                   }
                   onClick={(event) => setAnchor(event.currentTarget)}
                 >
@@ -440,10 +442,10 @@ export default function SourcesSection({ env, locked }) {
                 </Fade>
                 {file.status === "failed" && (
                   <>
-                    <Button onClick={() => sources.uploads.retry(file.id)}>
+                    <Button variant="outlined" onClick={() => sources.uploads.retry(file.id)}>
                       Retry
                     </Button>
-                    <Button onClick={() => sources.uploads.remove(file.id)}>
+                    <Button variant="outlined" onClick={() => sources.uploads.remove(file.id)}>
                       Remove
                     </Button>
                   </>
@@ -455,11 +457,28 @@ export default function SourcesSection({ env, locked }) {
                 Reading {item.label}…
               </Typography>
             ))}
-            {create.isError ? (
+            {create.isError && isKbFileMissing(create.error) ? (
               <Alert
                 severity="error"
                 action={
-                  <Button
+                  <Button variant="outlined"
+                    onClick={() => {
+                      create.reset();
+                      closeReview();
+                      setKbOpen(true);
+                    }}
+                  >
+                    {KB_FILE_MISSING_COPY.chooseAnother}
+                  </Button>
+                }
+              >
+                {KB_FILE_MISSING_COPY.message(sources.knowledge, create.error)}
+              </Alert>
+            ) : create.isError ? (
+              <Alert
+                severity="error"
+                action={
+                  <Button variant="outlined"
                     onClick={() => {
                       request.current.sent = false;
                       create.reset();

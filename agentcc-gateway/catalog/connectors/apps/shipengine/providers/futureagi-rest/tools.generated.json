@@ -1,0 +1,594 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://raw.githubusercontent.com/ShipEngine/shipengine-openapi/26b57e7289b819bebacc6706b9bb5a18c9bbafba/openapi.json",
+    "sha256": "9238cae675ac2e3e8d3c00e50276c1deca63f053bbff83b11913d37001a866b6"
+  },
+  "tools": [
+    {
+      "name": "list_carriers",
+      "title": "List carriers",
+      "description": "List the carrier accounts connected to this ShipEngine account, with their carrier_id (for example se-123456) and carrier code. Use it to find a carrier_id for other tools.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/carriers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.shipengine.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_carrier_services",
+      "title": "List carrier services",
+      "description": "List the shipping services (for example usps_priority_mail) a carrier account offers. Takes a carrier_id such as se-123456 from list_carriers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/carriers/{carrier_id}/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier_id": {
+            "type": "string",
+            "description": "Carrier ID",
+            "minLength": 1,
+            "maxLength": 25,
+            "pattern": "^se(-[a-z0-9]+)+$",
+            "examples": [
+              "se-28529731"
+            ]
+          }
+        },
+        "required": [
+          "carrier_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.shipengine.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_shipments",
+      "title": "List shipments",
+      "description": "List shipments, newest first by default, with optional filters and paging (page, page_size).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "processing",
+              "label_purchased",
+              "cancelled"
+            ],
+            "description": "Only shipments with this status, for example pending, processing, label_purchased or cancelled."
+          },
+          "batch_id": {
+            "type": "string",
+            "description": "Batch ID",
+            "minLength": 1,
+            "maxLength": 25,
+            "pattern": "^se(-[a-z0-9]+)+$",
+            "examples": [
+              "se-28529731"
+            ]
+          },
+          "tag": {
+            "type": "string",
+            "minLength": 1,
+            "examples": [
+              "Letters_to_santa"
+            ],
+            "description": "Search for shipments based on the custom tag added to the shipment object"
+          },
+          "created_at_start": {
+            "type": "string",
+            "format": "date-time",
+            "examples": [
+              "2019-03-12T19:24:13.657Z"
+            ],
+            "description": "Used to create a filter for when a resource was created (ex. A shipment that was created after a certain time)"
+          },
+          "created_at_end": {
+            "type": "string",
+            "format": "date-time",
+            "examples": [
+              "2019-03-12T19:24:13.657Z"
+            ],
+            "description": "Used to create a filter for when a resource was created, (ex. A shipment that was created before a certain time)"
+          },
+          "modified_at_start": {
+            "type": "string",
+            "format": "date-time",
+            "examples": [
+              "2019-03-12T19:24:13.657Z"
+            ],
+            "description": "Used to create a filter for when a resource was modified (ex. A shipment that was modified after a certain time)"
+          },
+          "modified_at_end": {
+            "type": "string",
+            "format": "date-time",
+            "examples": [
+              "2019-03-12T19:24:13.657Z"
+            ],
+            "description": "Used to create a filter for when a resource was modified (ex. A shipment that was modified before a certain time)"
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "default": 1,
+            "minimum": 1,
+            "examples": [
+              2
+            ],
+            "description": "Return a specific page of results. Defaults to the first page. If set to a number that's greater than the number of pages of results, an empty page is returned."
+          },
+          "page_size": {
+            "type": "integer",
+            "format": "int32",
+            "default": 25,
+            "minimum": 1,
+            "examples": [
+              50
+            ],
+            "description": "The number of results to return per response."
+          },
+          "sales_order_id": {
+            "type": "string",
+            "description": "Sales Order ID"
+          },
+          "sort_dir": {
+            "allOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "asc",
+                  "desc"
+                ],
+                "description": "Controls the sort order of queries\n\n|Value     |Description\n|:---------|:-----------------------------------------------------\n|`asc`     |Return results in ascending order\n|`desc`    |Return results in descending order\n"
+              },
+              {
+                "default": "desc"
+              }
+            ],
+            "description": "Controls the sort order of the query."
+          },
+          "sort_by": {
+            "type": "string",
+            "enum": [
+              "modified_at",
+              "created_at"
+            ],
+            "description": "Field to sort by, for example created_at or modified_at.",
+            "examples": [
+              "modified_at"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipengine.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_shipment",
+      "title": "Get a shipment",
+      "description": "Get one shipment by its shipment_id, for example se-28529731.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Shipment ID",
+            "minLength": 1,
+            "maxLength": 25,
+            "pattern": "^se(-[a-z0-9]+)+$",
+            "examples": [
+              "se-28529731"
+            ]
+          }
+        },
+        "required": [
+          "shipment_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.shipengine.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_shipment_rates",
+      "title": "List a shipment's rates",
+      "description": "List the rates already calculated for a shipment, by its shipment_id, for example se-28529731.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments/{shipment_id}/rates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Shipment ID",
+            "minLength": 1,
+            "maxLength": 25,
+            "pattern": "^se(-[a-z0-9]+)+$",
+            "examples": [
+              "se-28529731"
+            ]
+          },
+          "created_at_start": {
+            "type": "string",
+            "format": "date-time",
+            "examples": [
+              "2019-03-12T19:24:13.657Z"
+            ],
+            "description": "Used to create a filter for when a resource was created (ex. A shipment that was created after a certain time)"
+          }
+        },
+        "required": [
+          "shipment_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.shipengine.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_labels",
+      "title": "List labels",
+      "description": "List shipping labels that were purchased, with optional filters and paging (page, page_size).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_status": {
+            "type": "string",
+            "enum": [
+              "processing",
+              "completed",
+              "error",
+              "voided"
+            ],
+            "description": "Only return labels that are currently in the specified status"
+          },
+          "service_code": {
+            "type": "string",
+            "description": "Only return labels for a specific [carrier service](https://www.shipengine.com/docs/shipping/use-a-carrier-service/)",
+            "pattern": "^[a-z0-9]+(_[a-z0-9-]+)* ?$",
+            "examples": [
+              "usps_first_class_mail"
+            ]
+          },
+          "carrier_id": {
+            "type": "string",
+            "description": "Only return labels for a specific [carrier account](https://www.shipengine.com/docs/carriers/setup/)",
+            "minLength": 1,
+            "maxLength": 25,
+            "pattern": "^se(-[a-z0-9]+)+$",
+            "examples": [
+              "se-28529731"
+            ]
+          },
+          "tracking_number": {
+            "type": "string",
+            "minLength": 1,
+            "examples": [
+              "9405511899223197428490"
+            ],
+            "description": "Only return labels with a specific tracking number"
+          },
+          "batch_id": {
+            "type": "string",
+            "description": "Only return labels that were created in a specific [batch](https://www.shipengine.com/docs/labels/bulk/)",
+            "minLength": 1,
+            "maxLength": 25,
+            "pattern": "^se(-[a-z0-9]+)+$",
+            "examples": [
+              "se-28529731"
+            ]
+          },
+          "rate_id": {
+            "type": "string",
+            "description": "Rate ID",
+            "minLength": 1,
+            "maxLength": 25,
+            "pattern": "^se(-[a-z0-9]+)+$",
+            "examples": [
+              "se-28529731"
+            ]
+          },
+          "shipment_id": {
+            "type": "string",
+            "description": "Shipment ID",
+            "minLength": 1,
+            "maxLength": 25,
+            "pattern": "^se(-[a-z0-9]+)+$",
+            "examples": [
+              "se-28529731"
+            ]
+          },
+          "warehouse_id": {
+            "type": "string",
+            "description": "Only return labels that originate from a specific [warehouse](https://www.shipengine.com/docs/shipping/ship-from-a-warehouse/)",
+            "minLength": 1,
+            "maxLength": 25,
+            "pattern": "^se(-[a-z0-9]+)+$",
+            "examples": [
+              "se-28529731"
+            ]
+          },
+          "created_at_start": {
+            "type": "string",
+            "format": "date-time",
+            "examples": [
+              "2019-03-12T19:24:13.657Z"
+            ],
+            "description": "Only return labels that were created on or after a specific date/time"
+          },
+          "created_at_end": {
+            "type": "string",
+            "format": "date-time",
+            "examples": [
+              "2019-03-12T19:24:13.657Z"
+            ],
+            "description": "Only return labels that were created on or before a specific date/time"
+          },
+          "refund_status": {
+            "type": "string",
+            "examples": [
+              "pending,approved"
+            ],
+            "description": "Only return labels with specific refund status/es. Comma-separated values."
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "default": 1,
+            "minimum": 1,
+            "examples": [
+              2
+            ],
+            "description": "Return a specific page of results. Defaults to the first page. If set to a number that's greater than the number of pages of results, an empty page is returned."
+          },
+          "page_size": {
+            "type": "integer",
+            "format": "int32",
+            "default": 25,
+            "minimum": 1,
+            "examples": [
+              50
+            ],
+            "description": "The number of results to return per response."
+          },
+          "sort_dir": {
+            "allOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "asc",
+                  "desc"
+                ],
+                "description": "Controls the sort order of queries\n\n|Value     |Description\n|:---------|:-----------------------------------------------------\n|`asc`     |Return results in ascending order\n|`desc`    |Return results in descending order\n"
+              },
+              {
+                "default": "desc"
+              }
+            ],
+            "description": "Controls the sort order of the query."
+          },
+          "sort_by": {
+            "type": "string",
+            "enum": [
+              "modified_at",
+              "created_at",
+              "voided_at"
+            ],
+            "default": "created_at",
+            "description": "Controls which field the query is sorted by."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipengine.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_label",
+      "title": "Get a label",
+      "description": "Get one purchased label by its label_id, for example se-28529731.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/labels/{label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Label ID",
+            "minLength": 1,
+            "maxLength": 25,
+            "pattern": "^se(-[a-z0-9]+)+$",
+            "examples": [
+              "se-28529731"
+            ]
+          },
+          "label_download_type": {
+            "type": "string",
+            "enum": [
+              "url",
+              "inline"
+            ],
+            "description": "Use url to get a link to the label, or inline to get it embedded in the response.",
+            "examples": [
+              "url"
+            ]
+          }
+        },
+        "required": [
+          "label_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.shipengine.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_tracking_log",
+      "title": "Get tracking events",
+      "description": "Get the tracking status and events of a package from a carrier_code (for example stamps_com) and a tracking_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tracking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier_code": {
+            "type": "string",
+            "minLength": 1,
+            "examples": [
+              "stamps_com"
+            ],
+            "description": "A [shipping carrier](https://www.shipengine.com/docs/carriers/setup/), such as `fedex`, `dhl_express`, `stamps_com`, etc."
+          },
+          "tracking_number": {
+            "type": "string",
+            "minLength": 1,
+            "examples": [
+              "9405511899223197428490"
+            ],
+            "description": "The tracking number associated with a shipment"
+          },
+          "carrier_id": {
+            "type": "string",
+            "description": "Carrier ID",
+            "minLength": 1,
+            "maxLength": 25,
+            "pattern": "^se(-[a-z0-9]+)+$",
+            "examples": [
+              "se-28529731"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipengine.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_warehouses",
+      "title": "List warehouses",
+      "description": "List the warehouses (ship-from locations) configured on this account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/warehouses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.shipengine.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    }
+  ]
+}

@@ -6,4 +6,5 @@ from accounts.models import Organization
 class OrganizationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Organization
-        fields = "__all__"
+        # The waitlist gate value is internal; user-info exposes waitlist_status.
+        exclude = ["waitlist_gated"]

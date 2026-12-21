@@ -23,7 +23,12 @@ from simulate.models import (
     HarnessCatalogueInterest,
     HarnessEnvironmentRelease,
 )
-from simulate.services.harness_releases import list_releases
+from simulate.services.harness_releases import (
+    base_suite_of as _base_suite_of,
+)
+from simulate.services.harness_releases import (
+    list_releases,
+)
 from simulate.services.hosted_harness import HostedHarnessError
 
 SOURCE_LABELS: dict[str, str] = {
@@ -388,26 +393,15 @@ def _interest_summary_by_key(organization, user) -> dict[str, tuple[int, bool]]:
     return {row["entry_key"]: (int(row["interest_count"]), False) for row in anon_rows}
 
 
-def _base_suite_of(suites: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Select the release's primary base suite, matching `readyEnvironments.js`."""
-    if not suites:
-        return None
-    for suite in suites:
-        if str(suite.get("name") or "").endswith("_base"):
-            return suite
-    for suite in suites:
-        scenario_count = int(suite.get("scenario_count") or 0)
-        origins = suite.get("origins") or {}
-        if origins.get("base") == scenario_count:
-            return suite
-    return suites[0]
-
-
 def _release_source_kind(release: dict[str, Any], manifest: dict[str, Any]) -> str:
     catalogue = release.get("catalogue") or {}
     metadata = manifest.get("metadata") or {}
     raw_source = catalogue.get("source_kind") or metadata.get("source_kind")
-    return str(raw_source) if raw_source in SOURCE_LABELS else "futureagi"
+    if raw_source in SOURCE_LABELS:
+        return str(raw_source)
+    if release.get("benchmark_release") or manifest.get("source") == "public_benchmark":
+        return "public_benchmark"
+    return "futureagi"
 
 
 def _release_entry_key(release: dict[str, Any], manifest: dict[str, Any]) -> str:
@@ -477,6 +471,8 @@ def _serialize_release_entry(
     manifest: dict[str, Any],
     usage_by_digest: dict[str, int],
     interest_by_key: dict[str, tuple[int, bool]],
+    catalog_by_name: dict[str, dict[str, Any]] | None = None,
+    catalog_by_suite_digest: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     raw_name = str(release["name"])
     normalized = _normalize_name(raw_name)
@@ -485,10 +481,20 @@ def _serialize_release_entry(
     metadata = manifest.get("metadata") or {}
     is_system = bool(release.get("system"))
 
+    benchmark_release = release.get("benchmark_release") or {}
+    benchmark_name = str(
+        benchmark_release.get("benchmark_name") or manifest.get("benchmark_name") or ""
+    ).strip()
+
     source_kind = _release_source_kind(release, manifest)
     raw_source_host = catalogue.get("source_host") or metadata.get("source_host")
     if raw_source_host:
         source_host = str(raw_source_host)
+    elif source_kind == "public_benchmark":
+        source_host = (
+            str(benchmark_release.get("upstream") or "").strip()
+            or SOURCE_LABELS[source_kind]
+        )
     elif not is_system:
         source_host = "Workspace"
     elif source_kind == "futureagi":
@@ -576,9 +582,43 @@ def _serialize_release_entry(
         )
         title = f"{source_title} · copy"
     else:
-        title = str(catalogue.get("title") or _humanize_name(raw_name))
+        title = str(
+            catalogue.get("title") or benchmark_name or _humanize_name(raw_name)
+        )
     summary = str(catalogue.get("summary") or "")
+    if not summary and benchmark_release:
+        grader_label = str(benchmark_release.get("grader_label") or "").strip()
+        if grader_label:
+            summary = f"Locked public benchmark · scored by {grader_label}"
     description = str(catalogue.get("description") or summary)
+
+    from simulate.services import rl_catalog_seed
+
+    base_suite_digest = (
+        str(base_suite.get("digest") or "") if base_suite is not None else ""
+    )
+    catalog_meta = rl_catalog_seed.lookup_catalog_metadata(
+        name=raw_name,
+        suite_digest=base_suite_digest or None,
+        is_system=is_system,
+        by_name=catalog_by_name,
+        by_suite_digest=catalog_by_suite_digest,
+    )
+    if catalog_meta is None and benchmark_release:
+        bench_spdx = str(benchmark_release.get("license") or "").strip()
+        if bench_spdx:
+            # Never infer commercial_use=True from a bare SPDX string without the catalog legal gate.
+            catalog_meta = {
+                "license_spdx": bench_spdx,
+                "license_label": None,
+                "commercial_use": None,
+                "backed_task_count": tasks_count,
+                "upstream_total_tasks": benchmark_release.get("upstream_total_tasks"),
+                "evaluation_only": bool(benchmark_release.get("test_only", False)),
+                "domain": benchmark_release.get("domain") or None,
+                "module": None,
+                "attribution": None,
+            }
 
     return {
         "id": str(release["id"]),
@@ -615,6 +655,19 @@ def _serialize_release_entry(
         "system": is_system,
         "created_at": created_at.isoformat() if created_at is not None else None,
         "release": release,
+        "license_spdx": catalog_meta["license_spdx"] if catalog_meta else None,
+        "license_label": catalog_meta["license_label"] if catalog_meta else None,
+        "commercial_use": catalog_meta["commercial_use"] if catalog_meta else None,
+        "backed_task_count": (
+            catalog_meta["backed_task_count"] if catalog_meta else None
+        ),
+        "upstream_total_tasks": (
+            catalog_meta["upstream_total_tasks"] if catalog_meta else None
+        ),
+        "evaluation_only": catalog_meta["evaluation_only"] if catalog_meta else None,
+        "domain": catalog_meta["domain"] if catalog_meta else None,
+        "module": catalog_meta["module"] if catalog_meta else None,
+        "attribution": catalog_meta["attribution"] if catalog_meta else None,
     }
 
 
@@ -673,7 +726,7 @@ def _serialize_external_entry(
 
 
 def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
-    releases = list_releases(organization)
+    releases = list_releases(organization, workspace)
     release_ids = [item["id"] for item in releases]
     release_meta: dict[str, tuple[datetime | None, dict[str, Any]]] = {}
     if release_ids:
@@ -684,6 +737,9 @@ def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
 
     usage_by_digest = _usage_counts_by_digest(organization)
     interest_by_key = _interest_summary_by_key(organization, user)
+    from simulate.services import rl_catalog_seed
+
+    catalog_by_name, catalog_by_suite_digest = rl_catalog_seed.catalog_metadata_index()
 
     entries: list[dict[str, Any]] = []
     for release in releases:
@@ -695,6 +751,8 @@ def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
                 manifest=manifest,
                 usage_by_digest=usage_by_digest,
                 interest_by_key=interest_by_key,
+                catalog_by_name=catalog_by_name,
+                catalog_by_suite_digest=catalog_by_suite_digest,
             )
         )
 
@@ -716,7 +774,7 @@ def _entry_exists_for_org(organization, workspace, entry_key: str) -> bool:
             .filter(entry_key=entry_key)
             .exists()
         )
-    releases = list_releases(organization)
+    releases = list_releases(organization, workspace)
     if not releases:
         return False
     manifests = {

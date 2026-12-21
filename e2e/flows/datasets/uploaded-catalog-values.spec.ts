@@ -28,14 +28,17 @@ test('DATA-E2E-001: uploaded dataset values can be discovered and filtered', {
   page.setDefaultTimeout(UI_READY);
   const name = `e2e-data1-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   await page.goto('/dashboard/develop', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: /^add dataset$/i }).first().click({ timeout: UI_READY });
-  await page.getByText('Upload a file (JSON, CSV)', { exact: true }).click({ timeout: UI_READY });
-  const dialog = page.getByRole('dialog').filter({ has: page.getByText('Upload a File', { exact: true }) });
+  // DevelopView.jsx and AddDatasetDrawer/UploadFileModal.jsx: New dataset, then
+  // Upload a file; the dialog previews the file and imports it on "Import 3 rows"
+  // (catalog-regions.csv holds three rows).
+  await page.getByRole('button', { name: 'New dataset', exact: true }).click({ timeout: UI_READY });
+  await page.getByText('Upload a file', { exact: true }).click({ timeout: UI_READY });
+  const dialog = page.getByRole('dialog', { name: 'Upload a file', exact: true });
   await uploadFixture(dialog.locator('input[type="file"]'), 'catalog-regions.csv');
-  await dialog.getByPlaceholder('Dataset Name').fill(name);
+  await dialog.getByPlaceholder('Dataset name', { exact: true }).fill(name);
   const uploaded = page.waitForResponse(r => r.url().endsWith(UPLOAD_PATH)
     && r.request().method() === 'POST', { timeout: UI_READY });
-  await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Import 3 rows', exact: true }).click();
   const response = await uploaded;
   expect(response.status()).toBe(200);
   const body = await response.json();
@@ -79,11 +82,12 @@ test('DATA-E2E-001: uploaded dataset values can be discovered and filtered', {
   await expect(page).toHaveURL(new RegExp(`/dashboard/develop/${datasetId}`), { timeout: UI_READY });
   const regionCells = page.locator(`.ag-row [col-id="${columnId}"]`);
   await expect(regionCells).toHaveText(['catalog-west', 'catalog-east', 'catalog-west'], { timeout: UI_READY });
-  await page.getByRole('button', { name: 'Column Size', exact: true }).click();
-  const medium = page.getByRole('button', { name: 'Medium', exact: true });
-  await medium.click();
-  await expect(medium).toBeHidden();
-  await expect(page.locator('.ag-center-cols-container .ag-row').first()).toHaveCSS('height', '140px');
+  await page.getByRole('button', { name: 'View options', exact: true }).click();
+  const tall = page.getByRole('button', { name: 'Tall (6 lines)', exact: true });
+  await tall.click();
+  await page.keyboard.press('Escape');
+  await expect(tall).toBeHidden();
+  await expect(page.locator('.ag-center-cols-container .ag-row').first()).toHaveCSS('height', '136px');
   // Dataset filters are unsaved in-memory state. Repeat the picker journey after
   // reload; persistence is not part of this catalog-discovery contract.
   for (const pass of ['initial', 'after-reload']) {
@@ -91,7 +95,7 @@ test('DATA-E2E-001: uploaded dataset values can be discovered and filtered', {
       await page.reload({ waitUntil: 'domcontentloaded' });
       await expect(regionCells).toHaveText(['catalog-west', 'catalog-east', 'catalog-west'], { timeout: UI_READY });
     }
-    await page.getByRole('button', { name: 'Filter', exact: true }).click();
+    await page.getByRole('button', { name: /^Filter(?:, \d+ active)?$/ }).click();
     await page.getByRole('button', { name: 'Property', exact: true }).first().click();
     await page.locator(`[data-filter-property-option="${columnId}"]`).click();
     await page.getByPlaceholder('Value', { exact: true }).click();

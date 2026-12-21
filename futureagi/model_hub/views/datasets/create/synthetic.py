@@ -2,8 +2,13 @@ import traceback
 import uuid
 
 import structlog
+from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+
 from model_hub.models.choices import CellStatus, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.contracts import (
@@ -21,18 +26,21 @@ from model_hub.serializers.develop_dataset_contracts import (
 )
 from model_hub.services.knowledge_base_scope import (
     KnowledgeBaseUnavailable,
+    knowledge_base_has_indexed_content,
     resolve_request_knowledge_base,
 )
 from model_hub.tasks.develop_dataset import (
+    clear_synthetic_generation_error,
     create_synthetic_dataset,
     generate_new_columns,
     generate_new_rows,
 )
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
-from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from model_hub.views.utils.dataset_limit import (
+    dataset_add_refusal,
+    dataset_row_limit_reached_response,
+)
 from model_hub.views.utils.synthetic_data import determine_data_type_syn_data
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
@@ -51,6 +59,126 @@ except ImportError:
     log_and_deduct_cost_for_resource_request = None
 
 logger = structlog.get_logger(__name__)
+
+SYNTHETIC_CONFIG_VERSION = 1
+SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL = "total"
+SYNTHETIC_NUM_ROWS_SEMANTICS_BATCH = "batch"
+
+
+def _coerce_non_negative_int(value):
+    """Return a non-negative integer for valid numeric values, else None."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None
+        try:
+            parsed = int(stripped)
+        except ValueError:
+            return None
+        return parsed if parsed >= 0 else None
+    return None
+
+
+def normalize_synthetic_dataset_config(raw_config, *, live_row_count=None):
+    """Return a backward- and forward-compatible view of ``synthetic_dataset_config``.
+
+    Tolerates:
+    - Legacy pre-versioned rows (no ``config_version`` / ``num_rows_semantics``
+      marker) where ``num_rows`` is an int, a numeric string, or missing/null.
+    - Batch-marked rows (``num_rows_semantics == "batch"`` or
+      ``config_version >= 2``) where ``num_rows`` may hold an append batch size
+      rather than total dataset rows; resolves ``num_rows`` to
+      ``total_num_rows`` or ``live_row_count`` so readers expecting total rows
+      never truncate existing rows on a round-trip save.
+    """
+    if not isinstance(raw_config, dict) or not raw_config:
+        return {}
+
+    config = dict(raw_config)
+    version = _coerce_non_negative_int(config.get("config_version"))
+    if version is None or version < 1:
+        version = SYNTHETIC_CONFIG_VERSION
+
+    raw_semantics = config.get("num_rows_semantics")
+    raw_num_rows = _coerce_non_negative_int(config.get("num_rows"))
+
+    is_batch_semantics = raw_semantics == SYNTHETIC_NUM_ROWS_SEMANTICS_BATCH or (
+        version >= 2 and raw_semantics != SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
+    )
+
+    if is_batch_semantics:
+        total_rows = _coerce_non_negative_int(config.get("total_num_rows"))
+        active_rows = (
+            max(int(live_row_count), 0) if live_row_count is not None else None
+        )
+        if total_rows is None:
+            if active_rows is not None:
+                total_rows = active_rows
+            else:
+                total_rows = raw_num_rows if raw_num_rows is not None else 0
+        elif active_rows is not None and total_rows < active_rows:
+            total_rows = active_rows
+        if "batch_num_rows" not in config and raw_num_rows is not None:
+            config["batch_num_rows"] = raw_num_rows
+        if "total_num_rows" in config:
+            config["total_num_rows"] = total_rows
+        config["num_rows"] = total_rows
+        config["num_rows_semantics"] = SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
+    else:
+        resolved_rows = raw_num_rows
+        if resolved_rows is None and live_row_count is not None:
+            resolved_rows = max(int(live_row_count), 0)
+        if resolved_rows is None:
+            resolved_rows = 0
+        config["num_rows"] = resolved_rows
+        config["num_rows_semantics"] = SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
+
+    config["config_version"] = version
+    return config
+
+
+def read_synthetic_dataset_config(dataset):
+    """Read and normalize ``dataset.synthetic_dataset_config`` without mutating DB state."""
+    raw_config = getattr(dataset, "synthetic_dataset_config", None)
+    if not isinstance(raw_config, dict) or not raw_config:
+        return {}
+
+    version = _coerce_non_negative_int(raw_config.get("config_version"))
+    raw_semantics = raw_config.get("num_rows_semantics")
+    raw_num_rows = _coerce_non_negative_int(raw_config.get("num_rows"))
+    is_batch_semantics = raw_semantics == SYNTHETIC_NUM_ROWS_SEMANTICS_BATCH or (
+        version is not None
+        and version >= 2
+        and raw_semantics != SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
+    )
+    needs_live_count = raw_num_rows is None or is_batch_semantics
+    live_row_count = (
+        Row.objects.filter(dataset=dataset, deleted=False).count()
+        if needs_live_count and getattr(dataset, "pk", None) is not None
+        else None
+    )
+    return normalize_synthetic_dataset_config(
+        raw_config,
+        live_row_count=live_row_count,
+    )
+
+
+def stamp_synthetic_dataset_config(
+    config_data,
+    *,
+    semantics=SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL,
+):
+    """Stamp ``config_version`` and ``num_rows_semantics`` on persisted config dicts."""
+    stamped = dict(config_data)
+    if stamped.get("kb_id"):
+        stamped["kb_id"] = str(stamped["kb_id"])
+    stamped["config_version"] = SYNTHETIC_CONFIG_VERSION
+    stamped["num_rows_semantics"] = semantics
+    return stamped
 
 
 def _request_organization(request):
@@ -95,9 +223,52 @@ def _knowledge_base_refusal(gm, request, validated_data):
     if not kb_id:
         return None
     try:
-        resolve_request_knowledge_base(kb_id, request)
+        kb = resolve_request_knowledge_base(kb_id, request)
     except KnowledgeBaseUnavailable:
         return gm.bad_request(get_error_message("KNOWLEDGE_BASE_NOT_FOUND"))
+    if not knowledge_base_has_indexed_content(kb):
+        return gm.bad_request(
+            "Knowledge base has no indexed files available for synthetic data generation."
+        )
+    return None
+
+
+def _synthetic_credentials_refusal(gm, request, organization):
+    """Return a structured 400 response when no synthetic LLM provider is configured.
+
+    Runs before usage deductions, dataset creation, or task enqueue so callers
+    receive an immediate actionable 4xx instead of an empty dataset that fails
+    asynchronously with SyntheticDataCredentialsError.
+    """
+    try:
+        from ee.agenthub.synthetic_data_agent.provider_resolver import (
+            SyntheticDataCredentialsError,
+            resolve_synthetic_llm_config,
+        )
+        from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (
+            DEFAULT_SDA_MODEL_CONFIG,
+        )
+    except ImportError:
+        return None
+
+    workspace = getattr(request, "workspace", None)
+    try:
+        resolve_synthetic_llm_config(
+            model_name=DEFAULT_SDA_MODEL_CONFIG.model_name,
+            provider=DEFAULT_SDA_MODEL_CONFIG.provider,
+            temperature=DEFAULT_SDA_MODEL_CONFIG.temperature,
+            max_tokens=DEFAULT_SDA_MODEL_CONFIG.max_tokens,
+            organization_id=str(organization.id) if organization else None,
+            workspace_id=str(workspace.id) if workspace else None,
+        )
+    except SyntheticDataCredentialsError as exc:
+        from rest_framework import status as drf_status
+
+        return gm.custom_error_response(
+            drf_status.HTTP_400_BAD_REQUEST,
+            str(exc),
+            code="SYNTHETIC_DATA_CREDENTIALS_REQUIRED",
+        )
     return None
 
 
@@ -165,6 +336,12 @@ class CreateSyntheticDataset(APIView):
             if kb_refusal is not None:
                 return kb_refusal
 
+            cred_refusal = _synthetic_credentials_refusal(
+                self._gm, request, organization
+            )
+            if cred_refusal is not None:
+                return cred_refusal
+
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
                     organization=organization,
@@ -189,7 +366,7 @@ class CreateSyntheticDataset(APIView):
                     call_log_row is None
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
             # dataset = Dataset.objects.create(name=dataset_name)
@@ -209,12 +386,12 @@ class CreateSyntheticDataset(APIView):
                         workspace=getattr(request, "workspace", None)
                     )
 
-                    # Store the validated_data for future editing
-                    config_data = validated_data.copy()
-                    if config_data.get("kb_id"):
-                        config_data["kb_id"] = str(config_data["kb_id"])
-
-                    dataset.synthetic_dataset_config = config_data
+                    # Store the validated_data with explicit schema version markers
+                    dataset.synthetic_dataset_config = stamp_synthetic_dataset_config(
+                        validated_data
+                    )
+                    dataset.failure_reason = None
+                    dataset.status = StatusType.RUNNING.value
                     dataset.save()
 
                     column_order = []
@@ -277,6 +454,15 @@ class CreateSyntheticDataset(APIView):
                         logger.exception(
                             f" ===== Error : {traceback.format_exc()} ===== "
                         )
+                        from model_hub.tasks.develop_dataset import (
+                            mark_synthetic_dataset_failed,
+                        )
+
+                        error_msg = get_error_message(
+                            "FAILED_TO_CREATE_SYNTHETIC_DATASET"
+                        )
+                        mark_synthetic_dataset_failed(dataset.id, error_msg)
+                        return self._gm.internal_server_error_response(error_msg)
 
                     return self._gm.success_response(
                         {
@@ -325,7 +511,7 @@ class GetSyntheticDatasetConfigView(APIView):
             return self._gm.success_response(
                 {
                     "message": "Synthetic dataset configuration retrieved successfully",
-                    "data": dataset.synthetic_dataset_config,
+                    "data": read_synthetic_dataset_config(dataset),
                 }
             )
 
@@ -374,62 +560,81 @@ class UpdateSyntheticDatasetConfigView(APIView):
             if kb_refusal is not None:
                 return kb_refusal
 
+            cred_refusal = _synthetic_credentials_refusal(
+                self._gm, request, _request_organization(request)
+            )
+            if cred_refusal is not None:
+                return cred_refusal
+
             task_manager = SyntheticTaskManager()
 
             if validated_data.get("regenerate"):
                 # Add regenerate flag when regenerate is true
                 task_manager.operation_regenerate_key(str(dataset_id), "add")
 
-                # Re-running full generation
-                # Clear and recreate everything
-                Column.objects.filter(dataset=dataset).delete()
-                Row.objects.filter(
-                    dataset=dataset
-                ).delete()  # This will cascade delete cells
-
-                column_order = []
-                column_config = {}
-                for column_data in validated_data["columns"]:
-                    data_type = determine_data_type_syn_data(column_data["data_type"])
-                    column = Column.objects.create(
-                        id=uuid.uuid4(),
-                        name=column_data["name"],
-                        data_type=data_type,
-                        source=SourceChoices.OTHERS.value,
-                        dataset=dataset,
-                        status=StatusType.RUNNING.value,
+                # Re-running full generation: soft-delete existing structure and
+                # recreate columns, rows, and cells atomically.
+                with transaction.atomic():
+                    now = timezone.now()
+                    Cell.objects.filter(dataset=dataset, deleted=False).update(
+                        deleted=True, deleted_at=now
                     )
-                    column_order.append(str(column.id))
-                    column_config[str(column.id)] = {
-                        "is_visible": True,
-                        "is_frozen": None,
-                    }
-
-                dataset.column_order = column_order
-                dataset.column_config = column_config
-                dataset.save()
-
-                for i in range(validated_data["num_rows"]):
-                    new_row = Row.objects.create(
-                        id=uuid.uuid4(), dataset=dataset, order=i
+                    Row.objects.filter(dataset=dataset, deleted=False).update(
+                        deleted=True, deleted_at=now
                     )
-                    for col_id in column_order:
-                        Cell.objects.create(
-                            id=uuid.uuid4(),
-                            dataset=dataset,
-                            column_id=col_id,
-                            row=new_row,
-                            value=None,
-                            status=CellStatus.RUNNING.value,
+                    Column.objects.filter(dataset=dataset, deleted=False).update(
+                        deleted=True, deleted_at=now
+                    )
+
+                    column_order = []
+                    column_config = {}
+                    for column_data in validated_data["columns"]:
+                        data_type = determine_data_type_syn_data(
+                            column_data["data_type"]
                         )
+                        column = Column.objects.create(
+                            id=uuid.uuid4(),
+                            name=column_data["name"],
+                            data_type=data_type,
+                            source=SourceChoices.OTHERS.value,
+                            dataset=dataset,
+                            status=StatusType.RUNNING.value,
+                        )
+                        column_order.append(str(column.id))
+                        column_config[str(column.id)] = {
+                            "is_visible": True,
+                            "is_frozen": None,
+                        }
 
-                config_data = dict(validated_data)
-                if config_data.get("kb_id"):
-                    config_data["kb_id"] = str(config_data["kb_id"])
-                dataset.synthetic_dataset_config = config_data
-                dataset.save()
+                    dataset.column_order = column_order
+                    dataset.column_config = column_config
+
+                    for i in range(validated_data["num_rows"]):
+                        new_row = Row.objects.create(
+                            id=uuid.uuid4(), dataset=dataset, order=i
+                        )
+                        for col_id in column_order:
+                            Cell.objects.create(
+                                id=uuid.uuid4(),
+                                dataset=dataset,
+                                column_id=col_id,
+                                row=new_row,
+                                value=None,
+                                status=CellStatus.RUNNING.value,
+                            )
+
+                    dataset.synthetic_dataset_config = stamp_synthetic_dataset_config(
+                        validated_data
+                    )
+                    if isinstance(dataset.dataset_config, dict):
+                        dataset.dataset_config.pop("synthetic_generation_error", None)
+                        dataset.dataset_config.pop("synthetic_generation_status", None)
+                    dataset.save()
 
                 request_uuid = task_manager.start_task(str(dataset.id))
+                # Clear again after registering request_uuid so a replaced run
+                # that failed before start_task cannot leave a stale error behind.
+                clear_synthetic_generation_error(dataset.id, request_uuid)
                 create_synthetic_dataset.delay(
                     validated_data=validated_data,
                     dataset_id=dataset.id,
@@ -483,7 +688,7 @@ class UpdateSyntheticDatasetConfigView(APIView):
                     call_log_row is None
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 
@@ -510,10 +715,15 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 col for col in existing_columns if col.name not in new_column_names
             ]
 
-            for column in columns_to_remove:
-                column.deleted = True
-                column.save()
-                Cell.objects.filter(column=column, dataset=dataset).update(deleted=True)
+            if columns_to_remove:
+                now = timezone.now()
+                for column in columns_to_remove:
+                    column.deleted = True
+                    column.deleted_at = now
+                    column.save(update_fields=["deleted", "deleted_at"])
+                    Cell.objects.filter(
+                        column=column, dataset=dataset, deleted=False
+                    ).update(deleted=True, deleted_at=now)
 
             newly_created_columns = []
             new_column_ids = []
@@ -626,10 +836,13 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 rows_to_remove_count = current_row_count - new_row_count
                 rows_to_remove = existing_rows.order_by("-order")[:rows_to_remove_count]
                 row_ids_to_remove = [r.id for r in rows_to_remove]
-                Row.objects.filter(id__in=row_ids_to_remove).update(deleted=True)
+                now = timezone.now()
+                Row.objects.filter(id__in=row_ids_to_remove, deleted=False).update(
+                    deleted=True, deleted_at=now
+                )
                 Cell.objects.filter(
-                    row_id__in=row_ids_to_remove, dataset=dataset
-                ).update(deleted=True)
+                    row_id__in=row_ids_to_remove, dataset=dataset, deleted=False
+                ).update(deleted=True, deleted_at=now)
 
             # Update column order and config
             current_column_order = dataset.column_order or []
@@ -656,10 +869,9 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 if Column.objects.filter(id=col_id, deleted=False).exists()
             }
 
-            config_data = validated_data.copy()
-            if config_data.get("kb_id"):
-                config_data["kb_id"] = str(config_data["kb_id"])
-            dataset.synthetic_dataset_config = config_data
+            dataset.synthetic_dataset_config = stamp_synthetic_dataset_config(
+                validated_data
+            )
             dataset.save()
 
             return self._gm.success_response(

@@ -121,8 +121,14 @@ test(
               coverage_unknown: true,
             });
           else expect(capture).toBeUndefined();
-          if (c.cost === null) expect(row?.cost, c.key).toBeNull();
-          else expect(row?.cost, c.key).toBeCloseTo(c.cost, 8);
+          if (c.cost === null) {
+            expect(row?.cost, c.key).toBeNull();
+            // A null cost is a missing price, reported apart from the amount.
+            expect([row?.cost_status, row?.price_known], c.key).toEqual([
+              "unknown",
+              false,
+            ]);
+          } else expect(row?.cost, c.key).toBeCloseTo(c.cost, 8);
         }
       });
       await test.step("UI exact trace set and grid known zero unknown costs", async () => {
@@ -160,20 +166,21 @@ test(
             )
             .innerText();
 
-          // CostCell.jsx: amounts 0.01..0.99 render four decimals, unlike the drawer.
+          // CostCell.jsx: formatExactMoney renders 2 decimals for cent-exact amounts;
+          // a null cost is an unknown price (cost_status "unknown"), not a blank.
           const gridExpected =
             c.cost === null
-              ? "-"
+              ? "Unknown"
               : c.cost === 0
                 ? "$0.00"
                 : c.cost === 0.6
-                  ? "$0.6000"
+                  ? "$0.60"
                   : c.cost === 0.5
-                    ? "$0.5000"
-                    : "$0.0500";
+                    ? "$0.50"
+                    : "$0.05";
           expect(text, c.key).toBe(
             c.key.startsWith("copilot")
-              ? `Observed-only · ${c.cost === null ? "Unknown" : gridExpected}`
+              ? `${c.cost === null ? "Unknown" : gridExpected}*`
               : gridExpected,
           );
         }

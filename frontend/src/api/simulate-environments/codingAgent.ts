@@ -159,6 +159,8 @@ export function useAttemptVerdict(
     // Only enabled with an id (an outside attempt is a stored Epoch).
     queryFn: () => getAttemptVerdict(fixId as string),
     enabled: isEnabled,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
       FIX_LIVE_STATES.has(query.state.data?.state ?? fix?.state ?? "")
         ? connected
@@ -189,7 +191,7 @@ export const usedTheRunsLastAttempt = (
 
 // The most credits an attempt's budget takes: the API's cap on budget_credits
 // (BUDGET_CREDITS_MAX); codingAgent.contract.test.ts holds the two equal.
-export const BUDGET_CREDITS_MAX = 50_000;
+export const BUDGET_CREDITS_MAX = 500;
 
 // What to do once an attempt is at that cap: a larger budget is refused.
 export const RUN_FEWER_SCENARIOS =

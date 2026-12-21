@@ -46,13 +46,15 @@ HAVE_YAML = importlib.util.find_spec("yaml") is not None  # CI installs PyYAML
 IMAGES = {
     "futureagi/Dockerfile.oss": {
         "licenses": WITH_EE,
-        "user": "root",
+        "user": "1000:1000",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         "floating": set(),
     },
     "deploy/standalone/Dockerfile": {
         "licenses": WITH_EE,
+        # Root is a documented exception: bin/start hands /data to uid 10001
+        # and drops to it before any program runs.
         "user": "root",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
@@ -67,7 +69,7 @@ IMAGES = {
     },
     "frontend/Dockerfile": {
         "licenses": APACHE,
-        "user": "root",
+        "user": "101:101",
         "stopsignal": "SIGQUIT",
         "healthcheck": True,
         "floating": set(),
@@ -97,7 +99,7 @@ IMAGES = {
     },
     "futureagi/code-executor/Dockerfile": {
         "licenses": APACHE,
-        "user": "root",
+        "user": "65534:65534",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         # An immutable version tag, published before the release builds this.
@@ -513,7 +515,7 @@ class BackendVariants(unittest.TestCase):
         expected = {
             "IMAGE_VARIANT": "standard",
             "EXTRAS": STANDARD_EXTRAS,
-            "FFMPEG_FLAVOR": "debian",
+            "FFMPEG_FLAVOR": "minimal",
             "WITH_GIT": "true",
             "WITH_UV": "true",
             "SLIM_SITE_PACKAGES": "0",
@@ -523,6 +525,10 @@ class BackendVariants(unittest.TestCase):
         self.assertEqual(resolved(), expected)
         self.assertEqual(resolved(IMAGE_VARIANT=""), expected)
         self.assertEqual(resolved(IMAGE_VARIANT="standard"), expected)
+
+    def test_standard_can_still_select_debian_ffmpeg(self):
+        got = resolved(IMAGE_VARIANT="standard", FFMPEG_FLAVOR="debian")
+        self.assertEqual(got["FFMPEG_FLAVOR"], "debian")
 
     def test_slim_is_the_lean_build(self):
         self.assertEqual(
@@ -624,6 +630,26 @@ class BackendVariants(unittest.TestCase):
                 self.assertEqual(aliases[f"ffmpeg-{variant}"], f"ffmpeg-{flavor}")
         for flavor in ("minimal", "debian", "none"):
             self.assertIn(f"ffmpeg-{flavor}", aliases)
+
+    def test_release_and_handoff_checks_expect_the_variant_defaults(self):
+        variants = {v: resolved(IMAGE_VARIANT=v) for v in ("standard", "slim")}
+        flavors = {v: got["FFMPEG_FLAVOR"] for v, got in variants.items()}
+        workflow = (WORKFLOWS / "release-backend.yml").read_text(encoding="utf-8")
+        (expected,) = re.findall(r"^ +EXPECTED_FFMPEG_FLAVOR: (.+)$", workflow, re.M)
+        # One constant serves both variants, so they must share a flavor.
+        self.assertEqual(flavors["standard"], flavors["slim"])
+        self.assertEqual(expected, flavors["standard"])
+        # The E2E handoff proves the loaded image is standard, not slim.
+        handoff = (ROOT / ".github" / "scripts" / "image_handoff.py").read_text(
+            encoding="utf-8"
+        )
+        (marker,) = re.findall(r'ffmpeg-flavor\)" = (\w+);', handoff)
+        self.assertEqual(marker, flavors["standard"])
+        for tool, arg in (("uv", "WITH_UV"), ("git", "WITH_GIT")):
+            with self.subTest(tool=tool):
+                self.assertIn(f"command -v {tool} >/dev/null;", handoff)
+                self.assertEqual(variants["standard"][arg], "true")
+                self.assertEqual(variants["slim"][arg], "false")
 
     def test_variant_args_default_to_the_variant(self):
         steps = instructions(BACKEND)
@@ -1327,6 +1353,27 @@ class NonRootBackend(unittest.TestCase):
                 if path.startswith("tfc/"):
                     self.assertIn(path, mkdir.split())
 
+    def test_the_code_directories_stay_root_owned(self):
+        # Python imports from the project root, so only the paths above may be
+        # appuser's: never /app or the project root, where the app could add
+        # a module that a later process imports.
+        runs = [rest for keyword, rest in final_stage(BACKEND) if keyword == "RUN"]
+        # Any spelling: options before the owner, and the user by name or uid.
+        owner = r"(?:appuser|1000)(?::(?:appuser|1000)?)?"
+        chowns = [
+            targets.split()
+            for run in runs
+            for targets in re.findall(
+                rf"\bchown\s+(?:-{{1,2}}[A-Za-z-]+\s+)*{owner}\s+([^&;|]+)", run
+            )
+        ]
+        code_dirs = (".", "./", "/app", "/app/", "/app/backend", "/app/backend/")
+        self.assertTrue(chowns)
+        for targets in chowns:
+            with self.subTest(targets=targets):
+                for code_dir in code_dirs:
+                    self.assertNotIn(code_dir, targets)
+
 
 class VerifyImageContents(unittest.TestCase):
     """scripts/verify-image-contents.sh picks its checks by variant; a fake
@@ -1444,7 +1491,7 @@ if [ "$1" = run ] && [ "${10}" = -ec ]; then
         dec="$dec speex cinepak prores wavpack libaom_av1"
       fi
       case "$*" in
-        -version) echo "$tool version 7.1.5 Copyright"
+        -version) echo "$tool version 7.1.6 Copyright"
           q=$(printf "\047")
           echo "configuration: --disable-everything --enable-encoder=$q$(echo "$enc" | tr " " ,)$q --enable-decoder=$q$(echo "$dec" | tr " " ,)$q ${EXTRA_CONFIG:-}" ;;
         *-demuxers) echo " D   wav WAV"; if [ "${OLD_PAIR:-}" != yes ] &&
@@ -1481,12 +1528,16 @@ exit 0
                 "DOCKER_LOG": str(Path(tmp) / "log"),
                 "OSS_IMAGE": image,
                 "FAKE_VARIANT": "slim" if image.endswith("-slim") else "standard",
-                "FAKE_BIN": "/usr/local/bin" if image.endswith("-slim") else "/usr/bin",
                 "FAKE_VERSION": version,
                 "OLD_ENC": self.OLD_ENC,
                 "OLD_DEC": self.OLD_DEC,
                 **env,
             }
+            # Binaries sit where the flavor the verifier expects puts them.
+            flavor = self.expected_flavor(image, version, environment)
+            environment.setdefault(
+                "FAKE_BIN", "/usr/bin" if flavor == "debian" else "/usr/local/bin"
+            )
             proc = subprocess.run(
                 [
                     "bash",
@@ -1502,6 +1553,24 @@ exit 0
             log = Path(tmp) / "log"
             proc.docker_log = log.read_text(encoding="utf-8") if log.exists() else ""
             return proc
+
+    def expected_flavor(self, image: str, version: str, environment: dict) -> str:
+        proc = subprocess.run(
+            [
+                "python3",
+                "-I",
+                str(self.repo / "scripts" / "oss-media-contract.py"),
+                version,
+                image,
+                environment.get("OSS_VARIANT", ""),
+                environment.get("EXPECTED_FFMPEG_FLAVOR", ""),
+            ],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.stdout.split()[1] if proc.returncode == 0 else ""
 
     def test_empty_duplicate_codec_option_is_rejected(self):
         for option in ("--enable-encoder=", "--enable-decoder="):
@@ -1544,9 +1613,17 @@ exit 0
                 self.assertIn("FAIL: Active ffmpeg and ffprobe", proc.stdout)
 
     def test_replaced_debian_ffprobe(self):
-        proc = self.run_script(
-            "futureagi/future-agi:v1.59.1", BAD_CHECKSUM="usr/bin/ffprobe"
+        # A `--build-arg FFMPEG_FLAVOR=debian` build: dpkg md5sums are checked.
+        debian = dict(
+            OSS_VARIANT="standard", EXPECTED_FFMPEG_FLAVOR="debian", FAKE_BIN="/usr/bin"
         )
+        image = "futureagi/future-agi:local"
+        intact = self.run_script(image, **debian)
+        self.assertEqual(intact.returncode, 0, intact.stdout + intact.stderr)
+        self.assertIn(
+            "PASS: Active ffmpeg and ffprobe match expected debian", intact.stdout
+        )
+        proc = self.run_script(image, BAD_CHECKSUM="usr/bin/ffprobe", **debian)
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertIn("FAIL: Active ffmpeg and ffprobe", proc.stdout)
 
@@ -1617,7 +1694,7 @@ exit 0
     def test_historical_media_does_not_require_later_runtime_features(self):
         for tag, missing in [
             ("v1.42.0", {"FAKE_VERSION": ""}),
-            ("v1.56.1", {"MISSING_PII": "yes"}),
+            ("v1.56.1", {"MISSING_PII": "yes", "OLD_PAIR": "yes"}),
         ]:
             with self.subTest(tag=tag):
                 proc = self.run_script(
@@ -1695,7 +1772,7 @@ exit 0
         proc = self.run_script(
             "futureagi/future-agi:v2.0.0-slim",
             OSS_VARIANT="standard",
-            EXPECTED_FFMPEG_FLAVOR="debian",
+            EXPECTED_FFMPEG_FLAVOR="minimal",
         )
         self.assertEqual(proc.returncode, 1)
         self.assertIn("FAIL: Has uv", proc.stdout)
@@ -1706,11 +1783,11 @@ exit 0
 
     def test_wrong_flavor_fails_even_when_binaries_agree_with_each_other(self):
         proc = self.run_script(
-            "futureagi/future-agi:v2.0.0", version="v2.0.0", FAKE_BIN="/usr/local/bin"
+            "futureagi/future-agi:v2.0.0", version="v2.0.0", FAKE_BIN="/usr/bin"
         )
         self.assertEqual(proc.returncode, 1)
         self.assertIn(
-            "FAIL: Active ffmpeg and ffprobe match expected debian", proc.stdout
+            "FAIL: Active ffmpeg and ffprobe match expected minimal", proc.stdout
         )
 
     def test_digest_requires_independent_variant_and_flavor(self):
@@ -1761,7 +1838,7 @@ BUNDLED_BINARIES = (
     "fi-collector",
     "agentcc-gateway",
     "temporal",
-    "minio",
+    "versitygw",
     "redis-server",
     "nginx",
     "supervisord",
@@ -1811,13 +1888,13 @@ class StandaloneVerifyBinaries(unittest.TestCase):
     def test_a_missing_foreign_or_broken_binary_fails(self):
         binaries = dict.fromkeys(BUNDLED_BINARIES, STARTS)
         del binaries["nginx"]
-        binaries["minio"] = elf_header(0xB7)  # aarch64 on an x86_64 host
+        binaries["versitygw"] = elf_header(0xB7)  # aarch64 on an x86_64 host
         binaries["temporal"] = elf_header(0x3E)  # right machine, cannot exec
         code, out = self.run_script(binaries)
         failures = code.splitlines()
         self.assertEqual(len(failures), 3, code)
         self.assertIn("nginx: not on PATH", failures)
-        self.assertIn("minio: built for another architecture", failures)
+        self.assertIn("versitygw: built for another architecture", failures)
         self.assertTrue(any(line.startswith("temporal: ") for line in failures))
         self.assertEqual(out.count("ok  "), len(BUNDLED_BINARIES) - 3)
 
@@ -1842,8 +1919,10 @@ class CodeExecutorBasePin(unittest.TestCase):
     """scripts/code-executor-base-pin.sh, the one parse of the base tag
     futureagi/code-executor/Dockerfile pins (backend-ci.yml, release-images.yml)."""
 
-    def pin(self, arg_line: str | None = None) -> subprocess.CompletedProcess:
-        args = ["bash", str(BASE_PIN)]
+    def pin(
+        self, arg_line: str | None = None, flags: tuple[str, ...] = ()
+    ) -> subprocess.CompletedProcess:
+        args = ["bash", str(BASE_PIN), *flags]
         with tempfile.TemporaryDirectory() as tmp:
             if arg_line is not None:
                 dockerfile = Path(tmp) / "Dockerfile"
@@ -1878,6 +1957,24 @@ class CodeExecutorBasePin(unittest.TestCase):
             with self.subTest(ref=ref):
                 proc = self.pin(f"  ARG CODE_EXECUTOR_BASE={ref}")
                 self.assertEqual((proc.returncode, proc.stdout), (0, f"{version}\n"))
+
+    def test_digest_prints_the_pinned_digest_or_an_empty_line(self):
+        # backend-ci.yml passes it to scripts/code-executor-base-pin-check.py,
+        # which requires a pinned digest to be the index the tag resolves to.
+        digest = "sha256:" + "a" * 64
+        for ref, printed in (
+            ("futureagi/code-executor-base:v1.2.3", ""),
+            (f"futureagi/code-executor-base:v1.2.3@{digest}", digest),
+            (f"futureagi/code-executor-base:v1.2.3-rc.1@{digest}", digest),
+        ):
+            with self.subTest(ref=ref):
+                proc = self.pin(f"ARG CODE_EXECUTOR_BASE={ref}", ("--digest",))
+                self.assertEqual((proc.returncode, proc.stdout), (0, f"{printed}\n"))
+        proc = self.pin(
+            "ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:latest", ("--digest",)
+        )
+        self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+        self.assertIn("::error file=", proc.stderr)
 
     def test_anything_else_fails_with_an_annotation(self):
         for line in (
@@ -2285,7 +2382,7 @@ class FrontendEntrypoint(unittest.TestCase):
     def test_default_listener_is_http_only(self):
         result, listen = self.run_entrypoint()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(listen, "listen 80;\nlisten [::]:80;\n")
+        self.assertEqual(listen, "listen 8080;\nlisten [::]:8080;\n")
 
     def test_config_js_writes_and_escapes_ui_feature_flags(self):
         def generate(**settings):
@@ -2311,19 +2408,31 @@ class FrontendEntrypoint(unittest.TestCase):
 
         default_config = generate()
         self.assertIn('  VITE_INSIGHTS_HUB: "",\n', default_config)
+        self.assertIn('  VITE_TOPICS_TAB: "",\n', default_config)
+        self.assertIn('  VITE_TOPICS_EXPLORE: "",\n', default_config)
+        self.assertIn('  VITE_WHY_EXPLAINER: "",\n', default_config)
         self.assertIn('  VITE_SKILL_TRACES: "",\n', default_config)
 
         enabled_config = generate(
             VITE_INSIGHTS_HUB="on",
+            VITE_TOPICS_TAB="on",
+            VITE_TOPICS_EXPLORE="on",
+            VITE_WHY_EXPLAINER="on",
             VITE_SKILL_TRACES="true",
         )
         self.assertIn('  VITE_INSIGHTS_HUB: "on",\n', enabled_config)
+        self.assertIn('  VITE_TOPICS_TAB: "on",\n', enabled_config)
+        self.assertIn('  VITE_TOPICS_EXPLORE: "on",\n', enabled_config)
+        self.assertIn('  VITE_WHY_EXPLAINER: "on",\n', enabled_config)
         self.assertIn('  VITE_SKILL_TRACES: "true",\n', enabled_config)
 
         tricky_hub = 'on";window.__pwned=1;//\\tail'
         tricky_skills = 'true\\"\\\\end'
         escaped_config = generate(
             VITE_INSIGHTS_HUB=tricky_hub,
+            VITE_TOPICS_TAB=tricky_hub,
+            VITE_TOPICS_EXPLORE=tricky_skills,
+            VITE_WHY_EXPLAINER=tricky_hub,
             VITE_SKILL_TRACES=tricky_skills,
         )
         self.assertIn(
@@ -2331,7 +2440,19 @@ class FrontendEntrypoint(unittest.TestCase):
             escaped_config,
         )
         self.assertIn(
+            '  VITE_TOPICS_TAB: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_WHY_EXPLAINER: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
             '  VITE_SKILL_TRACES: "true\\\\\\"\\\\\\\\end",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_TOPICS_EXPLORE: "true\\\\\\"\\\\\\\\end",\n',
             escaped_config,
         )
         if shutil.which("node"):
@@ -2352,6 +2473,9 @@ class FrontendEntrypoint(unittest.TestCase):
             values = json.loads(parsed.stdout)
             self.assertEqual(values["VITE_INSIGHTS_HUB"], tricky_hub)
             self.assertEqual(values["VITE_SKILL_TRACES"], tricky_skills)
+            self.assertEqual(values["VITE_TOPICS_TAB"], tricky_hub)
+            self.assertEqual(values["VITE_TOPICS_EXPLORE"], tricky_skills)
+            self.assertEqual(values["VITE_WHY_EXPLAINER"], tricky_hub)
 
     def test_requires_at_least_one_listener_and_tls_files(self):
         result, _ = self.run_entrypoint(
@@ -2399,7 +2523,7 @@ class FrontendEntrypoint(unittest.TestCase):
                 FRONTEND_TLS_RELOAD_INTERVAL="1",
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertNotIn("listen 80;", listen)
+            self.assertNotIn("listen 8080;", listen)
             self.assertIn("listen 8443 ssl;", listen)
             self.assertIn("listen [::]:8443 ssl;", listen)
             self.assertIn("ssl_protocols TLSv1.2 TLSv1.3;", listen)
@@ -2634,8 +2758,31 @@ class NginxSecurityHeaders(unittest.TestCase):
                 "X-Frame-Options",
                 "Referrer-Policy",
                 "Permissions-Policy",
+                "Content-Security-Policy",
             ],
         )
+
+    def test_content_security_policy_directives(self):
+        text = SECURITY_HEADERS.read_text(encoding="utf-8")
+        helm_text = (
+            ROOT / "deploy/helm/futureagi/files/frontend/security-headers.conf"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(text, helm_text)
+        match = re.search(r'add_header Content-Security-Policy "([^"]+)" always;', text)
+        self.assertIsNotNone(match, "Content-Security-Policy header must be present")
+        csp = match.group(1)
+        for directive in (
+            "default-src 'self'",
+            "base-uri 'self'",
+            "object-src 'none'",
+            "frame-ancestors 'none'",
+        ):
+            self.assertIn(directive, csp)
+        # Never permit arbitrary third-party script origins.
+        script_src = re.search(r"script-src ([^;]+)", csp)
+        self.assertIsNotNone(script_src)
+        self.assertNotIn("https:", script_src.group(1).split())
+        self.assertNotIn("*", script_src.group(1).split())
 
 
 class NginxAccessLog(unittest.TestCase):
@@ -2643,9 +2790,7 @@ class NginxAccessLog(unittest.TestCase):
 
     def test_the_frontend_image_logs_paths_without_query_or_referrer(self):
         text = nginx_config("frontend/nginx.conf")
-        formats = dict(
-            re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text)
-        )
+        formats = dict(re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text))
         servers = nginx_blocks(text, "server")
         self.assertEqual(len(servers), 1)
         used = re.findall(r"access_log\s+\S+\s+(\S+);", servers[0])
@@ -2743,6 +2888,10 @@ class Workflows(unittest.TestCase):
         self.assertEqual(
             manifest["uses"], "./.github/workflows/release-update-manifest.yml"
         )
+        # OME-1646: the release gate runs the full backend suite at the tag
+        # (test_image_release_backend_gate.py); it builds no image.
+        gate = jobs.pop("backend_tests")
+        self.assertEqual(gate["uses"], "./.github/workflows/backend-ci.yml")
         for name, job in jobs.items():
             if "uses" in job:
                 with self.subTest(job=name):
@@ -2870,6 +3019,7 @@ class Workflows(unittest.TestCase):
             [
                 "guard",
                 "approve",
+                "backend_tests",
                 "build",
                 "serving-gpu",
                 "code-executor-base",
@@ -2994,7 +3144,7 @@ class Workflows(unittest.TestCase):
         # futureagi/standalone is FROM the -slim digest; nothing else is.
         self.assertEqual(
             jobs["standalone-inputs"]["needs"],
-            ["guard", "approve", "build", "backend-slim"],
+            ["guard", "approve", "backend_tests", "build", "backend-slim"],
         )
         pin = jobs["standalone-inputs"]["steps"][-1]["run"]
         self.assertIn('pin BACKEND_IMAGE futureagi/future-agi "${VERSION}-slim"', pin)
@@ -3146,6 +3296,7 @@ class Workflows(unittest.TestCase):
             "simulation-runner": "simulation-runner",
             "dispatch-ee": "ee",
             "release-worker": "bump",
+            "release-insights-agent": "bump",
             "dispatch-docs": "docs",
             "helm-chart": "helm-chart",
             "build-digests": "update-manifest",
@@ -3180,6 +3331,69 @@ class Workflows(unittest.TestCase):
         for built in ("release-worker", "dispatch-ee", "simulation-runner"):
             with self.subTest(job="bump-deployment", built=built):
                 self.assertIn(f"needs.{built}.result == 'success'", bump)
+        # The Insights agent is optional until vars.INSIGHTS_AGENT_RELEASE_REF
+        # is set: the bump takes its outputs but never its result, the job
+        # never fails the run by itself, and its outputs come only from the
+        # registry-verified step. The per-region pin step decides the rest.
+        agent = jobs["release-insights-agent"]
+        agent_if = " ".join(agent["if"].split())
+        self.assertIn("release-insights-agent", jobs["bump-deployment"]["needs"])
+        self.assertNotIn("needs.release-insights-agent.result", bump)
+        self.assertIs(agent["continue-on-error"], True)
+        self.assertIn("vars.INSIGHTS_AGENT_RELEASE_REF != ''", agent_if)
+        for built in ("build", "backend", "code-executor"):
+            with self.subTest(job="release-insights-agent", built=built):
+                self.assertIn(f"needs.{built}.result == 'success'", agent_if)
+        for output in ("digest", "source_sha"):
+            with self.subTest(output=output):
+                self.assertEqual(
+                    agent["outputs"][output],
+                    "${{ steps.verified.outputs." + output + " }}",
+                )
+        self.assertEqual(agent["steps"][-1]["id"], "verified")
+        steps = jobs["bump-deployment"]["steps"]
+        (pin,) = [s for s in steps if s.get("name") == "Pin the Insights agent per region"]
+        (opened,) = [s for s in steps if s.get("name") == "Open bump PR"]
+        (verify,) = [
+            s
+            for s in steps
+            if s.get("name") == "Verify no platform image was left behind"
+        ]
+        # Gate off: the pin step does not run at all, so no values file is
+        # touched by Insights logic and every region gets the plain bump.
+        self.assertEqual(pin["if"], "vars.INSIGHTS_AGENT_RELEASE_REF != ''")
+        self.assertIn("release-insights-agent.py region", pin["run"])
+        # Gate on: an enabled region with no verified agent image fails the
+        # step (region_action exits 1); nothing holds a region back, and the
+        # verify and PR steps cover both regions' values files.
+        for step in (pin, verify, opened):
+            for held in (
+                "hold)",
+                "git checkout --",
+                "INSIGHTS_HELD",
+                "BUMPED_VALUES_FILES",
+                "INSIGHTS_DRAIN",
+                "gh pr comment",
+            ):
+                with self.subTest(step=step["name"], held=held):
+                    self.assertNotIn(held, step["run"])
+        self.assertIn("exit 1", pin["run"])
+        for values in (
+            "eu/gcp/deployment/values.yaml",
+            "us/gcp/deployment/values.yaml",
+        ):
+            with self.subTest(values=values):
+                self.assertIn(values, verify["run"])
+        self.assertIn(
+            "git add eu/gcp/deployment/values.yaml us/gcp/deployment/values.yaml",
+            opened["run"],
+        )
+        self.assertIn("${INSIGHTS_PINNED_REGIONS:+", opened["run"])
+        # Malformed input still stops the job before the PR.
+        self.assertNotIn("continue-on-error", pin)
+        self.assertNotIn("continue-on-error", jobs["bump-deployment"])
+        self.assertLess(steps.index(pin), steps.index(verify))
+        self.assertLess(steps.index(verify), steps.index(opened))
         # The runner's base: the backend this run built, else the registry's.
         (digest,) = [
             s for s in jobs["resolve-sdk"]["steps"] if s.get("id") == "backend"

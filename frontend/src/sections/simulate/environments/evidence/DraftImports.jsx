@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { Box, Collapse, Link, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Button, Collapse, Link, Stack, Tooltip, Typography } from "@mui/material";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useSnackbar } from "notistack";
 import { ConfirmDialog } from "src/components/custom-dialog";
@@ -78,7 +78,7 @@ export default function DraftImports({ envId, onResume }) {
         >
           <Iconify
             icon="solar:inbox-in-linear"
-            width={15}
+            width={14}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Typography
@@ -93,16 +93,15 @@ export default function DraftImports({ envId, onResume }) {
           >
             {`${waitingDrafts.toLocaleString("en-US")} drafted ${waitingDrafts === 1 ? "scenario" : "scenarios"} waiting for your review`}
           </Typography>
-          <Link
-            component="button"
-            underline="always"
-            sx={{ typography: "s1", fontWeight: 500 }}
+          <Button
+            size="small"
+            variant="outlined"
             onClick={() =>
               onResume(primary.id, { drafting: isDraftingOnly(primary) })
             }
           >
             Review
-          </Link>
+          </Button>
           <Link
             component="button"
             sx={{ typography: "s3" }}
@@ -155,24 +154,24 @@ export default function DraftImports({ envId, onResume }) {
                   EVIDENCE_COPY.imported(fToNow(item.created_at)),
                 ].join(" · ")}
               </Typography>
-              <Link
-                component="button"
-                sx={{ typography: "s1" }}
+              <Button
+                size="small"
+                variant="outlined"
                 onClick={() =>
                   onResume(item.id, { drafting: isDraftingOnly(item) })
                 }
               >
                 {EVIDENCE_COPY.resume}
-              </Link>
+              </Button>
               <Tooltip
                 title={item.can_discard ? "" : EVIDENCE_COPY.discardBusy}
               >
                 <span>
                   {/* Plain: red appears only on the confirm's button. */}
-                  <Link
-                    component="button"
-                    sx={{ typography: "s1" }}
-                    color="text.secondary"
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    sx={{ color: "text.secondary" }}
                     disabled={!item.can_discard}
                     onClick={() => {
                       discard.reset();
@@ -180,7 +179,7 @@ export default function DraftImports({ envId, onResume }) {
                     }}
                   >
                     {EVIDENCE_COPY.discard}
-                  </Link>
+                  </Button>
                 </span>
               </Tooltip>
             </Stack>

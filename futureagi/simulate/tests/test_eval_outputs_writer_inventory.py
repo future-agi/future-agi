@@ -80,6 +80,7 @@ class Filed(NamedTuple):
 
 _VIEWS = "simulate/views/run_test.py"
 _EXECUTOR = "simulate/services/test_executor.py"
+_SMALL = "simulate/temporal/activities/small.py"
 _XL = "simulate/temporal/activities/xl.py"
 
 WRITERS = {
@@ -95,11 +96,10 @@ WRITERS = {
         "sets each chosen eval's slot pending to grade it again, under the "
         "calls' lock: run-new-evals and editing an eval with run set",
     ),
-    f"{_VIEWS}::CallExecutionRerunView.post": Filed(
-        KEEPS, "eval-only rerun of chosen calls: empties each call's slots"
-    ),
-    f"{_VIEWS}::TestExecutionRerunView._prepare_call_executions_for_rerun_bulk": Filed(
-        KEEPS, "eval-only rerun of whole runs: empties each call's slots"
+    "simulate/services/call_rerun.py::stage_eval_only_calls_locked": Filed(
+        KEEPS,
+        "eval-only rerun of chosen calls or whole runs: locks calls and empties "
+        "each call's platform slots while keeping replaced verdicts",
     ),
     # --- putting back ---------------------------------------------------------
     "simulate/services/call_rerun.py::restore_eval_only_rerun_state": Filed(
@@ -117,17 +117,25 @@ WRITERS = {
         "a failed harness dispatch: puts back what its own placeholder replaced; "
         "the request's rows stay, as the job may still run",
     ),
+    "simulate/services/run_calibration.py::_put_back": Filed(
+        PUTS_BACK,
+        "a calibration re-grade that raised: puts back the verdict pend_evals "
+        "replaced for that call; the kept copy stays",
+    ),
     # --- graders ----------------------------------------------------------------
-    f"{_EXECUTOR}::TestExecutor._run_single_simulate_evaluation": Filed(
+    "simulate/services/scoring_status.py::locked_store_eval_row": Filed(
         GRADES,
-        "dispatched behind the first-grading latch or after one of the KEEPS "
-        "routes; with skip_existing a stored verdict is left alone",
+        "single-row-locked merge of one grader row through store_eval_row; "
+        "callers are audited by test_only_filed_graders_write_through_locked_store_eval_row",
     ),
     f"{_XL}::_run_single_evaluation": Filed(
         GRADES, "the Temporal grader; dispatched as the one above"
     ),
     f"{_XL}::_run_evaluations_standalone": Filed(
-        GRADES, "marks evals skipped when the call has no transcript, as above"
+        GRADES,
+        "marks evals skipped when the call has no transcript, or failed when "
+        "grading raises without a stored row, leaving existing dict rows and "
+        "cancelled, in-call-phase, or restaged rows untouched",
     ),
     f"{_EXECUTOR}::TestExecutor._mark_processing_skipped_for_eval_rerun": Filed(
         GRADES, "the grader's skip outcome; skip_existing keeps a stored verdict"
@@ -137,33 +145,23 @@ WRITERS = {
         "marks evals not run when the call errored; skip_existing keeps a "
         "stored verdict",
     ),
-    f"{_EXECUTOR}::TestExecutor._mark_eval_left_to_the_harness": Filed(
-        GRADES, "the grader's outcome for a harness column it cannot grade"
-    ),
-    "simulate/services/evaluation_denials.py::record_evaluation_denial": Filed(
-        GRADES, "the grader's outcome when grading is refused for usage or credits"
-    ),
-    "simulate/utils/processing_outcomes.py::record_missing_eval_input": Filed(
-        GRADES,
-        "the grader's outcome when an eval's input is empty: a not-graded row "
-        "through store_eval_row, so a harness result keeps its place; "
-        "dispatched as the graders above",
-    ),
     "simulate/services/alk_simulate_ingestion.py::_apply_harness_evaluation_outputs": Filed(
         GRADES, "the harness's own verdicts, arriving with the call's result"
+    ),
+    "simulate/services/alk_simulate_ingestion.py::_skip_harness_evals_without_agent": Filed(
+        GRADES,
+        "withholds passing harness verdicts into skipped payloads when the agent never answered",
     ),
     "simulate/services/hosted_harness_ingestion.py::_apply_receipt_to_call": Filed(
         GRADES,
         "saves the harness's own verdicts that _apply_harness_evaluation_outputs "
         "wrote into the slots, with the rest of the hosted call's receipt",
     ),
-    "simulate/temporal/activities/small.py::persist_processing_skip_state": Filed(
+    f"{_SMALL}::_persist_processing_skip_state_locked": Filed(
         GRADES,
-        "the call workflow's failure step: overwrites only what the current "
-        "attempt wrote, and the verdicts the rerun replaced were kept by its "
-        "route. Known loss: verdicts that attempt wrote before failing. A "
-        "failure step does as little as it can, so it gets no write; the later "
-        "fix is to mark only slots that hold no verdict",
+        "the call workflow's failure step under a row lock: fenced by eval-only "
+        "owner stamp, skips slots holding a sealed platform or harness verdict, "
+        "restores held harness results, and marks only unsealed slots skipped",
     ),
     # --- placeholders -------------------------------------------------------------
     "simulate/services/scoring_status.py::close_due_scoring": Filed(
@@ -530,6 +528,23 @@ def test_every_writer_of_eval_outputs_is_filed():
     assert all(filed.reason for filed in WRITERS.values())
 
 
+def test_standalone_grader_guards_its_failure_row_fallback():
+    standalone_names = _names_used(_function(_XL, "_run_evaluations_standalone"))
+    assert {
+        "_can_write_standalone_failure_rows",
+        "_has_existing_eval_row",
+        "REASON_EVAL_GRADING_FAILED",
+        "REASON_EVAL_RESULT_NOT_SAVED",
+    } <= standalone_names
+    gate_names = _names_used(_function(_XL, "_can_write_standalone_failure_rows"))
+    assert {
+        "CANCELLING",
+        "CANCELLED",
+        "_CALL_PHASE_STATUSES",
+        "_staged_at_token",
+    } <= gate_names
+
+
 def test_every_path_that_replaces_a_verdict_keeps_it_through_the_one_function():
     missing = []
     for key, filed in WRITERS.items():
@@ -545,6 +560,16 @@ def test_both_routes_that_grade_again_go_through_the_one_pending_step():
     assert _callers_of("pend_evals") == {
         "simulate/services/run_regrade.py::regrade_run_evals",
         f"{_VIEWS}::UpdateEvalConfigView.post",
+        "simulate/services/run_calibration.py::regrade_labelled_calls",
+    }
+
+
+def test_only_filed_graders_write_through_locked_store_eval_row():
+    assert _callers_of("locked_store_eval_row") == {
+        f"{_EXECUTOR}::TestExecutor._run_single_simulate_evaluation",
+        f"{_EXECUTOR}::TestExecutor._mark_eval_left_to_the_harness",
+        "simulate/services/evaluation_denials.py::record_evaluation_denial",
+        "simulate/utils/processing_outcomes.py::record_missing_eval_input",
     }
 
 
@@ -811,9 +836,21 @@ DISPATCHERS = {
         "grades again",
         "editing an eval with run set: after pend_evals kept each verdict",
     ),
-    f"{_EXECUTOR}::run_new_evals_on_call_executions_task": Filed(
+    "simulate/services/run_calibration.py::_grade_call": Filed(
         "skip_existing=False",
-        "the job of the two filed above; it grades only the slots they set pending",
+        "grader calibration: grades only the labelled calls' slots that "
+        "regrade_labelled_calls set pending through pend_evals, which kept "
+        "each verdict first",
+    ),
+    "simulate/services/eval_grading_fairness.py::_default_dispatch": Filed(
+        "skip_existing default (False)",
+        "fairness queue default dispatcher: forwards the caller's skip_existing "
+        "value in kwargs (default False) when admitting a queued or direct job",
+    ),
+    f"{_EXECUTOR}::run_new_evals_on_call_executions_task._dispatch_call_eval": Filed(
+        "passes skip_existing on",
+        "the fairness-gated dispatch helper of run_new_evals_on_call_executions_task; "
+        "passes skip_existing=False from the task to grade only the slots set pending",
     ),
     f"{_EXECUTOR}::_run_simulate_evaluations_task": Filed(
         "passes skip_existing on",

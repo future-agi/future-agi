@@ -5,10 +5,16 @@ from rest_framework import serializers
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_mapping import non_path_mapping_keys
-from model_hub.utils.function_eval_params import normalize_eval_runtime_config
+from model_hub.utils.function_eval_params import (
+    normalize_eval_runtime_config,
+    valid_binding_config_shape,
+)
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.serializers.filters import StrictInputSerializer
+from tracer.services.insights_hub import gate as insights_hub_gate
+from tracer.utils.workspace_scope import project_workspace_scope_q
 
 
 class CustomEvalConfigSerializer(serializers.ModelSerializer):
@@ -26,6 +32,9 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
     )
 
     eval_group = serializers.SerializerMethodField()
+    pinned_version: serializers.PrimaryKeyRelatedField = (
+        serializers.PrimaryKeyRelatedField(read_only=True, allow_null=True)
+    )
 
     class Meta:
         model = CustomEvalConfig
@@ -41,6 +50,7 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
             "kb_id",
             "model",
             "eval_group",
+            "pinned_version",
         ]
 
     def get_fields(self):
@@ -68,17 +78,17 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
         from model_hub.services.eval_group import (
             filter_eval_templates_for_group_scope,
         )
-        from tracer.views.observation_span import _project_workspace_scope_q
 
         workspace = getattr(request, "workspace", None)
+        workspace_scope = project_workspace_scope_q(request, project_prefix="")
         related["project"].queryset = Project.no_workspace_objects.filter(
-            _project_workspace_scope_q(request, project_prefix="")
+            workspace_scope
         )
         related["eval_template"].queryset = filter_eval_templates_for_group_scope(
             EvalTemplate.no_workspace_objects.all(), organization, workspace
         )
         related["kb_id"].queryset = KnowledgeBaseFile.no_workspace_objects.filter(
-            organization=organization
+            workspace_scope
         )
         return fields
 
@@ -100,18 +110,57 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
             )
         return value
 
+    def validate_config(self, value):
+        # The re-score marker is written by the service only, whatever else
+        # the config holds.
+        if isinstance(value, dict) and RESCORE_CONFIG_KEY in value:
+            raise serializers.ValidationError("This setting is managed by the service.")
+        # Instant eval's saved question: an object whose question is text.
+        # A bare true or false only marks a config as Instant eval's.
+        if not isinstance(value, dict):
+            return value
+        meta = value.get("instant_eval")
+        if meta is None or isinstance(meta, bool):
+            return value
+        # An edit that sends the saved settings back unchanged is kept.
+        saved = getattr(self.instance, "config", None)
+        if isinstance(saved, dict) and saved.get("instant_eval") == meta:
+            return value
+        question = meta.get("question") if isinstance(meta, dict) else None
+        if isinstance(question, str) and question.strip():
+            return value
+        # Refused only while the Insights hub is on for the caller's
+        # organization; otherwise the settings are saved as they always were.
+        request = self.context.get("request")
+        if request is None or not insights_hub_gate.insights_hub_enabled(request):
+            return value
+        raise serializers.ValidationError(
+            "Instant eval settings need a question written as text."
+        )
+
     def validate(self, attrs):
+        if self.instance is not None and "project" in attrs:
+            current_project_id = getattr(self.instance, "project_id", None)
+            new_project = attrs.get("project")
+            if (
+                current_project_id is not None
+                and new_project is not None
+                and new_project.pk != current_project_id
+            ):
+                raise serializers.ValidationError(
+                    {"project": "Project cannot be changed for an existing config."}
+                )
         eval_template = attrs.get("eval_template") or getattr(
             self.instance, "eval_template", None
         )
         if eval_template:
+            config = attrs.get("config", getattr(self.instance, "config", {}))
+            if not valid_binding_config_shape(config):
+                raise serializers.ValidationError(
+                    {"config": "The configuration and run_config must be objects."}
+                )
             attrs["config"] = normalize_eval_runtime_config(
-                eval_template.config,
-                (
-                    attrs.get("config")
-                    if "config" in attrs
-                    else getattr(self.instance, "config", {})
-                ),
+                eval_template.config, config
             )
         return attrs
 
@@ -132,3 +181,32 @@ class CustomEvalConfigListQuerySerializer(StrictInputSerializer):
     # what to create next (the Ask page reuses an evaluator or picks a unique
     # name), so a config it created moments ago must be in it.
     fresh = serializers.BooleanField(required=False, default=False)
+
+
+class CustomEvalTagCheckSerializer(serializers.Serializer):
+    custom_eval_name = serializers.CharField(required=True)
+    eval_name = serializers.CharField(required=True)
+    mapping = serializers.DictField(required=False, default=dict)
+
+
+class CustomEvalConfigCheckExistsRequestSerializer(serializers.Serializer):
+    project_name = serializers.CharField(required=True)
+    project_type = serializers.CharField(required=False, default="experiment")
+    eval_tags = CustomEvalTagCheckSerializer(
+        many=True, required=True, allow_empty=False
+    )
+
+
+class CustomEvalConfigCheckExistsResultSerializer(serializers.Serializer):
+    exists = serializers.BooleanField()
+    message = serializers.CharField()
+
+
+class CustomEvalConfigCheckExistsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = CustomEvalConfigCheckExistsResultSerializer()
+
+
+class CustomEvalConfigListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = CustomEvalConfigSerializer(many=True)

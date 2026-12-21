@@ -214,6 +214,9 @@ INTERACTIVE_READ_SETTING_SPECS = {
             # interactive analytics wall above.
             ("SPAN_LIST_PAGE_WALL_MS", 5_000, 100, 60_000),
             ("TRACE_LIST_PAGE_WALL_MS", 5_000, 100, 60_000),
+            # Cap how long a page-zero trace list waits on the optional
+            # skill-links probe before returning the page without the hint.
+            ("TRACE_LIST_SKILL_PROBE_WAIT_MS", 1_000, 50, 30_000),
             ("SESSION_LIST_PAGE_WALL_MS", 5_000, 100, 60_000),
             # Maximum data rows in one synchronous Observe span CSV export.
             # Every span row has at least 20 columns and the export holds at
@@ -483,6 +486,12 @@ INTERACTIVE_READ_SETTING_SPECS = {
             # row (7.69 GB / 2.38M rows); a native status slice about 32 B a
             # row (0.1 MB / 3,154 rows).
             ("USER_LIST_WALK_RAW_WITNESS_ROW_WEIGHT", 16, 1, 1_024),
+            # Server stop for a numbered (or sorted) Users page's survivor map
+            # and candidate page, measured from its presence probe. It stops
+            # statements still running after the client has gone, so it is
+            # never below 60 s: a 14-day page on the largest tenant measured
+            # 38-41 s and still returns today.
+            ("USER_LIST_NUMBERED_CANDIDATE_WALL_MS", 120_000, 60_000, 180_000),
             ("FILTER_VALUE_READ_MAX_THREADS", 2, 1, 16),
             ("FILTER_SELECTOR_QUERY_TIMEOUT_MS", 2_500, 25, 10_000),
             ("FILTER_SELECTOR_MAX_OPT_IN_QUERY_TIMEOUT_MS", 3_000, 25, 30_000),

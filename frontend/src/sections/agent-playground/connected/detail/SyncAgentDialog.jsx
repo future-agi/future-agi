@@ -59,7 +59,15 @@ SpeaksFirst.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
-function SyncForm({ agent, kind, start, saving, onClose, onSave }) {
+function SyncForm({
+  agent,
+  kind,
+  start,
+  needsRuntime = false,
+  saving,
+  onClose,
+  onSave,
+}) {
   const [values, setValues] = useState(start);
   const [touched, setTouched] = useState({});
   const set = (name) => (value) => setValues((v) => ({ ...v, [name]: value }));
@@ -72,14 +80,19 @@ function SyncForm({ agent, kind, start, saving, onClose, onSave }) {
   };
   const body = changeBody(kind, start, values);
   const changed = Boolean(body.prompt !== undefined || body.settings);
+  const canSave = changed || needsRuntime;
   const valid = !Object.values(problems).some(Boolean);
   const next = nextLabel(agent);
   const shown = (name) => (touched[name] ? problems[name] : null);
 
   const submit = () => {
     setTouched({ prompt: true, phoneNumber: true, agentName: true });
-    if (!valid || !changed) return;
-    onSave(body);
+    if (!valid || !canSave) return;
+    const payload =
+      !changed && needsRuntime
+        ? { ...body, prompt: values.prompt.trim() }
+        : body;
+    onSave(payload);
   };
 
   return (
@@ -89,7 +102,7 @@ function SyncForm({ agent, kind, start, saving, onClose, onSave }) {
       isLoading={saving}
       title={`Add version ${next}`}
       actionBtnTitle={`Save as ${next}`}
-      isValid={changed && valid}
+      isValid={canSave && valid}
       onSubmit={submit}
       modalWidth="560px"
     >
@@ -103,7 +116,7 @@ function SyncForm({ agent, kind, start, saving, onClose, onSave }) {
           label="System prompt"
           required
           error={shown("prompt")}
-          helper={`${PROMPT_HELP[kind]} ${promptLength(values.prompt).toLocaleString()} / ${PROMPT_MAX.toLocaleString()}`}
+          helper={`${PROMPT_HELP[kind]} ${promptLength(values.prompt.trim()).toLocaleString()} / ${PROMPT_MAX.toLocaleString()}`}
         >
           <TextField
             id="sync-agent-prompt"
@@ -174,6 +187,7 @@ SyncForm.propTypes = {
   agent: PropTypes.object.isRequired,
   kind: PropTypes.oneOf(["phone", "livekit"]).isRequired,
   start: PropTypes.object.isRequired,
+  needsRuntime: PropTypes.bool,
   saving: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   onSave: PropTypes.func.isRequired,
@@ -232,6 +246,7 @@ export default function SyncAgentDialog({ agent, onClose, onMade }) {
       agent={agent}
       kind={agent.source}
       start={initialValues(version.data?.config)}
+      needsRuntime={version.data?.check == null}
       saving={change.isPending}
       onClose={onClose}
       onSave={save}

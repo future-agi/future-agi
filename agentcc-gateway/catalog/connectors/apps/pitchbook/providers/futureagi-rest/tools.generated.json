@@ -1,0 +1,601 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://pitchbook.com/products/direct-data/api",
+    "sha256": "1c1258d13274d1c4a66e11ed0be1c2edba483f9b47b7bd1c32d892e0cc747a11"
+  },
+  "tools": [
+    {
+      "name": "list_pb_companies",
+      "title": "List PitchBook pb companies",
+      "description": "Retrieve a paginated list of pb companies from PitchBook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hq_country": {
+            "type": "string",
+            "description": "ISO HQ country"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pb companies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pb_company",
+      "title": "Get PitchBook pb company",
+      "description": "Fetch full details for one PitchBook pb company by pb_company_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/companies/{pb_company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hq_country": {
+            "type": "string",
+            "description": "ISO HQ country"
+          },
+          "pb_company_id": {
+            "type": "string",
+            "description": "PitchBook pb company identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com",
+        "required": [
+          "pb_company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pb_companies",
+      "title": "Search PitchBook pb companies",
+      "description": "Search and filter PitchBook pb companies by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/companies/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hq_country": {
+            "type": "string",
+            "description": "ISO HQ country"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pb companies"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pb_deals",
+      "title": "List PitchBook pb deals",
+      "description": "Retrieve a paginated list of pb deals from PitchBook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/deals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_size_usd": {
+            "type": "number",
+            "description": "Min deal size USD M"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pb deals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pb_deal",
+      "title": "Get PitchBook pb deal",
+      "description": "Fetch full details for one PitchBook pb deal by pb_deal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/deals/{pb_deal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_size_usd": {
+            "type": "number",
+            "description": "Min deal size USD M"
+          },
+          "pb_deal_id": {
+            "type": "string",
+            "description": "PitchBook pb deal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com",
+        "required": [
+          "pb_deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pb_deals",
+      "title": "Search PitchBook pb deals",
+      "description": "Search and filter PitchBook pb deals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/deals/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_size_usd": {
+            "type": "number",
+            "description": "Min deal size USD M"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pb deals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pb_investors",
+      "title": "List PitchBook pb investors",
+      "description": "Retrieve a paginated list of pb investors from PitchBook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/investors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hq_location": {
+            "type": "string",
+            "description": "Filter by location"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pb investors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pb_investor",
+      "title": "Get PitchBook pb investor",
+      "description": "Fetch full details for one PitchBook pb investor by pb_investor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/investors/{pb_investor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hq_location": {
+            "type": "string",
+            "description": "Filter by location"
+          },
+          "pb_investor_id": {
+            "type": "string",
+            "description": "PitchBook pb investor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com",
+        "required": [
+          "pb_investor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pb_investors",
+      "title": "Search PitchBook pb investors",
+      "description": "Search and filter PitchBook pb investors by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/investors/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hq_location": {
+            "type": "string",
+            "description": "Filter by location"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pb investors"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pb_saved_lists",
+      "title": "List PitchBook pb saved lists",
+      "description": "Retrieve a paginated list of pb saved lists from PitchBook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_type": {
+            "type": "string",
+            "description": "company/investor/fund"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pb saved lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pb_saved_list",
+      "title": "Get PitchBook pb saved list",
+      "description": "Fetch full details for one PitchBook pb saved list by pb_saved_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/lists/{pb_saved_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_type": {
+            "type": "string",
+            "description": "company/investor/fund"
+          },
+          "pb_saved_list_id": {
+            "type": "string",
+            "description": "PitchBook pb saved list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com",
+        "required": [
+          "pb_saved_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pb_saved_list",
+      "title": "Create PitchBook pb saved list",
+      "description": "Create a new pb saved list record in PitchBook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_type": {
+            "type": "string",
+            "description": "company/investor/fund"
+          },
+          "name": {
+            "type": "string",
+            "description": "Watchlist name"
+          },
+          "entity_ids": {
+            "type": "array",
+            "description": "PitchBook entity IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com",
+        "required": [
+          "name",
+          "entity_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pb_saved_list",
+      "title": "Delete PitchBook pb saved list",
+      "description": "Permanently delete a pb saved list from PitchBook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/lists/{pb_saved_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_type": {
+            "type": "string",
+            "description": "company/investor/fund"
+          },
+          "pb_saved_list_id": {
+            "type": "string",
+            "description": "PitchBook pb saved list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com",
+        "required": [
+          "pb_saved_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_pb_company_bio",
+      "title": "Fetch PitchBook Company Profile",
+      "description": "Retrieve financing history, post-money valuations, and cap table summary.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/companies/{pb_id}/bio"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pb_id": {
+            "type": "string",
+            "description": "PitchBook company ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com",
+        "required": [
+          "pb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_pb_fund_benchmarks",
+      "title": "Fetch PitchBook Fund Benchmarks",
+      "description": "Retrieve vintage-year quartile IRR and TVPI benchmarks by strategy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/funds/benchmarks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "strategy": {
+            "type": "string",
+            "description": "Venture/Buyout/PrivateDebt"
+          },
+          "vintage_year": {
+            "type": "integer",
+            "description": "Fund vintage year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com",
+        "required": [
+          "strategy",
+          "vintage_year"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_pb_comp_set",
+      "title": "Export PitchBook Comps Table",
+      "description": "Retrieve valuation multiples and revenue metrics for comparable companies.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/companies/comps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pb_ids": {
+            "type": "array",
+            "description": "PitchBook company IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pitchbook.com",
+        "required": [
+          "pb_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,7 +1,11 @@
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 
-import { runOutcome } from "./trace/traceTable.constants";
+import {
+  callRowOutcome,
+  formatBackgroundNoise,
+  isCallNotStarted,
+} from "./trace/traceTable.constants";
 
 /**
  * The drawer header's one-line summary of the open call: its outcome, then
@@ -9,8 +13,24 @@ import { runOutcome } from "./trace/traceTable.constants";
  * landed.
  */
 export default function CallHeadline({ task }) {
-  const outcome = runOutcome(task.status);
-  const rest = [task.sourceScenario, task.persona].filter(Boolean);
+  const outcome = callRowOutcome(task);
+  const attributionTag =
+    task.personaAttribution === "mapped"
+      ? "Mapped"
+      : task.personaAttribution === "unknown"
+        ? "Unknown persona"
+        : null;
+  const personaLabel =
+    task.persona && attributionTag && task.persona !== attributionTag
+      ? `${task.persona} (${attributionTag})`
+      : task.persona || attributionTag;
+  const noise = formatBackgroundNoise(task);
+  const rest = [
+    isCallNotStarted(task) && "Not charged",
+    task.sourceScenario,
+    personaLabel,
+    noise?.headline,
+  ].filter(Boolean);
   const full = [outcome.label, ...rest].join(" · ");
   return (
     <Typography
@@ -35,7 +55,12 @@ export default function CallHeadline({ task }) {
 CallHeadline.propTypes = {
   task: PropTypes.shape({
     status: PropTypes.string,
+    failureCode: PropTypes.string,
     sourceScenario: PropTypes.string,
     persona: PropTypes.string,
+    personaAttribution: PropTypes.string,
+    backgroundNoise: PropTypes.string,
+    backgroundNoiseLabel: PropTypes.string,
+    backgroundNoiseOn: PropTypes.bool,
   }).isRequired,
 };

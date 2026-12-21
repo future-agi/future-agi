@@ -131,4 +131,18 @@ describe('ReleaseRequestPanel wording follows the request label', () => {
     render(<ReleaseRequestPanel {...props({ preview: { packet: staging, current: true, fingerprint: 'fp-1' }, permissions: { canSubmit: true }, onSubmit: vi.fn(), recipients: [{ id: 'reviewer', name: 'Robin Reviewer' }, { id: 'other', name: 'Other' }] })} />);
     expect(screen.getByText('An independent reviewer must approve before staging can move.')).toBeVisible();
   });
+  it.each(['declined', 'superseded'])('does not offer Renew request on a %s release request', (status) => {
+    render(
+      <ReleaseRequestPanel
+        {...props({
+          request: request(status, 1),
+          preview: { packet, current: false, fingerprint: 'fp-1' },
+          staleCode: 'release_conflict',
+          permissions: { canDecide: true, canExecute: false },
+          onRenew: vi.fn(),
+        })}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Renew request' })).not.toBeInTheDocument();
+  });
 });

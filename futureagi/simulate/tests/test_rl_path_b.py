@@ -610,7 +610,7 @@ def test_each_grading_names_its_reward_definition_and_provenance(
         "grading"
     ]
 
-    assert grading["reward_definition"] == "futureagi.reward.v1"
+    assert grading["reward_definition"] == "futureagi.reward.v3"
     assert grading["status"] == "passed"
     assert grading["observations"] == {"sub_goals": {}}
     assert grading["provenance"] == {
@@ -790,6 +790,14 @@ def test_a_key_bound_to_another_environment_cannot_read_a_runs_episodes(
     assert client.get(f"{BASE}/runs/{run_id}/episodes").status_code == 200
 
 
+def test_a_receipt_scored_under_either_known_reward_definition_earns_its_reward():
+    # v2 (TH-12811) changed only which off-script trials ALK grades; a pass is 1 and a failure 0 under both,
+    # so a receipt ALK stamped v1 before it rolled forward keeps its reward.
+    assert rl_runs.reward("passed", 1, "futureagi.reward.v1") == (1.0, None)
+    assert rl_runs.reward("failed", 1, "futureagi.reward.v2") == (0.0, None)
+    assert rl_runs.REWARD_DEFINITION == "futureagi.reward.v3"
+
+
 def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(
     trainer, chat_agent, started
 ):
@@ -801,7 +809,7 @@ def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(
     executions = list(run.scenario_executions.order_by("trial_index"))
     for execution, definition in zip(
         executions,
-        ("futureagi.reward.v2", rl_runs.REWARD_DEFINITION, None),
+        ("futureagi.reward.v0", rl_runs.REWARD_DEFINITION, None),
         strict=True,
     ):
         _receipt(
@@ -822,7 +830,7 @@ def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(
         (1.0, None),
     ]
     assert [one["grading"]["reward_definition"] for one in episodes] == [
-        "futureagi.reward.v2",
+        "futureagi.reward.v0",
         rl_runs.REWARD_DEFINITION,
         rl_runs.REWARD_DEFINITION,
     ]
@@ -938,6 +946,40 @@ def test_the_sweep_forgets_the_keys_of_ended_runs_only(trainer, chat_agent, star
         live.payload["metadata"]["policy_endpoint"]["secret"]
     ]
     assert rl_runs.policy_launch(live) == (POLICY["base_url"], KEY, "header")
+
+
+def test_sweep_queries_use_positive_active_state_filter_and_single_stop_runs_read(
+    trainer, chat_agent, started
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    live = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer, HTTP_IDEMPOTENCY_KEY="sweep-live").json()["run_id"]
+    )
+    assert live.state in rl_runs._ACTIVE_JOB_STATES
+
+    with CaptureQueriesContext(connection) as stop_queries:
+        stopped = rl_runs.stop_runs()
+    assert stopped == {"rl_unlocked": 0, "rl_key_revoked": 0}
+    job_queries = [
+        q["sql"]
+        for q in stop_queries.captured_queries
+        if "simulate_hosted_harness_job" in q["sql"]
+    ]
+    assert len(job_queries) == 1
+    assert "NOT (" not in job_queries[0]
+
+    with CaptureQueriesContext(connection) as forget_queries:
+        assert rl_runs.forget_ended_policy_keys() == 0
+    forget_job_queries = [
+        q["sql"]
+        for q in forget_queries.captured_queries
+        if "simulate_hosted_harness_job" in q["sql"]
+    ]
+    # All stored keys are in use by the live job, so no terminal-job scan runs.
+    assert len(forget_job_queries) == 1
+    assert "NOT (" not in forget_job_queries[0]
 
 
 @pytest.mark.parametrize(
@@ -1681,7 +1723,8 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
 
     sim_secrets = json.loads(uploads["/run/futureagi/simulator-secrets.json"])
     assert sim_secrets["AGENTCC_BASE_URL"] == "https://gateway.example.test"
-    assert sim_secrets["AGENTCC_API_KEY"] == "sim-agentcc"
+    assert sim_secrets["AGENTCC_API_KEY"] != "sim-agentcc"
+    assert sim_secrets["AGENTCC_API_KEY"].startswith("sk-ephemeral-")
 
     # Sandbox firewall keeps simulator hosts; agent egress_allowed_hosts drops them
     # while keeping customer tool hosts.
@@ -3790,6 +3833,21 @@ def test_path_b_closes_model_base_url_egress_hosts(
             "endpoint": "https://agent.example.com",
             "visibility": "public",
         },
+        "agent": {
+            **(run.payload.get("agent") or {}),
+            "secret_refs": {
+                alias: {
+                    "manager": "platform-vault",
+                    "key": f"k-{alias.lower()}",
+                    "purpose": "target_provider",
+                }
+                for alias in (
+                    "GOOGLE_GENERATIVE_AI_API_KEY",
+                    "GOOGLE_GENERATIVE_AI_BASE_URL",
+                    "CRM_API_KEY",
+                )
+            },
+        },
     }
     run.save(update_fields=["payload", "updated_at"])
     monkeypatch.setattr(
@@ -3802,6 +3860,8 @@ def test_path_b_closes_model_base_url_egress_hosts(
             "DEEPSEEK_BASE_URL": "https://api.deepseek.com/v1",
             "TOGETHER_BASE_URL": "https://api.together.xyz/v1",
             "MODEL_BASE_URL": "https://custom-model.example.test/v1",
+            "GOOGLE_GENERATIVE_AI_API_KEY": "google-key",
+            "GOOGLE_GENERATIVE_AI_BASE_URL": "https://google-model.example.test/v1beta",
             "CRM_BASE_URL": "https://crm.example.test",
         },
     )
@@ -3831,10 +3891,21 @@ def test_path_b_closes_model_base_url_egress_hosts(
         "api.deepseek.com",
         "api.together.xyz",
         "custom-model.example.test",
+        "google-model.example.test",
+        "generativelanguage.googleapis.com",
     ):
         assert closed_host not in sandbox_allowed
         assert closed_host not in agent_allowed
     assert "crm.example.test" in agent_allowed
+    secrets = json.loads(client.sandbox.fs.uploads["/run/futureagi/secrets.json"])
+    assert "GOOGLE_GENERATIVE_AI_API_KEY" not in secrets
+    assert "GOOGLE_GENERATIVE_AI_BASE_URL" not in secrets
+    # The refs were seeded, so this fails if the Google ones are not stripped; the
+    # ordinary ref staying shows the check is not just an empty dict.
+    dispatched_refs = job["agent"]["secret_refs"]
+    assert "GOOGLE_GENERATIVE_AI_API_KEY" not in dispatched_refs
+    assert "GOOGLE_GENERATIVE_AI_BASE_URL" not in dispatched_refs
+    assert "CRM_API_KEY" in dispatched_refs
 
 
 def test_path_b_simulator_only_hosts_keeps_agent_and_customer_egress(
@@ -4008,7 +4079,7 @@ def test_fail_fast_ignores_non_agent_failures_and_single_trainer_failure(
             scenario=executions[idx].source_scenario,
             attempt=attempt,
             attempt_number=1,
-            digest=f"sha256:{idx}" + "a" * 63,
+            digest=f"sha256:{idx:064x}",
             status=status_val,
             body={"status": status_val, "call": call_val, "failure": failure_val},
         )
@@ -4121,3 +4192,66 @@ def test_runs_of_filters_env_name_and_slices_in_sql(
     limited = rl_runs.runs_of(object(), env_name=target_name, limit=1)
     assert len(limited) == 1
     assert len(seen_ids) == 1
+
+
+def test_episodes_page_transcript_uses_prefetch_without_n_plus_one(
+    trainer, chat_agent, started, monkeypatch
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.models import CallExecution, CallTranscript, ChatMessageModel
+    from simulate.services.hosted_harness import register_attempt
+
+    run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    attempt = register_attempt(
+        run.id, endpoint_base_url="https://platform.example.com"
+    ).attempt
+    execs = list(
+        run.scenario_executions.select_related("call_execution").order_by("id")
+    )
+    assert len(execs) >= 2
+    for idx, ex in enumerate(execs):
+        call = ex.call_execution
+        if call is None:
+            call = CallExecution.objects.create(
+                organization=run.organization,
+                workspace=run.workspace,
+            )
+            ex.call_execution = call
+            ex.save(update_fields=["call_execution", "updated_at"])
+        CallTranscript.objects.create(
+            call_execution=call,
+            speaker_role="user",
+            content=f"hello {idx}",
+            start_time_ms=100,
+        )
+        ChatMessageModel.objects.create(
+            organization=run.organization,
+            workspace=run.workspace,
+            call_execution=call,
+            role="assistant",
+            content=[{"role": "assistant", "content": f"reply {idx}"}],
+        )
+        HostedHarnessReceipt.no_workspace_objects.create(
+            job=run,
+            execution=ex,
+            scenario=ex.source_scenario,
+            attempt=attempt,
+            attempt_number=1,
+            digest=f"sha256:{idx:064x}",
+            status="passed",
+            body={"status": "passed", "call": {"policy_calls": 1}},
+        )
+
+    # Warm up run-level FK caches so q_one and q_many measure only episode queries.
+    rl_runs.episodes_page(run, limit=1, offset=0)
+    with CaptureQueriesContext(connection) as q_one:
+        page_one = rl_runs.episodes_page(run, limit=1, offset=0)
+    with CaptureQueriesContext(connection) as q_many:
+        page_many = rl_runs.episodes_page(run, limit=len(execs), offset=0)
+
+    assert len(page_one["episodes"]) == 1
+    assert len(page_many["episodes"]) == len(execs)
+    assert all(ep["transcript"] for ep in page_many["episodes"])
+    assert len(q_many) == len(q_one)

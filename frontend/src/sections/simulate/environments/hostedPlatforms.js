@@ -71,9 +71,15 @@ export const HOSTED_PLATFORMS_BY_TYPE = {
   ],
   [AGENT_TYPES.CHAT]: [
     {
-      // The only real chat connector today (maps to `retell_chat`); listed first
-      // so it's the default when Chat is selected. The rest are not connectors
-      // yet, so they're surfaced coming-soon (not selectable).
+      id: "chat_endpoint",
+      name: "Chat endpoint (HTTP / OpenAI-compatible)",
+      isChatEndpoint: true,
+      icon: "solar:chat-round-dots-linear",
+      idLabel: "Endpoint URL",
+      idPlaceholder: "https://api.example.com/v1/chat/completions",
+      keyLabel: "API key (optional)",
+    },
+    {
       id: "retell_chat",
       name: "Retell AI",
       icon: "solar:chat-round-line-linear",
@@ -159,6 +165,23 @@ export const HOSTED_PLATFORMS_BY_TYPE = {
     },
   ],
 };
+
+// The build drawer's hosted ways, by agent type, as the platform each one builds.
+export const PLATFORM_BY_TYPE = {
+  vapi: { [AGENT_TYPES.VOICE]: "vapi" },
+  retell: { [AGENT_TYPES.VOICE]: "retell", [AGENT_TYPES.CHAT]: "retell_chat" },
+  livekit: { [AGENT_TYPES.VOICE]: "livekit" },
+  phone: { [AGENT_TYPES.VOICE]: "other" },
+};
+
+// The way and agent type that build a platform: retell_chat is Retell on chat.
+export function hostedWayFor(platform) {
+  for (const [way, byType] of Object.entries(PLATFORM_BY_TYPE)) {
+    const type = Object.keys(byType).find((t) => byType[t] === platform);
+    if (type) return { way, agentType: type };
+  }
+  return null;
+}
 
 export const HOSTED_EMPTY_ROSTER_COPY =
   "No hosted platforms for this agent type yet. Try Source repository instead.";

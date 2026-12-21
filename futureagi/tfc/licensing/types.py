@@ -89,6 +89,8 @@ class DenialReason(str, Enum):
 
     # Resolver/infrastructure failures
     RESOLVER_UNAVAILABLE = "RESOLVER_UNAVAILABLE"
+    PRODUCT_NOT_ADMITTED = "PRODUCT_NOT_ADMITTED"
+    PRODUCT_PAUSED = "PRODUCT_PAUSED"
 
     # Quota denials
     QUOTA_EXCEEDED = "QUOTA_EXCEEDED"

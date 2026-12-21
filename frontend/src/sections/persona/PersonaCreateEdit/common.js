@@ -310,13 +310,16 @@ export const getPersonaDefaultValues = (editPersona) => {
           : null,
       finishedSpeakingSensitivity: Number.isNaN(fss) ? 1 : fss,
       interruptSensitivity: Number.isNaN(intr) ? 1 : intr,
-      customProperties: Object.entries(editPersona?.metadata || {}).map(
-        ([key, value]) => ({
-          key,
-          value,
-          id: getRandomId(),
-        }),
-      ),
+      customProperties: Object.entries(
+        editPersona?.customProperties ?? editPersona?.metadata ?? {},
+      ).map(([key, value]) => ({
+        key,
+        values:
+          Array.isArray(value) && value.length > 0
+            ? value.map((item) => String(item))
+            : [value != null ? String(value) : ""],
+        id: getRandomId(),
+      })),
       additionalInstruction: editPersona?.additionalInstruction || null,
       multilingual: editPersona?.multilingual || false,
       simulationType: editPersona?.simulationType,
@@ -401,10 +404,18 @@ const PersonCreateBaseValidationSchema = z.object({
   ),
 
   customProperties: z.array(
-    z.object({
-      key: z.string().min(1, "Key is required"),
-      value: z.string().min(1, "Value is required"),
-    }),
+    z.union([
+      z.object({
+        key: z.string().trim().min(1, "Key is required"),
+        values: z
+          .array(z.string().trim().min(1, "Value is required"))
+          .min(1, "Value is required"),
+      }),
+      z.object({
+        key: z.string().trim().min(1, "Key is required"),
+        value: z.string().trim().min(1, "Value is required"),
+      }),
+    ]),
   ),
   additionalInstruction: z.string().nullable(),
   tone: z.string().optional(),
@@ -443,12 +454,24 @@ export const PersonCreateValidationSchema = z
     }
   })
   .transform((data) => {
+    const grouped = new Map();
+    for (const curr of data?.customProperties || []) {
+      const key = curr.key.trim();
+      const incoming = Array.isArray(curr.values) ? curr.values : [curr.value];
+      const existing = grouped.get(key) || [];
+      for (const item of incoming) {
+        const trimmed = item.trim();
+        if (trimmed) existing.push(trimmed);
+      }
+      grouped.set(key, existing);
+    }
+    const customProperties = {};
+    for (const [key, vals] of grouped.entries()) {
+      customProperties[key] = vals.length === 1 ? vals[0] : vals;
+    }
     return {
       ...data,
-      customProperties: data?.customProperties?.reduce((acc, curr) => {
-        acc[curr.key] = curr.value;
-        return acc;
-      }, {}),
+      customProperties,
     };
   });
 

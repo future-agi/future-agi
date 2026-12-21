@@ -96,6 +96,19 @@ class _ReservedCall:
     markup: Decimal
 
 
+def _pinned_proposer(fix_run: AgentFixRun) -> str | None:
+    """The engine model the Epoch was launched with, while it is still on the engine list."""
+    chosen = (
+        fix_run.request.get("proposer_model")
+        if isinstance(fix_run.request, dict)
+        else None
+    )
+    if not isinstance(chosen, str) or not chosen.strip():
+        return None
+    chosen = chosen.strip()
+    return chosen if chosen in settings.AGENT_FIX_ENGINE_MODELS else None
+
+
 def _reserve_call(fix_run: AgentFixRun, body: bytes) -> _ReservedCall:
     """Validate the request, resolve gateway config, and hold the budget slice."""
     # Checked first: an engine template from before verify mode calls a model here, and
@@ -119,6 +132,22 @@ def _reserve_call(fix_run: AgentFixRun, body: bytes) -> _ReservedCall:
             f"the improvement engine may not call {model!r}",
             status_code=403,
         )
+    # The engine calls several models (planner, coder, reviewer, and a backup when one
+    # loses a call). An Epoch launched with a proposer model sends every one of those
+    # calls to that model instead, so the chosen model does all the engine's work and no
+    # other provider sees the agent's code. Refusing the other models instead would fail
+    # the Epoch. The proposer was checked against the engine list at launch; a list
+    # changed since then falls back to the model the engine asked for.
+    proposer = _pinned_proposer(fix_run)
+    if proposer is not None and proposer != model:
+        logger.info(
+            "agent_fix_model_routed_to_proposer",
+            fix_run=str(fix_run.id),
+            requested=model,
+            proposer=proposer,
+        )
+        request["model"] = proposer
+        model = proposer
     if isinstance(request, dict) and request.get("stream"):
         raise HostedHarnessError(
             "fix_model_stream_unsupported",

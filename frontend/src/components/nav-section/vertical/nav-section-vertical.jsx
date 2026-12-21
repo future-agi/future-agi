@@ -10,11 +10,18 @@ import NavList from "./nav-list";
 
 // ----------------------------------------------------------------------
 
-function NavSectionVertical({ data, slotProps, isBottomSection, ...other }) {
+function NavSectionVertical({
+  data,
+  slotProps,
+  isBottomSection,
+  label = "Main",
+  ...other
+}) {
   return (
     <Stack
       component="nav"
       id="nav-section-vertical"
+      aria-label={label}
       sx={{ pt: isBottomSection ? 0 : 0 }}
       {...other}
     >
@@ -34,6 +41,8 @@ NavSectionVertical.propTypes = {
   data: PropTypes.array,
   slotProps: PropTypes.object,
   isBottomSection: PropTypes.bool,
+  // The landmark's name; every nav on a page needs a different one.
+  label: PropTypes.string,
 };
 
 const MemoizedNavSectionVertical = memo(NavSectionVertical);
@@ -62,19 +71,20 @@ function Group({ subheader, items, slotProps }) {
       {subheader ? (
         <>
           <ListSubheader
+            component="div"
             disableGutters
             disableSticky
             onClick={handleToggle}
             sx={{
               display: "flex",
               alignItems: "center",
-              height: 20,
+              height: 18,
               px: 1,
               mx: 0.5,
               bgcolor: "transparent",
               cursor: "pointer",
-              fontSize: 11,
-              lineHeight: "16px",
+              fontSize: 10,
+              lineHeight: "14px",
               fontWeight: 500,
               color: "text.secondary",
               transition: (theme) =>

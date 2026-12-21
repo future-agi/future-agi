@@ -94,8 +94,8 @@ const columns = [
               src={icon}
               data-testid={`modality-icon-${row.original.id}`}
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 flexShrink: 0,
                 color: "text.secondary",
               }}
@@ -251,9 +251,7 @@ export default function ConnectedAgentsView({ onConnect }) {
   const rowSelection = useMemo(() => {
     const ids = new Set(selected.map((agent) => agent.id));
     return Object.fromEntries(
-      items.flatMap((agent, index) =>
-        ids.has(agent.id) ? [[index, true]] : [],
-      ),
+      items.flatMap((agent) => (ids.has(agent.id) ? [[agent.id, true]] : [])),
     );
   }, [items, selected]);
   const inUse = selected.filter(isTestedByEnvironment);
@@ -433,7 +431,7 @@ export default function ConnectedAgentsView({ onConnect }) {
           enableSelection
           rowSelection={rowSelection}
           onRowSelectionChange={(selection) =>
-            setPicked(items.filter((_, index) => selection[index]))
+            setPicked(items.filter((agent) => Boolean(selection[agent.id])))
           }
           onRowClick={(r) => navigate(`${CONNECTED_AGENTS_PATH}/${r.id}`)}
           emptyMessage="No agents match your search or filters"

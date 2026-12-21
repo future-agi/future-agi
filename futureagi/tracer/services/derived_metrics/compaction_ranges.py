@@ -564,9 +564,9 @@ def current_range_cutoff(writer, attempt):
 
     if not connection.in_atomic_block:
         raise MetricStateConflict("range policy validation requires publication lock")
-    apps.get_model("accounts", "Organization")._base_manager.select_for_update().get(
-        id=writer.org_id
-    )
+    apps.get_model("accounts", "Organization")._base_manager.select_for_update(
+        no_key=True
+    ).get(id=writer.org_id)
     # Batched like every physical expiry (E1): a row past the exact cutoff but
     # not yet physically expired is copied unchanged; reads mask it.
     cutoff = physical_cutoff(

@@ -18,16 +18,7 @@ from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     _solvability_step,
 )
-
-
-class _FakeSandboxFS:
-    def __init__(self, files: dict[str, bytes]) -> None:
-        self._files = dict(files)
-
-    def download_file(self, path: str, timeout: int = 30) -> bytes:
-        if path not in self._files:
-            raise FileNotFoundError(path)
-        return self._files[path]
+from simulate.tests.sandbox_reads import reading_exec, refuse_read
 
 
 def test_solvability_step_added_only_for_non_live_cua_jobs(settings) -> None:
@@ -116,14 +107,16 @@ def test_sync_stores_coverage_archives_impossible_once_per_digest_and_chunks(
         "excluded": impossible_keys,
         "rl_excluded": [*impossible_keys, "trivial-1"],
     }
+    files = {
+        "/work/authoring/generic-harness/procedural-coverage.json": json.dumps(
+            proc_doc
+        ).encode("utf-8")
+    }
+    # Progress documents are read through bounded execs. A whole-file read
+    # fails the test, past any broad except in the gateway.
     sandbox = SimpleNamespace(
-        fs=_FakeSandboxFS(
-            {
-                "/work/authoring/generic-harness/procedural-coverage.json": json.dumps(
-                    proc_doc
-                ).encode("utf-8")
-            }
-        )
+        fs=SimpleNamespace(download_file=refuse_read, download_file_stream=refuse_read),
+        process=SimpleNamespace(exec=reading_exec(files)),
     )
 
     archive_calls: list[tuple[list[str], str, object]] = []

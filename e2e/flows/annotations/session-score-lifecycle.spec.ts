@@ -484,9 +484,17 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
         await page.locator(`.ag-row[row-id="${sessionId}"] [col-id="session_id"]:visible`).click();
         await expect(drawer).toHaveCount(1, { timeout: UI_READY });
         await expect(drawer.getByRole('tab', { name: 'Session History', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
-        await drawer.getByRole('button', { name: phase ? 'Edit' : 'Annotate', exact: true }).click();
+        const editButton = drawer.getByRole('button', { name: phase ? 'Edit' : 'Annotate', exact: true });
+        const textInput = drawer.getByPlaceholder(`${prefix}-text-input`);
+        // Retry entering edit mode if the drawer settles or resets sourceId while hydrating.
+        await expect(async () => {
+          if (!(await textInput.isVisible())) {
+            await editButton.click();
+          }
+          await expect(textInput).toBeVisible({ timeout: 5_000 });
+        }).toPass({ timeout: UI_READY, intervals: [500, 1000, 2000] });
         // Fill debounced text first, then operate the other five native controls.
-        await drawer.getByPlaceholder(`${prefix}-text-input`).fill(String(labels[2].filter[phase]));
+        await textInput.fill(String(labels[2].filter[phase]));
         for (const label of labels.filter(l => l.type !== 'text')) {
           const heading = drawer.getByText(`${label.name}*`, { exact: true });
           const control = heading.locator('..').locator('..'); // LabelInput's header -> input container.

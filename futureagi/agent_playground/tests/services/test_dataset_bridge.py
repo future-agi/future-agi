@@ -6,7 +6,13 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
-from agent_playground.models.choices import GraphVersionStatus, PortDirection
+from agent_playground.models.choices import (
+    GraphVersionStatus,
+    NodeType,
+    PortDirection,
+)
+from agent_playground.models.node import Node
+from agent_playground.models.port import Port
 from agent_playground.services.dataset_bridge import (
     commit_draft_prompt_versions,
     execute_rows,
@@ -167,6 +173,7 @@ class TestExecuteRows:
         mock_start.assert_called_once_with(
             graph_version_id=str(graph_version.id),
             input_payload={},
+            max_concurrent_nodes=10,
             task_queue="tasks_l",
         )
 
@@ -260,6 +267,87 @@ class TestExecuteRows:
 
         assert result == [fake_exec_id]
         assert mock_start.call_args[1]["task_queue"] == "agent-playground-test"
+        assert mock_start.call_args[1]["max_concurrent_nodes"] == 10
+
+    def test_forwards_explicit_max_concurrent_nodes(
+        self,
+        graph_version,
+        dataset,
+        dataset_columns,
+        dataset_row_with_cells,
+    ):
+        """The chosen step concurrency is forwarded to Temporal dispatch."""
+        port_names = [col.name for col in dataset_columns]
+        fake_exec_id = str(uuid.uuid4())
+
+        with (
+            patch(
+                self.EXPOSED_PORTS_PATH,
+                side_effect=self._mock_exposed_ports(graph_version.id, port_names),
+            ),
+            patch(
+                self.START_EXEC_PATH,
+                return_value=fake_exec_id,
+            ) as mock_start,
+        ):
+            result = execute_rows(
+                graph_version,
+                dataset,
+                row_ids=None,
+                max_concurrent_nodes=3,
+            )
+
+        assert result == [fake_exec_id]
+        assert mock_start.call_args[1]["max_concurrent_nodes"] == 3
+
+    def test_uses_graph_stored_concurrency_when_not_passed(
+        self,
+        graph_version,
+        dataset,
+        dataset_columns,
+        dataset_row_with_cells,
+    ):
+        """If the caller omits concurrency, the agent's stored value is used."""
+        graph_version.graph.max_concurrent_nodes = 4
+        graph_version.graph.save()
+        port_names = [col.name for col in dataset_columns]
+        fake_exec_id = str(uuid.uuid4())
+
+        with (
+            patch(
+                self.EXPOSED_PORTS_PATH,
+                side_effect=self._mock_exposed_ports(graph_version.id, port_names),
+            ),
+            patch(
+                self.START_EXEC_PATH,
+                return_value=fake_exec_id,
+            ) as mock_start,
+        ):
+            result = execute_rows(graph_version, dataset, row_ids=None)
+
+        assert result == [fake_exec_id]
+        assert mock_start.call_args[1]["max_concurrent_nodes"] == 4
+
+    def test_rejects_non_positive_max_concurrent_nodes(self, graph_version, dataset):
+        """Zero/negative values are refused before any run is started."""
+        with patch(self.START_EXEC_PATH) as mock_start:
+            with pytest.raises(ValueError, match="greater than zero"):
+                execute_rows(
+                    graph_version, dataset, row_ids=None, max_concurrent_nodes=0
+                )
+            with pytest.raises(ValueError, match="greater than zero"):
+                execute_rows(
+                    graph_version, dataset, row_ids=None, max_concurrent_nodes=-2
+                )
+            with pytest.raises(ValueError, match="at most 2147483647"):
+                execute_rows(
+                    graph_version,
+                    dataset,
+                    row_ids=None,
+                    max_concurrent_nodes=2_147_483_648,
+                )
+
+        mock_start.assert_not_called()
 
 
 @pytest.mark.unit
@@ -304,6 +392,40 @@ class TestSyncDatasetColumns:
         for col in columns:
             assert col.data_type == DataTypeChoices.TEXT.value
             assert col.source == SourceChoices.OTHERS.value
+
+    def test_port_mirroring_an_unusable_link_gets_no_column(
+        self,
+        graph,
+        graph_version,
+        dataset,
+        graph_dataset,
+        dynamic_node,
+        other_org_active_graph_version,
+        store_reference,
+    ):
+        """An exposed input that mirrors a graph this graph may not use gets
+        no column; the graph's own exposed input does."""
+        hidden = Node(
+            graph_version=graph_version,
+            type=NodeType.SUBGRAPH,
+            name="Hidden Link",
+            config={},
+        )
+        hidden.save(skip_validation=True)
+        hidden = store_reference(hidden, other_org_active_graph_version)
+        for node, name in ((dynamic_node, "own_input"), (hidden, "other_question")):
+            Port.no_workspace_objects.create(
+                node=node,
+                key="custom",
+                display_name=name,
+                direction=PortDirection.INPUT,
+                data_schema={"type": "string"},
+            )
+
+        sync_dataset_columns(graph=graph, version=graph_version)
+
+        columns = Column.no_workspace_objects.filter(dataset=dataset)
+        assert set(columns.values_list("name", flat=True)) == {"own_input"}
 
     def test_skips_existing_active_columns(
         self, graph, graph_version, dataset, graph_dataset, dataset_columns

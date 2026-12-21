@@ -20,7 +20,13 @@
     "SKILLS-E2E-117",
     "SKILLS-E2E-118",
     "SKILLS-E2E-119",
+    "SKILLS-E2E-120",
+    "SKILLS-E2E-121",
     "SKILLS-E2E-132",
+    "SKILLS-E2E-134",
+    "SKILLS-E2E-150",
+    "SKILLS-E2E-156",
+    "SKILLS-E2E-157",
     "harness/skills-r3/r7-contexts-capture.spec.ts › R7 context surface states"
   ],
   "typescript": [
@@ -74,6 +80,8 @@
     "SKILLS-E2E-002",
     "SKILLS-E2E-003",
     "SKILLS-E2E-004",
+    "SKILLS-E2E-005",
+    "SKILLS-E2E-006",
     "SKILLS-E2E-010",
     "SKILLS-E2E-011",
     "SKILLS-E2E-012",
@@ -85,6 +93,10 @@
     "SKILLS-E2E-041",
     "SKILLS-E2E-060",
     "SKILLS-E2E-061",
-    "SKILLS-E2E-062"
+    "SKILLS-E2E-062",
+    "SKILLS-E2E-133",
+    "SKILLS-E2E-141",
+    "SKILLS-E2E-154",
+    "SKILLS-E2E-155"
   ]
 }

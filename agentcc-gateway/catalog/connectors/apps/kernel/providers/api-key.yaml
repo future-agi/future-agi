@@ -1,0 +1,52 @@
+# Kernel's hosted MCP server with a Kernel API key as a bearer token. The
+# default sign-in is OAuth; the vendor's authentication page documents the key
+# as the path for clients that cannot open a browser.
+# Pages cited (saved bytes):
+#   https://www.kernel.sh/docs/reference/mcp-server/transports.md  sha256 e43daa313f3fcb79bc30b44499dc7506ff58347bada158a8a75cbbfd0ffb207e  (2026-11-21)
+#   https://www.kernel.sh/docs/reference/mcp-server/authentication.md  sha256 0cb33cb36208933f532663645dee188fcfbfaddacae76eee76c611a224981ee3  (2026-11-21)
+#   https://www.kernel.sh/docs/reference/mcp-server.md  sha256 b9f04c6e924fe5bfdfbc3ffdcc64ae0b10685b141cc46aee8f443f1c23e54122  (2026-11-21)
+#   https://www.kernel.sh/docs/info/pricing.md  sha256 38d789926a71ea9013ef08a2f86f7e998d21e6c892f98d7bb64cf9574e718a9c  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: kernel
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.onkernel.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Kernel API key
+      help: "A Kernel API key, ideally scoped to one project and given a short expiry."
+      helpUrl: https://www.kernel.sh/docs/reference/mcp-server/authentication.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_plan
+  source: https://www.kernel.sh/docs/info/pricing.md
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.kernel.sh/docs/reference/mcp-server/transports.md
+    fetchedAt: 2026-11-21
+  - fact: transport.variant
+    url: https://www.kernel.sh/docs/reference/mcp-server/transports.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://www.kernel.sh/docs/reference/mcp-server/authentication.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://www.kernel.sh/docs/reference/mcp-server/authentication.md
+    fetchedAt: 2026-11-21

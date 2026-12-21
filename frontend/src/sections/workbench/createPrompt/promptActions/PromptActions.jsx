@@ -89,6 +89,7 @@ const PromptActions = () => {
     results,
     reset,
     templateFormat,
+    ensurePromptDraft,
     // placeholders,
     // placeholderData,
   } = usePromptWorkbenchContext();
@@ -183,10 +184,10 @@ const PromptActions = () => {
   const { isMoreOpen, setMoreOpen } = usePromptStore();
 
   useEffect(() => {
-    if (baseVersion?.version) {
+    if (baseVersion?.version && id && id !== "new") {
       refetch();
     }
-  }, [baseVersion?.version, refetch]);
+  }, [baseVersion?.version, id, refetch]);
 
   const handleEdit = () => {
     setEdit(true);
@@ -233,8 +234,12 @@ const PromptActions = () => {
      * @param {Object} data
      * @returns
      */
-    mutationFn: (data) => {
-      return axios.post(endpoints.develop.runPrompt.getNameChange(id), data);
+    mutationFn: async (data) => {
+      const resolvedId = ensurePromptDraft ? await ensurePromptDraft() : id;
+      return axios.post(
+        endpoints.develop.runPrompt.getNameChange(resolvedId),
+        data,
+      );
     },
     onSuccess: () => {
       resetEdit();
@@ -357,7 +362,7 @@ const PromptActions = () => {
               variant="M3"
               color={"text.secondary"}
               fontWeight={500}
-              fontSize={16}
+              fontSize={14}
             >
               All Prompts
             </Typography>
@@ -365,8 +370,8 @@ const PromptActions = () => {
           <span style={{ display: "inline-block", marginTop: "6px" }}>
             <Iconify
               icon="solar:alt-arrow-right-linear"
-              width={16}
-              height={16}
+              width={14}
+              height={14}
             />
           </span>
 
@@ -386,7 +391,7 @@ const PromptActions = () => {
                 aria-label="Add new prompt"
               >
                 <ShowComponent condition={!isLoadingCreate}>
-                  <Iconify icon="solar:add-linear" width="16px" height="16px" />
+                  <Iconify icon="solar:add-linear" width="14px" height="14px" />
                 </ShowComponent>
                 <ShowComponent condition={isLoadingCreate}>
                   <CircularProgress size={16} sx={{ color: "text.primary" }} />
@@ -409,7 +414,7 @@ const PromptActions = () => {
                     sx={{
                       maxWidth: "200px",
                       flexGrow: 1,
-                      fontSize: "16px",
+                      fontSize: "14px",
                       "& .MuiInputBase-input": {
                         padding: "0px 8px",
                         border: "1px solid",
@@ -444,7 +449,7 @@ const PromptActions = () => {
                   typography="s3"
                   fontWeight={"fontWeightRegular"}
                   color={
-                    currentTab === "Metrics" ? "text.primary" : "text.disabled"
+                    currentTab === "Metrics" ? "text.primary" : "text.tertiary"
                   }
                 >
                   {currentTab === "Metrics"
@@ -510,8 +515,8 @@ const PromptActions = () => {
                       <SvgColor
                         src="/assets/icons/ic_edit_pencil.svg"
                         sx={{
-                          width: 16,
-                          height: 16,
+                          width: 14,
+                          height: 14,
                         }}
                       />
                     </IconButton>
@@ -572,7 +577,7 @@ const PromptActions = () => {
                       });
                     }}
                     startIcon={
-                      <SvgColor width={16} src="/assets/icons/ic_commit.svg" />
+                      <SvgColor width={14} src="/assets/icons/ic_commit.svg" />
                     }
                   >
                     <Typography variant="s1" fontWeight={"fontWeightMedium"}>
@@ -648,7 +653,7 @@ const PromptActions = () => {
                 startIcon={
                   <SvgColor
                     sx={{
-                      width: "16px",
+                      width: "14px",
                       cursor: "pointer",
                       color:
                         loadingPrompt ||
@@ -775,7 +780,7 @@ const PromptActions = () => {
           <Tab
             icon={
               <SvgColor
-                width={16}
+                width={14}
                 src={"/assets/icons/navbar/ic_evaluate.svg"}
               />
             }
@@ -786,7 +791,7 @@ const PromptActions = () => {
 
           <Tab
             icon={
-              <SvgColor width={16} src={"/assets/icons/navbar/ic_eval.svg"} />
+              <SvgColor width={14} src={"/assets/icons/navbar/ic_eval.svg"} />
             }
             iconPosition="start"
             label={
@@ -814,7 +819,7 @@ const PromptActions = () => {
           />
 
           <Tab
-            icon={<SvgColor width={16} src={"/assets/icons/ic_metrics.svg"} />}
+            icon={<SvgColor width={14} src={"/assets/icons/ic_metrics.svg"} />}
             iconPosition="start"
             label={
               versions.length === 0 ||
@@ -845,8 +850,8 @@ const PromptActions = () => {
               icon={
                 <Iconify
                   icon="solar:chat-round-line-linear"
-                  width={16}
-                  height={16}
+                  width={14}
+                  height={14}
                 />
               }
               iconPosition="start"

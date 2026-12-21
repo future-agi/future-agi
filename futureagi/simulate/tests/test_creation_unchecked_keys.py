@@ -50,8 +50,8 @@ def _check(probe, env=None, payload=None):
             return_value=probe,
         ),
         patch(
-            "simulate.services.harness_provider._scan_required_env_names",
-            return_value=[],
+            "simulate.services.harness_provider._scan_required_env_spec",
+            return_value=([], []),
         ),
     ):
         return check_creation_credentials(

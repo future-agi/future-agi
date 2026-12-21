@@ -20,7 +20,7 @@ import (
 // batch processor has work in flight that a drain must wait for. Anything the
 // test does not reach panics through the nil embedded store.
 type drainTestStore struct {
-	batch.SharedStore
+	batch.ReplicatedStore
 	once       sync.Once
 	entered    chan struct{}
 	release    chan struct{}

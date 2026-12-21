@@ -110,6 +110,9 @@ def _run_fetch(call_execution, analysis):
     executor = _executor()
     with patch(_EXECUTOR_ANALYZER) as analyzer_cls:
         analyzer_cls.return_value.analyze_call_execution_branch.return_value = analysis
+        analyzer_cls.return_value.input_fingerprint_for_call.return_value = (
+            "fp-post-call"
+        )
         executor._fetch_and_store_transcript(str(call_execution.id))
     analyzer_cls.return_value.analyze_call_execution_branch.assert_called_once()
     call_execution.refresh_from_db()
@@ -136,6 +139,7 @@ class TestExecutorEmptyCurrentPath:
         stored = inbound_call.analysis_data["branch_analysis"]
         assert stored["current_path"] == ["start"]
         assert stored["expected_path"] == ["start", "end"]
+        assert stored["input_fingerprint"] == "fp-post-call"
 
 
 _BRANCHES = [{"path": ["start", "verify_identity", "resolve_issue"]}]

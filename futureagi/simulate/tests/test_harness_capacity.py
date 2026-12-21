@@ -337,7 +337,7 @@ def test_resolve_fixed_runtime_resources_clamps_without_upsizing_or_masking_inva
 
 
 def test_admitted_parallelism_uses_clamped_e2b_capacity_for_voice_job(settings):
-    from simulate.services.harness_releases import _admitted_parallelism
+    from simulate.services.harness_releases import _composition_width
 
     settings.HOSTED_SANDBOX_PROVIDER = "e2b"
     settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
@@ -354,10 +354,13 @@ def test_admitted_parallelism_uses_clamped_e2b_capacity_for_voice_job(settings):
         "scenario_count": 8,
         "agent": {"connector": "livekit"},
     }
-    assert _admitted_parallelism(payload) == 4
+    assert _composition_width(payload)[0] == 4
 
 
-def test_author_additions_clamps_stored_runtime_to_e2b_template(settings, monkeypatch):
+@pytest.mark.django_db
+def test_author_additions_clamps_stored_runtime_to_e2b_template(
+    settings, monkeypatch, organization
+):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -378,14 +381,21 @@ def test_author_additions_clamps_stored_runtime_to_e2b_template(settings, monkey
     sandbox = provider.create.return_value
     sandbox.process.exec.return_value.exit_code = 0
     files = {"scenarios.json": b"[]", "manifest.json": b"{}"}
-    sandbox.fs.download_file.return_value = archives.pack_archive(files)
+    sandbox.fs.download_file_stream.return_value = (archives.pack_archive(files),)
     monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
     )
-    monkeypatch.setattr(writer.gateway, "_platform_simulator_material", lambda: {})
+    # The writer's model calls go through the platform's endpoint on a run token.
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
+    monkeypatch.setattr(
+        writer.gateway,
+        "_platform_simulator_material",
+        lambda: {"ALK_HARNESS_MODEL": "harness-model"},
+    )
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
     owner = SimpleNamespace(
         pk="legacy-8cpu",
+        organization_id=organization.id,
         payload={"runtime": {"cpu_units": 8, "memory_mb": 16384, "disk_gb": 20}},
     )
 

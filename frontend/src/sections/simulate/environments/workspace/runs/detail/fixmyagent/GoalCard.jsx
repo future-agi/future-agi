@@ -31,11 +31,12 @@ const wayShape = PropTypes.shape({
   callIds: PropTypes.arrayOf(PropTypes.string),
 });
 
-// A quiet text action: secondary until hovered, so a column of them doesn't
+// A quiet outlined action: secondary until hovered, so a column of them doesn't
 // compete with the findings they sit next to.
 function ViewAction({ label, onClick }) {
   return (
     <Button
+      variant="outlined"
       size="small"
       onClick={onClick}
       sx={{
@@ -61,7 +62,7 @@ function CountRow({ count, text, onView }) {
       direction="row"
       alignItems="center"
       spacing={1.25}
-      sx={{ minHeight: 30 }}
+      sx={{ minHeight: 30, py: 0.5 }}
     >
       <Typography
         sx={{
@@ -132,7 +133,7 @@ export default function GoalCard({ goal, onViewCalls }) {
           size="small"
           variant="outlined"
           onClick={() => onViewCalls?.(goal.brokenCallIds)}
-          startIcon={<Iconify icon="solar:eye-linear" width={14} />}
+          startIcon={<Iconify icon="solar:eye-linear" width={13} />}
           sx={{ flexShrink: 0 }}
         >
           View calls
@@ -258,7 +259,7 @@ export function OneOffGroup({ phrase, ways, callIds, onViewCalls }) {
             </Typography>
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={14}
+              width={13}
               sx={{
                 color: "text.tertiary",
                 flexShrink: 0,

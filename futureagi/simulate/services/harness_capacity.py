@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal
 
 import structlog
 
@@ -64,7 +64,32 @@ def resolve_fixed_runtime_resources(
     return cpu, memory, disk
 
 
-def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
+_DEFAULT_ORG_CONCURRENT_WORLDS = 16
+
+
+def org_concurrent_world_cap() -> int:
+    from django.conf import settings
+
+    raw = getattr(
+        settings, "HARNESS_MAX_ORG_CONCURRENT_WORLDS", _DEFAULT_ORG_CONCURRENT_WORLDS
+    )
+    return max(1, int(raw if raw is not None else _DEFAULT_ORG_CONCURRENT_WORLDS))
+
+
+def org_active_hosted_worlds(organization_id: Any) -> int:
+    """Count active hosted sandbox slots currently held by an organization."""
+    from simulate.models import SandboxSlot
+
+    return SandboxSlot.no_workspace_objects.filter(
+        organization_id=organization_id,
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        state__in=(SandboxSlot.State.ACQUIRING, SandboxSlot.State.ACTIVE),
+    ).count()
+
+
+def configured_capacity(
+    payload: Mapping[str, Any], *, organization_id: Any = None
+) -> SandboxCapacity:
     from django.conf import settings
 
     from simulate.services.hosted_sandbox import sandbox_runtime_policy
@@ -80,6 +105,7 @@ def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
         runtime["disk_gb"] = disk_gb
     enabled = getattr(settings, "HARNESS_PARALLELISM_ENABLED", False)
     unpinned = policy.permits_unpinned_parallelism
+    requested = int(runtime.get("parallelism") or 1)
     if not enabled:
         runtime["parallelism"] = 1
     profiles = getattr(settings, "HARNESS_RESOURCE_PROFILES", [])
@@ -112,14 +138,50 @@ def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
         aliases = {str(key).upper() for key in (agent.get("secret_refs") or {})}
         if "LIVEKIT_URL" in aliases or "livekit_url" in config_keys:
             connector = "livekit"
+    scenario_count = int(payload.get("scenario_count") or 1)
+    global_ceiling = getattr(settings, "HARNESS_MAX_WORLD_SLOTS", 8)
+    org_cap = org_concurrent_world_cap()
+    ceiling = min(global_ceiling, org_cap)
+    org_limited = False
+    resolved_org_id = (
+        organization_id
+        if organization_id is not None
+        else payload.get("organization_id")
+    )
+    if resolved_org_id:
+        remaining_org_worlds = org_cap - org_active_hosted_worlds(resolved_org_id)
+        if remaining_org_worlds <= 0:
+            raise InsufficientSandboxResourcesError(
+                "organization concurrent hosted simulation world cap reached"
+            )
+        if remaining_org_worlds < ceiling:
+            ceiling = remaining_org_worlds
+            org_limited = True
     capacity = select_capacity(
         runtime,
-        scenario_count=int(payload.get("scenario_count") or 1),
+        scenario_count=scenario_count,
         connector=connector,
         profiles=profiles,
-        ceiling=getattr(settings, "HARNESS_MAX_WORLD_SLOTS", 8),
+        ceiling=ceiling,
         dockerfile=unpinned,
     )
+    if capacity.parallelism < min(requested, scenario_count, global_ceiling):
+        limited_by: WidthLimit
+        if not enabled:
+            limited_by = "flag_off"
+        elif (
+            org_limited or org_cap < global_ceiling
+        ) and capacity.parallelism >= ceiling:
+            limited_by = "slot_limit"
+        elif (
+            profiles
+            and not unpinned
+            and capacity.snapshot_digest not in allowed_digests
+        ):
+            limited_by = "image_not_certified"
+        else:
+            limited_by = "sandbox_capacity"
+        capacity = replace(capacity, limited_by=limited_by)
     if not policy.supports_runtime_selection and (
         (capacity.snapshot_name and capacity.snapshot_name != policy.name)
         or (capacity.snapshot_digest and capacity.snapshot_digest != policy.digest)
@@ -137,6 +199,12 @@ def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
     return capacity
 
 
+# Why a run or composition was offered fewer worlds than it asked for.
+WidthLimit = Literal[
+    "flag_off", "image_not_certified", "slot_limit", "sandbox_capacity"
+]
+
+
 @dataclass(frozen=True)
 class SandboxCapacity:
     name: str
@@ -146,6 +214,9 @@ class SandboxCapacity:
     parallelism: int
     snapshot_name: str | None = None
     snapshot_digest: str | None = None
+    # Why fewer worlds than asked for were offered: flag_off, image_not_certified or
+    # sandbox_capacity. None when the request (bounded by its scenarios) fits.
+    limited_by: WidthLimit | None = field(default=None, compare=False)
 
 
 def _resource_slots(cpu_units: int, memory_mb: int) -> int:

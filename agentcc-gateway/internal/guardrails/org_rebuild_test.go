@@ -180,13 +180,10 @@ func TestOrgReloadBulkLoadDroppingOrgReplacesSnapshot(t *testing.T) {
 	}
 
 	// The admin handler fires the callback for every org the load removed.
-	removed := store.LoadBulk(map[string]*tenant.OrgConfig{"other": rebuildGen("x")})
-	if len(removed) != 1 || removed[0] != "org" {
-		t.Fatalf("bulk load reported removed orgs %v, want [org]", removed)
+	if err := store.LoadBulk(map[string]*tenant.OrgConfig{"other": rebuildGen("x")}); err != nil {
+		t.Fatalf("bulk load failed: %v", err)
 	}
-	for _, orgID := range removed {
-		p.InvalidateDynamicCache(orgID)
-	}
+	p.InvalidateDynamicCache("org")
 	if p.publishedOrgSnapshot("org") != nil || p.slotFor("org") != nil {
 		t.Fatal("dropped org kept its snapshot or slot")
 	}
@@ -487,7 +484,7 @@ func TestOrgReloadFirstBuildFailure(t *testing.T) {
 			f := newRebuildFactory("", "1", -1)
 			store := tenant.NewStore()
 			cfg := reloadActionConfig("1", "block")
-			cfg.Guardrails.FailOpen = failOpen
+			cfg.Guardrails.FailOpen = kpBoolPtr(failOpen)
 			store.Set("org", cfg)
 			p := NewPlugin(nil, nil, f.build, nil, store)
 			fastRebuilds(p, 3, time.Hour)
@@ -939,7 +936,7 @@ func TestOrgReloadRealtimeFirstBuildFailure(t *testing.T) {
 			f := newRebuildFactory("", "1", -1)
 			store := tenant.NewStore()
 			cfg := reloadActionConfig("1", tc.action)
-			cfg.Guardrails.FailOpen = tc.failOpen
+			cfg.Guardrails.FailOpen = kpBoolPtr(tc.failOpen)
 			store.Set("org", cfg)
 			p := NewPlugin(nil, nil, f.build, nil, store)
 			fastRebuilds(p, 3, time.Hour)
