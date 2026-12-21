@@ -1857,9 +1857,9 @@ def create_agent_version(
             else _prompt_hash(description)
         )
         names = secret_set.names()
-        if (
-            parent_runtime is not None
-            and getattr(parent_runtime, "required_variable_names", None) is not None
+        if parent_runtime is not None and (
+            getattr(parent_runtime, "required_variable_names", None) is not None
+            or getattr(parent_runtime, "required_variable_choices", None)
         ):
             payload[REQUIRED_NAMES_FROM_PARENT] = True
         seeded = (
@@ -1867,7 +1867,12 @@ def create_agent_version(
             if parent_runtime is None and required_names
             else None
         )
-        if seeded:
+        seeded_choices = (
+            user_env_choices(required_choices or (), seeded or ()) or None
+            if parent_runtime is None
+            else None
+        )
+        if seeded or seeded_choices:
             payload[REQUIRED_NAMES_FROM_PARENT] = False
         resolved_skills = (
             {k: dict(v) for k, v in library_skills.items()}
@@ -1915,7 +1920,7 @@ def create_agent_version(
             required_variable_choices=(
                 copy.deepcopy(parent_runtime.required_variable_choices)
                 if parent_runtime is not None
-                else user_env_choices(required_choices or (), seeded or ()) or None
+                else seeded_choices
             ),
             preflight_status=(
                 parent_runtime.preflight_status
@@ -3408,28 +3413,92 @@ def requested_here(
 def _default_lineage(environment: HostedHarnessJob) -> set[Any]:
     """The environment's default agent version and the versions it descends from,
     up to one another environment made and this one never asked for: its ancestors
-    are that environment's."""
+    are that environment's.
+
+    Loads the agent definition's runtime ancestry links in one query when the
+    organization and definition are known, falling back to an iterative parent
+    walk only when the starting row is outside that scope.
+    """
+    start_version_id = environment.agent_version_id
+    if not start_version_id:
+        return set()
+
     lineage: set[Any] = set()
-    rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        agent_version_id=environment.agent_version_id
+    org_id = getattr(environment, "organization_id", None)
+    start_row = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=start_version_id
+        )
+        .values_list(
+            "id",
+            "parent_id",
+            "agent_version_id",
+            "agent_definition_id",
+            "agent_payload__created_for_environment",
+            "agent_payload__requested_by_environments",
+        )
+        .first()
     )
-    while environment.agent_version_id:
-        found = rows.values_list(
+    if start_row is None:
+        return {start_version_id}
+
+    _, parent_id, version_id, definition_id, created_for, requested_by = start_row
+    lineage.add(version_id)
+    if not parent_id or (
+        created_for and not requested_here(requested_by, created_for, environment.id)
+    ):
+        lineage.add(start_version_id)
+        return lineage
+
+    # Read all ancestry links for this agent definition in one query instead of
+    # walking parent_id one row at a time across environments.
+    qs = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition_id=definition_id
+    )
+    if org_id is not None:
+        qs = qs.filter(organization_id=org_id)
+    by_runtime_id = {
+        row_id: (row_parent_id, row_version_id, row_created_for, row_requested_by)
+        for (
+            row_id,
+            row_parent_id,
+            row_version_id,
+            row_created_for,
+            row_requested_by,
+        ) in qs.values_list(
+            "id",
             "parent_id",
             "agent_version_id",
             "agent_payload__created_for_environment",
             "agent_payload__requested_by_environments",
-        ).first()
-        if found is None or found[1] in lineage:
+        )
+    }
+
+    cursor: Any = parent_id
+    while cursor:
+        node = by_runtime_id.get(cursor)
+        if node is None:
+            # Cross-definition/org fallback: read the remaining link directly.
+            node = (
+                HarnessAgentVersionRuntime.no_workspace_objects.filter(id=cursor)
+                .values_list(
+                    "parent_id",
+                    "agent_version_id",
+                    "agent_payload__created_for_environment",
+                    "agent_payload__requested_by_environments",
+                )
+                .first()
+            )
+        if node is None or node[1] in lineage:
             break
-        lineage.add(found[1])
-        if not found[0] or (
-            found[2] and not requested_here(found[3], found[2], environment.id)
+        lineage.add(node[1])
+        if not node[0] or (
+            node[2] and not requested_here(node[3], node[2], environment.id)
         ):
             break
-        rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(id=found[0])
-    if environment.agent_version_id:
-        lineage.add(environment.agent_version_id)
+        cursor = node[0]
+
+    lineage.add(start_version_id)
     return lineage
 
 
@@ -6269,6 +6338,21 @@ def _production_version(definition_id: Any) -> AgentVersion | None:
     )
 
 
+def replacing_parent_choices(
+    runtime: Any,
+    payload: dict[str, Any] | None,
+    *,
+    pending: bool,
+) -> bool:
+    """Return True only when runtime.required_variable_choices holds an inherited parent copy."""
+    mark = (payload or {}).get(REQUIRED_NAMES_FROM_PARENT)
+    if mark is True:
+        return True
+    if mark is False:
+        return False
+    return pending and getattr(runtime, "parent_id", None) is not None
+
+
 def _write_preflight_pass(
     runtime: HarnessAgentVersionRuntime,
     *,
@@ -6300,11 +6384,10 @@ def _write_preflight_pass(
         "preflight_report": merged_report,
         "updated_at": now,
     }
-    mark = (runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT)
-    replacing_parent = (
-        getattr(runtime, "required_variable_names", None) is None
-        or mark is True
-        or mark is None
+    replacing_parent = replacing_parent_choices(
+        runtime,
+        runtime.agent_payload,
+        pending=True,
     )
     if required_variable_names is not None:
         required, own_payload = merge_required_names(
@@ -6316,12 +6399,12 @@ def _write_preflight_pass(
         finished["required_variable_names"] = required
         if own_payload is not None:
             finished["agent_payload"] = own_payload
-    if required_variable_choices is not None and (
-        required_variable_choices or replacing_parent
+    if required_variable_choices or (
+        replacing_parent and required_variable_names is not None
     ):
         finished["required_variable_choices"] = merged_choices(
             runtime,
-            required_variable_choices,
+            required_variable_choices or (),
             finished.get(
                 "required_variable_names",
                 getattr(runtime, "required_variable_names", None),
@@ -6941,6 +7024,11 @@ def ensure_environment_agent(
         )
     checked_required = getattr(check, "required_variable_names", None)
     if runtime.preflight_status == Status.PENDING and checked_required is not None:
+        replacing_parent = replacing_parent_choices(
+            runtime,
+            stored,
+            pending=True,
+        )
         # A reading may have listed names already: the check adds its own, never erases.
         required, own_payload = merge_required_names(
             getattr(runtime, "required_variable_names", None),
@@ -6952,9 +7040,12 @@ def ensure_environment_agent(
         if own_payload is not None:
             stored = own_payload
             finished["agent_payload"] = stored
-        if check.required_variable_choices:
+        if check.required_variable_choices or replacing_parent:
             finished["required_variable_choices"] = merged_choices(
-                runtime, check.required_variable_choices, required
+                runtime,
+                check.required_variable_choices or (),
+                required,
+                replace=replacing_parent,
             )
     updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         id=runtime.id
