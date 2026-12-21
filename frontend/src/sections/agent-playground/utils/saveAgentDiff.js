@@ -430,13 +430,18 @@ export function computeAlignedLineDiff(original, current) {
 const byConnectionKey = (a, b) =>
   connectionKey(a).localeCompare(connectionKey(b));
 
+/** Snapshot nodes in definition-document order, with their canonical bodies. */
+function sortedNodeBodies(snapshot, options) {
+  return (snapshot.nodes || [])
+    .map((node) => ({ node, body: canonicalNodeBody(node, options) }))
+    .sort((a, b) => a.body.name.localeCompare(b.body.name));
+}
+
 export function buildDefinitionDocument(
   snapshot = { nodes: [], connections: [] },
   options = {},
 ) {
-  const nodes = (snapshot.nodes || [])
-    .map((node) => canonicalNodeBody(node, options))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const nodes = sortedNodeBodies(snapshot, options).map(({ body }) => body);
   const connections = namedConnections(snapshot).sort(byConnectionKey);
   return { nodes, connections };
 }
@@ -446,17 +451,20 @@ export function definitionToJson(document) {
 }
 
 /**
- * Map each 1-based line of a definition document to the node whose body it
- * belongs to. Connection lines stay unowned.
+ * Map each 1-based line of a definition document to the snapshot node whose
+ * body it belongs to (by identity, so nodes sharing a name stay apart).
+ * Connection lines stay unowned.
  */
-function lineOwners(document) {
+function lineOwners(document, snapshot, options) {
+  const ownerNodes = sortedNodeBodies(snapshot, options);
   const lines = splitDiffLines(definitionToJson(document));
   const owners = new Array(lines.length + 1).fill(null);
   let line = lines.indexOf('  "nodes": [') + 2;
   if (line < 2) return owners;
-  document.nodes.forEach((body) => {
+  document.nodes.forEach((body, index) => {
     const count = splitDiffLines(definitionToJson(body)).length;
-    for (let i = 0; i < count; i += 1) owners[line + i] = body.name;
+    for (let i = 0; i < count; i += 1)
+      owners[line + i] = ownerNodes[index].node;
     line += count;
   });
   return owners;
@@ -470,14 +478,14 @@ function attributeLineChanges(aligned, previousOwners, currentOwners) {
   const totals = { added: 0, removed: 0 };
   const connectionLines = { added: 0, removed: 0 };
   const nodeLines = new Map();
-  const tally = (name, key) => {
+  const tally = (owner, key) => {
     totals[key] += 1;
-    if (name == null) {
+    if (owner == null) {
       connectionLines[key] += 1;
       return;
     }
-    if (!nodeLines.has(name)) nodeLines.set(name, { added: 0, removed: 0 });
-    nodeLines.get(name)[key] += 1;
+    if (!nodeLines.has(owner)) nodeLines.set(owner, { added: 0, removed: 0 });
+    nodeLines.get(owner)[key] += 1;
   };
   aligned.left.forEach((row) => {
     if (row.type === "removed")
@@ -524,19 +532,29 @@ export function classifySaveChanges({
     current.nodes,
   );
   const entries = [];
+  // The exact previous/current node behind each entry, for its line counts.
+  const entryNodes = new Map();
+  const pushEntry = (entry, prevNode, nextNode) => {
+    entries.push(entry);
+    entryNodes.set(entry, { prevNode, nextNode });
+  };
 
   created.forEach((node) => {
     const body = canonicalNodeBody(node, options);
-    entries.push({
-      id: node.id,
-      name: nodeName(node),
-      type: node.type || null,
-      status: CHANGE_STATUS.CREATED,
-      description: describeChange(CHANGE_STATUS.CREATED),
-      occurredAt: occurredAt.current || null,
-      previousBody: null,
-      currentBody: body,
-    });
+    pushEntry(
+      {
+        id: node.id,
+        name: nodeName(node),
+        type: node.type || null,
+        status: CHANGE_STATUS.CREATED,
+        description: describeChange(CHANGE_STATUS.CREATED),
+        occurredAt: occurredAt.current || null,
+        previousBody: null,
+        currentBody: body,
+      },
+      null,
+      node,
+    );
   });
 
   pairs.forEach(({ previous: prevNode, current: nextNode }) => {
@@ -554,33 +572,41 @@ export function classifySaveChanges({
     if (bodyChanged) status = CHANGE_STATUS.UPDATED;
     else if (routesChanged) status = CHANGE_STATUS.REROUTED;
 
-    entries.push({
-      id: nextNode.id,
-      name: nodeName(nextNode),
-      type: nextNode.type || currentBody.type,
-      status,
-      description: describeChange(status, previousBody, currentBody),
-      occurredAt:
-        status === CHANGE_STATUS.UNCHANGED
-          ? occurredAt.previous || null
-          : occurredAt.current || occurredAt.previous || null,
-      previousBody,
-      currentBody,
-    });
+    pushEntry(
+      {
+        id: nextNode.id,
+        name: nodeName(nextNode),
+        type: nextNode.type || currentBody.type,
+        status,
+        description: describeChange(status, previousBody, currentBody),
+        occurredAt:
+          status === CHANGE_STATUS.UNCHANGED
+            ? occurredAt.previous || null
+            : occurredAt.current || occurredAt.previous || null,
+        previousBody,
+        currentBody,
+      },
+      prevNode,
+      nextNode,
+    );
   });
 
   deleted.forEach((node) => {
     const body = canonicalNodeBody(node, options);
-    entries.push({
-      id: node.id,
-      name: nodeName(node),
-      type: node.type || null,
-      status: CHANGE_STATUS.DELETED,
-      description: describeChange(CHANGE_STATUS.DELETED),
-      occurredAt: occurredAt.previous || null,
-      previousBody: body,
-      currentBody: null,
-    });
+    pushEntry(
+      {
+        id: node.id,
+        name: nodeName(node),
+        type: node.type || null,
+        status: CHANGE_STATUS.DELETED,
+        description: describeChange(CHANGE_STATUS.DELETED),
+        occurredAt: occurredAt.previous || null,
+        previousBody: body,
+        currentBody: null,
+      },
+      node,
+      null,
+    );
   });
 
   entries.sort((a, b) => {
@@ -596,15 +622,19 @@ export function classifySaveChanges({
   const aligned = computeAlignedLineDiff(previousJson, currentJson);
   const { totals, nodeLines, connectionLines } = attributeLineChanges(
     aligned,
-    lineOwners(previousDoc),
-    lineOwners(currentDoc),
+    lineOwners(previousDoc, previous, options),
+    lineOwners(currentDoc, current, options),
   );
-  const perNode = entries.map((entry) => ({
-    id: entry.id,
-    name: entry.name,
-    status: entry.status,
-    ...(nodeLines.get(entry.name) || { added: 0, removed: 0 }),
-  }));
+  const perNode = entries.map((entry) => {
+    const { prevNode, nextNode } = entryNodes.get(entry);
+    return {
+      id: entry.id,
+      name: entry.name,
+      status: entry.status,
+      added: nodeLines.get(nextNode)?.added || 0,
+      removed: nodeLines.get(prevNode)?.removed || 0,
+    };
+  });
 
   return {
     entries,
