@@ -4448,8 +4448,7 @@ def _held_elsewhere_ids(
         return held
 
     scopes = {
-        (version.organization_id, version.agent_definition_id)
-        for version in remaining
+        (version.organization_id, version.agent_definition_id) for version in remaining
     }
     other_lineage: set[Any] = set()
     for organization_id, definition_id in scopes:
