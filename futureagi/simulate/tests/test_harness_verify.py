@@ -1747,7 +1747,10 @@ class TestWhatACodingAgentReads:
         assert person.json()["status"]["failure"] == {
             **failure,
             "details": {},
-            "person_message": RUNTIME_VALIDATION_FAILED,
+            "person_message": (
+                "Build failed while validating the environment. "
+                "Check your agent configuration and logs, then try again."
+            ),
         }
         assert coder[job_path].json()["status"]["failure_summary"] is None
         assert person.json()["status"]["failure_summary"] is None
@@ -1887,8 +1890,8 @@ class TestWhatACodingAgentReads:
             ("depends_on_timeout", START_TIMEOUT_LINE),
             (
                 "sandbox_launch_failed",
-                "Stopped — an issue occurred while running this. Run it again; "
-                "it doesn't count against the agent.",
+                "Stopped while running the agent — a temporary platform issue "
+                "occurred. Run it again; it doesn't count against the agent.",
             ),
         ],
     )
