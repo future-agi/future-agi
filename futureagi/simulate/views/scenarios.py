@@ -1018,7 +1018,7 @@ def _restore_column_statuses(previous_statuses):
     columns still marked running are touched, so a workflow that finished in the
     meantime keeps its Completed or Failed.
     """
-    by_status = {}
+    by_status: dict[str, list[uuid.UUID]] = {}
     for column_id, column_status in previous_statuses:
         if column_status != StatusType.RUNNING.value:
             by_status.setdefault(column_status, []).append(column_id)
