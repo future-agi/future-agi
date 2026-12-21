@@ -424,8 +424,12 @@ class GetKeysView(APIView):
         )
 
 
+# Generating, enabling, or disabling organization API keys requires the
+# caller's own password or OAuth sign-in, not a SAML-scoped or support session.
+INDEPENDENT_AUTH_ACTIONS = ("generate_secret_key", "enable_key", "disable_key")
+
 # A session support started for the user may not switch or delete the
-# organization's keys. Every other sign-in, SSO included, keeps its access.
+# organization's keys.
 SUPPORT_REFUSED_ACTIONS = ("enable_key", "disable_key", "delete_secret_key")
 
 
@@ -436,10 +440,10 @@ class SecretKeyAPIViewSet(ViewSet):
 
     def get_permissions(self):
         permission_classes = list(self.permission_classes)
-        if self.action == "generate_secret_key":
-            permission_classes.append(RequiresIndependentAuth)
-        elif self.action in SUPPORT_REFUSED_ACTIONS:
+        if self.action in SUPPORT_REFUSED_ACTIONS:
             permission_classes.append(RefusesSupportSession)
+        if self.action in INDEPENDENT_AUTH_ACTIONS:
+            permission_classes.append(RequiresIndependentAuth)
         return [permission() for permission in permission_classes]
 
     # Map frontend field names (camelCase) to database field names
