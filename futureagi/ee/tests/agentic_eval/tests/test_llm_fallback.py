@@ -79,6 +79,20 @@ def stub_provider_clients(monkeypatch):
     monkeypatch.setattr(llm_module, "AsyncOpenAI", lambda **kwargs: MagicMock())
 
 
+def _fallback_payload(messages: list[dict]) -> dict:
+    """A payload as the primary attempt leaves it: it still carries the fields
+    the fallback must strip (``thinking``, ``max_output_tokens``) and a
+    ``max_tokens`` above both fallback models' caps, so the checks on them
+    below are exercised and not true of an empty payload."""
+
+    return {
+        "messages": messages,
+        "thinking": {"type": "enabled", "budget_tokens": 1024},
+        "max_output_tokens": 4096,
+        "max_tokens": 10_000_000,
+    }
+
+
 def _build_sonnet_messages(modality: str) -> list[dict]:
     content = [build_text_content("Hello")]
 
@@ -161,6 +175,12 @@ def test_sync_final_fallback_vertex_then_openai_by_modality(
                     kwargs.get("model")
                     == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
                 )
+                assert "thinking" not in kwargs
+                assert "max_output_tokens" not in kwargs
+                assert (
+                    kwargs.get("max_tokens")
+                    == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.max_tokens
+                )
                 content = kwargs.get("messages", [{}])[0].get("content", [])
                 assert any(block.get("type") == "text" for block in content)
                 if modality == "image":
@@ -192,7 +212,9 @@ def test_sync_final_fallback_vertex_then_openai_by_modality(
 
     monkeypatch.setattr(llm_module.litellm, "completion", _fake_completion)
 
-    out = llm._handle_final_fallback(messages=messages, payload={"messages": messages})
+    out = llm._handle_final_fallback(
+        messages=messages, payload=_fallback_payload(messages)
+    )
     assert out == "fallback ok"
     assert not vertex_step_failures
 
@@ -230,6 +252,12 @@ def test_async_final_fallback_vertex_then_openai_by_modality(
                     kwargs.get("model")
                     == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
                 )
+                assert "thinking" not in kwargs
+                assert "max_output_tokens" not in kwargs
+                assert (
+                    kwargs.get("max_tokens")
+                    == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.max_tokens
+                )
                 content = kwargs.get("messages", [{}])[0].get("content", [])
                 assert any(block.get("type") == "text" for block in content)
                 if modality == "image":
@@ -243,6 +271,11 @@ def test_async_final_fallback_vertex_then_openai_by_modality(
             raise RuntimeError("vertex failed")
 
         assert kwargs.get("model") == ModelConfigs.OPENAI_GPT_5_1.model_name
+        assert kwargs.get("max_tokens") == ModelConfigs.OPENAI_GPT_5_1.max_tokens
+        assert kwargs.get("drop_params") is True
+        assert "max_output_tokens" not in kwargs
+        assert "thinking" not in kwargs
+
         content = kwargs.get("messages", [{}])[0].get("content", [])
         assert any(block.get("type") == "text" for block in content)
         if modality == "image":
@@ -258,7 +291,7 @@ def test_async_final_fallback_vertex_then_openai_by_modality(
 
     out = asyncio.run(
         llm._handle_final_fallback_async(
-            messages=messages, payload={"messages": messages}
+            messages=messages, payload=_fallback_payload(messages)
         )
     )
     assert out == "fallback ok"
