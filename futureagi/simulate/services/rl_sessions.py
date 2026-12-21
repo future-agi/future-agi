@@ -1089,6 +1089,18 @@ def parse_weighted_reward(raw: str | None) -> str:
     return value
 
 
+def require_public_ingress() -> None:
+    """A session's trainer reaches the server in its sandbox through the provider's preview
+    URL, so a provider without public ingress cannot run one."""
+    if not hosted_sandbox.sandbox_supports_public_ingress():
+        raise HostedHarnessError(
+            "rl_ingress_unsupported",
+            "RL sessions need public ingress into the sandbox, which "
+            f"{hosted_sandbox.sandbox_provider_name()} sandboxes do not support.",
+            status_code=501,
+        )
+
+
 def open_session(request, playable: Playable) -> RlSession:
     """A session holds no sandbox until its first episode. An organization out of credits is
     refused here, before anything is made for it."""
@@ -1135,6 +1147,7 @@ def open_session_for(
     )
 
     require_admissions_open()
+    require_public_ingress()
     require_chat_environment(playable.lock)
     require_rl_usage(playable.lock, organization.id)
     now = timezone.now()
@@ -3827,8 +3840,8 @@ def fetch_episode_log(session_id) -> bool:
     from minio.error import MinioException
     from urllib3.exceptions import HTTPError
 
-    from tfc.settings.settings import UPLOAD_BUCKET_NAME
-    from tfc.utils.storage_client import ensure_bucket, get_storage_client
+    from tfc.utils.private_storage import put_private_object
+    from tfc.utils.storage_client import get_storage_client
 
     session = RlSession.no_workspace_objects.filter(id=session_id).first()
     if session is None or session.log_key or session.test_evaluation_id is not None:
@@ -3893,13 +3906,12 @@ def fetch_episode_log(session_id) -> bool:
     key = f"rl-logs/{session.organization_id}/{session.id}.jsonl"
     try:
         client = get_storage_client()
-        ensure_bucket(client, UPLOAD_BUCKET_NAME)
-        client.put_object(
-            bucket_name=UPLOAD_BUCKET_NAME,
-            object_name=key,
-            data=io.BytesIO(payload),
-            length=len(payload),
+        put_private_object(
+            key,
+            io.BytesIO(payload),
+            len(payload),
             content_type="application/x-ndjson",
+            client=client,
         )
     except (MinioException, HTTPError, OSError):
         logger.warning(

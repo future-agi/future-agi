@@ -39,6 +39,7 @@ COMPOSE = {
     "docker-compose.yml": "./deploy/seccomp/fa-code-executor.json",
     "docker-compose.distributed.yml": "./deploy/seccomp/fa-code-executor.json",
     "futureagi/docker-compose.yml": "../deploy/seccomp/fa-code-executor.json",
+    "slots/compose/executor.yaml": "../../deploy/seccomp/fa-code-executor.json",
 }
 
 # nsjail 3.4 (Dockerfile.base NSJAIL_COMMIT 079d70dd) in the standalone ONCE
@@ -123,7 +124,7 @@ NON_NATIVE_ARCHES = {"SCMP_ARCH_X86", "SCMP_ARCH_X32", "SCMP_ARCH_ARM"}
 
 def executor_service(name: str) -> dict:
     services = yaml.safe_load((ROOT / name).read_text(encoding="utf-8"))["services"]
-    return services["code-executor"]
+    return services["code-executor"] if "code-executor" in services else services["executor"]
 
 
 def security_opts(name: str) -> dict[str, str]:

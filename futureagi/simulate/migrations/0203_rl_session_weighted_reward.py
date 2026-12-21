@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0201_backfill_simulateevalconfig_harness_managed"),
+        ("simulate", "0202_authoring_gateway_meter"),
     ]
 
     operations = [

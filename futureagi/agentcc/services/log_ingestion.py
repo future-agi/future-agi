@@ -515,6 +515,8 @@ def ingest_request_logs(logs):
     if not logs:
         return 0
 
+    from agentcc.services.gateway_extensions import claim_logs
+
     tool_calls = []
     mcp_usage_events = []
     request_logs = []
@@ -526,7 +528,10 @@ def ingest_request_logs(logs):
         else:
             request_logs.append(entry)
 
-    ingested = 0
+    # Request entries another app owns (for example metered hosted authoring) leave the
+    # batch here; tool-call and MCP usage entries keep their own ingestion paths.
+    request_logs, claimed_count = claim_logs(request_logs)
+    ingested = claimed_count
     if request_logs:
         # Process request logs first so a failure on the tool-call path cannot
         # drop request logs delivered in the same mixed webhook batch.
