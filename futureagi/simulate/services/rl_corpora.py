@@ -1099,21 +1099,28 @@ def read_grant(
     redact_values: list[str] = []
 
     if suite.organization_id is None:
-        # System hosted corpus: presign every shard and source object from RL_CORPUS_BUCKET.
+        # System hosted corpus: presign every shard and source object from RL_CORPUS_BUCKET
+        # (falling back to S3_BUCKET when RL_CORPUS_BUCKET is unset).
         require_corpus_source(suite, None)
         bucket = str(
             getattr(settings, "RL_CORPUS_BUCKET", "")
             or os.getenv("RL_CORPUS_BUCKET", "")
+            or os.getenv("S3_BUCKET", "")
         ).strip()
         if not bucket:
             raise _refuse(
                 "corpus_bucket_unconfigured",
-                "RL_CORPUS_BUCKET is not configured for hosted corpus releases.",
+                "RL_CORPUS_BUCKET (or S3_BUCKET) is not configured for hosted corpus releases.",
                 503,
             )
         prefix = str(
-            corpus_doc.get("prefix") or getattr(settings, "RL_CORPUS_PREFIX", "") or ""
+            corpus_doc.get("prefix")
+            or getattr(settings, "RL_CORPUS_PREFIX", "")
+            or os.getenv("RL_CORPUS_PREFIX", "")
+            or ""
         ).strip()
+        if not prefix and getattr(suite, "name", ""):
+            prefix = f"rl-catalog/{str(suite.name).strip()}"
         urls: dict[str, str] = {}
         for rel_path in paths:
             object_key = _join_prefix(prefix, rel_path)

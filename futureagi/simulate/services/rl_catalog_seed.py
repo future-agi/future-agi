@@ -11,20 +11,31 @@ Mirrors ``simulate.services.ready_environments`` in structure:
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
+import os
 import re
-from collections.abc import Collection, Mapping
+import tarfile
+import tempfile
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit
 
+import httpx
 import structlog
+from django.conf import settings
 from django.db import DatabaseError, transaction
 from django.utils.dateparse import parse_datetime
+from minio.error import S3Error
 
 from simulate.models import HarnessSuiteRelease, RlCatalogEntry
 from simulate.models.rl_catalog import HOSTABLE_CORPUS_LICENSES
+from simulate.services.hosted_harness import HostedHarnessError
+from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
 logger = structlog.get_logger(__name__)
 
@@ -46,10 +57,19 @@ CANONICAL_SPDX_SHA256: dict[str, str] = {
 }
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,127}$")
+_ARCHIVE_RE = re.compile(r"^rl-catalog-[a-z0-9][a-z0-9_-]*\.tar\.gz$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _NC_SPDX_RE = re.compile(r"(?:^|-)NC(?:$|[-.])", re.IGNORECASE)
 _VALID_SPLIT_KEYS = frozenset({"train", "validation", "test"})
+
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024  # 512 MiB
+MAX_UNPACKED_BYTES = 1024 * 1024 * 1024  # 1 GiB
+MAX_BUNDLE_FILES = 5_000
+DOWNLOAD_TIMEOUT = httpx.Timeout(120, connect=10)
+UNREACHABLE: tuple[type[BaseException], ...] = (httpx.HTTPError, OSError)
+ALLOWED_BUNDLE_DIRS = frozenset({"environment", "suite", "shards"})
+ALLOWED_BUNDLE_ROOT_FILES = frozenset({"manifest.sha256", "ATTRIBUTION.md"})
 
 
 class CatalogSeedError(Exception):
@@ -213,6 +233,45 @@ def validate_catalog_entry(
             f"{name}: BYO-only entry must have backed_task_count=0, got {backed_task_count}"
         )
 
+    raw_archive = entry.get("archive")
+    raw_archive_sha256 = entry.get("archive_sha256")
+    raw_archive_size = entry.get("archive_size")
+    has_archive_fields = any(
+        val is not None and val != ""
+        for val in (raw_archive, raw_archive_sha256, raw_archive_size)
+    )
+    if not commercial_use and has_archive_fields:
+        raise CatalogSeedError(
+            f"{name}: BYO-only entry (commercial_use=False) cannot specify "
+            f"archive, archive_sha256, or archive_size"
+        )
+
+    archive: str | None = None
+    archive_sha256: str | None = None
+    archive_size: int | None = None
+    if has_archive_fields:
+        if not isinstance(raw_archive, str) or not _ARCHIVE_RE.fullmatch(raw_archive):
+            raise CatalogSeedError(f"{name}: invalid archive filename {raw_archive!r}")
+        if not isinstance(raw_archive_sha256, str) or not _SHA256_RE.fullmatch(
+            raw_archive_sha256
+        ):
+            raise CatalogSeedError(
+                f"{name}: invalid archive_sha256 {raw_archive_sha256!r}"
+            )
+        if (
+            isinstance(raw_archive_size, bool)
+            or not isinstance(raw_archive_size, int)
+            or raw_archive_size <= 0
+            or raw_archive_size > MAX_ARCHIVE_BYTES
+        ):
+            raise CatalogSeedError(
+                f"{name}: archive_size must be a positive integer <= {MAX_ARCHIVE_BYTES}, "
+                f"got {raw_archive_size!r}"
+            )
+        archive = raw_archive
+        archive_sha256 = raw_archive_sha256
+        archive_size = int(raw_archive_size)
+
     sealed_at = _parse_sealed_at(entry.get("sealed_at"))
     is_sealed = entry.get("sealed") is True
     if commercial_use and (backed_task_count > 0 or is_sealed):
@@ -247,6 +306,9 @@ def validate_catalog_entry(
         "suite_digest": suite_digest,
         "alk_commit": str(entry.get("alk_commit") or "").strip(),
         "sealed_at": sealed_at,
+        "archive": archive,
+        "archive_sha256": archive_sha256,
+        "archive_size": archive_size,
     }
 
 
@@ -267,6 +329,22 @@ def load_catalog_manifest(
             f"{path.name} schema_version must be {SCHEMA_VERSION!r}, "
             f"got {document.get('schema_version')!r}"
         )
+    if "download_url" in document and document["download_url"] is not None:
+        url = document["download_url"]
+        parsed_url = urlsplit(url) if isinstance(url, str) else None
+        if not (
+            isinstance(url, str)
+            and parsed_url is not None
+            and parsed_url.scheme == "https"
+            and bool(parsed_url.netloc)
+            and url.startswith("https://")
+            and url.endswith("/")
+            and not parsed_url.query
+            and not parsed_url.fragment
+        ):
+            raise CatalogSeedError(
+                f"{path.name}: download_url must be an https:// URL ending in /"
+            )
     entries = document.get("bundles") if "bundles" in document else document.get("entries")
     if not isinstance(entries, list):
         raise CatalogSeedError(f"{path.name} must contain a list of entries")
@@ -283,6 +361,259 @@ def load_catalog_manifest(
     if "entries" not in document:
         document = {**document, "entries": entries}
     return document
+
+
+def catalog_storage_bucket(bucket: str | None = None) -> str:
+    """Resolve the object-storage bucket used to stage hosted RL catalog bundles."""
+    if bucket is not None and str(bucket).strip():
+        return str(bucket).strip()
+    return str(
+        getattr(settings, "RL_CORPUS_BUCKET", "")
+        or os.getenv("RL_CORPUS_BUCKET", "")
+        or os.getenv("S3_BUCKET", "")
+    ).strip()
+
+
+def _staging_marker_key(name: str, suite_digest: str) -> str:
+    return f"rl-catalog/{name}/.staged.{suite_digest}.json"
+
+
+def download_bundle(url: str, *, sha256: str, size: int) -> bytes:
+    """Stream one catalog archive from ``url``, verifying exact byte size and SHA-256."""
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise CatalogSeedError(f"{url!r} must be an https:// URL")
+    if not isinstance(sha256, str) or not _SHA256_RE.fullmatch(sha256):
+        raise CatalogSeedError(f"invalid archive SHA-256 {sha256!r}")
+    if (
+        isinstance(size, bool)
+        or not isinstance(size, int)
+        or size <= 0
+        or size > MAX_ARCHIVE_BYTES
+    ):
+        raise CatalogSeedError(
+            f"archive size must be a positive integer <= {MAX_ARCHIVE_BYTES}, got {size!r}"
+        )
+
+    body = bytearray()
+    try:
+        with (
+            httpx.Client(follow_redirects=True, timeout=DOWNLOAD_TIMEOUT) as client,
+            client.stream("GET", url) as response,
+        ):
+            response.raise_for_status()
+            for chunk in response.iter_bytes():
+                body.extend(chunk)
+                if len(body) > size:
+                    raise CatalogSeedError(f"{url} is larger than {size} bytes")
+    except httpx.HTTPStatusError as exc:
+        raise CatalogSeedError(
+            f"{url} returned HTTP {exc.response.status_code}"
+        ) from exc
+
+    if len(body) != size or hashlib.sha256(body).hexdigest() != sha256:
+        raise CatalogSeedError(f"{url} is not the archive the catalog manifest names")
+    return bytes(body)
+
+
+def unpack_catalog_bundle(archive: bytes, destination: Path) -> None:
+    """Safely unpack regular files from a catalog ``.tar.gz`` archive into ``destination``."""
+    dest_resolved = destination.resolve()
+    total = 0
+    count = 0
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as source:
+            for member in source:
+                raw_name = member.name
+                if "\x00" in raw_name or "\\" in raw_name or raw_name.startswith("/"):
+                    raise CatalogSeedError(
+                        f"{raw_name!r} is outside allowed catalog bundle paths"
+                    )
+                path = PurePosixPath(raw_name)
+                if path.is_absolute() or ".." in path.parts:
+                    raise CatalogSeedError(
+                        f"{raw_name!r} is outside allowed catalog bundle paths"
+                    )
+                if member.isdir():
+                    if path.parts and path.parts[0] not in ALLOWED_BUNDLE_DIRS:
+                        raise CatalogSeedError(
+                            f"{raw_name!r} is outside allowed catalog bundle paths"
+                        )
+                    continue
+                if not member.isfile():
+                    raise CatalogSeedError(f"{raw_name!r} is not a regular file")
+                parts = path.parts
+                if not parts:
+                    raise CatalogSeedError(
+                        f"{raw_name!r} is outside allowed catalog bundle paths"
+                    )
+                if len(parts) == 1:
+                    if parts[0] not in ALLOWED_BUNDLE_ROOT_FILES:
+                        raise CatalogSeedError(
+                            f"{raw_name!r} is outside allowed catalog bundle paths"
+                        )
+                elif parts[0] not in ALLOWED_BUNDLE_DIRS:
+                    raise CatalogSeedError(
+                        f"{raw_name!r} is outside allowed catalog bundle paths"
+                    )
+                if member.size < 0:
+                    raise CatalogSeedError(f"{raw_name!r} has negative file size")
+                count += 1
+                if count > MAX_BUNDLE_FILES:
+                    raise CatalogSeedError(
+                        f"catalog bundle exceeds maximum file count ({MAX_BUNDLE_FILES})"
+                    )
+                if total + member.size > MAX_UNPACKED_BYTES:
+                    raise CatalogSeedError(
+                        f"catalog bundle exceeds maximum unpacked size ({MAX_UNPACKED_BYTES} bytes)"
+                    )
+                extracted = source.extractfile(member)
+                if extracted is None:
+                    raise CatalogSeedError(f"{raw_name!r} is not a regular file")
+                remaining = MAX_UNPACKED_BYTES - total
+                data = extracted.read(remaining + 1)
+                if len(data) > remaining:
+                    raise CatalogSeedError(
+                        f"catalog bundle exceeds maximum unpacked size ({MAX_UNPACKED_BYTES} bytes)"
+                    )
+                total += len(data)
+                target = destination.joinpath(*parts)
+                if not target.resolve().is_relative_to(dest_resolved):
+                    raise CatalogSeedError(
+                        f"{raw_name!r} escapes destination directory"
+                    )
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+    except CatalogSeedError:
+        raise
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        raise CatalogSeedError(f"invalid catalog bundle archive: {exc}") from exc
+
+
+def _bundle_staged(
+    entry: Mapping[str, Any],
+    *,
+    storage_client: Any = None,
+    bucket: str | None = None,
+) -> bool:
+    """Return True iff the bundle's idempotency marker already exists in object storage."""
+    name = str(entry.get("name") or "").strip()
+    suite_digest = str(entry.get("suite_digest") or "").strip()
+    if not name or not suite_digest:
+        return False
+    target_bucket = catalog_storage_bucket(bucket)
+    if not target_bucket:
+        raise CatalogSeedError("catalog_bucket_unconfigured")
+    client = storage_client if storage_client is not None else get_storage_client()
+    marker_key = _staging_marker_key(name, suite_digest)
+    try:
+        client.stat_object(target_bucket, marker_key)
+        return True
+    except S3Error as exc:
+        status = getattr(getattr(exc, "response", None), "status", None)
+        if (
+            exc.code in {"NoSuchKey", "NoSuchObject", "NoSuchBucket", "NotFound"}
+            or status == 404
+        ):
+            return False
+        raise
+    except (FileNotFoundError, KeyError):
+        return False
+
+
+def _stage_bundle(
+    entry: Mapping[str, Any],
+    body: bytes,
+    *,
+    storage_client: Any = None,
+    bucket: str | None = None,
+) -> bool:
+    """Unpack one verified bundle, upload ``shards/`` objects, register corpus release, and write marker."""
+    name = str(entry["name"])
+    suite_digest = str(entry.get("suite_digest") or "").strip()
+    if not suite_digest:
+        raise CatalogSeedError(f"{name}: suite_digest is required to stage bundle")
+    target_bucket = catalog_storage_bucket(bucket)
+    if not target_bucket:
+        raise CatalogSeedError("catalog_bucket_unconfigured")
+    client = storage_client if storage_client is not None else get_storage_client()
+    if _bundle_staged(entry, storage_client=client, bucket=target_bucket):
+        return False
+
+    with tempfile.TemporaryDirectory(prefix=f"rl-catalog-{name}-") as scratch:
+        root = Path(scratch)
+        unpack_catalog_bundle(body, root)
+
+        ensure_bucket(client, target_bucket)
+        shards_dir = root / "shards"
+        file_count = 0
+        if shards_dir.is_dir():
+            for shard_path in sorted(p for p in shards_dir.rglob("*") if p.is_file()):
+                rel_path = shard_path.relative_to(root).as_posix()
+                object_key = f"rl-catalog/{name}/{rel_path}"
+                data = shard_path.read_bytes()
+                content_type = (
+                    "application/gzip"
+                    if shard_path.suffix == ".gz"
+                    else "application/json"
+                    if shard_path.suffix == ".json"
+                    else "application/octet-stream"
+                )
+                client.put_object(
+                    target_bucket,
+                    object_key,
+                    io.BytesIO(data),
+                    len(data),
+                    content_type=content_type,
+                )
+                file_count += 1
+
+        suite_manifest_path = root / "suite" / "suite.json"
+        if suite_manifest_path.is_file():
+            try:
+                suite_doc = json.loads(suite_manifest_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise CatalogSeedError(
+                    f"{name}: invalid suite/suite.json in bundle: {exc}"
+                ) from exc
+            if isinstance(suite_doc, dict) and suite_doc.get("source") == "corpus":
+                if _resolve_system_suite(suite_digest) is None:
+                    from simulate.services.harness_release_locks import lock_release
+                    from simulate.services.harness_releases import register_release
+
+                    with transaction.atomic():
+                        environment, suite = register_release(
+                            root / "environment",
+                            root / "suite",
+                            organization=None,
+                        )
+                        env_digest = str(entry.get("environment_digest") or "").strip()
+                        if (env_digest and environment.digest != env_digest) or (
+                            suite.digest != suite_digest
+                        ):
+                            raise CatalogSeedError(
+                                f"{name}: bundle releases ({environment.digest}, {suite.digest}) "
+                                f"do not match manifest"
+                            )
+                    lock_release(suite)
+
+        marker_payload = json.dumps(
+            {
+                "name": name,
+                "suite_digest": suite_digest,
+                "environment_digest": str(entry.get("environment_digest") or ""),
+                "archive_sha256": str(entry.get("archive_sha256") or ""),
+                "file_count": file_count,
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+        client.put_object(
+            target_bucket,
+            _staging_marker_key(name, suite_digest),
+            io.BytesIO(marker_payload),
+            len(marker_payload),
+            content_type="application/json",
+        )
+    return True
 
 
 def registered(entry: Mapping[str, Any]) -> bool:
@@ -355,17 +686,30 @@ def seed_rl_catalog(
     dry_run: bool = False,
     only: Collection[str] | str | None = None,
     prune_stale: bool = False,
+    download_bundles: bool = False,
+    fetch: Callable[..., bytes] | None = None,
+    storage_client: Any = None,
+    bucket: str | None = None,
 ) -> Seeded:
-    """Idempotently seed ``RlCatalogEntry`` rows from ALK's catalog manifest.
+    """Idempotently seed ``RlCatalogEntry`` rows (and optionally stage hosted bundles).
 
     - Unchanged entries are recorded in ``seeded.present`` with zero DB writes.
+    - When ``download_bundles=True`` and ``download_url`` + archive metadata are present
+      on a commercial hosted entry, downloads, verifies, and stages the archive into
+      object storage (skipping already-staged bundles with zero network/storage writes).
+    - Once the download host is unreachable (``UNREACHABLE``), remaining downloads are
+      short-circuited without trying them again.
     - Invalid entries (e.g., non-hostable license marked ``commercial_use=True``,
       mismatched SPDX hash) are isolated in ``seeded.failed`` without aborting others.
-    - ``dry_run=True`` validates and classifies every entry without writing any DB row.
+    - ``dry_run=True`` validates and classifies every entry without writing any DB row
+      or downloading any bundle.
     """
     document = load_catalog_manifest(manifest_path)
     canonical_hashes = canonical_spdx_sha256_map()
+    fetcher = fetch or download_bundle
+    download_url = document.get("download_url")
     seeded = Seeded()
+    unreachable: str | None = None
 
     only_set: set[str] | None = None
     if only is not None:
@@ -391,6 +735,48 @@ def seed_rl_catalog(
                 raw_entry, canonical_hashes=canonical_hashes
             )
             name = validated["name"]
+
+            if (
+                download_bundles
+                and not dry_run
+                and download_url
+                and validated["commercial_use"]
+                and validated["archive"]
+            ):
+                target_bucket = catalog_storage_bucket(bucket)
+                if not target_bucket:
+                    raise CatalogSeedError("catalog_bucket_unconfigured")
+                client = (
+                    storage_client
+                    if storage_client is not None
+                    else get_storage_client()
+                )
+                if not _bundle_staged(
+                    validated, storage_client=client, bucket=target_bucket
+                ):
+                    if unreachable is not None:
+                        seeded.failed[name] = f"not tried: {unreachable}"
+                        continue
+                    body = fetcher(
+                        download_url + validated["archive"],
+                        sha256=validated["archive_sha256"],
+                        size=validated["archive_size"],
+                    )
+                    if (
+                        len(body) != validated["archive_size"]
+                        or hashlib.sha256(body).hexdigest()
+                        != validated["archive_sha256"]
+                    ):
+                        raise CatalogSeedError(
+                            f"{name}: downloaded archive does not match manifest size or SHA-256"
+                        )
+                    _stage_bundle(
+                        validated,
+                        body,
+                        storage_client=client,
+                        bucket=target_bucket,
+                    )
+
             if registered(validated):
                 seeded.present.append(name)
                 continue
@@ -402,7 +788,14 @@ def seed_rl_catalog(
             if linked_suite:
                 seeded.locked.append(name)
         except Exception as exc:  # noqa: BLE001 - isolate per-entry failures
-            reason = str(exc) or type(exc).__name__
+            reason = (
+                f"{exc.code}: {exc.message}"
+                if isinstance(exc, HostedHarnessError)
+                else str(exc) or type(exc).__name__
+            )
+            if isinstance(exc, UNREACHABLE):
+                unreachable = f"the download host was unreachable ({reason})"
+                reason = unreachable
             logger.warning("rl_catalog_entry_not_seeded", name=entry_label, error=reason)
             seeded.failed[entry_label] = reason
 

@@ -5,6 +5,7 @@ writes, and non-hostable licenses are refused if marked ``commercial_use=True``.
 
 Usage:
     python manage.py seed_rl_catalog
+    python manage.py seed_rl_catalog --download-bundles
     python manage.py seed_rl_catalog --dry-run
     python manage.py seed_rl_catalog --only fleurs_asr --only nayana_ocr
     python manage.py seed_rl_catalog --prune-stale
@@ -52,6 +53,15 @@ class Command(BaseCommand):
             default=False,
             help="Remove RlCatalogEntry rows absent from the manifest (ignored with --dry-run or --only).",
         )
+        parser.add_argument(
+            "--download-bundles",
+            action="store_true",
+            default=False,
+            help=(
+                "Download, verify, and stage hosted catalog archives to object storage "
+                "and register corpus releases when download_url and archive metadata are present."
+            ),
+        )
 
     def handle(self, *args, **options):
         try:
@@ -60,6 +70,7 @@ class Command(BaseCommand):
                 dry_run=bool(options["dry_run"]),
                 only=options["only"],
                 prune_stale=bool(options["prune_stale"]),
+                download_bundles=bool(options["download_bundles"]),
             )
         except CatalogSeedError as exc:
             raise CommandError(str(exc)) from exc
