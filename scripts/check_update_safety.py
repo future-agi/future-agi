@@ -1581,6 +1581,163 @@ def schema_statements(content):
             for match in DDL_DISCOVERY.finditer(text)]
 
 
+TARGET_TABLE_KW = re.compile(
+    r"\b(?:(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:MATERIALIZED|LIVE|WINDOW|TEMPORARY)\s+)?|"
+    r"ALTER\s+|DROP\s+(?:TEMPORARY\s+)?|RENAME\s+|ATTACH\s+|DETACH\s+)(?:TABLE|VIEW)|"
+    r"TRUNCATE(?:\s+TABLE)?|OPTIMIZE\s+TABLE|DELETE\s+FROM)\b",
+    re.I,
+)
+_TARGET_QUAL_OR_NAME = re.compile(
+    r"^\s*(?:IF\s+(?:NOT\s+)?EXISTS\s+)?"
+    r"(?P<first>`?[A-Za-z_][A-Za-z_0-9]*`?|\{[^{}\s]+\}|\$\{?[A-Za-z_][A-Za-z_0-9]*\}?)"
+    r"(?:\s*\.\s*(?P<second>`?[A-Za-z_][A-Za-z_0-9]*`?|\{[^{}\s]+\}|\$\{?[A-Za-z_][A-Za-z_0-9]*\}?))?",
+    re.I,
+)
+_LITERAL_IDENT_RE = re.compile(r"^`?([A-Za-z_][A-Za-z_0-9]*)`?$")
+_POSTGRES_STMT_RE = re.compile(
+    r"\bpublic\s*\.|\bLANGUAGE\s+plpgsql\b|\bbigserial\b|\btimestamptz\b|\bENABLE\s+TRIGGER\b|=\s*ANY\s*\(",
+    re.I,
+)
+ALTER_MUTATION_RE = re.compile(
+    r"^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?\S+(?:\s+ON\s+CLUSTER\s+\S+)?\s+(?:DELETE|UPDATE)\b",
+    re.I,
+)
+CLICKHOUSE_REWRITE_RE = re.compile(
+    r"^(?:TRUNCATE(?:\s+TABLE)?|OPTIMIZE\s+TABLE)\b|"
+    r"^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?\S+(?:\s+ON\s+CLUSTER\s+\S+)?\s+"
+    r"(?:MODIFY\s+ORDER\s+BY|MATERIALIZE\s+(?:INDEX|PROJECTION|TTL|COLUMN)|CLEAR\s+(?:INDEX|PROJECTION|COLUMN))\b",
+    re.I,
+)
+_SQL_NON_TABLE_IDENTS = frozenset({
+    "IF", "EXISTS", "NOT", "ON", "CLUSTER", "AS", "SELECT", "FROM",
+    "WHERE", "SET", "TO", "TEMP", "TEMPORARY",
+})
+
+
+def _flatten_py_string_expr(node):
+    """Reconstruct a static Python string/f-string/concatenation expression without executing code."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for value in node.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                parts.append(value.value)
+            else:
+                parts.append("{expr}")
+        return "".join(parts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _flatten_py_string_expr(node.left)
+        right = _flatten_py_string_expr(node.right)
+        if left is not None or right is not None:
+            return (left if left is not None else "{expr}") + (right if right is not None else "{expr}")
+    return None
+
+
+def _is_postgres_execute_call(node):
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+        return False
+    if node.func.attr not in ("execute", "executemany"):
+        return False
+    recv = node.func.value
+    if isinstance(recv, ast.Name) and (recv.id == "pg" or recv.id.startswith("pg_")):
+        return True
+    if isinstance(recv, ast.Attribute) and (recv.attr == "pg" or recv.attr.startswith("pg_")):
+        return True
+    return False
+
+
+def _extract_python_sql_chunks(text):
+    """Extract non-docstring, non-Postgres string literals from Python source via AST."""
+    tree = ast.parse(text)
+    docstring_nodes = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            first = node.body[0]
+            if (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+                    and isinstance(first.value.value, str)):
+                docstring_nodes.add(id(first))
+
+    chunks = []
+
+    def visit(node):
+        if id(node) in docstring_nodes or _is_postgres_execute_call(node):
+            return
+        if isinstance(node, (ast.JoinedStr, ast.BinOp)):
+            flattened = _flatten_py_string_expr(node)
+            if flattened is not None:
+                chunks.append(flattened)
+                return
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            chunks.append(node.value)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(tree)
+    return chunks
+
+
+def _extract_target_table(after_kw):
+    """Return clickhouse:<table> for a literal table target, never falling back to a schema qualifier."""
+    match = _TARGET_QUAL_OR_NAME.match(after_kw)
+    if not match:
+        return None
+    if match.group("second") is not None:
+        raw_name = match.group("second")
+    elif re.match(r"^\s*\.", after_kw[match.end():]):
+        # Qualifier followed by a dot and non-literal expression (e.g. public.{_ident(t)}).
+        return None
+    else:
+        raw_name = match.group("first")
+    lit = _LITERAL_IDENT_RE.match(raw_name)
+    if lit and lit.group(1).upper() not in _SQL_NON_TABLE_IDENTS:
+        return f"clickhouse:{lit.group(1)}"
+    return None
+
+
+def clickhouse_statement_risks(content, path=None):
+    """Derive minimum required risk classes and literal target tables from a ClickHouse blob."""
+    if content is None:
+        return [{"risk_class": "clickhouse_change"}]
+    text = content.decode("utf-8", errors="strict")
+    if path is not None and str(path).endswith(".py"):
+        try:
+            chunks = _extract_python_sql_chunks(text)
+        except SyntaxError:
+            chunks = [re.sub(r"(?m)^[ \t]*(?:#|//|--)[^\n]*", lambda m: " " * len(m.group()), text)]
+    else:
+        chunks = [re.sub(r"(?m)^[ \t]*(?:#|//|--)[^\n]*", lambda m: " " * len(m.group()), text)]
+    risks = []
+    for chunk in chunks:
+        cleaned = re.sub(r"(?m)^[ \t]*(?:--)[^\n]*", lambda m: " " * len(m.group()), chunk)
+        matches = list(DDL_DISCOVERY.finditer(cleaned))
+        for idx, match in enumerate(matches):
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(cleaned)
+            stmt = cleaned[match.start():min(end, match.start() + 500)]
+            semi = stmt.find(";")
+            if semi != -1:
+                stmt = stmt[:semi]
+            if _POSTGRES_STMT_RE.search(stmt):
+                continue
+            table = None
+            kw_match = TARGET_TABLE_KW.search(stmt)
+            if kw_match:
+                table = _extract_target_table(stmt[kw_match.end():])
+            stripped = stmt.lstrip(" \t;\"'`")
+            classes = {"clickhouse_change"}
+            if re.match(r"^DELETE\s+FROM\b", stripped, re.I) or ALTER_MUTATION_RE.match(stripped):
+                classes.add("clickhouse_mutation")
+            if CLICKHOUSE_REWRITE_RE.match(stripped):
+                classes.add("clickhouse_rewrite")
+            for risk_class in sorted(classes):
+                entry = {"risk_class": risk_class}
+                if table:
+                    entry["table"] = table
+                risks.append(entry)
+    return risks or [{"risk_class": "clickhouse_change"}]
+
+
 def test_directory_pattern(pattern):
     # No filename heuristics: simulate/services/test_executor.py ships. Only
     # concrete reviewed test directories can exclude future fixture blobs.
@@ -1848,6 +2005,15 @@ def check_clickhouse_changes(root, changes, baseline, sources, reviews, registry
             declarations = chain
         # Every reviewed link's tables are retained, not only the latest one's,
         # in first-declared order (one declaration: exactly as declared).
+        after_path = root / relative
+        after_blob = after_path.read_bytes() if after_path.is_file() else None
+        if source_blob(relative, after_blob):
+            validate_declaration(
+                row["declaration"],
+                clickhouse_statement_risks(after_blob, path=relative),
+                registry,
+                relative,
+            )
         tables = list(dict.fromkeys(table for value in declarations for table in value["tables"]))
         classes = list(dict.fromkeys(risk for value in declarations for risk in value["risk_classes"]))
         required.append({"path": relative, "tables": tables, "risk_classes": classes, "large_volume_rehearsal": True})
