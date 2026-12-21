@@ -247,13 +247,32 @@ def test_a_call_recorded_between_another_calls_count_and_price_keeps_each_rate(c
 
 
 def test_no_call_site_counts_and_prices_in_two_steps():
+    import ast
     from pathlib import Path
 
+    # Counting and pricing outside _record_call would run outside its lock.
     root = Path(llm_module.__file__).parent
+    steps = ("_count_usage", "_price_new_usage")
+    calls = {step: [] for step in steps}
     for name in ("llm.py", "platform_model.py"):
         source = (root / name).read_text()
         assert "_update_token_usage(" not in source, name
         assert "_update_cost(" not in source, name
+        tree = ast.parse(source)
+        for function in ast.walk(tree):
+            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for node in ast.walk(function):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in steps
+                ):
+                    calls[node.func.attr].append((name, function.name))
+    for step in steps:
+        # ast.walk reaches a nested call from each enclosing function too, so
+        # a call inside a function nested in _record_call shows up twice.
+        assert calls[step] == [("llm.py", "_record_call")], step
 
 
 # Once a call's price is unknown, the object's cost stays unknown whatever
@@ -414,6 +433,35 @@ async def test_a_streamed_call_is_not_priced_from_its_last_chunk(clock, monkeypa
         messages=[{"role": "user", "content": "hi"}],
         streaming=True,
         ws_manager=AsyncMock(),
+    )
+
+    assert content == "ok"
+    assert llm.token_usage["prompt_tokens"] == FIRST["prompt_tokens"]
+    _assert_unknown(llm.cost)
+
+
+def test_a_sync_streamed_call_is_not_priced_from_its_last_chunk(clock, monkeypatch):
+    # As the async stream: the last chunk carries the usage, and a cost on it
+    # is not the call's cost.
+    usage = SimpleNamespace(
+        total_tokens=FIRST["prompt_tokens"] + FIRST["completion_tokens"], **FIRST
+    )
+    chunks = [
+        SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content="ok"))],
+            usage=None,
+            _hidden_params={},
+        ),
+        SimpleNamespace(choices=[], usage=usage, _hidden_params={"response_cost": 0.5}),
+    ]
+    monkeypatch.setattr(llm_module.litellm, "completion", lambda **kwargs: iter(chunks))
+    monkeypatch.setattr(llm_module, "call_websocket", lambda *args, **kwargs: None)
+    llm = llm_module.LLM(
+        provider="openrouter", model_name=UNKNOWN_MODEL, api_key="sk-test-only"
+    )
+
+    content = llm._get_completion_content(
+        messages=[{"role": "user", "content": "hi"}], streaming=True
     )
 
     assert content == "ok"

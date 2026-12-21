@@ -1625,7 +1625,10 @@ class LLM:
                         self._validate_judge_choice(response)
 
                     self._set_last_finish_reason_from_response(response)
-                    self._record_call(response)
+                    # A stream's last chunk carries usage but no cost.
+                    self._record_call(
+                        response, cost_response=None if streaming else response
+                    )
                     if streaming:
                         return response_content or ""
                     if not response.choices:
