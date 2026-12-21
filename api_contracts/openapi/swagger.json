@@ -11092,7 +11092,7 @@
         "/agentcc/api-keys/bulk/": {
             "get": {
                 "operationId": "agentcc_api-keys_bulk_list",
-                "description": "Bulk endpoint for gateway startup key sync.\nReturns all active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart.\n\nA successful response carries ``complete: true`` when ``result`` is every\nkey the control plane holds, so an empty list means it holds none. While a\nlive key has no stored hash (the gateway cannot load it, so it is not in\n``result``) the marker is left out; an error response never carries it.\nThe payload and completeness marker use the same primary-database rows.\n\nAuthenticated by admin token (not user JWT).",
+                "description": "Bulk endpoint for gateway startup key sync.\nReturns all active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart.\n\nA successful response carries ``complete: true`` when ``result`` is every\nkey the control plane holds, so an empty list means it holds none. While a\nlive key has no stored hash (the gateway cannot load it, so it is not in\n``result``) the marker is left out; an error response never carries it.\nThe payload and completeness marker use the same primary-database rows.\n\n``versions`` maps the gateway ID of each key in ``result`` to its\n``sync_version``, which the database raises with every change to what the\ngateway loads. A gateway that reads it keeps a key it holds at a higher\nversion rather than load an older row; one that predates it ignores it.\n\nAuthenticated by admin token (not user JWT).",
                 "parameters": [
                     {
                         "name": "limit",
@@ -13504,6 +13504,31 @@
                     "format": "uuid"
                 }
             ]
+        },
+        "/agentcc/decisions/models/": {
+            "get": {
+                "operationId": "agentcc_decisions_models_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccDecisionModelListResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": []
         },
         "/agentcc/email-alerts/": {
             "get": {
@@ -22273,6 +22298,283 @@
                 }
             ]
         },
+        "/agentcc/request-logs/volume/": {
+            "get": {
+                "operationId": "agentcc_request-logs_volume",
+                "description": "Requests, errors and refusals per time bucket, under the list's own filters.",
+                "parameters": [
+                    {
+                        "name": "status_code",
+                        "in": "query",
+                        "description": "Comma-separated HTTP status codes from 100 to 599.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "metadata_error",
+                        "in": "query",
+                        "description": "Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "user_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "session_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "api_key_id",
+                        "in": "query",
+                        "description": "Gateway key id (not the API key's UUID primary key).",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "account_pool_id",
+                        "in": "query",
+                        "description": "Comma-separated connected account pool IDs.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "billing_mode",
+                        "in": "query",
+                        "description": "Comma-separated billing modes (managed, byok).",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "request_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "model",
+                        "in": "query",
+                        "description": "Comma-separated model names.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "provider",
+                        "in": "query",
+                        "description": "Comma-separated provider names.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "min_status_code",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "max_status_code",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "is_error",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "cache_hit",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "fallback_used",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "guardrail_triggered",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "is_stream",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "started_after",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "started_before",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "min_latency",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "max_latency",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "min_cost",
+                        "in": "query",
+                        "required": false,
+                        "type": "number"
+                    },
+                    {
+                        "name": "max_cost",
+                        "in": "query",
+                        "required": false,
+                        "type": "number"
+                    },
+                    {
+                        "name": "min_tokens",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "max_tokens",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "ordering",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "error_category",
+                        "in": "query",
+                        "description": "Comma-separated error categories to count, as in the Errors view.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "start",
+                        "in": "query",
+                        "description": "Window start; 24 hours before end by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end",
+                        "in": "query",
+                        "description": "Window end; now by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "granularity",
+                        "in": "query",
+                        "description": "Bucket size; hour by default.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "minute",
+                            "hour",
+                            "day",
+                            "week",
+                            "month"
+                        ]
+                    },
+                    {
+                        "name": "tz",
+                        "in": "query",
+                        "description": "IANA zone day buckets start in (the viewer's); UTC by default.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccRequestVolumeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/agentcc/request-logs/{id}/": {
             "get": {
                 "operationId": "agentcc_request-logs_read",
@@ -29291,6 +29593,156 @@
                 }
             ]
         },
+        "/model-hub/annotation-queues/{id}/export-jobs/{job_id}/": {
+            "get": {
+                "operationId": "model-hub_annotation-queues_export_job",
+                "description": "Status of a background export, carrying the link once it is ready.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueExportJobResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this annotation queue.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                },
+                {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/annotation-queues/{id}/export-jobs/{job_id}/download/": {
+            "get": {
+                "operationId": "model-hub_annotation-queues_export-jobs_export_download",
+                "description": "Stream a private export only while this user can still read its queue.",
+                "parameters": [
+                    {
+                        "name": "token",
+                        "in": "query",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Export file",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this annotation queue.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                },
+                {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/annotation-queues/{id}/export-to-dataset/": {
             "post": {
                 "operationId": "model-hub_annotation-queues_export_to_dataset",
@@ -29395,10 +29847,10 @@
                             "$ref": "#/definitions/QueueExportAnnotationsResponse"
                         }
                     },
-                    "413": {
+                    "202": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ApiTextErrorResponse"
+                            "$ref": "#/definitions/QueueExportScheduledResponse"
                         }
                     },
                     "503": {
@@ -105997,6 +106449,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -113876,8 +114329,8 @@
         "/simulate/api/harness-jobs/health/": {
             "get": {
                 "operationId": "simulate_api_harness-jobs_health",
-                "summary": "Provider-neutral control plane for hosted ALK harness jobs.",
-                "description": "Validates the v1.6 request contract and delegates execution to the public backend selected by\n``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently\nselects its managed sandbox runtime.",
+                "summary": "The provider's health, and whether a private GitHub source is offered.",
+                "description": "``private_github_available`` is false exactly where job creation refuses a\nprivate GitHub source, so the source panel can say so before a submit.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -120529,6 +120982,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -123098,6 +123552,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -123226,6 +123681,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -123873,6 +124329,7 @@
                         "required": false,
                         "type": "integer",
                         "default": 30,
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -129241,6 +129698,46 @@
                 }
             ]
         },
+        "/tracer/dashboard/{id}/resolve-workspace/": {
+            "get": {
+                "operationId": "tracer_dashboard_resolve_workspace",
+                "summary": "Return the workspace that owns this dashboard, if the user has access.",
+                "description": "Used by the frontend when a dashboard 404s in the current workspace\nso it can auto-switch to the correct workspace instead of showing\n\"Dashboard not found\".",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DashboardResolveWorkspaceResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/tracer/dataset/": {
             "get": {
                 "operationId": "tracer_dataset_list",
@@ -131303,54 +131800,18 @@
                 "description": "",
                 "parameters": [
                     {
-                        "name": "page",
+                        "name": "eval_task_id",
                         "in": "query",
-                        "description": "A one-based page number. Deep pages whose offset exceeds 50000 are rejected.",
-                        "required": false,
-                        "type": "integer",
-                        "minimum": 1
-                    },
-                    {
-                        "name": "limit",
-                        "in": "query",
-                        "description": "Number of results to return per page.",
-                        "required": false,
-                        "type": "integer",
-                        "default": 10,
-                        "maximum": 100,
-                        "minimum": 1
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/EvalTask"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/EvalTaskLogsResponse"
                         }
                     },
                     "400": {
@@ -178387,6 +178848,12 @@
                     "type": "boolean",
                     "readOnly": true
                 },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "description": "Maximum number of this agent's nodes that may run at the same time.",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -178443,6 +178910,12 @@
                     "title": "Description",
                     "type": "string",
                     "x-nullable": true
+                },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1
                 }
             }
         },
@@ -178526,6 +178999,13 @@
                     "type": "string",
                     "default": "tasks_l",
                     "minLength": 1
+                },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "description": "Optional override for how many nodes may run at the same time. If omitted, the agent's stored value is used (default 10).",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1
                 }
             }
         },
@@ -178755,6 +179235,12 @@
                     "type": "boolean",
                     "readOnly": true
                 },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "description": "Maximum number of this agent's nodes that may run at the same time.",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -178787,6 +179273,12 @@
                     "title": "Description",
                     "type": "string",
                     "x-nullable": true
+                },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1
                 }
             }
         },
@@ -179151,6 +179643,11 @@
                 "prompt_template": {
                     "$ref": "#/definitions/PromptTemplateData"
                 },
+                "config": {
+                    "title": "Config",
+                    "type": "object",
+                    "default": {}
+                },
                 "ports": {
                     "type": "array",
                     "items": {
@@ -179275,6 +179772,13 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "node_template_name": {
+                    "title": "Node template name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "ref_graph_version_id": {
                     "title": "Ref graph version id",
                     "type": "string",
@@ -179335,6 +179839,11 @@
                 },
                 "prompt_template": {
                     "$ref": "#/definitions/PromptTemplateData"
+                },
+                "config": {
+                    "title": "Config",
+                    "type": "object",
+                    "x-nullable": true
                 },
                 "ref_graph_version_id": {
                     "title": "Ref graph version id",
@@ -181287,6 +181796,14 @@
             ],
             "type": "object",
             "properties": {
+                "key_type": {
+                    "title": "Key type",
+                    "type": "string",
+                    "enum": [
+                        "byok",
+                        "internal"
+                    ]
+                },
                 "id": {
                     "title": "Id",
                     "type": "string",
@@ -181394,6 +181911,15 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "versions": {
+                    "title": "Versions",
+                    "description": "The sync_version of each key in result, by its id. The version rises with every change to what the gateway loads of the key; the gateway keeps a key it holds at a higher version rather than load an older row.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "minimum": 1
+                    }
                 }
             }
         },
@@ -183713,6 +184239,95 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "AgentccDecisionModelPricing": {
+            "description": "Absent when the gateway has no price for the model.",
+            "required": [
+                "input_per_mtok",
+                "output_per_mtok"
+            ],
+            "type": "object",
+            "properties": {
+                "input_per_mtok": {
+                    "title": "Input per mtok",
+                    "type": "number"
+                },
+                "output_per_mtok": {
+                    "title": "Output per mtok",
+                    "type": "number"
+                }
+            }
+        },
+        "AgentccDecisionModel": {
+            "required": [
+                "id",
+                "object",
+                "provider",
+                "format"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "object": {
+                    "title": "Object",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provider": {
+                    "title": "Provider",
+                    "description": "Provider key/name used by the gateway, not a database UUID.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "format": {
+                    "title": "Format",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pricing": {
+                    "$ref": "#/definitions/AgentccDecisionModelPricing"
+                }
+            }
+        },
+        "AgentccDecisionModelList": {
+            "required": [
+                "object",
+                "data"
+            ],
+            "type": "object",
+            "properties": {
+                "object": {
+                    "title": "Object",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccDecisionModel"
+                    }
+                }
+            }
+        },
+        "AgentccDecisionModelListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccDecisionModelList"
                 }
             }
         },
@@ -193780,6 +194395,79 @@
                 },
                 "result": {
                     "$ref": "#/definitions/AgentccRequestLogMetadataValues"
+                }
+            }
+        },
+        "AgentccRequestVolumePoint": {
+            "required": [
+                "bucket",
+                "request_count",
+                "error_count",
+                "refused_count"
+            ],
+            "type": "object",
+            "properties": {
+                "bucket": {
+                    "title": "Bucket",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "description": "Errors in the bucket. A request the gateway refused is in refused_count, not here.",
+                    "type": "integer"
+                },
+                "refused_count": {
+                    "title": "Refused count",
+                    "description": "Requests the gateway refused (error_category denied, budget or rate_limit): their own bucket, never an error.",
+                    "type": "integer"
+                }
+            }
+        },
+        "AgentccRequestVolume": {
+            "required": [
+                "granularity",
+                "time_zone",
+                "series"
+            ],
+            "type": "object",
+            "properties": {
+                "granularity": {
+                    "title": "Granularity",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "time_zone": {
+                    "title": "Time zone",
+                    "description": "The zone day buckets start in: the tz asked for, or UTC.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "series": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccRequestVolumePoint"
+                    }
+                }
+            }
+        },
+        "AgentccRequestVolumeResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccRequestVolume"
                 }
             }
         },
@@ -211332,6 +212020,100 @@
                 }
             }
         },
+        "QueueExportJobResult": {
+            "required": [
+                "job_id",
+                "queue_id",
+                "status",
+                "export_format",
+                "item_count",
+                "file_url",
+                "file_name",
+                "error",
+                "created_at",
+                "started_at",
+                "finished_at"
+            ],
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "queue_id": {
+                    "title": "Queue id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "export_format": {
+                    "title": "Export format",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "item_count": {
+                    "title": "Item count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "file_url": {
+                    "title": "File url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "file_name": {
+                    "title": "File name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "QueueExportJobResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueueExportJobResult"
+                }
+            }
+        },
         "QueueExportColumnMapping": {
             "type": "object",
             "properties": {
@@ -211447,6 +212229,43 @@
                     "items": {
                         "type": "object"
                     }
+                }
+            }
+        },
+        "QueueExportScheduledResponse": {
+            "required": [
+                "status",
+                "job_id",
+                "workflow_id",
+                "export_format",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "workflow_id": {
+                    "title": "Workflow id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "export_format": {
+                    "title": "Export format",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -241259,6 +242078,11 @@
                 "created_at": {
                     "title": "Created at",
                     "type": "string"
+                },
+                "test_mapping": {
+                    "title": "Test mapping",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -241325,6 +242149,11 @@
                     "title": "Config snapshot",
                     "type": "object",
                     "x-nullable": true
+                },
+                "test_mapping": {
+                    "title": "Test mapping",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -241348,6 +242177,11 @@
                 "is_default": {
                     "title": "Is default",
                     "type": "boolean"
+                },
+                "test_mapping": {
+                    "title": "Test mapping",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -241388,6 +242222,11 @@
                 "is_default": {
                     "title": "Is default",
                     "type": "boolean"
+                },
+                "test_mapping": {
+                    "title": "Test mapping",
+                    "type": "object",
+                    "x-nullable": true
                 },
                 "restored_from": {
                     "title": "Restored from",
@@ -269162,7 +270001,31 @@
                     "$ref": "#/definitions/SkillsHubV11ModelConfig"
                 },
                 "judge": {
-                    "$ref": "#/definitions/SkillsHubV11ModelConfig"
+                    "required": [
+                        "model_id",
+                        "temperature",
+                        "max_output_tokens"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "model_id": {
+                            "title": "Model id",
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "temperature": {
+                            "title": "Temperature",
+                            "type": "number"
+                        },
+                        "max_output_tokens": {
+                            "title": "Max output tokens",
+                            "type": "integer",
+                            "maximum": 8192,
+                            "minimum": 1
+                        }
+                    },
+                    "x-nullable": true
                 },
                 "harness_version": {
                     "title": "Harness version",
@@ -273408,7 +274271,8 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/SkillsContextEvidenceRef"
-                    }
+                    },
+                    "maxItems": 20
                 },
                 "external_pipeline": {
                     "$ref": "#/definitions/SkillsContextExternalPipelineReference"
@@ -273560,7 +274424,8 @@
                     "items": {
                         "$ref": "#/definitions/SkillsContextEvidenceSelection"
                     },
-                    "default": []
+                    "default": [],
+                    "maxItems": 20
                 },
                 "external_pipeline": {
                     "$ref": "#/definitions/SkillsContextExternalPipelineReference"
@@ -274191,7 +275056,8 @@
                     "items": {
                         "$ref": "#/definitions/SkillsContextEvidenceSelection"
                     },
-                    "default": []
+                    "default": [],
+                    "maxItems": 20
                 },
                 "external_pipeline": {
                     "$ref": "#/definitions/SkillsContextExternalPipelineReference"
@@ -335559,7 +336425,8 @@
                     "title": "Scenario",
                     "type": "string",
                     "readOnly": true,
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "overall_score": {
                     "title": "Overall score",
@@ -339649,7 +340516,7 @@
                 "model": {
                     "title": "Model",
                     "type": "string",
-                    "default": "gpt-4",
+                    "default": "gpt-4o",
                     "maxLength": 100,
                     "minLength": 1
                 },
@@ -343364,7 +344231,8 @@
                     "title": "Scenario",
                     "type": "string",
                     "readOnly": true,
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "overall_score": {
                     "title": "Overall score",
@@ -354002,6 +354870,40 @@
                 }
             }
         },
+        "DashboardResolveWorkspace": {
+            "required": [
+                "workspace_id",
+                "workspace_name"
+            ],
+            "type": "object",
+            "properties": {
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "workspace_name": {
+                    "title": "Workspace name",
+                    "type": "string"
+                }
+            }
+        },
+        "DashboardResolveWorkspaceResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/DashboardResolveWorkspace"
+                }
+            }
+        },
         "ObserveDataset": {
             "required": [
                 "name"
@@ -358213,6 +359115,13 @@
                     ],
                     "x-nullable": true
                 },
+                "failure_reason": {
+                    "title": "Failure reason",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "start_time": {
                     "title": "Start time",
                     "type": "string",
@@ -358625,6 +359534,12 @@
                     ],
                     "x-nullable": true
                 },
+                "failure_reason": {
+                    "title": "Failure reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "filters_applied": {
                     "title": "Filters applied",
                     "type": "object",
@@ -358914,6 +359829,181 @@
                 },
                 "result": {
                     "$ref": "#/definitions/EvalTaskDetailsResult"
+                }
+            }
+        },
+        "EvalTaskLogsErrorGroup": {
+            "required": [
+                "normalized",
+                "count",
+                "sample"
+            ],
+            "type": "object",
+            "properties": {
+                "normalized": {
+                    "title": "Normalized",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "sample": {
+                    "title": "Sample",
+                    "type": "string"
+                }
+            }
+        },
+        "EvalTaskLogsWarningGroup": {
+            "required": [
+                "type",
+                "empty_keys",
+                "filled_keys",
+                "message",
+                "count"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "empty_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "filled_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string"
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                }
+            }
+        },
+        "EvalTaskLogsResult": {
+            "required": [
+                "start_time",
+                "end_time",
+                "status",
+                "run_type",
+                "errors_count",
+                "success_count",
+                "skipped_count",
+                "warnings_count",
+                "total_count",
+                "target_count",
+                "error_groups",
+                "warning_groups",
+                "error_groups_truncated",
+                "warning_groups_truncated",
+                "row_type"
+            ],
+            "type": "object",
+            "properties": {
+                "start_time": {
+                    "title": "Start time",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "end_time": {
+                    "title": "End time",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "failure_reason": {
+                    "title": "Failure reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "run_type": {
+                    "title": "Run type",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "errors_count": {
+                    "title": "Errors count",
+                    "type": "integer"
+                },
+                "success_count": {
+                    "title": "Success count",
+                    "type": "integer"
+                },
+                "skipped_count": {
+                    "title": "Skipped count",
+                    "type": "integer"
+                },
+                "warnings_count": {
+                    "title": "Warnings count",
+                    "type": "integer"
+                },
+                "total_count": {
+                    "title": "Total count",
+                    "type": "integer"
+                },
+                "target_count": {
+                    "title": "Target count",
+                    "type": "integer"
+                },
+                "error_groups": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalTaskLogsErrorGroup"
+                    }
+                },
+                "warning_groups": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalTaskLogsWarningGroup"
+                    }
+                },
+                "error_groups_truncated": {
+                    "title": "Error groups truncated",
+                    "type": "boolean"
+                },
+                "warning_groups_truncated": {
+                    "title": "Warning groups truncated",
+                    "type": "boolean"
+                },
+                "row_type": {
+                    "title": "Row type",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "EvalTaskLogsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/EvalTaskLogsResult"
                 }
             }
         },
@@ -359511,6 +360601,12 @@
                 },
                 "status": {
                     "title": "Status",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "failure_reason": {
+                    "title": "Failure reason",
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true

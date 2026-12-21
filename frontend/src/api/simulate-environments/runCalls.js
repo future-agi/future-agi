@@ -613,6 +613,42 @@ export function runCallsQueryOptions(executionId, opts = {}) {
   };
 }
 
+/**
+ * A run waiting for sandbox capacity moves up the queue when a run ahead of it
+ * leaves, and that push carries the other run's ids, never this one's. So while
+ * a cached snapshot of this run says it is waiting, any hosted job update may
+ * have moved it, and a mount reads it again instead of showing an old position.
+ */
+export function isWaitingForCapacity(snapshot) {
+  return snapshot?.execution?.capacity_queue?.state === "waiting_for_capacity";
+}
+
+/** Whether any cached read of this run says it is waiting for capacity. */
+export function cachedRunWaitsForCapacity(queryClient, executionId) {
+  return queryClient
+    .getQueriesData({ queryKey: ["simulation-run-results-v3", executionId] })
+    .some(([, snapshot]) => isWaitingForCapacity(snapshot));
+}
+
+/** The push events that can change a run: its own, or any job's while it waits for capacity. */
+export function runUpdateMatches(event, queryClient, executionId) {
+  if (
+    event.resource !== ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+    event.resource !== ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB
+  ) {
+    return false;
+  }
+  if (event.test_execution_id === String(executionId)) return true;
+  return (
+    event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+    cachedRunWaitsForCapacity(queryClient, executionId)
+  );
+}
+
+/** Read a waiting run again on every mount: its queue position may have moved while it was off screen. */
+export const refetchWaitingRunOnMount = (q) =>
+  isWaitingForCapacity(q.state.data) ? "always" : true;
+
 function isActiveOrScoring(snapshot) {
   return (
     ACTIVE_EXECUTION_STATUSES.has(snapshot?.execution?.status) ||
@@ -638,10 +674,7 @@ export function useRunCalls(executionId, opts = {}) {
   const isEnabled = !!executionId && enabled;
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
-    matches: (event) =>
-      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN ||
-        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
-      event.test_execution_id === String(executionId),
+    matches: (event) => runUpdateMatches(event, queryClient, executionId),
     onInvalidate: () => {
       queryClient.invalidateQueries({
         queryKey: ["simulation-run-results-v3", executionId],
@@ -652,6 +685,7 @@ export function useRunCalls(executionId, opts = {}) {
     ...queryOptions,
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
     enabled: isEnabled,
+    refetchOnMount: refetchWaitingRunOnMount,
     // A finished run can still have calls scoring (an eval added later, a
     // failed run's late verdicts), so keep polling until none are pending.
     // Clearing filters can restore a page older than the active run header.

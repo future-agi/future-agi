@@ -2390,6 +2390,26 @@ MINIO_URL = os.getenv(
 UPLOAD_BUCKET_NAME = os.getenv(
     "UPLOAD_BUCKET_NAME", "fi-content-dev" if _is_local else "fi-content"
 )
+# Dedicated private object-storage bucket with no public/anonymous access for
+# agent code, harness archives, KB files, Falcon attachments, and RL logs.
+PRIVATE_STORAGE_BUCKET = os.getenv("PRIVATE_STORAGE_BUCKET", "").strip()
+# Dual-read from UPLOAD_BUCKET_NAME on NoSuchKey while backfilling existing
+# objects into PRIVATE_STORAGE_BUCKET. Set false once backfill completes.
+PRIVATE_STORAGE_LEGACY_FALLBACK = os.getenv(
+    "PRIVATE_STORAGE_LEGACY_FALLBACK", "true"
+).strip().lower() in ("1", "true", "yes", "on")
+# Temporary break-glass opt-in to bypass fail-closed GCS enforcement when
+# PRIVATE_STORAGE_BUCKET is unset.
+ALLOW_INSECURE_GCS_SINGLE_BUCKET = os.getenv(
+    "ALLOW_INSECURE_GCS_SINGLE_BUCKET", "false"
+).strip().lower() in ("1", "true", "yes", "on")
+
+# Exports never share the anonymous-readable upload bucket. GCS requires an
+# explicitly provisioned bucket with public access prevention enforced and
+# uniform bucket-level access, plus ADC permission to read bucket metadata.
+# S3 requires all four bucket public-access blocks enabled before upload.
+# MinIO/S3 can create a separate bucket; no backend changes existing policies.
+ANNOTATION_EXPORT_BUCKET_NAME = os.getenv("ANNOTATION_EXPORT_BUCKET_NAME", "")
 
 # Storage backend: "s3" (default/US), "gcs" (EU via S3-interop HMAC keys),
 # or "minio" (self-hosted OSS local stack)
