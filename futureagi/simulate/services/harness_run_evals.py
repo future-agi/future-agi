@@ -483,6 +483,8 @@ def _dispatch_batch_after_commit(
     previous: dict[str, dict[str, dict[str, Any]]] | None = None,
     run_reopened: bool = False,
     previous_grading_snapshot: Any = _ABSENT,
+    *,
+    org_id: str | None = None,
 ) -> None:
     """The ``transaction.on_commit`` callback: dispatch the whole batch in
     order, stopping at the first hand-off failure.
@@ -553,7 +555,7 @@ def _dispatch_batch_after_commit(
 
     for index, (call_execution_id, eval_config_ids) in enumerate(batch):
         try:
-            _dispatch_one(call_execution_id, eval_config_ids)
+            _dispatch_one(call_execution_id, eval_config_ids, org_id=org_id)
         except Exception as exc:  # noqa: BLE001 - stop the batch, not the request
             remaining = batch[index:]
             logger.exception(
@@ -1080,6 +1082,8 @@ def queue_evals_for_finished_calls(
             # queued behind it in the same commit. A closure, not
             # `functools.partial`: Django's robust handler formats its log
             # line with `func.__qualname__`, which a partial does not have.
+            dispatch_org_id = str(test_execution.run_test.organization_id)
+
             def _dispatch_this_batch():
                 _dispatch_batch_after_commit(
                     batch,
@@ -1087,6 +1091,7 @@ def queue_evals_for_finished_calls(
                     previous,
                     run_reopened,
                     previous_grading_snapshot,
+                    org_id=dispatch_org_id,
                 )
 
             transaction.on_commit(_dispatch_this_batch, robust=True)
