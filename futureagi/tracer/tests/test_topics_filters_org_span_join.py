@@ -401,6 +401,21 @@ def test_lean_cards_read_their_list_lean_and_others_in_full(
     assert [context.get("lean") for context in contexts] == [True, None]
 
 
+def test_a_rows_reads_all_start_at_once():
+    seen = []
+
+    def prefetch(calls, *, workers=None):
+        seen.append((len(calls), workers))
+        for call in calls:
+            call()
+
+    mods = SimpleNamespace(analytics=SimpleNamespace(prefetch=prefetch))
+    calls = {name: (lambda name=name: name.upper()) for name in "abcdef"}
+
+    assert org_overview._at_once(mods, calls) == {n: n.upper() for n in "abcdef"}
+    assert seen == [(6, 6)]
+
+
 # ─── Topics reading more units than the filter keeps ────────────────────────
 @pytest.mark.django_db
 def test_topics_reading_more_units_is_counted_only_past_the_matches(

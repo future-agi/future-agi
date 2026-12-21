@@ -490,8 +490,11 @@ def _hero(cards: dict | None) -> dict | None:
 def _at_once(mods, calls: dict) -> dict:
     """``{name: fn()}`` for independent reads, at once (the overview's
     ``prefetch``: each in its own thread and connection, one after another
-    inside a transaction). A read whose thread failed is read again here, so
-    its error is raised as before."""
+    inside a transaction), every one from the start: a filtered row's six
+    reads past the prefetch's usual five left the week before's totals
+    waiting for a reader until the others were done, the page's last read.
+    The request's and the process's reader limits still hold. A read whose
+    thread failed is read again here, so its error is raised as before."""
     out: dict = {}
     prefetch = getattr(getattr(mods, "analytics", None), "prefetch", None)
     if prefetch is not None and len(calls) > 1:
@@ -499,7 +502,8 @@ def _at_once(mods, calls: dict) -> dict:
         def keep(name, fn):
             return lambda: out.__setitem__(name, fn())
 
-        prefetch([keep(name, fn) for name, fn in calls.items()])
+        wide = {"workers": len(calls)} if _accepts(prefetch, "workers") else {}
+        prefetch([keep(name, fn) for name, fn in calls.items()], **wide)
     for name, fn in calls.items():
         if name not in out:
             out[name] = fn()
