@@ -92,7 +92,9 @@ def send_tags(tag_endpoint, route, raw_body):
         + b'","model_type":"GenerativeLLM","trace_type":"observe",'
         + raw_body[1:]
     )
-    return client.post("/tracer/project/", data=full_body, content_type="application/json")
+    return client.post(
+        "/tracer/project/", data=full_body, content_type="application/json"
+    )
 
 
 def returned_tags(route, response):
