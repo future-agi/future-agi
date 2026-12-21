@@ -75,6 +75,9 @@ _RUNTIME_ALLOWED_KEYS = {
         "reverse_output",
         "knowledge_base_id",
         "knowledge_bases",
+        # Judge generation params (temperature / max_tokens); validated and
+        # applied by CustomPromptEvaluator, ignored for built-in judges.
+        "model_params",
     },
 }
 
@@ -743,6 +746,21 @@ def prepare_eval_config(
                 run_org_id = None
         config["organization_id"] = run_org_id
         config["workspace_id"] = run_ws_id
+        if eval_template.config.get("few_shot_examples"):
+            from model_hub.utils.few_shot_examples import (
+                expand_static_few_shot_examples,
+            )
+
+            config["few_shot_examples"] = expand_static_few_shot_examples(
+                eval_template.config.get("few_shot_examples"),
+                organization=organization_id
+                or getattr(eval_template, "organization", None),
+                workspace_id=(
+                    workspace_id
+                    if organization_id is not None or workspace_id is not None
+                    else getattr(eval_template, "workspace_id", None)
+                ),
+            )
 
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":

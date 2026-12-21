@@ -49,6 +49,10 @@ import {
 } from "src/sections/evals/hooks/useEvalVersions";
 import InstructionEditor from "src/sections/evals/components/InstructionEditor";
 import LLMPromptEditor from "src/sections/evals/components/LLMPromptEditor";
+import {
+  judgeModelSupportsParams,
+  pickJudgeModelParams,
+} from "src/sections/evals/utils/judgeModelParams";
 import CodeEvalEditor from "src/sections/evals/components/CodeEvalEditor";
 import OutputTypeConfig from "src/sections/evals/components/OutputTypeConfig";
 import FewShotExamples from "src/sections/evals/components/FewShotExamples";
@@ -67,6 +71,7 @@ import {
 import { withoutInstructions } from "src/sections/common/DecisionJudges/decisionModels";
 import { useCompositeDetail } from "src/sections/evals/hooks/useCompositeEval";
 import { useCompositeChildrenInputs } from "src/sections/evals/hooks/useCompositeChildrenKeys";
+import { usesWeights } from "src/sections/common/EvalTypes/compositeModel";
 import DatasetTestMode from "src/sections/evals/components/DatasetTestMode";
 import TracingTestMode from "src/sections/evals/components/TracingTestMode";
 import SimulationTestMode from "src/sections/evals/components/SimulationTestMode";
@@ -436,6 +441,11 @@ const EvalPickerConfigFull = ({
   const [knowledgeBaseIds, setKnowledgeBaseIds] = useState([]);
   const [contextOptions, setContextOptions] = useState(["variables_only"]);
   const [errorLocalizerEnabled, setErrorLocalizerEnabled] = useState(false);
+  // Judge model generation parameters (temperature, max_tokens) in backend
+  // snake_case, or null when the user has set none. Null must never reach
+  // the save payload — partial/undefined values would land in run_config
+  // and override the judge's defaults.
+  const [modelParams, setModelParams] = useState(null);
   const errorLocalizerActive =
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   // Name for the UserEvalMetric — defaults to template name, user can customise
@@ -1337,6 +1347,18 @@ const EvalPickerConfigFull = ({
           evalData?.multi_choice ??
           evalData?.multiChoice,
         params: rawRunConfig.params ?? evalData?.params,
+        // rawRunConfig can be the backend's filtered run_config view
+        // (build_run_config_view), which strips keys it doesn't know —
+        // model_params included. The drawer's edit flow spreads the RAW
+        // config.run_config blob flat into evalData.config, so fall through
+        // to it the same way `messages` does below.
+        model_params:
+          rawRunConfig.model_params ??
+          rawRunConfig.modelParams ??
+          evalData?.config?.model_params ??
+          evalData?.config?.modelParams ??
+          evalData?.model_params ??
+          evalData?.modelParams,
         jev_mapping:
           rawRunConfig.jev_mapping ??
           rawRunConfig.jevMapping ??
@@ -1545,6 +1567,9 @@ const EvalPickerConfigFull = ({
           ? bindingErrorLocalizerOf(evalData, localizationDefault)
           : localizationDefault,
       );
+      // Saved judge model params (edit flow). Only honored numeric keys are
+      // kept; legacy/corrupt values and `{}` hydrate as "no override".
+      setModelParams(pickJudgeModelParams(config.model_params));
 
       // Edit mode: keep the saved name. Create mode: generate a unique name
       // from the template base name + source slug + date/time, e.g.
@@ -1675,6 +1700,14 @@ const EvalPickerConfigFull = ({
   ]);
 
   // Build the prospective save once, before both the button and its handler.
+  const judgeParams = useMemo(
+    () =>
+      !isComposite && evalType === "llm" && judgeModelSupportsParams(model)
+        ? pickJudgeModelParams(modelParams)
+        : null,
+    [isComposite, evalType, model, modelParams],
+  );
+
   const draftSelection = useMemo(() => {
     const dataInjection = buildDataInjection(sentContextOptions);
     const tools = build_tools_payload(connectorIds);
@@ -1814,6 +1847,10 @@ const EvalPickerConfigFull = ({
       // Runtime overrides — these become config.run_config on the backend.
       agent_mode: agentMode,
       check_internet: useInternet,
+      // Judge model generation params (LLM-as-a-judge on a provider model
+      // only). Emitted only when values were applied, so an untouched picker
+      // adds no key and a built-in/decision judge never carries one.
+      ...(judgeParams ? { model_params: judgeParams } : {}),
       summary:
         summaryType === "custom"
           ? { type: "custom", custom: "" }
@@ -1825,6 +1862,7 @@ const EvalPickerConfigFull = ({
       ...(showInstanceDescription ? { description: evalDescription } : {}),
     };
   }, [
+    judgeParams,
     templateId,
     fullEval,
     selectedBaseConfig,
@@ -2874,7 +2912,7 @@ const EvalPickerConfigFull = ({
                     </Typography>
                   </Box>
 
-                  {/* Children with editable weights */}
+                  {/* Children (with editable weights only when aggregation uses weights) */}
                   <Box>
                     <Typography
                       variant="caption"
@@ -2924,67 +2962,75 @@ const EvalPickerConfigFull = ({
                                 {child.eval_type || "llm"}
                               </Typography>
                             </Box>
-                            <Box
-                              sx={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 0.5,
-                                flexShrink: 0,
-                              }}
-                            >
-                              <Typography
-                                variant="caption"
-                                color="text.secondary"
-                                sx={{ fontSize: "12px" }}
-                              >
-                                Weight
-                              </Typography>
-                              <input
-                                type="number"
-                                min="0"
-                                step="0.1"
-                                aria-label={`Weight for ${child.child_name}`}
-                                value={displayCompositeWeightValue(
-                                  compositeWeightDrafts,
-                                  compositeChildWeights,
-                                  child.child_id,
-                                  child.weight ?? 1,
-                                )}
-                                onChange={(e) => {
-                                  const next = applyCompositeWeightChange(
-                                    compositeWeightDrafts,
-                                    compositeChildWeights,
-                                    child.child_id,
-                                    e.target.value,
-                                  );
-                                  setCompositeWeightDrafts(next.drafts);
-                                  if (next.changed) {
-                                    setCompositeChildWeights(next.weights);
-                                    setIsDirty(true);
-                                  }
-                                }}
-                                onBlur={() => {
-                                  const next = commitCompositeWeightBlur(
-                                    compositeWeightDrafts,
-                                    compositeChildWeights,
-                                    child.child_id,
-                                    child.weight ?? 1,
-                                  );
-                                  setCompositeWeightDrafts(next.drafts);
-                                  setCompositeChildWeights(next.weights);
-                                }}
-                                style={{
-                                  width: 50,
-                                  padding: "2px 6px",
-                                  fontSize: "12px",
-                                  borderRadius: 4,
-                                  border: "1px solid var(--border-default)",
-                                  background: "transparent",
-                                  color: "inherit",
-                                  textAlign: "center",
-                                }}
-                              />
-                            </Box>
+                            {(compositeDetail?.aggregation_enabled ??
+                              fullEval?.aggregation_enabled) !== false &&
+                              usesWeights(
+                                compositeDetail?.aggregation_function ||
+                                  fullEval?.aggregation_function ||
+                                  "weighted_avg",
+                              ) && (
+                                <Box
+                                  sx={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 0.5,
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  <Typography
+                                    variant="caption"
+                                    color="text.secondary"
+                                    sx={{ fontSize: "12px" }}
+                                  >
+                                    Weight
+                                  </Typography>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.1"
+                                    aria-label={`Weight for ${child.child_name}`}
+                                    value={displayCompositeWeightValue(
+                                      compositeWeightDrafts,
+                                      compositeChildWeights,
+                                      child.child_id,
+                                      child.weight ?? 1,
+                                    )}
+                                    onChange={(e) => {
+                                      const next = applyCompositeWeightChange(
+                                        compositeWeightDrafts,
+                                        compositeChildWeights,
+                                        child.child_id,
+                                        e.target.value,
+                                      );
+                                      setCompositeWeightDrafts(next.drafts);
+                                      if (next.changed) {
+                                        setCompositeChildWeights(next.weights);
+                                        setIsDirty(true);
+                                      }
+                                    }}
+                                    onBlur={() => {
+                                      const next = commitCompositeWeightBlur(
+                                        compositeWeightDrafts,
+                                        compositeChildWeights,
+                                        child.child_id,
+                                        child.weight ?? 1,
+                                      );
+                                      setCompositeWeightDrafts(next.drafts);
+                                      setCompositeChildWeights(next.weights);
+                                    }}
+                                    style={{
+                                      width: 50,
+                                      padding: "2px 6px",
+                                      fontSize: "12px",
+                                      borderRadius: 4,
+                                      border: "1px solid var(--border-default)",
+                                      background: "transparent",
+                                      color: "inherit",
+                                      textAlign: "center",
+                                    }}
+                                  />
+                                </Box>
+                              )}
                           </Box>
                           <CompositeChildParams params={child.config?.params} />
                         </Box>
@@ -3119,6 +3165,11 @@ const EvalPickerConfigFull = ({
                     model={model}
                     onModelChange={(v) => {
                       setModel(v);
+                      setIsDirty(true);
+                    }}
+                    modelParams={modelParams}
+                    onModelParamsChange={(v) => {
+                      setModelParams(v);
                       setIsDirty(true);
                     }}
                     datasetColumns={datasetColumns}

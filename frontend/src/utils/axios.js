@@ -2017,6 +2017,11 @@ export const endpoints = {
         apiPath("/model-hub/eval-templates/{template_id}/dag/paths/", {
           template_id: templateId,
         }),
+      // A composite's read-only jury report
+      compositeJury: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/composite/jury/", {
+          template_id: templateId,
+        }),
       // Remote scorers: create, GET · PATCH, Test on one row, Score a run,
       // the job's progress
       createRemote: apiPath("/model-hub/eval-templates/create-remote/"),
@@ -2893,6 +2898,8 @@ export const endpoints = {
     metrics: apiPath("/tracer/dashboard/metrics/"),
     filterValues: apiPath("/tracer/dashboard/filter_values/"),
     simulationAgents: apiPath("/tracer/dashboard/simulation-agents/"),
+    resolveWorkspace: (id) =>
+      apiPath("/tracer/dashboard/{id}/resolve-workspace/", { id }),
     widgets: (dashboardId) =>
       apiPath("/tracer/dashboard/{dashboard_pk}/widgets/", {
         dashboard_pk: dashboardId,
@@ -3190,7 +3197,7 @@ export const endpoints = {
         session_id: sessionId,
       }),
     requestLogExport: apiPath("/agentcc/request-logs/export/"),
-    requestLogVolume: uncontractedApiPath("/agentcc/request-logs/volume/"),
+    requestLogVolume: apiPath("/agentcc/request-logs/volume/"),
     analyticsOverview: apiPath("/agentcc/analytics/overview/"),
     analyticsUsage: apiPath("/agentcc/analytics/usage-timeseries/"),
     analyticsCost: apiPath("/agentcc/analytics/cost-breakdown/"),

@@ -659,7 +659,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HOSTED_SANDBOX_PROVIDER"]
     default = "`daytona`"
     setups = ["S", "D", "H"]
-    text = "`daytona` or `e2b`. Any other value is refused."
+    text = "`daytona`, `e2b` or `boxd`. Any other value is refused."
 
     [[part.section.row]]
     keys = ["HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT"]
@@ -762,6 +762,36 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "E2B template reference for the Epoch improvement engine sandbox (built on the hosted ALK template). Required to launch full Epoch runs; while empty, full Epoch launches fail with `fix_sandbox_unavailable`."
+
+    [[part.section.row]]
+    keys = ["BOXD_API_KEY"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "boxd API key. An org key makes machines owned by the org rather than by a person."
+
+    [[part.section.row]]
+    keys = ["BOXD_ORG", "BOXD_REGION"]
+    default = "the key's org and its default region"
+    setups = ["S", "D", "H"]
+    text = "boxd org and region (`fra` or `nyc`) the sandboxes are created in. The region must hold `ALK_BOXD_SNAPSHOT`."
+
+    [[part.section.row]]
+    keys = ["BOXD_MACHINE_NAME_PREFIX"]
+    default = "`futureagi-`"
+    setups = ["S", "D", "H"]
+    text = "Start of each sandbox machine's name; the rest is random."
+
+    [[part.section.row]]
+    keys = ["ALK_BOXD_SNAPSHOT", "ALK_BOXD_SNAPSHOT_DIGEST"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "boxd snapshot of a machine that runs the hosted ALK image as the `futureagi-alk` container ([Hosted agent runs on boxd](repo:INSTALLATION.md#hosted-agent-runs-on-boxd)), and that container's image ID (`sha256:...`). Name a saved version (`alk-hosted@1`) to pin the snapshot. A sandbox whose container runs another image is refused."
+
+    [[part.section.row]]
+    keys = ["ALK_BOXD_SNAPSHOT_CPU_UNITS", "ALK_BOXD_SNAPSHOT_MEMORY_MB", "ALK_BOXD_SNAPSHOT_DISK_GB"]
+    default = "`4`, `16384`, `100`"
+    setups = ["S", "D", "H"]
+    text = "Size of the machine the boxd snapshot was taken from. Every sandbox has that size; a job that needs more is refused."
 
     [[part.section.row]]
     keys = ["HARNESS_PROVIDER"]
@@ -941,7 +971,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["ALK_HARNESS_SANDBOX_TOKEN"]
     default = { "S D" = "Empty", dev = "Required by the `local-sandbox` profile" }
     setups = ["S", "D", "dev"]
-    text = "Bearer token for the ALK harness HTTP service. Set it to the secret expected by that service when authentication is enabled. In Distributed dev with the `local-sandbox` profile, one shared value in `.env` sets both sides (any long random string, with no spaces or quotes); `alk-harness-sandbox-check` refuses to start the profile when it is empty."
+    text = "Bearer token for the ALK harness HTTP service. Set it to the secret expected by that service when authentication is enabled. In Distributed dev with the `local-sandbox` profile, one shared value in `.env` sets both sides (any long random string, with no spaces or quotes); `alk-harness-sandbox-check` refuses to start the profile when it is empty or contains whitespace."
 
     [[part.section.row]]
     keys = ["HARNESS_READINESS_FIX_ENABLED"]
@@ -1091,7 +1121,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_PARALLEL_SNAPSHOT_DIGESTS"]
     default = "empty: no image qualifies"
     setups = ["S", "D", "H"]
-    text = "Sandbox images cleared for parallel scenarios, comma-separated: Daytona snapshot digests (`ALK_DAYTONA_SNAPSHOT_DIGEST`, or a profile's `snapshot_digest`) and E2B template build IDs (`ALK_E2B_TEMPLATE_BUILD_ID`)."
+    text = "Sandbox images cleared for parallel scenarios, comma-separated: Daytona snapshot digests (`ALK_DAYTONA_SNAPSHOT_DIGEST`, or a profile's `snapshot_digest`), E2B template build IDs (`ALK_E2B_TEMPLATE_BUILD_ID`) and boxd image IDs (`ALK_BOXD_SNAPSHOT_DIGEST`)."
 
     [[part.section.row]]
     keys = ["HARNESS_MAX_WORLD_SLOTS"]
@@ -1206,6 +1236,18 @@ Distributed's `backend` read them too.
     text = "E.164 caller id provisioned on that trunk."
 
     [[part.section.row]]
+    keys = ["TELEPHONY_PROVIDER"]
+    default = "`twilio`"
+    setups = ["D", "H"]
+    text = "Phone carrier for hosted phone simulations: `twilio` or `telnyx`. `twilio` uses `LIVEKIT_OUTBOUND_TRUNK_ID`, `PSTN_CALLER_NUMBER` and the default lease pool. `telnyx` uses only the `_TELNYX` settings below and the Telnyx lease pool, and never falls back to the Twilio values. Any other value fails hosted phone runs at build time; web and chat runs ignore it."
+
+    [[part.section.row]]
+    keys = ["LIVEKIT_OUTBOUND_TRUNK_ID_TELNYX", "PSTN_CALLER_NUMBER_TELNYX"]
+    default = "empty"
+    setups = ["D", "H"]
+    text = "Outbound SIP trunk and E.164 caller id on the Telnyx carrier, read when `TELEPHONY_PROVIDER` is `telnyx`. A missing value fails the run's build rather than dialing over the Twilio trunk. The caller id also counts as a simulator number, like `PSTN_CALLER_NUMBER`."
+
+    [[part.section.row]]
     keys = ["SIP_OUTBOUND_TRUNK_ID", "SIP_OUTBOUND_FROM_NUMBER"]
     default = "empty"
     setups = ["S", "D", "H"]
@@ -1240,6 +1282,12 @@ Distributed's `backend` read them too.
     default = "the lease script's own per-container default"
     setups = ["D", "H"]
     text = "Where that script records leases; point every runner at one shared location. Read by the lease script, not by the platform."
+
+    [[part.section.row]]
+    keys = ["SIM_SLOT_LEASE_STORE_TELNYX"]
+    default = "the lease script's own default, next to its default store"
+    setups = ["D", "H"]
+    text = "Where that script records Telnyx pool leases when `TELEPHONY_PROVIDER` is `telnyx`, kept apart from the default pool. The runner passes it to the script; carrier credentials stay in the script's own configuration and are never passed by the runner."
 
     [[part.section.row]]
     keys = ["HOSTED_RUNNER_ENABLED"]
@@ -2479,6 +2527,24 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "`true` says the MinIO is the bundled one, so the app owns its upload bucket's policy and keeps it current: agent source archives stay private to the app's own credentials. With `false`, the app adds nothing to an existing bucket's policy (on MinIO it still cuts anonymous writes and listings back to reads, as before); see [Object storage](repo:deploy/helm/futureagi/README.md#object-storage) for the statement to add yourself. A compose override that points `S3_*` at your own MinIO sets it `false`."
 
     [[part.section.row]]
+    keys = ["PRIVATE_STORAGE_BUCKET"]
+    default = "`futureagi-private` in both compose files and bundled Helm; external S3/MinIO: unset falls back to `UPLOAD_BUCKET_NAME` for one release with an error log; external GCS: required (fails closed)"
+    setups = ["S", "D", "H"]
+    text = "Dedicated private object-storage bucket with no public or anonymous access for agent source archives, harness artifacts, knowledge-base documents, Falcon attachments and RL logs. Must differ from `UPLOAD_BUCKET_NAME`. Bundled MinIO creates this bucket privately on startup. Helm: `objectStorage.privateBucket`."
+
+    [[part.section.row]]
+    keys = ["PRIVATE_STORAGE_LEGACY_FALLBACK"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "When `true`, private-object reads check `PRIVATE_STORAGE_BUCKET` first and fall back to `UPLOAD_BUCKET_NAME` on missing objects while backfilling existing data. Set `false` once backfill completes."
+
+    [[part.section.row]]
+    keys = ["ALLOW_INSECURE_GCS_SINGLE_BUCKET"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Temporary break-glass opt-in to bypass fail-closed enforcement when `STORAGE_BACKEND=gcs` and `PRIVATE_STORAGE_BUCKET` is unset. Provision a private GCS bucket instead."
+
+    [[part.section.row]]
     keys = ["PGSSLMODE"]
     default = "`prefer`"
     setups = ["S", "D", "H"]
@@ -2828,7 +2894,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["SIMULATOR_PHONE_NUMBERS"]
     default = "Future AGI's simulator caller numbers"
     setups = ["S", "D", "H"]
-    text = "List only dedicated voice simulator numbers, separated by commas. This list replaces the built-in list, and provider-call redaction keeps exact matches in phone fields. A voice call your observed agent's provider reports is recognised as simulated when one of its numbers is in this list, or is `PSTN_CALLER_NUMBER` or `SIP_OUTBOUND_FROM_NUMBER`: the customer number for Vapi, the from or to number for Retell, Bland and Twilio. That check ignores spaces, dashes, dots and parentheses on both sides. The simulated-call filters of the Voice list and chart select calls in ClickHouse by the number as the provider reports it: there a call with no simulation mark matches only when that number equals a list entry as written or with those characters removed. In Exclude mode the Voice list then checks each call it is about to return with both numbers normalized and drops those that match, so it can also leave out an unmarked call whose number differs from a list entry only in formatting."
+    text = "List only dedicated voice simulator numbers, separated by commas. This list replaces the built-in list, and provider-call redaction keeps exact matches in phone fields. A voice call your observed agent's provider reports is recognised as simulated when one of its numbers is in this list, or is `PSTN_CALLER_NUMBER`, `PSTN_CALLER_NUMBER_TELNYX` or `SIP_OUTBOUND_FROM_NUMBER`: the customer number for Vapi, the from or to number for Retell, Bland and Twilio. That check ignores spaces, dashes, dots and parentheses on both sides. The simulated-call filters of the Voice list and chart select calls in ClickHouse by the number as the provider reports it: there a call with no simulation mark matches only when that number equals a list entry as written or with those characters removed. In Exclude mode the Voice list then checks each call it is about to return with both numbers normalized and drops those that match, so it can also leave out an unmarked call whose number differs from a list entry only in formatting."
 
     [[part.section.row]]
     keys = ["SIM_COLLECTOR_OTLP_ENDPOINT"]
@@ -2949,6 +3015,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "empty (the built-in deny list only)"
     setups = ["S", "D", "H"]
     text = "Deployment internal IPv4 or IPv6 CIDRs, comma-separated, blocked in addition to the built-in private, loopback, metadata and reserved deny list inside `code-executor`. Only the nsjail `code-executor` reads this variable."
+
+    [[part.section.row]]
+    keys = ["CODE_EVAL_EXTRA_MODULES"]
+    default = "empty (no check)"
+    setups = ["S", "D", "H"]
+    text = "Python modules your code evals depend on, comma-separated (for example `yaml,bs4`). It allows nothing extra: evals can import whatever the `code-executor` image has installed. At start the executor logs any listed module the image lacks, and `/health` returns 503 until it is installed, so the container turns unhealthy. Only `code-executor` reads it; set it in that service's environment. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-and-the-sandbox)."
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_APPARMOR_PROFILE"]

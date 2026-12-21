@@ -70,7 +70,7 @@ func errorCategory(apiErr *models.APIError, source string) string {
 	switch apiErr.Code {
 	case "budget_exceeded", "org_budget_exceeded", "budget_throttled", "usage_paused", "managed_spend_velocity":
 		return "budget"
-	case "rate_limit_exceeded", "token_rate_limit_exceeded":
+	case "rate_limit_exceeded", "token_rate_limit_exceeded", "concurrency_limit_exceeded":
 		return "rate_limit"
 	default:
 		return ""
@@ -101,6 +101,7 @@ type TraceRecord struct {
 	StatusCode         int    `json:"status_code"`
 	LatencyMs          int64  `json:"latency_ms"`
 	PromptTokens       int    `json:"prompt_tokens"`
+	CachedPromptTokens int    `json:"cached_prompt_tokens,omitempty"`
 	CompletionTokens   int    `json:"completion_tokens"`
 	TotalTokens        int    `json:"total_tokens"`
 	FinishReason       string `json:"finish_reason,omitempty"`
@@ -193,6 +194,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 	}
 	if u := answerUsage(rc); u != nil {
 		rec.PromptTokens = u.PromptTokens
+		rec.CachedPromptTokens = u.CachedTokens()
 		rec.CompletionTokens = u.CompletionTokens
 		rec.TotalTokens = u.TotalTokens
 	}

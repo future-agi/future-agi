@@ -367,6 +367,7 @@ def _retire_instant_task(task_id, *, organization_id) -> int:
             deleted_at=now,
             updated_at=now,
             status=EvalTaskStatus.DELETED,
+            failure_reason=None,
         )
         # Soft delete only: rows and answers stay; every read resolves the
         # task (deleted=False) first.

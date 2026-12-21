@@ -30,6 +30,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
+	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
@@ -84,6 +85,7 @@ type Handlers struct {
 	// Per-org multi-tenant support.
 	tenantStore      *tenant.Store
 	orgProviderCache *providers.OrgProviderCache
+	rateLimiter      *ratelimitplugin.Plugin
 
 	// Enterprise multi-account credential pooling.
 	accountPoolMgr    *accountpool.Manager

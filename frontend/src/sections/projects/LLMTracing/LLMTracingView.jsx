@@ -206,6 +206,10 @@ import {
 import TracingControls from "./TracingControls";
 import ObserveToolbar from "./ObserveToolbar";
 import {
+  inputOutputSearchValue,
+  replaceInputOutputSearch,
+} from "./inputOutputSearch";
+import {
   combineGraphFilters,
   resolveAgentGraphProjectScopes,
   selectPanelGraphFilters,
@@ -214,6 +218,10 @@ import {
 import { buildAddEvalsDraft } from "./buildAddEvalsDraft";
 import { getObservePaneTabLabel } from "./observePaneTabLabels";
 import SelectAllBanner from "./SelectAllBanner";
+import {
+  getCurrentPageInfo,
+  pageSelectedCount,
+} from "./selectAllBannerHelpers";
 import { getSelectionCountState } from "./listTotalMetadata";
 import { spanSourceIdsFromPhysicalRowIds } from "./spanPhysicalIdentity";
 import DeleteTracesDialog from "src/components/traceDetail/DeleteTracesDialog";
@@ -2862,6 +2870,39 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     localStorage.removeItem(filtersStorageKey);
   }, [setCompareExtraFilters, filtersStorageKey]);
 
+  // The toolbar search is one reserved "input_output" contains leaf in the
+  // graph's own filters, so chips, Clear all, saved views and the stored
+  // filters carry it like any other filter. In compare mode it edits the
+  // graph whose pane is selected.
+  const inputOutputSearchTarget =
+    showCompare && selectedGraph === "compare" ? "compare" : "primary";
+  const inputOutputSearch = inputOutputSearchValue(
+    inputOutputSearchTarget === "compare" ? compareExtraFilters : extraFilters,
+  );
+  const handleInputOutputSearchChange = useCallback(
+    (value) => {
+      if (inputOutputSearchTarget === "compare") {
+        applyReconciledFilters(
+          compareExtraFilters,
+          replaceInputOutputSearch(compareExtraFilters, value),
+          setCompareExtraFilters,
+        );
+        return;
+      }
+      const next = replaceInputOutputSearch(extraFilters, value);
+      startObserveFilterTimer("search", next.length);
+      applyReconciledFilters(extraFilters, next, setExtraFilters);
+    },
+    [
+      applyReconciledFilters,
+      compareExtraFilters,
+      extraFilters,
+      inputOutputSearchTarget,
+      setCompareExtraFilters,
+      setExtraFilters,
+    ],
+  );
+
   // Pending custom cols, queued until the backend returns real columns so
   // the grid doesn't render with only-custom-col headers mid-load. One ref
   // per grid instance — a shared ref would race across the 4 mounted grids.
@@ -4809,6 +4850,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 setExternalFilterAnchor(null);
                 setIsPrimaryFilterOpen(!isPrimaryFilterOpen);
               }}
+              inputOutputSearch={inputOutputSearch}
+              inputOutputSearchScope={filtersStorageKey}
+              inputOutputSearchTarget={inputOutputSearchTarget}
+              onInputOutputSearchChange={handleInputOutputSearchChange}
               onApplyExtraFilters={handlePanelApplyExtraFilters}
               onClearExtraFilters={handlePanelClearExtraFilters}
               graphFilters={selectPanelGraphFilters(
@@ -5854,27 +5899,36 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               skillColumnsTitle={OBSERVE_SKILL_COPY.group}
             />
             <Box sx={{ paddingTop: 2 }}>
-              <SelectAllBanner
-                visible={
-                  selectedTab === "trace" &&
-                  traceListProjectReady &&
-                  effectiveAllTracesSelected &&
-                  !effectiveFilterSelectionMode
-                }
-                visibleCount={
-                  getLiveGridRefApi(
-                    primaryTraceGridRef,
-                  )?.getDisplayedRowCount?.() || 0
-                }
-                totalMatching={
-                  traceTotalIsLowerBound
-                    ? traceTotalLowerBound || 0
-                    : totalTraces || 0
-                }
-                totalMatchingIsLowerBound={traceTotalIsLowerBound}
-                noun="trace"
-                onSelectAll={() => setFilterSelectionMode(true)}
-              />
+              {(() => {
+                const tracePage = getCurrentPageInfo(
+                  getLiveGridRefApi(primaryTraceGridRef),
+                );
+                return (
+                  <SelectAllBanner
+                    visible={
+                      selectedTab === "trace" &&
+                      traceListProjectReady &&
+                      effectiveAllTracesSelected &&
+                      !effectiveFilterSelectionMode
+                    }
+                    visibleCount={pageSelectedCount({
+                      pageRows: tracePage.pageRows,
+                      toggled: selectedTraces,
+                      selectAll: effectiveAllTracesSelected,
+                    })}
+                    pageRowCount={tracePage.pageRowCount}
+                    hasMore={tracePage.hasMore}
+                    totalMatching={
+                      traceTotalIsLowerBound
+                        ? traceTotalLowerBound || 0
+                        : totalTraces || 0
+                    }
+                    totalMatchingIsLowerBound={traceTotalIsLowerBound}
+                    noun="trace"
+                    onSelectAll={() => setFilterSelectionMode(true)}
+                  />
+                );
+              })()}
               <Box
                 sx={traceListBoxSx(
                   selectedTab === "trace" && selectedGraph === "primary",
@@ -5962,27 +6016,36 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       : "none",
                 }}
               >
-                <SelectAllBanner
-                  visible={
-                    selectedTab === "spans" &&
-                    traceListProjectReady &&
-                    allSpansSelected &&
-                    !spanFilterSelectionMode
-                  }
-                  visibleCount={
-                    getLiveGridRefApi(
-                      primarySpanGridRef,
-                    )?.getDisplayedRowCount?.() || 0
-                  }
-                  totalMatching={
-                    spanTotalIsLowerBound
-                      ? spanTotalLowerBound || 0
-                      : totalSpans || 0
-                  }
-                  totalMatchingIsLowerBound={spanTotalIsLowerBound}
-                  noun="span"
-                  onSelectAll={() => setSpanFilterSelectionMode(true)}
-                />
+                {(() => {
+                  const spanPage = getCurrentPageInfo(
+                    getLiveGridRefApi(primarySpanGridRef),
+                  );
+                  return (
+                    <SelectAllBanner
+                      visible={
+                        selectedTab === "spans" &&
+                        traceListProjectReady &&
+                        allSpansSelected &&
+                        !spanFilterSelectionMode
+                      }
+                      visibleCount={pageSelectedCount({
+                        pageRows: spanPage.pageRows,
+                        toggled: selectedSpans,
+                        selectAll: allSpansSelected,
+                      })}
+                      pageRowCount={spanPage.pageRowCount}
+                      hasMore={spanPage.hasMore}
+                      totalMatching={
+                        spanTotalIsLowerBound
+                          ? spanTotalLowerBound || 0
+                          : totalSpans || 0
+                      }
+                      totalMatchingIsLowerBound={spanTotalIsLowerBound}
+                      noun="span"
+                      onSelectAll={() => setSpanFilterSelectionMode(true)}
+                    />
+                  );
+                })()}
               </Box>
               <Box
                 sx={traceListBoxSx(

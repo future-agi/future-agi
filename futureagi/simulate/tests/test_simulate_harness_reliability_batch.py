@@ -172,15 +172,18 @@ class TestChoiceScoresOverflowHandling:
 
 class TestOutsideAttemptStagedTreeCleanup:
     def test_delete_outside_trees_removes_both_objects_and_handles_missing_and_errors(
-        self,
+        self, settings
     ):
+        settings.UPLOAD_BUCKET_NAME = "uploads"
+        settings.PRIVATE_STORAGE_BUCKET = "uploads-private"
+        settings.PRIVATE_STORAGE_LEGACY_FALLBACK = True
         org_id = uuid.uuid4()
         fix_run_id = uuid.uuid4()
-        removed: list[str] = []
+        removed: list[tuple[str, str]] = []
 
         class _FakeClient:
-            def remove_object(self, *, bucket_name: str, object_name: str):
-                removed.append(object_name)
+            def remove_object(self, bucket_name: str, object_name: str):
+                removed.append((bucket_name, object_name))
                 if object_name.endswith(BASE_SOURCE):
                     raise S3Error(
                         None, "NoSuchKey", "missing", object_name, "req", "host"
@@ -193,9 +196,14 @@ class TestOutsideAttemptStagedTreeCleanup:
         ):
             delete_outside_trees(org_id, fix_run_id)
 
+        base = fix_object_key(org_id, fix_run_id, BASE_SOURCE)
+        submitted = fix_object_key(org_id, fix_run_id, SUBMITTED_SOURCE)
+        # A missing object is also removed from the upload bucket, where it may
+        # predate the private bucket; a storage error stops that object only.
         assert removed == [
-            fix_object_key(org_id, fix_run_id, BASE_SOURCE),
-            fix_object_key(org_id, fix_run_id, SUBMITTED_SOURCE),
+            ("uploads-private", base),
+            ("uploads", base),
+            ("uploads-private", submitted),
         ]
 
     def test_submit_outside_attempt_cleans_up_staged_trees_when_refused_in_transaction(
