@@ -41,7 +41,7 @@ def _resolve_observed_label(
     """Find a live PromptLabel by name without requiring it to still be on the version."""
     attached_ids = list(
         prompt_version.labels.through.objects.filter(
-            promptversion_id=prompt_version
+            promptversion_id=prompt_version.id
         ).values_list("promptlabel_id", flat=True)
     )
     if attached_ids:
@@ -131,7 +131,7 @@ def resolve_prompt_version_and_label(
         return None, None
 
     prompt_labels_ids = prompt_version.labels.through.objects.filter(
-        promptversion_id=prompt_version
+        promptversion_id=prompt_version.id
     ).values_list("promptlabel_id", flat=True)
     req_label = (
         PromptLabel.no_workspace_objects.filter(
