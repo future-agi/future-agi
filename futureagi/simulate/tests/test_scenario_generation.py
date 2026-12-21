@@ -1257,6 +1257,42 @@ class TestFailedScenarioCellsEnd:
             CellStatus.PASS.value
         }
 
+    def test_add_columns_failure_still_raises_the_original_error_when_the_cleanup_fails(
+        self, db, scenario_dataset, agent_definition, organization, workspace, caplog
+    ):
+        from django.db import OperationalError
+
+        new_columns, new_ids = self._new_columns(scenario_dataset, ["tone"])
+        row_ids = TestGenerateScenarioRowsPrefetch._seed_rows(scenario_dataset, 2)
+        self._running_cells(scenario_dataset, new_columns, row_ids)
+        scenario = self._scenario(
+            scenario_dataset, agent_definition, organization, workspace
+        )
+
+        with (
+            patch(
+                "simulate.tasks.scenario_tasks._end_running_cells",
+                side_effect=OperationalError("connection lost"),
+            ),
+            caplog.at_level("ERROR"),
+            pytest.raises(RuntimeError, match="model down"),
+        ):
+            self._add_columns(
+                scenario_dataset,
+                scenario,
+                ["tone"],
+                new_ids,
+                error=RuntimeError("model down"),
+            )
+
+        # The cleanup's own failure is logged, not raised over the real one
+        assert "Error ending the new cells" in caplog.text
+        assert "connection lost" in caplog.text
+        # The columns are still marked failed before the cleanup runs
+        assert set(
+            Column.objects.filter(id__in=new_ids).values_list("status", flat=True)
+        ) == {StatusType.FAILED.value}
+
     def test_add_columns_that_returns_fewer_rows_ends_the_missing_cells(
         self, db, scenario_dataset, agent_definition, organization, workspace
     ):
