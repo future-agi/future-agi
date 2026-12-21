@@ -9,6 +9,7 @@ This is the pure version — no dataset side effects (column/cell creation).
 """
 
 import json
+from typing import Any
 
 import structlog
 
@@ -56,7 +57,7 @@ def format_eval_value(
     if eval_template and choice_scores and output_type not in ("Pass/Fail",):
         output_type = "choices"
 
-    value = None
+    value: Any = None
 
     if output_type == "Pass/Fail":
         metadata = result_data.get("metadata")
