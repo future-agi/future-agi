@@ -4,7 +4,8 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
-from tracer.models import TraceErrorGroup, TraceGroupingIssueState
+from tracer.models.trace_error_analysis import TraceErrorGroup
+from tracer.models.trace_grouping import TraceGroupingIssueState
 from tracer.queries.feed import get_cluster_detail, get_cluster_rca_trace
 from tracer.tests.test_feed_recording_gate import (  # noqa: F401
     api_client,
