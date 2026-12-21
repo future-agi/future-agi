@@ -9,6 +9,7 @@ from model_hub.views.annotation_queues import (
     QueueItemViewSet,
 )
 from model_hub.views.best_of import DatasetBestOfView
+from model_hub.views.bulk_delete_evals import BulkDeleteEvalsView
 from model_hub.views.composite_jury import (
     CompositeJuryConfigView,
     CompositeJuryReportView,
@@ -1123,6 +1124,11 @@ urlpatterns = [
         name="delete-evals",
     ),
     path(
+        "develops/<uuid:dataset_id>/bulk_delete_user_evals/",
+        BulkDeleteEvalsView.as_view(),
+        name="bulk-delete-evals",
+    ),
+    path(
         "develops/<uuid:dataset_id>/delete_template_eval/<uuid:eval_id>/",
         DeleteTemplateEvalsView.as_view(),  # noqa: F405
         name="delete-template-evals",
@@ -2165,7 +2171,11 @@ urlpatterns += [
     ),
 ]
 
-# Dataset collaboration: translate and review corrections
+# Dataset collaboration: assignments, translate and review corrections
+from model_hub.views.dataset_collab_assignments import (  # noqa: E402
+    DatasetAssignmentDetailView,
+    DatasetAssignmentsView,
+)
 from model_hub.views.dataset_collab_corrections import (  # noqa: E402
     DatasetCorrectionsView,
     DatasetCorrectionView,
@@ -2175,6 +2185,16 @@ from model_hub.views.dataset_collab_translate import (  # noqa: E402
 )
 
 urlpatterns += [
+    path(
+        "datasets/<uuid:dataset_id>/assignments/",
+        DatasetAssignmentsView.as_view(),
+        name="dataset-assignments",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/assignments/<uuid:assignment_id>/",
+        DatasetAssignmentDetailView.as_view(),
+        name="dataset-assignment-detail",
+    ),
     path(
         "datasets/<uuid:dataset_id>/translate/",
         DatasetCollabTranslateView.as_view(),

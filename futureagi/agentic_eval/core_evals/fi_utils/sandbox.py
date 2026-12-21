@@ -231,6 +231,14 @@ MAX_EXECUTOR_RESPONSE_BYTES = 2 * MAX_OUTPUT_BYTES  # result plus JSON envelope
 # Supervisor-owned fault category contract (mirrored in code-executor/server.py).
 FAULT_CATEGORY_HEADER = "X-Code-Executor-Fault-Category"
 FAULT_LANGUAGE_HEADER = "X-Code-Executor-Language"
+# The executor sets this header itself (never from child output) when a Python
+# run returned the user function's own value; see execute_sandboxed_python.
+RESULT_MODE_HEADER = "X-Code-Executor-Result-Mode"
+RESULT_MODE_RAW = "raw"
+EXECUTOR_NO_RAW_RESULT_MESSAGE = (
+    "Code executor does not support raw results. Deploy the code-executor "
+    "service from the same release as the backend."
+)
 FAULT_CATEGORY_NONE = "none"
 FAULT_CATEGORY_SCRIPT = "script"
 FAULT_CATEGORY_WRAPPER = "wrapper"
@@ -2028,7 +2036,12 @@ def _token_refusal(language: str, error: urllib.error.HTTPError) -> dict | None:
 
 
 def _call_executor_service(
-    code: str, input_data: dict, language: str, timeout: int
+    code: str,
+    input_data: dict,
+    language: str,
+    timeout: int,
+    *,
+    raw_result: bool = False,
 ) -> dict | None:
     """Call the nsjail code-executor service via HTTP.
 
@@ -2037,6 +2050,10 @@ def _call_executor_service(
     CODE_EXECUTOR_URL). Any answer from it, including an HTTP error, a timeout
     or an unusable body, is returned as a result. Sends CODE_EXECUTOR_API_TOKEN
     as a bearer token; a refusal over it comes back as a setup error.
+
+    With raw_result, asks for the user function's own value and accepts a
+    success only when the executor confirms that mode in its response header;
+    an executor that does not would return an eval score instead.
     """
     if not CODE_EXECUTOR_URL.strip():
         # Not deployed (the Helm chart with codeExecutor.enabled=false): the
@@ -2048,21 +2065,22 @@ def _call_executor_service(
         )
         return None
     header_category: str | None = None
+    result_mode: str | None = None
     actual_language = language
     try:
         # default=str so non-JSON-native types coming through trace/span column
         # mapping (Decimal from clickhouse-driver, datetime, UUID) serialize
         # cleanly. The eval body still gets a string for those keys, which
         # matches what `str(kwargs.get(...))` already expects in every system eval.
-        payload = json.dumps(
-            {
-                "code": code,
-                "input_data": input_data,
-                "language": language,
-                "timeout": timeout,
-            },
-            default=str,
-        ).encode()
+        request_body = {
+            "code": code,
+            "input_data": input_data,
+            "language": language,
+            "timeout": timeout,
+        }
+        if raw_result:
+            request_body["raw_result"] = True
+        payload = json.dumps(request_body, default=str).encode()
 
         headers = {"Content-Type": "application/json"}
         token = _executor_token()
@@ -2082,6 +2100,7 @@ def _call_executor_service(
             raw_lang = _header_value(resp, FAULT_LANGUAGE_HEADER)
             if raw_lang in ("python", "javascript"):
                 actual_language = raw_lang
+            result_mode = _header_value(resp, RESULT_MODE_HEADER)
     except urllib.error.HTTPError as e:
         refused = _token_refusal(language, e)
         if refused is not None:
@@ -2165,6 +2184,21 @@ def _call_executor_service(
                 "contradictory fault category on success",
                 fault_category=FAULT_CATEGORY_MALFORMED,
             )
+        if raw_result and result_mode != RESULT_MODE_RAW:
+            # An older executor ignores raw_result and returns an eval score;
+            # never store that score as the user's value.
+            logger.warning(
+                "code_executor_raw_result_unsupported", language=actual_language
+            )
+            return SandboxResponse(
+                {
+                    "status": "error",
+                    "data": EXECUTOR_NO_RAW_RESULT_MESSAGE,
+                    "setup_error": True,
+                },
+                fault_category=FAULT_CATEGORY_SETUP,
+                actual_language=actual_language,
+            )
     elif status in ("error", "skip"):
         if header_category == FAULT_CATEGORY_NONE:
             header_category = FAULT_CATEGORY_MALFORMED
@@ -2189,15 +2223,27 @@ def _call_executor_service(
 
 
 def execute_sandboxed_python(
-    code: str, input_data: dict, timeout: int = DEFAULT_TIMEOUT_SECONDS
+    code: str,
+    input_data: dict,
+    timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    *,
+    raw_result: bool = False,
 ) -> dict:
     """Execute Python code on the dedicated nsjail code-executor service.
 
     In-worker fallback execution is permanently removed: when the executor
     service is unavailable, execution fails closed with
     ``EGRESS_POLICY_UNAVAILABLE``.
+
+    raw_result returns ``main(**kwargs)``'s own value as ``data`` (dataset
+    Python-code columns) instead of the eval ``{result, reason}`` score.
     """
-    result = _call_executor_service(code, input_data, "python", timeout)
+    if raw_result:
+        result = _call_executor_service(
+            code, input_data, "python", timeout, raw_result=True
+        )
+    else:
+        result = _call_executor_service(code, input_data, "python", timeout)
     if result is not None:
         return result
     logger.warning(

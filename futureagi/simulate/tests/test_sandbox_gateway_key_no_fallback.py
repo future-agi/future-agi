@@ -125,6 +125,53 @@ def _assert_no_shared_key(sandbox: _RecordingSandbox, specs: list[Any]) -> None:
         assert _SHARED_HARNESS_KEY not in repr(spec)
 
 
+class _AuthoringMeterGatewayClient:
+    """In-memory gateway admin stub for the Cloud authoring usage meter.
+
+    Reflects the real gateway admin key-sync contract used by
+    ``harness_authoring_meter.bind_authoring_key`` when the authoring meter is
+    configured: ``import_keys`` validates and stores active keys by id,
+    ``get_key`` returns the installed record (or raises 404), and
+    ``revoke_key`` removes it.
+    """
+
+    def __init__(self) -> None:
+        self.keys: dict[str, dict[str, Any]] = {}
+
+    def import_keys(self, keys: list[dict[str, Any]]) -> dict[str, Any]:
+        from agentcc.services.gateway_client import GatewayClientError
+
+        for payload in keys:
+            key_id = str(payload.get("id") or "").strip()
+            key_hash = str(payload.get("key_hash") or "").strip()
+            key_type = str(payload.get("key_type") or "").strip()
+            if not key_id or not key_hash or not key_type:
+                raise GatewayClientError(
+                    "invalid key payload", status_code=400, error_code="invalid_key"
+                )
+            self.keys[key_id] = {**payload, "status": "active"}
+        return {"imported": len(keys)}
+
+    def get_key(self, key_id: str) -> dict[str, Any]:
+        from agentcc.services.gateway_client import GatewayClientError
+
+        record = self.keys.get(key_id)
+        if record is None:
+            raise GatewayClientError(
+                "key not found", status_code=404, error_code="not_found"
+            )
+        return dict(record)
+
+    def revoke_key(self, key_id: str) -> None:
+        from agentcc.services.gateway_client import GatewayClientError
+
+        if key_id not in self.keys:
+            raise GatewayClientError(
+                "key not found", status_code=404, error_code="not_found"
+            )
+        del self.keys[key_id]
+
+
 @pytest.fixture(autouse=True)
 def _platform_env(monkeypatch, settings):
     settings.CLOUD_DEPLOYMENT = "US"
@@ -140,6 +187,11 @@ def _platform_env(monkeypatch, settings):
     monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
     monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    meter_client = _AuthoringMeterGatewayClient()
+    monkeypatch.setattr(
+        "simulate.services.harness_authoring_meter.get_gateway_client",
+        lambda: meter_client,
+    )
     monkeypatch.setattr(
         "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime",
         lambda _conversation_id, _base_url: None,
@@ -423,10 +475,15 @@ def test_chat_sandboxes_never_fall_back_to_shared_harness_key_when_ephemeral_ret
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("connector", ["retell_chat", "hosted_agent"])
+# None: the setting is unset, so the Cloud default (CLOUD_DEPLOYMENT=US) applies.
+@pytest.mark.parametrize("require_value", ["true", None])
 def test_launch_with_slot_normal_build_refuses_with_503_before_create_when_ephemeral_returns_none(
-    organization, monkeypatch, connector
+    organization, monkeypatch, connector, require_value
 ):
-    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")
+    if require_value is None:
+        monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    else:
+        monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", require_value)
     monkeypatch.setattr(
         "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: None,
@@ -445,7 +502,7 @@ def test_launch_with_slot_normal_build_refuses_with_503_before_create_when_ephem
     job, _ = create_hosted_job(
         organization,
         payload,
-        idempotency_key=f"no-fallback-normal-{connector}-503",
+        idempotency_key=f"no-fallback-normal-{connector}-503-{require_value}",
     )
     sandbox = _RecordingSandbox()
     client = _RecordingClient(sandbox)
@@ -983,9 +1040,11 @@ def test_require_ephemeral_sandbox_key_true_fails_closed_with_503_when_mint_retu
 
 @pytest.mark.parametrize("require_value", [None, "false", "0"])
 def test_require_ephemeral_sandbox_key_false_falls_back_to_harness_key(
-    monkeypatch, require_value
+    settings, monkeypatch, require_value
 ):
     if require_value is None:
+        # Unset falls back only on a self-hosted install; Cloud requires the key.
+        settings.CLOUD_DEPLOYMENT = ""
         monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
     else:
         monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", require_value)
@@ -1016,9 +1075,11 @@ def test_require_ephemeral_sandbox_key_false_falls_back_to_harness_key(
 @pytest.mark.parametrize("connector", ["retell_chat", "hosted_agent"])
 @pytest.mark.parametrize("require_value", [None, "false"])
 def test_launch_with_slot_normal_build_falls_back_to_harness_key_when_ephemeral_not_required(
-    organization, monkeypatch, connector, require_value
+    organization, settings, monkeypatch, connector, require_value
 ):
     if require_value is None:
+        # Unset falls back only on a self-hosted install; Cloud requires the key.
+        settings.CLOUD_DEPLOYMENT = ""
         monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
     else:
         monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", require_value)

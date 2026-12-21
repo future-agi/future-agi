@@ -81,6 +81,8 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
         "requests": [],
         "status": 200,
         "profile_status": 200,
+        # Raw userinfo body (bytes); None serves the default profile.
+        "profile_body": None,
         "github_emails_status": 200,
         "github_emails": None,
         "jwks_status": 200,
@@ -136,6 +138,13 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
             self.end_headers()
             self.wfile.write(encoded)
 
+        def send_raw(self, status, body):
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
             raw = self.rfile.read(int(self.headers["Content-Length"]))
             if self.headers["Content-Type"] == "application/json":
@@ -157,6 +166,11 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
             state["requests"].append(("GET", self.path, dict(self.headers)))
             if self.path == "/certs":
                 self.send_json(state["jwks_status"], {"keys": state["keys"]})
+            elif (
+                urlparse(self.path).path == "/userinfo"
+                and state["profile_body"] is not None
+            ):
+                self.send_raw(state["profile_status"], state["profile_body"])
             elif urlparse(self.path).path in ("/userinfo", "/user", "/me"):
                 self.send_json(
                     state["profile_status"],
@@ -1181,6 +1195,7 @@ def test_cancelled_marketplace_sign_up_returns_to_its_onboarding(
     token, _ = marketplace_onboarding
     client = APIClient()
     state = start_oauth_login(client, provider, onboarding_token=token)["state"]
+    before = AuthToken.objects.count()
     # A cancel comes back with the state and no code.
     response = client.get(
         reverse(CALLBACK_ROUTES[provider]), {"error": "access_denied", "state": state}
@@ -1188,6 +1203,7 @@ def test_cancelled_marketplace_sign_up_returns_to_its_onboarding(
     query = _onboarding_redirect(response, token)
     assert urlsafe_base64_decode(query["reason"][0]).decode() == message
     assert query["reason_code"] == [reason]
+    assert AuthToken.objects.count() == before
     assert identity_server["requests"] == []
     assert token not in repr(view_log.calls)
     if provider == "google":
@@ -1218,6 +1234,7 @@ def test_authorize_error_with_a_code_returns_marketplace_sign_up_to_onboarding(
     token, _ = marketplace_onboarding
     client = APIClient()
     state = start_oauth_login(client, "google", onboarding_token=token)["state"]
+    before = AuthToken.objects.count()
     # An authorize error ends the sign-in even when a code came with it.
     response = client.get(
         reverse(CALLBACK_ROUTES["google"]),
@@ -1226,6 +1243,7 @@ def test_authorize_error_with_a_code_returns_marketplace_sign_up_to_onboarding(
     query = _onboarding_redirect(response, token)
     assert urlsafe_base64_decode(query["reason"][0]).decode() == message
     assert query["reason_code"] == [reason]
+    assert AuthToken.objects.count() == before
     # No code was exchanged.
     assert identity_server["requests"] == []
     assert token not in repr(view_log.calls)
@@ -1411,19 +1429,68 @@ def test_google_identity_faults_stay_errors_titled_by_stage(
 
 
 @pytest.mark.django_db
-def test_google_profile_fault_stays_an_error_titled_by_stage(
-    identity_server, google_user, view_log
+@pytest.mark.parametrize("status", [401, 503])
+def test_google_profile_fault_is_a_warning_and_does_not_block_sign_in(
+    identity_server, google_user, view_log, status
 ):
+    # The identity is verified before the name lookup; a missing display name
+    # must not turn a valid sign-in into a failure.
     identity_server["issue"](name=False)
-    identity_server["profile_status"] = 503
-    before = AuthToken.objects.count()
-    client, response = _callback()
-    _assert_denied(client, response, before)
-    assert _logged(view_log, "error") == [
+    identity_server["profile_status"] = status
+    before = AuthToken.objects.filter(user=google_user).count()
+    _, response = _callback()
+    _assert_signed_in(response, google_user, before)
+    assert _logged(view_log, "error") == []
+    assert _logged(view_log, "warning") == [
         (
             "oauth_profile_exchange_failed",
-            {"provider": "auth0", "status_code": 503},
+            {"provider": "google", "status_code": status},
         )
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "profile_status,profile_body,expected_name",
+    [
+        (401, None, "google-new"),
+        (503, None, "google-new"),
+        (200, b"not json", "google-new"),
+        (200, b'{"email": "google-new@example.test"}', "google-new"),
+        (200, b'{"name": "   "}', "google-new"),
+        (200, b'{"name": "Synthetic Profile Name"}', "Synthetic Profile Name"),
+    ],
+    ids=["401", "503", "bad-body", "no-name", "blank-name", "name"],
+)
+def test_google_sign_up_without_name_claim_uses_a_fallback_name(
+    identity_server, monkeypatch, profile_status, profile_body, expected_name
+):
+    monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+    new_email = "google-new@example.test"
+    identity_server["email"] = new_email
+    identity_server["profile_status"] = profile_status
+    identity_server["profile_body"] = profile_body
+    identity_server["issue"](claims={"email": new_email}, name=False)
+    users = User.objects.count()
+    _, response = _callback()
+    user = User.objects.get(email=new_email)
+    _assert_signed_in(response, user, 0)
+    assert User.objects.count() == users + 1
+    assert user.name == expected_name
+
+
+@pytest.mark.django_db
+def test_google_profile_lookup_is_skipped_without_access_token(
+    identity_server, google_user, view_log
+):
+    identity_server["exchange_access_token"] = False
+    identity_server["issue"](name=False, omit=("at_hash",))
+    before = AuthToken.objects.filter(user=google_user).count()
+    _, response = _callback()
+    _assert_signed_in(response, google_user, before)
+    assert not any(r[1].startswith("/userinfo") for r in identity_server["requests"])
+    assert _logged(view_log, "warning") == [
+        ("oauth_profile_exchange_failed", {"provider": "google", "reason": "no_token"})
     ]
 
 

@@ -110,6 +110,10 @@ class WorkspaceDenied(Exception):
     """The key has no usable workspace for this request."""
 
 
+class OrganizationWaitlisted(Exception):
+    """The credential's organization is on the launch waitlist."""
+
+
 @primary_required
 def _authenticate_and_set_context(
     api_key: str, secret_key: str, workspace_id: str | None = None
@@ -125,6 +129,7 @@ def _authenticate_and_set_context(
     from accounts.models.workspace import Workspace
     from accounts.services.api_key_user import api_key_user
     from accounts.services.org_api_key_secret import get_org_api_key_for_secret
+    from accounts.waitlist.gate import org_is_gated
     from tfc.permissions.rbac import is_workspace_bound_org_key
 
     try:
@@ -144,6 +149,11 @@ def _authenticate_and_set_context(
         logger.warning("mcp_auth_key_expired", api_key_prefix=api_key[:8])
         raise APIKeyExpired
     reject_if_retired(org_api_key)
+    # Before the enabled check, as on the REST API: a gated org's disabled
+    # system key reads as waitlisted, not as a wrong key.
+    if org_is_gated(org_api_key.organization):
+        logger.warning("mcp_auth_waitlisted", org=str(org_api_key.organization_id))
+        raise OrganizationWaitlisted
     if not org_api_key.enabled:
         logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8])
         return None
@@ -252,6 +262,7 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     """Authenticate via OAuth Bearer token and set per-request context."""
     from accounts.models.organization import Organization
     from accounts.models.user import User
+    from accounts.waitlist.gate import org_is_gated
     from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
     from mcp_server.oauth_provider import (
         access_token_is_active_in_cache,
@@ -320,6 +331,9 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
             org_id=str(org_id),
         )
         return None
+    if org_is_gated(organization):
+        logger.warning("mcp_oauth_waitlisted", user_id=str(user.id))
+        raise OrganizationWaitlisted
 
     claimed_workspace_id = payload.get("workspace_id")
     workspace, workspace_ok = resolve_accessible_workspace(
@@ -1139,11 +1153,29 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     # Authenticate every request (GET for session init, POST for tool calls, DELETE for cleanup)
     context = None
 
+    async def refuse_waitlisted():
+        response = StarletteResponse(
+            content=json.dumps(
+                {
+                    "error": "access_denied",
+                    "error_description": get_error_message("WAITLISTED"),
+                    "code": ApiErrorCode.WAITLISTED.value,
+                }
+            ),
+            status_code=403,
+            headers={"Content-Type": "application/json"},
+        )
+        await response(scope, receive, send)
+
     # Try Bearer token first (OAuth)
     auth_header = headers_str.get("authorization", "")
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
-        context = await sync_to_async(_authenticate_via_oauth)(token)
+        try:
+            context = await sync_to_async(_authenticate_via_oauth)(token)
+        except OrganizationWaitlisted:
+            await refuse_waitlisted()
+            return
         if not context:
             response = StarletteResponse(
                 content='{"error":"invalid_token","error_description":"Invalid or expired token"}',
@@ -1177,6 +1209,9 @@ async def _mcp_streamable_with_auth(scope, receive, send):
             context = await sync_to_async(_authenticate_and_set_context)(
                 api_key, secret_key, headers_str.get("x-workspace-id") or None
             )
+        except OrganizationWaitlisted:
+            await refuse_waitlisted()
+            return
         except WorkspaceDenied:
             response = StarletteResponse(
                 content='{"error":"access_denied","error_description":"Access denied to this workspace"}',

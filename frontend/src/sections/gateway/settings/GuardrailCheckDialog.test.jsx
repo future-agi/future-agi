@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
 import {
+  fireEvent,
   render,
   screen,
   userEvent,
@@ -171,5 +172,40 @@ describe("GuardrailCheckDialog action", () => {
       action: "warn",
       confidence_threshold: 0.6,
     });
+  });
+});
+
+describe("GuardrailCheckDialog aliases", () => {
+  it("keeps saved values named like Object.prototype members as they are", () => {
+    const onSave = vi.fn();
+    renderDialog({
+      checkName: "lakera-guard",
+      providerMeta: {
+        label: "Lakera Guard",
+        fields: [
+          {
+            key: "categories",
+            label: "Categories",
+            type: "multiselect",
+            options: ["prompt_attack", "constructor", "toString"],
+            aliases: { jailbreak: "prompt_attack" },
+          },
+        ],
+      },
+      initialData: {
+        enabled: true,
+        action: "block",
+        config: { categories: ["jailbreak", "constructor", "toString"] },
+      },
+      onSave,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSave.mock.calls[0][1].config.categories).toEqual([
+      "prompt_attack",
+      "constructor",
+      "toString",
+    ]);
   });
 });

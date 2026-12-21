@@ -315,6 +315,7 @@ def test_the_statement_is_bounded_to_the_project_the_job_its_window_and_the_call
         "job_id": str(job.id),
         "window_start": job.created_at,
         "window_end": job.terminal_at,
+        "call_mark_key": "fi.simulator.call_execution_id",
         "call_execution_id": str(call.id),
         "attempt_since": datetime.fromtimestamp(0, UTC),
         "limit": 200,
@@ -344,8 +345,8 @@ def test_the_call_is_the_one_on_the_earliest_span_that_names_one(
 
     (read,) = clickhouse.calls
     assert (
-        "argMinIf(attrs_string['fi.simulator.call_execution_id'], start_time, "
-        "mapContains(attrs_string, 'fi.simulator.call_execution_id')) "
+        "argMinIf(attrs_string[%(call_mark_key)s], start_time, "
+        "mapContains(attrs_string, %(call_mark_key)s)) "
         "AS call_execution_id" in read.query
     )
     assert "argMax" not in read.query

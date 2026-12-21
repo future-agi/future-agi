@@ -31,6 +31,7 @@ CH_PASSWORD=synthetic-clickhouse-password
 INTEGRATION_ENCRYPTION_KEY=synthetic-existing-encryption-key
 AGENTCC_WEBHOOK_SECRET=synthetic-webhook-secret
 CODE_EXECUTOR_API_TOKEN=synthetic-executor-token
+AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key
 FI_COLLECTOR_ADMIN_TOKEN=synthetic-collector-token
 REDIS_PASSWORD=synthetic-redis-password
 SQL_WORKBENCH_CH_USER=futureagi_sql_service
@@ -320,3 +321,66 @@ def test_unsafe_pepper_definition_refuses_without_modifying_env(
     res = run_writer(tmp_path, writer, fresh=False)
     assert res.returncode != 0
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "weak",
+    ["short", "x" * 31],
+    ids=["short", "31-chars"],
+)
+def test_fresh_install_replaces_short_pepper_without_retiring(
+    tmp_path: Path, writer: str, weak: str
+) -> None:
+    path = seed(tmp_path, weak)
+    result = run_writer(tmp_path, writer, fresh=True)
+    assert result.returncode == 0, result.stderr
+    after = parsed_values(path)
+    pepper_val = after.get(CURRENT) or ""
+    assert re.fullmatch(r"[0-9a-f]{64}", pepper_val)
+    assert len(pepper_val) >= 32
+    assert not after.get(RETIRED)
+    assert FRESH_NOTICE in result.stdout
+    assert pepper_val not in result.stdout + result.stderr
+    # Re-running after fresh install is byte-for-byte idempotent.
+    before, modified = path.read_bytes(), path.stat().st_mtime_ns
+    again = run_writer(tmp_path, writer, fresh=True)
+    assert again.returncode == 0, again.stderr
+    assert path.read_bytes() == before
+    assert path.stat().st_mtime_ns == modified
+
+
+@pytest.mark.parametrize(
+    "custom",
+    ["c" * 32, "d" * 64],
+    ids=["exact-32-chars", "64-chars"],
+)
+def test_fresh_install_preserves_custom_32_plus_char_pepper_idempotently(
+    tmp_path: Path, writer: str, custom: str
+) -> None:
+    path = seed(tmp_path, custom)
+    before, modified = path.read_bytes(), path.stat().st_mtime_ns
+    result = run_writer(tmp_path, writer, fresh=True)
+    assert result.returncode == 0, result.stderr
+    assert path.read_bytes() == before
+    assert path.stat().st_mtime_ns == modified
+    assert FRESH_NOTICE not in result.stdout + result.stderr
+    assert custom not in result.stdout + result.stderr
+
+
+def test_fresh_install_refuses_short_shell_exported_pepper_and_accepts_32_plus(
+    tmp_path: Path, writer: str
+) -> None:
+    path = seed(tmp_path, None)
+    before = path.read_bytes()
+    short_res = run_writer(
+        tmp_path, writer, fresh=True, inherited={CURRENT: "too-short-shell-pepper"}
+    )
+    assert short_res.returncode != 0
+    assert path.read_bytes() == before
+    assert "too-short-shell-pepper" not in short_res.stdout + short_res.stderr
+
+    ok_pepper = "e" * 32
+    ok_res = run_writer(tmp_path, writer, fresh=True, inherited={CURRENT: ok_pepper})
+    assert ok_res.returncode == 0, ok_res.stderr
+    assert path.read_bytes() == before
+    assert ok_pepper not in ok_res.stdout + ok_res.stderr

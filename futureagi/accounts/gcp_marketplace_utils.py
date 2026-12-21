@@ -38,6 +38,8 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.services.gcp_procurement import gcp_procurement
 from accounts.utils import (
+    SIGNUP_DOMAIN_BLOCKED_MESSAGE,
+    is_blocked_email_domain,
     is_disposable_email_domain,
     process_post_registration,
 )
@@ -540,6 +542,8 @@ def process_signup(onboarding_token: str, email: str, full_name: str) -> User:
 
     if is_disposable_email_domain(normalize_email_domain(email.rsplit("@", 1)[-1])):
         raise ValueError("Disposable email addresses are not accepted")
+    if is_blocked_email_domain(email):
+        raise ValueError(SIGNUP_DOMAIN_BLOCKED_MESSAGE)
 
     gcp_account = GCPMarketplaceAccount.objects.filter(
         procurement_account_id=session["procurement_account_id"]

@@ -85,8 +85,12 @@ from simulate.utils.websocket_notifications import (
     notify_epoch_update,
     schedule_epoch_update,
 )
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import (
+    get_private_object,
+    put_private_object,
+    remove_private_object,
+)
+from tfc.utils.storage_client import get_storage_client
 
 logger = structlog.get_logger(__name__)
 
@@ -198,8 +202,7 @@ def store_outside_trees(
     organization_id: Any, fix_run_id: Any, *, base: bytes, submitted: ArchiveTree
 ) -> None:
     """Keep an outside attempt's base and submitted tree before its fix exists, so its
-    engine reads the base the submission was checked on. An object no fix points at is
-    harmless."""
+    engine reads the base the submission was checked on."""
     _put(
         fix_object_key(organization_id, fix_run_id, BASE_SOURCE),
         base,
@@ -210,6 +213,12 @@ def store_outside_trees(
         pack_tree(submitted.files, submitted.links),
         "application/gzip",
     )
+
+
+def delete_outside_trees(organization_id: Any, fix_run_id: Any) -> None:
+    """Best-effort cleanup of staged outside-attempt trees after a refused submission."""
+    for name in (BASE_SOURCE, SUBMITTED_SOURCE):
+        _remove(fix_object_key(organization_id, fix_run_id, name))
 
 
 def pack_tree(files: dict[str, bytes], links: dict[str, str] | None = None) -> bytes:
@@ -1369,7 +1378,7 @@ def load_object(key: str) -> bytes | None:
         return None
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        response = get_private_object(key, client=get_storage_client())
         return response.read()
     finally:
         if response is not None:
@@ -1396,11 +1405,32 @@ def fix_object_key(organization_id: Any, fix_run_id: Any, name: str) -> str:
 
 def _put(key: str, body: bytes, content_type: str) -> None:
     client: Any = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=key,
-        data=io.BytesIO(body),
-        length=len(body),
+    put_private_object(
+        key,
+        io.BytesIO(body),
+        len(body),
         content_type=content_type,
+        client=client,
     )
+
+
+def _remove(key: str) -> None:
+    try:
+        client: Any = get_storage_client()
+        if getattr(client, "remove_object", None) is None:
+            return
+        remove_private_object(key, client=client)
+    except S3Error as exc:
+        if exc.code == "NoSuchKey":
+            return
+        logger.warning(
+            "agent_fix_outside_tree_cleanup_failed",
+            object_key=key,
+            error_type=type(exc).__name__,
+        )
+    except Exception as exc:  # noqa: BLE001 - cleanup must not mask refusal
+        logger.warning(
+            "agent_fix_outside_tree_cleanup_failed",
+            object_key=key,
+            error_type=type(exc).__name__,
+        )

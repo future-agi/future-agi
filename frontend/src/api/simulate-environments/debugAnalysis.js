@@ -3,6 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { DEBUG_FAILURES_REFUSALS } from "src/sections/test-detail/debugFailuresRule";
 import { runResultsKey } from "./runEvals";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * The Debug-failures data source.
@@ -80,6 +85,9 @@ export function mapDebugAnalysis(raw) {
       unexplainedCallIds: goal.unexplained_call_ids ?? [],
     })),
     oneOffs: (raw?.one_offs ?? []).map(mapWay),
+    // Issues Omega saw on goals the run's evals passed: never counted as broken
+    // goals or one-offs, listed apart so a lenient eval is visible.
+    evalDisagreements: (raw?.eval_disagreements ?? []).map(mapWay),
   };
 }
 
@@ -108,15 +116,29 @@ export function withCallContext(analysis, calls = []) {
       ...way,
       title: label(way.title),
     })),
+    evalDisagreements: (analysis.evalDisagreements ?? []).map((way) => ({
+      ...way,
+      title: label(way.title),
+    })),
   };
 }
 
 /**
  * @param {?string} executionId
+ * @param {{ poll?: boolean }} [options]
  */
-export function useDebugAnalysis(executionId) {
+export function useDebugAnalysis(executionId, { poll = true } = {}) {
   const queryClient = useQueryClient();
   const queryKey = ["debug-analysis", executionId];
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: !!executionId && poll,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.DEBUG_ANALYSIS &&
+      event.test_execution_id === String(executionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
   const query = useQuery({
     queryKey,
     queryFn: () =>
@@ -124,12 +146,20 @@ export function useDebugAnalysis(executionId) {
         .get(endpoints.testExecutions.debugAnalysis(executionId))
         .then((res) => res.data),
     enabled: !!executionId,
+    refetchIntervalInBackground: false,
     // Findings arrive with the report; clusters land after grouping, so keep
-    // polling until both have settled.
-    refetchInterval: ({ state }) => {
-      const data = state?.data;
-      if (DEBUG_ANALYSIS_WORKING_STATES.includes(data?.status)) return 3000;
-      return groupingIsLive(data?.report) ? 5000 : false;
+    // polling while the caller wants live updates until both have settled.
+    refetchInterval: (queryState) => {
+      if (!poll) return false;
+      const data = queryState?.state?.data;
+      const active =
+        DEBUG_ANALYSIS_WORKING_STATES.includes(data?.status) ||
+        groupingIsLive(data?.report);
+      return fallbackRefetchInterval(queryState, {
+        active,
+        baseMs: MIN_FALLBACK_POLL_MS,
+        signature: `${data?.status ?? ""}|${data?.report?.grouping_status ?? ""}|${data?.goals?.length ?? 0}`,
+      });
     },
     refetchOnWindowFocus: false,
     // Read-only background tooltip fetch fails open; DiagnosisPane renders loadError inline.
@@ -162,6 +192,7 @@ export function useDebugAnalysis(executionId) {
     analysis,
     isLoading: !!executionId && query.isPending,
     loadError: query.error,
+    refetch: query.refetch,
     request: requestMutation.mutate,
     isRequesting: requestMutation.isPending,
     requestError: requestMutation.error,

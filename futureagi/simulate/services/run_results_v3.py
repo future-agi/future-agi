@@ -37,8 +37,10 @@ from simulate.services.call_provider import (
 from simulate.services.harness_eval_suggestions import is_required
 from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_scenarios import (
+    NOISE_LABELS,
     authored_scenarios_for_calls,
     call_row_metadata,
+    level_label,
     pinned_scenarios,
 )
 from simulate.services.harness_workers import recorded_worker_names
@@ -93,6 +95,7 @@ from simulate.utils.processing_outcomes import (
     SILENT_AGENT_SKIP_REASON,
     is_harness_verdict_withheld,
 )
+from simulate.utils.scenario_rows import org_cells
 
 OUTCOME_LABELS = {
     "queued": "Queued",
@@ -478,11 +481,21 @@ ROW_DIMENSION_COLUMNS = (
 )
 
 
+def _loaded_relation(instance: Any, name: str) -> Any:
+    """``instance``'s already-loaded ``name`` relation, or None; never a query."""
+    state = getattr(instance, "_state", None)
+    fields_cache = getattr(state, "fields_cache", None)
+    return fields_cache.get(name) if isinstance(fields_cache, dict) else None
+
+
 def _row_dimensions(
     calls: list[CallExecution],
     extra_row_ids: set[str] | None = None,
     names: tuple[str, ...] = ROW_DIMENSION_COLUMNS,
+    *,
+    execution: TestExecution | None = None,
 ) -> dict[str, dict[str, Any]]:
+    """Each row's dimension cells, scoped to live rows of ``execution``'s org when known."""
     row_ids: set[str] = set()
     for call in calls:
         metadata = call_row_metadata(call)
@@ -492,11 +505,23 @@ def _row_dimensions(
     if not row_ids:
         return {}
     dimensions: dict[str, dict[str, Any]] = defaultdict(dict)
+    organization_id = None
+    if execution is not None:
+        organization_id = execution.run_test.organization_id
+    elif calls:
+        # Only relations already loaded are read; a plain row object (or an
+        # unloaded relation) reads no organization and adds no query.
+        first_te = _loaded_relation(calls[0], "test_execution")
+        first_rt = _loaded_relation(first_te, "run_test")
+        organization_id = getattr(first_rt, "organization_id", None)
+    matching_cells = (
+        org_cells(organization_id).filter(row_id__in=row_ids, column__name__in=names)
+        if organization_id is not None
+        else Cell.all_objects.filter(row_id__in=row_ids, column__name__in=names)
+    )
     # Cell's default order, newest first: the oldest cell for a column wins.
-    cells = (
-        Cell.all_objects.filter(row_id__in=row_ids, column__name__in=names)
-        .order_by("-created_at")
-        .values_list("row_id", "column__name", "value")
+    cells = matching_cells.order_by("-created_at").values_list(
+        "row_id", "column__name", "value"
     )
     for row_id, column_name, value in cells:
         dimensions[str(row_id)][column_name] = value
@@ -1105,6 +1130,36 @@ def _errored_reason(outcome: str, error_message: str | None) -> str | None:
     return reason[:1].upper() + reason[1:] or None
 
 
+def _background_noise_fields(
+    call: CallExecution, harness_scenario: HostedHarnessScenario | None
+) -> dict[str, Any]:
+    """Return ``background_noise``, ``background_noise_label``, and
+    ``background_noise_on`` for one call row."""
+    if (
+        call.simulation_call_type == CallExecution.SimulationCallType.TEXT
+        or harness_scenario is None
+    ):
+        return {
+            "background_noise": None,
+            "background_noise_label": None,
+            "background_noise_on": None,
+        }
+    raw = str(getattr(harness_scenario, "background_noise", "") or "").strip()
+    if not raw:
+        return {
+            "background_noise": None,
+            "background_noise_label": None,
+            "background_noise_on": None,
+        }
+    normalized_key = " ".join(raw.lower().replace("_", " ").split())
+    label = NOISE_LABELS.get(normalized_key) or level_label(raw)
+    return {
+        "background_noise": raw,
+        "background_noise_label": label or None,
+        "background_noise_on": normalized_key != "quiet line",
+    }
+
+
 def build_call_rows(
     execution: TestExecution,
     calls: list[CallExecution] | None = None,
@@ -1300,6 +1355,7 @@ def build_call_rows(
                 "source_scenario_key": metadata.get("harness_scenario_key"),
                 "trial_index": metadata.get("harness_trial_index"),
                 "modality": call.simulation_call_type,
+                **_background_noise_fields(call, harness_scenario),
                 "provider": call_agent_provider(call),
                 "started_at": call.started_at,
                 "completed_at": call.completed_at,

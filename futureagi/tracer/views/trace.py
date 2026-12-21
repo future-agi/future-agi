@@ -105,6 +105,7 @@ from tracer.serializers.trace import (
     TraceExportQuerySerializer,
     TraceGraphDataRequestSerializer,
     TraceIndexQuerySerializer,
+    TraceListTableRowSerializer,
     TraceNavigationResponseSerializer,
     TraceObserveIndexQuerySerializer,
     TraceObserveListResponseSerializer,
@@ -115,6 +116,7 @@ from tracer.serializers.trace import (
     TraceVoiceCallDetailResponseSerializer,
     TraceVoiceCallListQuerySerializer,
     TraceVoiceCallListResponseSerializer,
+    TraceVoiceCallRowSerializer,
     UserCodeExampleResponseSerializer,
     UsersQuerySerializer,
     UsersResponseSerializer,
@@ -191,6 +193,7 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     MAX_TAGS,
     InvalidTagsError,
     SavedTagsError,
+    clamp_redacted_tag_items,
     normalize_tag_items,
     trace_project_in_scope,
     write_saved_tags,
@@ -292,6 +295,12 @@ ERROR_RESPONSES = {
     500: ApiErrorResponseSerializer,
 }
 
+# Typed core columns owned by the list row serializers. Custom span-attribute
+# projections must never overwrite these keys with raw attribute values of
+# arbitrary JSON types, or generated response parsers reject the whole page.
+_TRACE_ROW_CORE_KEYS = frozenset(TraceListTableRowSerializer._declared_fields)
+_VOICE_CALL_ROW_CORE_KEYS = frozenset(TraceVoiceCallRowSerializer._declared_fields)
+
 # Trajectory-store read errors a list or export view leaves to the global
 # handler (accounts.authentication.custom_exception_handler): a 503, with
 # Retry-After when retrying can help, never a 500.
@@ -325,6 +334,11 @@ TRACE_ROW_RECORDING_GATE_WALL_MS = TRACE_LIST_WALL_DEADLINE_MS
 # the prototype list and voice lanes cannot resume, so they keep the candidate
 # deadline above; hydration stays under the request wall.
 TRACE_LIST_PAGE_WALL_MS = settings.TRACE_LIST_PAGE_WALL_MS
+# Cap how long page-zero trace list requests wait on the optional
+# skill-links probe before returning the completed page without the hint.
+TRACE_LIST_SKILL_PROBE_WAIT_MS = int(
+    getattr(settings, "TRACE_LIST_SKILL_PROBE_WAIT_MS", 1_000)
+)
 # Page-local content/attribute hydration is exact but can still make ClickHouse
 # read a wide part when a caller requests the serializer's 500-row maximum.
 # High-volume qualification showed 100 identities remain below the locked
@@ -1455,7 +1469,7 @@ def _collector_trace_project(request, trace_id: Any) -> Project | None:
         parsed = UUID(str(trace_id))
     except ValueError:
         return None
-    projects = _project_queryset_for_request(request)
+    projects = _project_queryset_for_request(request).using("default")
     project_id = trace_project_in_scope(
         str(parsed), projects.values_list("id", flat=True)
     )
@@ -3319,7 +3333,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             entity_id = str(trace.id) if trace is not None else str(UUID(str(trace_id)))
             row: dict[str, Any] = {"project": project, "tags": tags}
             scrub_pii_in_trace_rows([row])
-            tags = row["tags"]
+            tags = clamp_redacted_tag_items(row["tags"])
             if trace is not None:
                 trace.tags = tags
                 trace.save(update_fields=["tags", "updated_at"])
@@ -5058,7 +5072,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             for span in detail.spans
             if span.get("parent_span_id") not in (None, "")
         ]
-        provider = row.get("provider") or "vapi"
 
         # Parse attributes_extra to get raw_log
         span_attrs_raw = row.get("span_attributes", "{}")
@@ -5081,6 +5094,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         for k, v in (row.get("attrs_bool") or {}).items():
             span_attrs.setdefault(k, bool(v))
         span_attrs = stored_file_attributes(span_attrs, ch_numbers=True)
+        # gen_ai.system lives in attrs_string, so resolve after the union.
+        provider = ObservabilityService.resolve_voice_provider(
+            row.get("provider"), span_attrs
+        )
         # eval_attributes is not a top-level column on the CH `spans` table,
         # but the adapter merges it into `attributes_extra` under the key
         # "eval_attributes". Extract it so simulation_context can resolve
@@ -6451,7 +6468,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         tasks: dict[str, Any] = {}
 
-        def _probe_skill_links(client, compiler):
+        def _probe_skill_links(client, compiler, probe_deadline, probe_expires_at):
             # Discover across the project, not just this page's traces. Only an
             # elected load inside the *full* time filter proves availability.
             # ``compiler`` arrives with its B7 denials already resolved on the
@@ -6474,14 +6491,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             assert start is not None and end is not None
             window = SkillEvidenceWindow.from_bounds(start, end, filters)
             calls = rows = payload_bytes = 0
-            expires_at = read_deadline.started + read_deadline.total_ms / 1000
+            expires_at = probe_expires_at
 
             def read_rows(sql, params):
                 nonlocal calls, rows, payload_bytes
                 # The optional native lane takes a permit without waiting or
                 # retrying. It clamps max_execution_time at send_query, after
                 # connection setup, to the lesser of timeout_ms and the wall.
-                remaining = read_deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS)
+                remaining = min(
+                    read_deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS),
+                    probe_deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS),
+                )
                 calls += 1
                 with application_read_context(execution_cap_ms=remaining):
                     raw, columns, elapsed, _, _ = client.execute_read_with_progress(
@@ -7181,11 +7201,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             # Requested custom columns use the deterministic latest live value
             # across every span in the trace. This intentionally supersedes an
-            # older root-span value for the same requested key.
+            # older root-span value for the same requested key, while never
+            # clobbering typed core columns of TraceListTableRowSerializer.
             trace_attrs = aggregated_attrs.get(
                 (str(row.get("project_id") or project_id or ""), trace_id), {}
             )
             for key, values in trace_attrs.items():
+                if key in _TRACE_ROW_CORE_KEYS:
+                    continue
                 vals = sorted(values, key=_trace_attribute_value_token)
                 entry[key] = vals[0] if len(vals) == 1 else vals
 
@@ -7342,11 +7365,31 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         )
                         probe_compiler.deny_every_workspace_skill_load_via()
                         degraded = True
-                    future = probe_pool.submit(
-                        _probe_skill_links, client, probe_compiler
+                    probe_cap_ms = min(
+                        TRACE_LIST_SKILL_PROBE_WAIT_MS,
+                        max(0, read_deadline.total_ms - read_deadline.elapsed_ms()),
                     )
-                    wait_ms = max(
-                        0, read_deadline.total_ms - read_deadline.elapsed_ms()
+                    probe_started = (
+                        read_deadline.started + read_deadline.elapsed_ms() / 1000
+                    )
+                    probe_deadline = ReadDeadline(
+                        total_ms=int(probe_cap_ms),
+                        started=probe_started,
+                    )
+                    probe_expires_at = min(
+                        read_deadline.started + read_deadline.total_ms / 1000,
+                        probe_started + probe_cap_ms / 1000,
+                    )
+                    future = probe_pool.submit(
+                        _probe_skill_links,
+                        client,
+                        probe_compiler,
+                        probe_deadline,
+                        probe_expires_at,
+                    )
+                    wait_ms = min(
+                        TRACE_LIST_SKILL_PROBE_WAIT_MS,
+                        max(0, read_deadline.total_ms - read_deadline.elapsed_ms()),
                     )
                     verdict, calls, rows, payload_bytes = future.result(
                         timeout=wait_ms / 1000
@@ -8127,13 +8170,15 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         for row in page_rows:
             trace_id = str(row.get("trace_id", ""))
             span_id = str(row.get("root_span_id") or row.get("span_id") or "")
-            provider = row.get("provider") or "vapi"
 
             # Get span_attributes from CH CDC table (Phase 1b)
             attr_identity = builder.bounded_filter_page_hydration_identity(row)
             attr_row = attrs_map.get(attr_identity, {})
             span_attrs = attr_row.get("span_attributes") or {}
-            provider = attr_row.get("provider") or provider
+            # The same voice provider the list's ClickHouse predicate resolves.
+            provider = ObservabilityService.resolve_voice_provider(
+                attr_row.get("provider") or row.get("provider"), span_attrs
+            )
 
             raw_log = span_raw_log(span_attrs, span_id=span_id)
             # Parity backstop: simulator_call_sql already dropped these in
@@ -8240,7 +8285,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 else []
             )
 
-            # Include span attributes for custom columns (skip heavy/nested values).
+            # Include span attributes for custom columns (skip heavy/nested values
+            # and typed core columns of TraceVoiceCallRowSerializer).
             # provider_transcript / fi.conversation.transcript / metrics_data are
             # detail-only transcript payloads — never in a list row.
             for key, value in span_attrs.items():
@@ -8255,6 +8301,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         "metrics_data",
                     )
                     or key in entry
+                    or key in _VOICE_CALL_ROW_CORE_KEYS
                 ):
                     continue
                 if isinstance(value, (str, int, float, bool)):

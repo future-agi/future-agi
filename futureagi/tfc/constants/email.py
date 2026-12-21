@@ -46,11 +46,17 @@ EXTRA_DISPOSABLE_EMAIL_DOMAINS = frozenset(
         "ethereal.email",
         "euploading.com",
         "futureagi-probe.com",
+        "hackermail.com",
+        "hackermail.net",
+        "hackermail.org",
         "inbox.mailtrap.io",
         "insight-travel.my.id",
         "mailinator.com",
         "mailosaur.net",
+        "passbox.pw",
         "securitytest.net",
+        "spamgourmet.com",
+        "strixsecuritytest.com",
         "testmail.app",
         "uberip.com",
         "web-library.net",
@@ -73,7 +79,9 @@ def normalize_domain_separators(domain: str) -> str:
     return domain.translate(_IDNA_DOTS)
 
 
-def normalize_email_domain(domain: str) -> str:
+def normalize_email_domain(domain_or_email: str) -> str:
+    """The lowercased domain (from a bare domain or email); IDN as punycode."""
+    domain = domain_or_email.rsplit("@", 1)[-1]
     cleaned = normalize_domain_separators(domain).strip().rstrip(".")
     try:
         return cleaned.encode("idna").decode("ascii").lower().rstrip(".")

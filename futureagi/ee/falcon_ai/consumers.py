@@ -16,6 +16,7 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
 
+from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
 from ai_tools.base import ToolContext
 from ee.agenthub.untrusted_content import outside_content_block
 from ee.falcon_ai._compat import MemberSocketMixin, align_legacy_organization
@@ -346,6 +347,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         if self.organization is None:
             await self._refuse(NO_ORGANIZATION_CLOSE_CODE, "no_organization")
+            return
+        if waitlist_env_enabled() and await database_sync_to_async(org_is_gated)(
+            self.organization
+        ):
+            await self._refuse(NO_ORGANIZATION_CLOSE_CODE, "waitlisted")
             return
         auth_scope = getattr(self, "scope", {}).get("auth_scope")
         if auth_scope is not None and str(self.organization.id) != str(
@@ -1100,7 +1106,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if token is not None:
             rows.append(token)
         for qs in rows:
-            list(qs.select_for_update().order_by("pk").values_list("pk", flat=True))
+            list(
+                qs.select_for_update(no_key=True)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
 
     async def _run_may_continue(self) -> bool:
         """Whether a run may start its next tool batch or step, or save its answer."""
@@ -2364,7 +2374,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         its time; the socket timeout bounds the step in progress. Runs on the
         attachment executor and writes no shared state.
         """
-        from tfc.settings.settings import UPLOAD_BUCKET_NAME
+        from tfc.utils.private_storage import get_private_object
         from tfc.utils.redaction import http_client_span_url_scope
 
         def check_deadline():
@@ -2376,8 +2386,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             check_deadline()
             # The object key is in the request path; keep it out of spans.
             with http_client_span_url_scope(redact_path=True):
-                response = _get_attachment_storage_client().get_object(
-                    UPLOAD_BUCKET_NAME, falcon_file.storage_key
+                # Private bucket first, then the upload bucket for attachments
+                # stored before the private bucket existed.
+                response = get_private_object(
+                    falcon_file.storage_key, client=_get_attachment_storage_client()
                 )
             chunks = []
             total = 0

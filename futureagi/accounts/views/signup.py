@@ -89,6 +89,7 @@ from accounts.services.two_factor_challenge import (
     invalidate_challenges,
 )
 from accounts.utils import (
+    EmailDomainBlocked,
     WorkEmailRequired,
     build_password_reset_link,
     first_signup,
@@ -779,7 +780,11 @@ def user_signup(request):
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
         try:
-            user = first_signup(sanitized_data)
+            # Off OSS the password is emailed, never set here, so only the
+            # inbox owner can sign in: the address counts as verified.
+            user = first_signup(
+                sanitized_data, self_serve=True, email_verified=not is_oss()
+            )
         except Exception:
             # No account was created, so this signup does not count.
             _refund_signup_slots(reserved_slots)
@@ -832,6 +837,21 @@ def user_signup(request):
 
         return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
 
+    except EmailDomainBlocked as exc:
+        logger.warning(
+            "signup_rejected_blocked_domain",
+            reason="email_domain_blocked",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            email_domain_kind=domain_kind,
+        )
+        return _gm.bad_request(
+            {
+                "error": str(exc),
+                "error_code": "SIGNUP_VALIDATION_FAILED",
+                "field_errors": {"email": [str(exc)]},
+            }
+        )
+
     except WorkEmailRequired as exc:
         logger.info(
             "signup_rejected_personal_email",
@@ -863,12 +883,16 @@ def user_signup(request):
             }
         )
 
-    except Exception:
-        logger.exception(
+    except Exception as exc:  # noqa: BLE001 - request boundary; any failure is a 400
+        # Exception type only, no traceback or message: database errors (for
+        # example a unique-constraint error from first_signup) can carry the
+        # submitted email address in their text.
+        logger.error(
             "Error during signup",
             reason="unexpected_error",
             status_code=status.HTTP_400_BAD_REQUEST,
             email_domain_kind=domain_kind,
+            error_type=type(exc).__name__,
         )
         return _gm.bad_request("An error occurred during signup.")
 

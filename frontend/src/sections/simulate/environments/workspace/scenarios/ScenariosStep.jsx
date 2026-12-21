@@ -313,6 +313,7 @@ export default function ScenariosStep({
   );
   const setQualityReview = useSetScenarioQualityReview(env?.id ?? null);
   const { canEdit } = useSimulationAccess();
+  const isBenchmark = Boolean(env?.benchmarkRelease);
   const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
   const lockedRepeats =
     benchmarkLocked && env?.benchmarkRelease?.repeats > 0
@@ -502,8 +503,8 @@ export default function ScenariosStep({
     pageSize: 1,
   });
   const suiteTotal = suiteQuery.data?.total ?? selected.length;
-  // The list polls every 15s. A failed first load takes the whole tab; a failed
-  // background refetch keeps the rows already on screen and says so inline.
+  // A failed first load takes the whole tab. Later failures keep the rows
+  // on screen and show an inline retry.
   const loadFailed = pageData.isError || suiteQuery.isError;
   // The open drawer reads the row from the current list, so a Validate or archive shows there too; a row the list
   // no longer shows keeps the copy it was opened with.
@@ -563,9 +564,12 @@ export default function ScenariosStep({
   // over the searched suite so an OR stays buildable; it drops into the shared
   // FilterPanel unchanged.
   const hasStates = Boolean(pageData.proofCounts);
+  // Benchmark tasks are graded by the benchmark, so they get no proof State
+  // filter, no not-proved count and no validation poll.
+  const showProofStates = hasStates && !isBenchmark;
   const filterFields = useMemo(
     () => [
-      ...(hasStates
+      ...(showProofStates
         ? [
             {
               value: STATE_FIELD,
@@ -619,7 +623,7 @@ export default function ScenariosStep({
       ...withServedLabels(pageData.fields || [], pageData.levelLabels),
     ],
     [
-      hasStates,
+      showProofStates,
       namedSuites,
       versioningEnabled,
       pageData.fields,
@@ -673,11 +677,13 @@ export default function ScenariosStep({
   };
 
   // Only versioned environments carry lifecycle counts; unversioned ones show no line and no State filter.
-  const countsText = countsLine(pageData.proofCounts);
+  const countsText = isBenchmark
+    ? "Graded by the benchmark"
+    : countsLine(pageData.proofCounts);
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // The rows a running validation is proving read Validating.
   const { data: runningValidation } = useRunningScenarioValidation(
-    versioningEnabled && pageData.proofCounts ? env?.id : null,
+    versioningEnabled && showProofStates ? env?.id : null,
   );
   // Every scenario not archived, which is what Re-prove all proves again.
   const reproveCount = pageData.proofCounts
@@ -1731,13 +1737,15 @@ export default function ScenariosStep({
                         (versioningEnabled || draftImports.length > 0) && (
                           <NeedsReviewMenu
                             notProvedCount={
-                              pageData.proofCounts?.not_proved ?? 0
+                              showProofStates
+                                ? pageData.proofCounts?.not_proved ?? 0
+                                : 0
                             }
                             validatableCount={validatableNotProvedCount}
                             validating={Boolean(runningValidation?.job_id)}
                             onReviewNotProved={handleFilterNotProved}
                             onValidateNotProved={
-                              versioningEnabled && !editLocked
+                              versioningEnabled && !editLocked && !isBenchmark
                                 ? () => void handleValidateNotProved()
                                 : undefined
                             }
@@ -1794,7 +1802,10 @@ export default function ScenariosStep({
                       }
                       allMustPass={allSelectedMustPass}
                       onBulkValidate={
-                        editLocked || !pageData.proofCounts || showingArchived
+                        editLocked ||
+                        isBenchmark ||
+                        !pageData.proofCounts ||
+                        showingArchived
                           ? undefined
                           : openBulkValidate
                       }
@@ -1934,16 +1945,19 @@ export default function ScenariosStep({
               onToggleArchived={toggleArchived}
               mustPassFilterActive={mustPassFilterActive}
               onToggleMustPassFilter={handleToggleMustPassFilter}
-              onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
+              onFilterNotProved={
+                showProofStates ? handleFilterNotProved : undefined
+              }
               showValidateControls={Boolean(
-                versioningEnabled &&
+                !isBenchmark &&
+                  versioningEnabled &&
                   !rowsLocked &&
                   env?.id &&
                   pageData.proofCounts,
               )}
               reproveCount={reproveCount}
             />
-            {!rowsLocked && env?.id && !versioningEnabled && (
+            {!isBenchmark && !rowsLocked && env?.id && !versioningEnabled && (
               <Typography
                 sx={{ typography: "s3", color: "text.secondary", pb: 1 }}
               >
@@ -1981,16 +1995,18 @@ export default function ScenariosStep({
                   canEditMustPass ? toggleRowMustPass : undefined
                 }
                 onValidateRow={
-                  pageData.proofCounts ? validateSingleRow : undefined
+                  !isBenchmark && pageData.proofCounts
+                    ? validateSingleRow
+                    : undefined
                 }
                 onArchiveRow={
                   pageData.proofCounts ? archiveRowAction : undefined
                 }
                 onFilterNotProved={
-                  hasStates ? handleFilterNotProved : undefined
+                  showProofStates ? handleFilterNotProved : undefined
                 }
                 mustPassDisabled={amend.isPending}
-                page={page}
+                page={pageData.displayedPage}
                 onPageChange={setPage}
                 query={query}
                 filters={listFilters}
@@ -2038,6 +2054,7 @@ export default function ScenariosStep({
       <ScenarioDrawer
         envId={env?.id}
         worldSurface={env?.worldSurface || null}
+        isBenchmark={isBenchmark}
         onLifecycleChange={(lifecycle) =>
           setOpenRow((prev) =>
             prev && lifecycle ? { ...prev, lifecycle } : prev,

@@ -48,8 +48,8 @@ from simulate.services.run_outcome import (
 from simulate.services.run_results_v3_page import run_outcome_summaries
 from simulate.services.run_results_v3_scoring import HARNESS_PASSED
 from simulate.utils.processing_outcomes import is_harness_verdict_withheld
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import get_private_object, put_private_object
+from tfc.utils.storage_client import get_storage_client
 
 CONVERSATION_SCHEMA_VERSION = "futureagi.harness-conversation.v1"
 EVENT_SCHEMA_VERSION = "futureagi.harness-conversation-event.v1"
@@ -1905,6 +1905,7 @@ def ingest_conversation_events(
                 conversation,
                 event,
                 chat_only=lease.attempt_id is None,
+                lease_scope=f"lease:{lease.id}:{lease.fence_hash}",
                 pending_messages=pending_messages,
             )
         _flush_pending_messages(pending_messages)
@@ -1956,6 +1957,7 @@ def _ingest_event(
     event: dict[str, Any],
     *,
     chat_only: bool = False,
+    lease_scope: str = "",
     pending_messages: dict[str, HostedHarnessConversationMessage] | None = None,
 ) -> None:
     canonical = {key: value for key, value in event.items() if key != "digest"}
@@ -1978,6 +1980,29 @@ def _ingest_event(
                 "event_id is already bound to different content",
                 status_code=409,
             )
+        if chat_only and existing.kind == "turn_completed":
+            existing_payload = existing.payload or {}
+            command_id = existing_payload.get("command_message_id")
+            if command_id and isinstance(existing_payload.get("usage"), dict):
+                try:
+                    parsed_command_id = uuid.UUID(str(command_id))
+                except (ValueError, TypeError):
+                    parsed_command_id = None
+                if parsed_command_id is not None:
+                    from simulate.models import HostedHarnessBuilderTurnUsage
+                    from simulate.services.harness_usage import bill_builder_turn
+
+                    if not HostedHarnessBuilderTurnUsage.no_workspace_objects.filter(
+                        command_message_id=parsed_command_id
+                    ).exists():
+                        transaction.on_commit(
+                            partial(
+                                bill_builder_turn,
+                                str(conversation.id),
+                                existing_payload,
+                                lease_scope=lease_scope,
+                            )
+                        )
         return
     expected = conversation.event_acked_through + 1
     if event["sequence"] != expected:
@@ -2035,7 +2060,12 @@ def _ingest_event(
 
         # A turn in a chat sandbox of its own: no attempt's ledger covers its spend.
         transaction.on_commit(
-            partial(bill_builder_turn, str(conversation.id), event.get("payload") or {})
+            partial(
+                bill_builder_turn,
+                str(conversation.id),
+                event.get("payload") or {},
+                lease_scope=lease_scope,
+            )
         )
     _project_event(conversation, event, pending_messages=pending_messages)
 
@@ -2598,12 +2628,21 @@ def _project_event(
 
 def conversation_run_status(
     conversation: HostedHarnessConversation,
+    *,
+    audience: str = "customer",
 ) -> dict[str, Any]:
+    from simulate.services.harness_provider import _sanitize_customer_receipt
+
     job = HostedHarnessJob.no_workspace_objects.get(id=conversation.job_id)
-    receipts = list(
+    raw_receipts = list(
         HostedHarnessReceipt.no_workspace_objects.filter(job=job)
         .order_by("created_at")
         .values_list("body", flat=True)[: job.scenario_count]
+    )
+    receipts = (
+        [_sanitize_customer_receipt(body) for body in raw_receipts]
+        if audience != "staff"
+        else raw_receipts
     )
     return {
         "job_id": str(job.id),
@@ -3318,8 +3357,12 @@ def conversation_runs(
             if withheld and str(receipt.status or "").strip().lower() in HARNESS_PASSED
             else receipt.status
         )
-        call = body.get("call") or {}
-        shown_body = _sanitize_customer_receipt(body) if customer_view else body
+        raw_shown_body = (
+            _sanitize_customer_receipt(body) if audience != "staff" else body
+        )
+        shown_body = raw_shown_body if isinstance(raw_shown_body, dict) else {}
+        raw_shown_call = shown_body.get("call")
+        shown_call = raw_shown_call if isinstance(raw_shown_call, dict) else {}
         calls.append(
             {
                 "number": receipt.scenario.number,
@@ -3327,11 +3370,11 @@ def conversation_runs(
                 "status": shown_status,
                 "outcome": receipt.outcome,
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
-                "scenario_attempt": body.get("scenario_attempt"),
+                "scenario_attempt": shown_body.get("scenario_attempt"),
                 "attempt_number": receipt.attempt_number,
-                "turns": call.get("turns"),
-                "duration_seconds": round((call.get("duration_ms") or 0) / 1000),
-                "stop_reason": call.get("stop_reason"),
+                "turns": shown_call.get("turns"),
+                "duration_seconds": round((shown_call.get("duration_ms") or 0) / 1000),
+                "stop_reason": shown_call.get("stop_reason"),
                 "sub_goals": [
                     {
                         "name": one.get("name"),
@@ -3339,10 +3382,10 @@ def conversation_runs(
                         "judged": one.get("judged"),
                         "reason": one.get("reason"),
                     }
-                    for one in body.get("sub_goals") or []
+                    for one in shown_body.get("sub_goals") or []
                     if isinstance(one, dict)
                 ],
-                "evaluations": body.get("evaluations") or [],
+                "evaluations": shown_body.get("evaluations") or [],
                 "failure": shown_body.get("failure"),
             }
         )
@@ -3722,7 +3765,13 @@ def promote_conversation_checkpoint(
     if command is not None and agent_fix_variations.is_fix_command(command):
         # A fix's variations land in the fix's own suite version, never in the
         # environment's drafts or defaults.
-        agent_fix_variations.land(environment, conversation, archive, command)
+        agent_fix_variations.land(
+            environment,
+            conversation,
+            archive,
+            command,
+            workspace_token=draft_basis_token(checkpoint) or None,
+        )
         return environment
     content_revision = authoring_content_digest(archive)
     checkpoint_basis = authoring_basis(checkpoint)
@@ -4081,20 +4130,32 @@ def store_workspace_archive(
     validate_workspace_archive(body)
     scenario_count = _workspace_scenario_count(body)
     key = _workspace_object_key(conversation, actual)
-    client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        UPLOAD_BUCKET_NAME,
+    put_private_object(
         key,
         io.BytesIO(body),
         len(body),
         content_type="application/gzip",
+        client=get_storage_client(),
     )
     HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
         latest_workspace_digest=actual,
         latest_workspace_object_key=key,
         latest_scenario_count=scenario_count,
         last_activity_at=timezone.now(),
+    )
+    from simulate.utils.websocket_notifications import (
+        EnvironmentUpdateResource,
+        schedule_environment_update,
+    )
+
+    schedule_environment_update(
+        organization_id=conversation.organization_id,
+        workspace_id=conversation.workspace_id,
+        resource=EnvironmentUpdateResource.CONVERSATION,
+        environment_id=conversation.job_id,
+        job_id=conversation.job_id,
+        state=conversation.state,
+        stage=conversation.current_stage,
     )
     return {"digest": actual, "size": size}
 
@@ -4115,7 +4176,7 @@ def load_workspace_archive(conversation: HostedHarnessConversation) -> bytes | N
 
 def _read_object(object_key: str) -> bytes | None:
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
+        response = get_private_object(object_key, client=get_storage_client())
     except S3Error as exc:
         if exc.code != "NoSuchKey":
             raise

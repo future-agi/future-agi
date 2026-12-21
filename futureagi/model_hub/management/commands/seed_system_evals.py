@@ -59,7 +59,11 @@ logger = structlog.get_logger(__name__)
 #     (base was already at 45.)
 # 49: latency_check, audio_signal_metrics, fleiss_kappa, and code_complexity
 #     raise ValueError on unparseable inputs so the runner reports Error.
-SYSTEM_EVALS_VERSION = 49
+# 50: detect_hallucination treats both context and input as grounding sources
+#     so outputs faithfully reflecting an inaccurate input premise are not flagged.
+# 51: tone gets an explicit choice_scores mapping, so installs seeded earlier
+#     re-seed it instead of keeping the empty mapping.
+SYSTEM_EVALS_VERSION = 51
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any

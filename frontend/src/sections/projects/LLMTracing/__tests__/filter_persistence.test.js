@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
-import { serializeTraceFiltersForPersistence } from "../filter_persistence";
+import {
+  removeExtraFiltersAndSyncStorage,
+  serializeTraceFiltersForPersistence,
+} from "../filter_persistence";
 import { hydrateFiltersWithSkills } from "../skillFilters";
 
 const V3 = "33333333-3333-4333-8333-333333333333";
@@ -93,5 +96,62 @@ describe("trace filter persistence", () => {
       ["skill.version_id", undefined],
       ["skill.id", 1],
     ]);
+  });
+});
+
+describe("removeExtraFiltersAndSyncStorage", () => {
+  const storageKey = "observe-filters-proj-1";
+  const filterA = {
+    column_id: "gui_step_count",
+    filter_config: {
+      filter_type: "categorical",
+      filter_op: "in",
+      filter_value: ["Passed"],
+    },
+  };
+  const filterB = {
+    column_id: "status",
+    filter_config: {
+      filter_type: "text",
+      filter_op: "equals",
+      filter_value: "OK",
+    },
+  };
+
+  it("clears persisted localStorage entry when removing the last active chip", () => {
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({ extra_filters: [filterA] }),
+    );
+    const next = removeExtraFiltersAndSyncStorage([filterA], [0], storageKey);
+    expect(next).toEqual([]);
+    expect(localStorage.getItem(storageKey)).toBeNull();
+  });
+
+  it("keeps persisted localStorage entry when removing 1 of 2 active chips", () => {
+    const payload = JSON.stringify({ extra_filters: [filterA, filterB] });
+    localStorage.setItem(storageKey, payload);
+    const next = removeExtraFiltersAndSyncStorage(
+      [filterA, filterB],
+      [0],
+      storageKey,
+    );
+    expect(next).toEqual([filterB]);
+    expect(localStorage.getItem(storageKey)).toBe(payload);
+    localStorage.removeItem(storageKey);
+  });
+
+  it("clears persisted localStorage entry when removing a multi-item chip group leaves none", () => {
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({ extra_filters: [filterA, filterB] }),
+    );
+    const next = removeExtraFiltersAndSyncStorage(
+      [filterA, filterB],
+      [0, 1],
+      storageKey,
+    );
+    expect(next).toEqual([]);
+    expect(localStorage.getItem(storageKey)).toBeNull();
   });
 });

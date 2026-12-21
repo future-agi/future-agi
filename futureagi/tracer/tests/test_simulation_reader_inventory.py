@@ -862,6 +862,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="weekly retention job: deletes rows soft-deleted long ago; no view",
         ),
     },
+    "ee.usage.migration_preconditions": {
+        "DEDUPE_DEFAULTS_SQL": filed(
+            NO_SPAN_TABLE,
+            why="pre-migration dedupe of plan-default entitlements before usage 0043",
+            table="usage_planentitlement",
+        ),
+    },
     "ee.usage.migrations.0015_backfill_plan_and_wallet_credits": {
         "migrate_wallet_to_credits": filed(
             NO_SPAN_TABLE,
@@ -1139,6 +1146,25 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 table="UserAlertMonitor",
             )
         ),
+    },
+    "tfc.temporal.backfill.minimal_backfill": {
+        **{
+            name: filed(
+                NOT_A_USER_READ,
+                why=(
+                    "operator-started Vapi recording backfill: rewrites recording "
+                    "URLs on every project's spans, simulation ones included; no "
+                    "project view"
+                ),
+            )
+            for name in (
+                "_ch_count_extra_pending_day_chunked",
+                "_ch_count_map_pending",
+                "_ch_project_days",
+                "_proof_rows",
+                "vapi_observability_backfill_batch",
+            )
+        },
     },
     "tracer.benchmarks.skills_cohort_summary_benchmark": {
         "seed": filed(
@@ -1965,6 +1991,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "DashboardQueryBuilderV2._eval_root_rows": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._exact_filter_replay_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._spans_source": _DASHBOARD_V2_SOURCE,
+        "DashboardQueryBuilderV2._wrap_spans_source_with_saved_tags": filed(
+            PROJECT_SET,
+            why=(
+                "saved_tags overlay for dashboard tag queries, scoped to the "
+                "dashboard's project ids"
+            ),
+        ),
         "DashboardQueryBuilderV2.build_raw_metric_group_query": filed(
             NOT_A_USER_READ,
             why="dead code: no file names it",
@@ -2339,6 +2372,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "manager; the third, the session comparison, passes only a session "
                 "id, after a trace session manager check of the organization when "
                 "one is passed, and a hidden project has no session row to pass it"
+            ),
+        ),
+        "CHSpanReader.recent_ids_with_filters": filed(
+            PROJECT_SET,
+            why=(
+                "recent span ids for the project it is given, used only by the eval "
+                "task mapping preflight, which passes the task's project after the "
+                "project manager check of the organization"
             ),
         ),
         "CHSpanReader.source_arrivals_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
@@ -3625,6 +3666,8 @@ TOKEN_FILES = {
     "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
     "tracer/services/clickhouse/v2/retention.py": "trace retention resolves every project's org, simulation ones included, so their expired traces are deleted too",
     "tracer/utils/pii_settings.py": "resolves name-wide PII redaction across all live projects including hidden simulation projects",
+    "simulate/temporal/utils/rehost_admission.py": "resolves a recording's organization for the storage admission check, simulation projects included",
+    "tfc/temporal/backfill/minimal_backfill.py": "the operator Vapi recording backfill resolves a recording's organization, simulation projects included",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -3808,6 +3851,9 @@ def operator_tooling(module):
         or module == "tracer.services.clickhouse.v2.trajectory_preflight"
         # Benchmarks, run by hand against a disposable test database.
         or module.startswith("tracer.benchmarks.")
+        # The Vapi recording backfill workflow: only the backfill_vapi_minimal
+        # command starts it, and only the Temporal worker registry imports it.
+        or module == "tfc.temporal.backfill.minimal_backfill"
     )
 
 
@@ -5140,7 +5186,8 @@ def _install_recorder(monkeypatch):
         return len(spans)
 
     monkeypatch.setattr(
-        "simulate.services.sim_collector_emit.OTLPSpanExporter", Exporter
+        "simulate.services.sim_collector_emit.span_exporter",
+        lambda protocol, **kwargs: Exporter(**kwargs),
     )
     monkeypatch.setattr(
         "tracer.services.collector_ingest.emit_spans_to_collector", emit

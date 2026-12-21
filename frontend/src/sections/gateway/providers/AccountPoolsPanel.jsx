@@ -1,5 +1,17 @@
-import React, { useContext, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
+import {
+  useInRouterContext,
+  useLocation,
+  useSearchParams,
+} from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -49,15 +61,21 @@ import {
 } from "./providerBrands";
 import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
 import {
+  ACCOUNT_POOL_HEALTH_QUERY_KEY,
+  ACCOUNT_POOL_MODELS_QUERY_KEY,
+  ACCOUNT_POOLS_QUERY_KEY,
   extractPoolError,
   POOL_MODELS_ROUTES_AVAILABLE,
   useAccountPoolModels,
   useAccountPools,
   useDeletePoolAccount,
+  useExchangePoolOAuth,
+  useRefreshPoolModels,
   useRefreshPoolOAuth,
   useUpdatePoolAccount,
   useUpdatePoolPolicy,
 } from "./hooks/useAccountPools";
+import { canManagePoolAccount, refreshModelsToast } from "./refreshModelsToast";
 
 // Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
 // are not yet installed on dev (the GET path falls into account-pools/<account_id> -> 405).
@@ -283,6 +301,174 @@ ClientConnectDialog.propTypes = {
   models: PropTypes.array,
 };
 
+const OAUTH_CALLBACK_PARAMS = [
+  "oauth",
+  "code",
+  "state",
+  "error",
+  "error_description",
+];
+const MAX_OAUTH_ERROR_MESSAGE_LENGTH = 240;
+
+function useOAuthCallbackLanding({
+  searchString,
+  callbackUrl,
+  clearCallbackParams,
+  onNotice,
+}) {
+  const queryClient = useQueryClient();
+  const { mutateAsync: exchangeOAuthMutateAsync } = useExchangePoolOAuth();
+  const handledCallbackKeyRef = useRef(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(searchString || "");
+    const oauthOutcome = params.get("oauth");
+    const code = params.get("code");
+    const state = params.get("state");
+    const oauthError = params.get("error");
+    const oauthErrorDesc = params.get("error_description");
+    const hasCallbackParam =
+      Boolean(oauthOutcome) ||
+      Boolean(oauthError) ||
+      params.has("code") ||
+      Boolean(code && state);
+    if (!hasCallbackParam) return;
+
+    const callbackKey = `${oauthOutcome || ""}|${code || ""}|${state || ""}|${oauthError || ""}|${oauthErrorDesc || ""}`;
+    if (handledCallbackKeyRef.current === callbackKey) return;
+    handledCallbackKeyRef.current = callbackKey;
+
+    clearCallbackParams();
+
+    if (oauthOutcome === "connected") {
+      const msg = "Connected account OAuth sign-in completed.";
+      onNotice({ severity: "success", message: msg });
+      enqueueSnackbar(msg, { variant: "success" });
+      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY,
+      });
+      return;
+    }
+
+    if (oauthOutcome === "error") {
+      const msg = "OAuth sign-in did not complete. Please try again.";
+      onNotice({ severity: "error", message: msg });
+      enqueueSnackbar(msg, { variant: "error" });
+      return;
+    }
+
+    if (oauthError) {
+      const msg = String(oauthErrorDesc || oauthError)
+        .trim()
+        .slice(0, MAX_OAUTH_ERROR_MESSAGE_LENGTH);
+      onNotice({ severity: "error", message: msg });
+      enqueueSnackbar(msg, { variant: "error" });
+      return;
+    }
+
+    if (code && state) {
+      exchangeOAuthMutateAsync({ code, state, callback_url: callbackUrl })
+        .then(() => {
+          if (!isMountedRef.current) return;
+          const msg = "Connected account OAuth sign-in completed.";
+          onNotice({ severity: "success", message: msg });
+          enqueueSnackbar(msg, { variant: "success" });
+        })
+        .catch((err) => {
+          if (!isMountedRef.current) return;
+          const msg = extractPoolError(
+            err,
+            "Could not complete OAuth sign-in. Please try again.",
+          );
+          onNotice({ severity: "error", message: msg });
+          enqueueSnackbar(msg, { variant: "error" });
+        });
+    }
+  }, [
+    callbackUrl,
+    clearCallbackParams,
+    exchangeOAuthMutateAsync,
+    onNotice,
+    queryClient,
+    searchString,
+  ]);
+}
+
+function RouterOAuthCallbackBridge({ onNotice }) {
+  const location = useLocation();
+  const [, setSearchParams] = useSearchParams();
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const callbackUrl = `${origin}${location.pathname}${location.search}${location.hash}`;
+
+  const clearCallbackParams = useCallback(() => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        OAUTH_CALLBACK_PARAMS.forEach((key) => next.delete(key));
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
+
+  useOAuthCallbackLanding({
+    searchString: location.search,
+    callbackUrl,
+    clearCallbackParams,
+    onNotice,
+  });
+
+  return null;
+}
+
+RouterOAuthCallbackBridge.propTypes = {
+  onNotice: PropTypes.func.isRequired,
+};
+
+function WindowOAuthCallbackBridge({ onNotice }) {
+  const searchString =
+    typeof window !== "undefined" ? window.location.search || "" : "";
+  const callbackUrl = typeof window !== "undefined" ? window.location.href : "";
+
+  const clearCallbackParams = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const cleaned = new URLSearchParams(window.location.search || "");
+    OAUTH_CALLBACK_PARAMS.forEach((key) => cleaned.delete(key));
+    const nextSearch = cleaned.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash || ""}`;
+    try {
+      window.history.replaceState({}, "", nextUrl);
+    } catch {
+      // ignore history errors in restricted frames
+    }
+  }, []);
+
+  useOAuthCallbackLanding({
+    searchString,
+    callbackUrl,
+    clearCallbackParams,
+    onNotice,
+  });
+
+  return null;
+}
+
+WindowOAuthCallbackBridge.propTypes = {
+  onNotice: PropTypes.func.isRequired,
+};
+
 export default function AccountPoolsPanel({
   canEdit = true,
   hideHeader = false,
@@ -337,8 +523,11 @@ export default function AccountPoolsPanel({
   });
   const updateAccount = useUpdatePoolAccount();
   const deleteAccount = useDeletePoolAccount();
+  const inRouter = useInRouterContext();
   const updatePolicy = useUpdatePoolPolicy();
   const refreshOAuth = useRefreshPoolOAuth();
+  const refreshModels = useRefreshPoolModels();
+  const [oauthNotice, setOauthNotice] = useState(null);
 
   const canMutateAccount = (account) => {
     const isWorkspace =
@@ -379,6 +568,34 @@ export default function AccountPoolsPanel({
   const strategy = normalizeStrategy(rawStrategy);
   const strategyOptions = balancingOptionsFor(strategy);
   const fallbackToByok = policy?.fallback_to_byok ?? true;
+
+  // Only users who can manage at least one account get the control; the gateway
+  // refreshes only accounts the caller may mutate (CanMutate) and reports that outcome.
+  const canRefreshModels = useMemo(
+    () =>
+      accounts.some((acc) =>
+        canManagePoolAccount(acc, { userId: currentUserId, isAdmin: canEdit }),
+      ),
+    [accounts, currentUserId, canEdit],
+  );
+
+  const handleRefreshModels = async () => {
+    try {
+      const res = await refreshModels.mutateAsync();
+      const providers = new Set(
+        accounts.map((acc) => acc?.provider).filter(Boolean),
+      );
+      const { message, variant } = refreshModelsToast(res, {
+        fallbackProviderCount: providers.size,
+        hasVisibleAccounts: accounts.length > 0,
+      });
+      enqueueSnackbar(message, { variant });
+    } catch (err) {
+      enqueueSnackbar(extractPoolError(err, "Could not refresh models"), {
+        variant: "error",
+      });
+    }
+  };
 
   const countsByProvider = useMemo(() => {
     const map = {};
@@ -734,6 +951,22 @@ export default function AccountPoolsPanel({
         </Stack>
       </Box>
 
+      {inRouter ? (
+        <RouterOAuthCallbackBridge onNotice={setOauthNotice} />
+      ) : (
+        <WindowOAuthCallbackBridge onNotice={setOauthNotice} />
+      )}
+
+      {oauthNotice && (
+        <Alert
+          severity={oauthNotice.severity}
+          onClose={() => setOauthNotice(null)}
+          data-testid="oauth-callback-notice"
+        >
+          {oauthNotice.message}
+        </Alert>
+      )}
+
       {!ownerNoticeDismissed && (
         <Alert
           severity="info"
@@ -764,6 +997,17 @@ export default function AccountPoolsPanel({
               data-testid="connected-subscriptions-count"
             />
           </Stack>
+          {canRefreshModels && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={handleRefreshModels}
+              disabled={refreshModels.isPending}
+              data-testid="connected-accounts-refresh-models-btn"
+            >
+              {refreshModels.isPending ? "Refreshing..." : "Refresh Models"}
+            </Button>
+          )}
         </Stack>
 
         {poolsQuery.isLoading ? (

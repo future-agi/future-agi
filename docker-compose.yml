@@ -27,7 +27,7 @@ services:
     # before this tag is published, run `./bin/install --from-source` (which
     # writes FUTURE_AGI_VERSION=local).
     # x-release-please-start-version
-    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.66.0}
+    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.68.0}
     # x-release-please-end
     env_file:
       - path: .env
@@ -61,7 +61,7 @@ services:
       FI_CDC_MODE: ${FI_CDC_MODE:-outbox}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       # x-release-please-start-version
-      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.66.0}
+      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.68.0}
       # x-release-please-end
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
       FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
@@ -166,6 +166,7 @@ services:
       S3_ACCESS_KEY: ${MINIO_ROOT_USER:-futureagi}
       S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-futureagi}
       S3_BUCKET: futureagi
+      PRIVATE_STORAGE_BUCKET: ${PRIVATE_STORAGE_BUCKET:-futureagi-private}
 
       # --- Postgres and ClickHouse -----------------------------------------
       PG_HOST: postgres
@@ -348,6 +349,15 @@ services:
       ALK_E2B_TEMPLATE_DISK_GB: ${ALK_E2B_TEMPLATE_DISK_GB:-10}
       ALK_E2B_MAX_TTL_SECONDS: ${ALK_E2B_MAX_TTL_SECONDS:-0}
       AGENT_FIX_E2B_TEMPLATE_REFERENCE: ${AGENT_FIX_E2B_TEMPLATE_REFERENCE:-}
+      BOXD_API_KEY: ${BOXD_API_KEY:-}
+      BOXD_ORG: ${BOXD_ORG:-}
+      BOXD_REGION: ${BOXD_REGION:-}
+      BOXD_MACHINE_NAME_PREFIX: ${BOXD_MACHINE_NAME_PREFIX:-futureagi-}
+      ALK_BOXD_SNAPSHOT: ${ALK_BOXD_SNAPSHOT:-}
+      ALK_BOXD_SNAPSHOT_DIGEST: ${ALK_BOXD_SNAPSHOT_DIGEST:-}
+      ALK_BOXD_SNAPSHOT_CPU_UNITS: ${ALK_BOXD_SNAPSHOT_CPU_UNITS:-4}
+      ALK_BOXD_SNAPSHOT_MEMORY_MB: ${ALK_BOXD_SNAPSHOT_MEMORY_MB:-16384}
+      ALK_BOXD_SNAPSHOT_DISK_GB: ${ALK_BOXD_SNAPSHOT_DISK_GB:-100}
       # Platform-owned phone dialer; never supplied by a customer harness job.
       # As on Distributed's backend service: the API hands these to phone runs.
       LIVEKIT_URL: ${LIVEKIT_URL:-}
@@ -499,7 +509,7 @@ services:
   # knowledge bases (a few GB of RAM once models load).
   serving:
     # x-release-please-start-version
-    image: futureagi/serving:${SERVING_VERSION:-v1.66.0}
+    image: futureagi/serving:${SERVING_VERSION:-v1.68.0}
     # x-release-please-end
     profiles: ["ml"]
     env_file:
@@ -516,7 +526,7 @@ services:
   # filtered public egress on CODE_EXECUTOR_EGRESS_PORTS).
   code-executor:
     # x-release-please-start-version
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.66.0}
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.0}
     # x-release-please-end
     # Network administration is available only during policy initialization.
     cap_drop: [ALL]
@@ -532,6 +542,7 @@ services:
     environment:
       CODE_EXECUTOR_EGRESS_PORTS: ${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
       CODE_EXECUTOR_INTERNAL_CIDRS: ${CODE_EXECUTOR_INTERNAL_CIDRS:-}
+      CODE_EVAL_EXTRA_MODULES: ${CODE_EVAL_EXTRA_MODULES:-}
       # The app sends it; without it in .env this executor refuses every run.
       CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
     networks:

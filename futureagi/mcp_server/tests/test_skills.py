@@ -14,7 +14,11 @@ from mcp_server.api_executor import (
     DjangoAPIExecutor,
     MCPRequestContext,
 )
-from mcp_server.constants import DEFAULT_TOOL_GROUPS, TOOL_GROUPS
+from mcp_server.constants import (
+    DEFAULT_TOOL_GROUPS,
+    TOOL_GROUPS,
+    build_oauth_consent_groups,
+)
 from mcp_server.generated_registry import (
     DEFAULT_MANIFEST_PATH,
     GeneratedTool,
@@ -22,11 +26,15 @@ from mcp_server.generated_registry import (
 )
 from mcp_server.models.usage import MCPUsageRecord
 from mcp_server.response_limits import bounded_response
+from mcp_server.tests.test_streamable_transport import (
+    protocol_client as protocol_client,
+)
 from model_hub.models.skills_hub import HubSkill, HubSkillUsageDaily, HubSkillVersion
 from model_hub.services.skills_hub.types import Actor
 from model_hub.services.skills_hub.versions import create_skill, publish_by_name
 
 SKILL_READS = {
+    "preview_skill_release_request",
     "list_skills",
     "get_skill",
     "read_skill_file",
@@ -38,7 +46,13 @@ SKILL_READS = {
     "get_skill_usage",
     "get_latest_skill_load",
 }
-SKILL_WRITES = {"publish_skill", "set_skill_label", "update_skill_tags"}
+SKILL_WRITES = {
+    "publish_skill",
+    "set_skill_label",
+    "replace_skill_version_labels",
+    "update_skill_tags",
+    "submit_skill_release_request",
+}
 SKILLS = SKILL_READS | SKILL_WRITES
 
 
@@ -53,16 +67,40 @@ def test_skills_registry_count_and_default_group():
     manifest = json.loads(DEFAULT_MANIFEST_PATH.read_text(encoding="utf-8"))
     assert registry.count() == manifest["tool_count"] == len(manifest["tools"]) > 0
     assert {tool.name for tool in registry.list_by_groups(["skills"])} == SKILLS
-    assert len(SKILL_READS) == 10 and len(SKILL_WRITES) == 3
+    assert len(SKILL_READS) == 11 and len(SKILL_WRITES) == 5
     assert "skills" in TOOL_GROUPS and "skills" in DEFAULT_TOOL_GROUPS
     for name in SKILLS:
         tool = required_tool(registry, name)
         assert tool.annotations["readOnlyHint"] == (name in SKILL_READS)
-        assert not tool.annotations["destructiveHint"]
+        assert tool.annotations["destructiveHint"] == (
+            name == "submit_skill_release_request"
+        )
         assert not tool.annotations["openWorldHint"]
-        # Reads are plain GETs; no tool maps a caller header such as If-Match.
-        assert (tool.request["method"] == "GET") == (name in SKILL_READS)
-        assert not tool.request["parameters"].get("header")
+        if name in {"preview_skill_release_request", "submit_skill_release_request"}:
+            preview = name == "preview_skill_release_request"
+            assert tool.request["method"] == "POST"
+            assert tool.request["path"] == "/model-hub/skills/release-requests/" + (
+                "preview/" if preview else ""
+            )
+            assert tool.annotations["idempotentHint"]
+            # The Idempotency-Key header is the stable idempotency_key argument.
+            assert "header" not in tool.request["parameters"]
+            assert tool.request["parameters"].get("headers", {}) == (
+                {} if preview else {"idempotency_key": "Idempotency-Key"}
+            )
+            assert set(tool.input_schema["required"]) == (
+                {"resource_id", "kind", "candidate_version_id", "label"}
+                if preview
+                else {
+                    "packet",
+                    "expected_fingerprint",
+                    "recipient_ids",
+                    "idempotency_key",
+                }
+            )
+        else:
+            assert (tool.request["method"] == "GET") == (name in SKILL_READS)
+            assert not tool.request["parameters"].get("header")
     assert (
         required_tool(registry, "list_skills").input_schema["properties"]["page_size"][
             "maximum"
@@ -79,6 +117,18 @@ def test_skills_registry_count_and_default_group():
         manifest_tool.request["parameters"]["query"]
     )
     assert "next_file_offset" in manifest_tool.description
+
+
+def test_skills_consent_discloses_release_request_changes():
+    assert TOOL_GROUPS["skills"]["access"] == "destructive"
+    groups = build_oauth_consent_groups(["prompts"])
+    skills = next(group for group in groups if group["slug"] == "skills")
+    assert not skills["checked"]
+    disclosure = skills["description"].lower()
+    assert "submit and revise release requests" in disclosure
+    assert "remove or replace reviewers" in disclosure
+    assert "reset approval" in disclosure
+    assert "supersede" in disclosure
 
 
 def test_skills_openapi_has_all_routes_and_errors():
@@ -319,10 +369,11 @@ def test_skills_openapi_has_all_routes_and_errors():
         assert {"get", "post", "put", "patch", "delete"}.intersection(
             legacy_paths[path]
         ) == allowed, path
-    # Includes the by-hash file fetch, a REST read that no MCP tool exposes.
-    assert len(legacy_paths) == 53
-    # 160 without the webhook routes, plus the 3 webhook paths.
-    assert len(paths) == 163
+    # Includes the by-hash file fetch, a REST read that no MCP tool exposes,
+    # and the version labels PUT.
+    assert len(legacy_paths) == 54
+    # 161 without the webhook routes, plus the 3 webhook paths.
+    assert len(paths) == 164
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
@@ -335,7 +386,7 @@ def test_skills_openapi_has_all_routes_and_errors():
     assert sum(map(len, authoring_operations.values())) == 39
     assert sum(map(len, workflow_operations.values())) == 27
     assert sum(map(len, native_operations.values())) == 19
-    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 66
+    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 67
     assert (
         sum(len(methods.intersection(paths[path])) for path in foundation_paths) == 11
     )
@@ -875,6 +926,106 @@ def test_set_history_label_through_executor(user, organization, workspace):
 
 
 @pytest.mark.django_db
+def test_replace_skill_version_labels_through_executor(user, organization, workspace):
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace
+    )
+    tool = required_tool(registry, "replace_skill_version_labels")
+    assert tool.group == "skills"
+    assert tool.request["method"] == "PUT"
+    assert tool.annotations["idempotentHint"] and not tool.annotations["readOnlyHint"]
+    assert set(tool.input_schema["required"]) == {
+        "skill_id",
+        "number",
+        "labels",
+        "expected_release_revision",
+    }
+    assert {"expected_digest", "note"} <= set(tool.input_schema["properties"])
+    versions: list[HubSkillVersion] = []
+    for body, labels in (
+        ("Read the request.", ["staging", "production"]),
+        ("Read the updated instructions.", ["canary"]),
+    ):
+        versions.append(
+            publish_by_name(
+                organization=organization,
+                workspace=workspace,
+                actor=Actor(user=user, api_key=None),
+                files=[
+                    {
+                        "path": "SKILL.md",
+                        "content": (
+                            "---\nname: replace-labels-skill\n"
+                            "description: Use when a workspace needs reusable instructions for reviewing a request.\n"
+                            f"---\n\n{body}\n"
+                        ),
+                    }
+                ],
+                note="",
+                labels=labels,
+                tags=[],
+                acknowledge_warnings=True,
+                # Only the new identity's protected production label needs one.
+                **({"expected_release_revision": 0} if not versions else {}),
+            ).version
+        )
+    skill = versions[0].skill
+    skill.refresh_from_db()
+    revision = skill.release_revision
+    arguments = {"skill_id": str(skill.pk), "number": 2}
+    replaced = executor.execute_sync(
+        tool,
+        {
+            **arguments,
+            "labels": ["staging", "qa"],
+            "expected_release_revision": revision,
+        },
+        context,
+    )
+    assert replaced["version"]["id"] == str(versions[1].pk)
+    assert replaced["labels"] == ["qa", "staging"]
+    assert replaced["added"] == ["qa"]
+    assert replaced["moved"] == [{"label": "staging", "from_version": 1}]
+    assert replaced["removed"] == ["canary"]
+    assert replaced["changed"] is True
+    assert replaced["release_revision"] == revision + 3
+    assert {row.name: row.version.number for row in skill.labels.all()} == {
+        "production": 1,
+        "qa": 2,
+        "staging": 2,
+    }
+    # The same call with the old revision is stale: a structured conflict.
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            tool,
+            {**arguments, "labels": [], "expected_release_revision": revision},
+            context,
+        )
+    assert error.value.status_code == 409
+    assert error.value.data["code"] == "release_conflict"
+    assert error.value.data["detail"] == {"release_revision": revision + 3}
+    # Protected labels are refused outright, and nothing changes.
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            tool,
+            {
+                **arguments,
+                "labels": ["production"],
+                "expected_release_revision": revision + 3,
+            },
+            context,
+        )
+    assert error.value.status_code == 403
+    assert error.value.data["code"] == "protected_labels_not_settable"
+    assert error.value.data["detail"]["protected_labels"] == ["production"]
+    skill.refresh_from_db()
+    assert skill.release_revision == revision + 3
+    assert skill.labels.get(name="production").version_id == versions[0].pk
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("path_character", ["x", "雪"])
 def test_get_skill_pages_maximum_manifest_through_executor(
     user, organization, workspace, path_character
@@ -1155,6 +1306,65 @@ def test_history_and_context_reads_are_inspection_only(user, organization, works
 
 
 @pytest.mark.django_db
+def test_list_tools_take_one_tag_and_label_or_several(user, organization, workspace):
+    """One string or a list sent as repeated keys; any of the values matches."""
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace
+    )
+    for name in ("list_skills", "list_agent_contexts"):
+        properties = required_tool(registry, name).input_schema["properties"]
+        for field in ("tag", "label"):
+            branches = [branch["type"] for branch in properties[field]["anyOf"]]
+            assert branches == ["string", "array", "null"], (name, field)
+    published = publish_by_name(
+        organization=organization,
+        workspace=workspace,
+        actor=Actor(user=user, api_key=None),
+        files=[
+            {
+                "path": "SKILL.md",
+                "content": (
+                    "---\nname: tagged-skill\ndescription: Use when a workspace "
+                    "needs reusable instructions for reviewing a request.\n"
+                    "---\n\nRead the request.\n"
+                ),
+            }
+        ],
+        note="",
+        labels=["production"],
+        expected_release_revision=0,
+        tags=["approved"],
+        acknowledge_warnings=True,
+    )
+    skill_id = str(published.version.skill_id)
+    for arguments, expected in (
+        ({"tag": "approved"}, [skill_id]),
+        ({"label": "production"}, [skill_id]),
+        ({"tag": ["missing", "approved"]}, [skill_id]),
+        ({"label": ["staging", "production"]}, [skill_id]),
+        ({"tag": ["approved"], "label": ["latest", "staging"]}, [skill_id]),
+        ({"tag": ["missing", "other"]}, []),
+    ):
+        listed = executor.execute_sync(
+            required_tool(registry, "list_skills"), arguments, context
+        )
+        assert [row["id"] for row in listed["results"]] == expected, arguments
+    agent_context, _ = _publish_context(
+        user,
+        organization,
+        workspace,
+        [{"path": "AGENTS.md", "content": "# Instructions\n\nBe precise.\n"}],
+    )
+    for tag in ("support", ["missing", "support"]):
+        listed = executor.execute_sync(
+            required_tool(registry, "list_agent_contexts"), {"tag": tag}, context
+        )
+        assert [row["id"] for row in listed["results"]] == [str(agent_context.pk)]
+
+
+@pytest.mark.django_db
 def test_usage_and_load_reads_never_report_a_fetch_as_a_load(
     user, organization, workspace, monkeypatch
 ):
@@ -1238,3 +1448,245 @@ def test_usage_and_load_reads_never_report_a_fetch_as_a_load(
             context,
         )
     assert error.value.status_code == 400
+
+
+def _release_reviewer(organization, workspace):
+    from accounts.tests.test_rbac_regressions import _make_workspace_user
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    return _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+        ws_level=Level.WORKSPACE_ADMIN,
+        prefix="release-reviewer",
+    )
+
+
+@pytest.fixture
+def release_reviewer(organization, workspace):
+    return _release_reviewer(organization, workspace)
+
+
+@pytest.mark.django_db
+def test_skill_release_request_through_executor(
+    user, organization, workspace, release_reviewer
+):
+    from accounts.tests.test_rbac_regressions import _make_workspace_user
+    from mcp_server.tests.test_runtime_regressions import _org_member_with_own_workspace
+    from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
+    from model_hub.tests.skills_hub.r3_l05.test_release_requests import (
+        approve,
+        text_run,
+    )
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace
+    )
+    preview = required_tool(registry, "preview_skill_release_request")
+    submit = required_tool(registry, "submit_skill_release_request")
+    publish = required_tool(registry, "publish_skill")
+    first = executor.execute_sync(
+        publish,
+        {
+            "files": [{"path": "SKILL.md", "content": FIRST_SKILL_CONTENT}],
+            "labels": ["production"],
+            "expected_release_revision": 0,
+        },
+        context,
+    )
+    skill = HubSkill.no_workspace_objects.get(pk=first["skill"]["id"])
+    second = executor.execute_sync(
+        publish,
+        {
+            "files": [
+                {"path": "SKILL.md", "content": FIRST_SKILL_CONTENT + "Check again.\n"}
+            ]
+        },
+        context,
+    )
+    args = {
+        "resource_id": str(skill.pk),
+        "kind": "skill",
+        "candidate_version_id": second["version"]["id"],
+        "label": "production",
+    }
+
+    def rejected(tool, body, status, actor=context, *, code=None):
+        with pytest.raises(APIExecutionError) as error:
+            executor.execute_sync(tool, body, actor)
+        assert error.value.status_code == status
+        if code:
+            assert error.value.data["code"] == code
+
+    rejected(preview, {}, 400)
+    rejected(preview, {**args, "label": "Invalid!"}, 400)
+    for field in ("resource_id", "candidate_version_id"):
+        rejected(preview, {**args, field: str(uuid4())}, 404)
+    member, other, _, _ = _org_member_with_own_workspace(organization, "release")
+    elsewhere = MCPRequestContext(
+        user=member, organization=organization, workspace=other
+    )
+    rejected(preview, args, 404, elsewhere)
+
+    assert preview.input_schema["properties"]["evidence"]["maxItems"] == 20
+    packet_schema = submit.input_schema["definitions"]["SkillsContextReleasePacket"]
+    assert packet_schema["properties"]["evidence"]["maxItems"] == 20
+    assert submit.input_schema["properties"]["idempotency_key"]["type"] == "string"
+    run = text_run(
+        SkillPrincipal(
+            SkillScope(organization.pk, workspace.pk), user.pk, None, "human"
+        ),
+        skill,
+        skill.versions.get(number=2),
+        baseline=skill.versions.get(number=1),
+    )
+    args["evidence"] = [
+        {"source": "skills_text", "source_id": str(run.pk), "annotation_revision": 0}
+    ]
+    review = executor.execute_sync(preview, args, context)
+    assert review["packet"]["evidence"][0]["configuration"]["text"]["judge"] is None
+    transition = review["packet"]["transition"]
+    assert transition["expected_version"] == 1
+    assert transition["version"] == 2
+    assert transition["expected_release_revision"] == skill.release_revision
+    requests = skill.hub_skill_release_requests
+    assert not requests.exists()
+
+    body = {
+        "packet": review["packet"],
+        "expected_fingerprint": review["fingerprint"],
+        "recipient_ids": [str(release_reviewer.pk)],
+    }
+    rejected(submit, body, 400)
+    rejected(submit, {**body, "idempotency_key": "invalid"}, 400)
+    body["idempotency_key"] = str(uuid4())
+    rejected(submit, {**body, "recipient_ids": []}, 400)
+    rejected(submit, {**body, "recipient_ids": [str(user.pk)]}, 400)
+    rejected(submit, {**body, "revision": -1}, 400)
+    rejected(
+        submit,
+        {**body, "expected_fingerprint": "sha256:" + "0" * 64},
+        409,
+        code="review_stale",
+    )
+    viewer = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+        org_level=Level.VIEWER,
+        ws_role=OrganizationRoles.WORKSPACE_VIEWER,
+        ws_level=Level.WORKSPACE_VIEWER,
+        prefix="release-viewer",
+    )
+    rejected(
+        submit,
+        body,
+        403,
+        MCPRequestContext(user=viewer, organization=organization, workspace=workspace),
+    )
+    assert not requests.exists()
+
+    receipt = executor.execute_sync(submit, body, context)
+    assert executor.execute_sync(submit, body, context) == receipt
+    request = requests.get()
+    assert receipt == {"id": str(request.pk), "revision": 1, "status": "pending"}
+    assert request.author_id == user.pk and request.status == "pending"
+    assert request.hub_skill_recipients.get().recipient_id == release_reviewer.pk
+    assert request.hub_skill_packets.get().packet == review["packet"]
+    # A revision can remove the original reviewer and invalidate their approval.
+    approve(
+        SkillPrincipal(
+            SkillScope(organization.pk, workspace.pk),
+            release_reviewer.pk,
+            None,
+            "human",
+        ),
+        receipt,
+        review,
+    )
+    request.refresh_from_db()
+    assert request.status == "approved"
+    replacement = _release_reviewer(organization, workspace)
+    update = {
+        **body,
+        "request_id": receipt["id"],
+        "revision": 1,
+        "recipient_ids": [str(replacement.pk)],
+    }
+    rejected(
+        submit, update, 409, code="idempotency_conflict"
+    )  # Same key, different body.
+    revised = executor.execute_sync(
+        submit, {**update, "idempotency_key": str(uuid4())}, context
+    )
+    assert revised == {**receipt, "revision": 2}
+    request.refresh_from_db()
+    assert request.status == "pending"
+    assert request.hub_skill_recipients.get().recipient_id == replacement.pk
+    rejected(
+        submit, {**update, "idempotency_key": str(uuid4())}, 409, code="review_conflict"
+    )
+    assert skill.labels.get(name="production").version.number == 1
+    assert skill.label_events.count() == 1
+
+    # A separate admin move invalidates the old preview for a fresh submission.
+    executor.execute_sync(
+        required_tool(registry, "set_skill_label"),
+        {
+            "skill_id": str(skill.pk),
+            "label": "production",
+            "version": 2,
+            "expected_version": 1,
+            "expected_release_revision": skill.release_revision,
+        },
+        context,
+    )
+    rejected(
+        submit, {**body, "idempotency_key": str(uuid4())}, 409, code="release_conflict"
+    )
+    assert requests.count() == 1
+
+
+@pytest.mark.e2e
+@pytest.mark.django_db(transaction=True)
+async def test_skill_release_request_over_mcp(protocol_client, release_reviewer):
+    async with protocol_client() as client:
+
+        async def call(name, arguments):
+            result = await client.call_tool(name, arguments)
+            assert not result.isError, result
+            return result.structuredContent
+
+        published = await call(
+            "publish_skill",
+            {"files": [{"path": "SKILL.md", "content": FIRST_SKILL_CONTENT}]},
+        )
+        preview = await call(
+            "preview_skill_release_request",
+            {
+                "resource_id": published["skill"]["id"],
+                "kind": "skill",
+                "label": "production",
+                "candidate_version_id": published["version"]["id"],
+            },
+        )
+        assert preview["packet"]["transition"]["expected_version"] is None
+        receipt = await call(
+            "submit_skill_release_request",
+            {
+                "packet": preview["packet"],
+                "expected_fingerprint": preview["fingerprint"],
+                "recipient_ids": [str(release_reviewer.pk)],
+                "idempotency_key": str(uuid4()),
+            },
+        )
+        assert receipt["status"] == "pending"
+        assert receipt["revision"] == 1
