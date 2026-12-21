@@ -9,7 +9,8 @@ not found``). The platform owns every sentence a user reads:
 - a refusal only the platform's own request or sandbox deployment can cause shares one
   sentence that keeps the code for support, and is logged as an error;
 - any other code gets a generic sentence and its code. The kit's own message never
-  reaches the page, because it can repeat what was typed; it goes to the server log.
+  reaches the page or server logs, because it can repeat what was typed; only the
+  validated code plus message length and hash go to the server log.
 
 A name the refusal carries is shown only when it passes the check for a setting name or
 a relative path, and is short, so a secret pasted where a name belongs is not echoed.
@@ -17,8 +18,10 @@ a relative path, and is short, so a secret pasted where a name belongs is not ec
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import PurePosixPath
+from typing import Any
 
 import structlog
 
@@ -278,9 +281,35 @@ def _shown_name(name: str | None, kind: str | None) -> str | None:
     return name
 
 
+def short_sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12]
+
+
+def _log_fields(
+    message: str,
+    *,
+    code: str | None,
+    status_code: int | None = None,
+    path: str | None = None,
+) -> dict[str, Any]:
+    fields: dict[str, Any] = {"code": code}
+    if status_code is not None:
+        fields["status_code"] = status_code
+    if path is not None:
+        fields["path"] = path
+    fields["message_len"] = len(message)
+    fields["message_sha256"] = short_sha256(message)
+    return fields
+
+
 def our_side_sentence(code: str) -> str:
     """The shared our-side sentence for a fault of the platform's own, logged by its caller."""
     return _PLATFORM_SENTENCE.format(code=code)
+
+
+def unknown_refusal_sentence() -> str:
+    """The generic refusal sentence without a code, when the caller logs diagnostics."""
+    return _UNKNOWN_SENTENCE.format(code="")
 
 
 def is_our_side(message: str) -> bool:
@@ -288,7 +317,12 @@ def is_our_side(message: str) -> bool:
     return _split(message)[0] in _PLATFORM
 
 
-def configuration_refusal_sentence(message: str) -> str:
+def configuration_refusal_sentence(
+    message: str,
+    *,
+    status_code: int | None = None,
+    path: str | None = None,
+) -> str:
     """The our-side sentence for a sandbox configuration refusal."""
     code, _ = _split(message)
     if code in _PLATFORM:
@@ -298,12 +332,18 @@ def configuration_refusal_sentence(message: str) -> str:
     else:
         shown = "sandbox_configuration"
     logger.error(
-        "harness_sandbox_refusal_on_our_side", code=shown, kit_message=message[:500]
+        "harness_sandbox_refusal_on_our_side",
+        **_log_fields(message, code=shown, status_code=status_code, path=path),
     )
     return our_side_sentence(shown)
 
 
-def refusal_sentence(message: str) -> str:
+def refusal_sentence(
+    message: str,
+    *,
+    status_code: int | None = None,
+    path: str | None = None,
+) -> str:
     """The sentence the page shows for one refusal message from the sandbox."""
     code, name = _split(message)
     if code in _USER:
@@ -313,9 +353,13 @@ def refusal_sentence(message: str) -> str:
     if code in _PLATFORM:
         shown = _PLATFORM_SLUGS.get(code, code)
         logger.error(
-            "harness_sandbox_refusal_on_our_side", code=shown, kit_message=message[:500]
+            "harness_sandbox_refusal_on_our_side",
+            **_log_fields(message, code=shown, status_code=status_code, path=path),
         )
         return _PLATFORM_SENTENCE.format(code=shown)
-    logger.warning("harness_sandbox_refusal_unknown", kit_message=message[:500])
     shown_code = code if _CODE.fullmatch(code) else None
+    logger.warning(
+        "harness_sandbox_refusal_unknown",
+        **_log_fields(message, code=shown_code, status_code=status_code, path=path),
+    )
     return _UNKNOWN_SENTENCE.format(code=f" ({shown_code})" if shown_code else "")

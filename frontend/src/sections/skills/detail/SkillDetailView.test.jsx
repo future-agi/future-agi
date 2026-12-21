@@ -19,6 +19,7 @@ import {
   markOrganizationFlagsPending,
   organizationFlagsPending,
 } from "src/utils/PostHog/organizationFlags";
+import SkillRowMenu from "../library/SkillRowMenu";
 import VersionsTab from "../versions/VersionsTab";
 import { setSkillTracesOverride } from "../runtime/skillTracesFlag";
 import SkillDetailView from "./SkillDetailView";
@@ -44,6 +45,8 @@ vi.mock("src/api/skills/context-dependents", () => ({
 vi.mock("../utils/access", () => ({
   useSkillsAccess: () => ({
     ready: true,
+    scopeReady: !access.pending,
+    scope: installScope,
     isViewer: access.isViewer,
     canWrite: !access.isViewer,
     canAdmin: access.canAdmin,
@@ -99,6 +102,7 @@ vi.mock("./SkillAgentsTab", () => ({
   default: () => <p>Attached agents view</p>,
 }));
 vi.mock("./UsageTab", () => ({ default: () => <p>Usage view</p> }));
+vi.mock("../contexts/ContextPilotCredentials", () => ({ default: () => null }));
 vi.mock("./UseSkillPanel", () => ({ default: () => <p>Install commands</p> }));
 vi.mock("../versions/VersionsTab", () => ({
   default: vi.fn(() => <p>Version history</p>),
@@ -217,6 +221,7 @@ const noRuntimeRead = () =>
 // decides here.
 beforeEach(() => setSkillTracesOverride(false));
 beforeEach(() => {
+  access.pending = false;
   access.archivedReady = false;
   access.canAdmin = true;
   vi.clearAllMocks();
@@ -367,36 +372,109 @@ describe("Skill detail route", () => {
       ),
     );
   });
-  it("does not copy a production command for a published skill without labels", () => {
-    useSkill.mockReturnValue(success({ ...skill, labels: [] }));
-    show();
-    fireEvent.click(screen.getByRole("button", { name: "Skill actions" }));
-    const copy = screen.getByRole("menuitem", { name: "Copy install command" });
-    expect(copy).toHaveAttribute("aria-disabled", "true");
-    expect(copy).toHaveAccessibleDescription(
-      /Assign production, or open Install/,
-    );
-    fireEvent.click(copy);
-    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
-    expect(enqueueSnackbar).not.toHaveBeenCalled();
-  });
-  it("copies a production command with environment variables, not credentials", async () => {
-    show();
-    fireEvent.click(screen.getByRole("button", { name: "Skill actions" }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "Copy install command" }),
-    );
-    await waitFor(() =>
-      expect(enqueueSnackbar).toHaveBeenCalledWith("Install command copied", {
-        variant: "success",
-      }),
-    );
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-      expect.stringContaining("names=support-policy&label=production"),
-    );
-    expect(navigator.clipboard.writeText.mock.calls[0][0]).toContain(
-      "$FI_API_KEY",
-    );
+  describe.each(["header", "library"])("%s install shortcut", (menu) => {
+    function openMenu(data) {
+      useSkill.mockReturnValue(success(data));
+      if (menu === "header") show("?version=1");
+      else
+        render(
+          <ThemeProvider theme={theme}>
+            <MemoryRouter>
+              <SkillRowMenu skill={data} />
+            </MemoryRouter>
+          </ThemeProvider>,
+        );
+      const name =
+        menu === "header" ? "Skill actions" : `Actions for ${data.name}`;
+      fireEvent.click(screen.getByRole("button", { name }));
+      return screen.getByRole("menuitem", { name: "Copy install command" });
+    }
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each([
+      [skill.labels, "--label 'production'"],
+      [[], "--version 4"],
+    ])("copies the full Install plan for %j", async (labels, selector) => {
+      vi.stubGlobal("__FUTURE_AGI_CONFIG__", {
+        VITE_PUBLIC_API_ORIGIN: "https://public.example.test/app's/$api/",
+      });
+      const data = { ...skill, labels };
+      const { default: UseSkillPanel } =
+        await vi.importActual("./UseSkillPanel");
+      const panel = render(
+        <ThemeProvider theme={theme}>
+          <UseSkillPanel skill={data} />
+        </ThemeProvider>,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Copy plan command" }),
+      );
+      const [plan] = navigator.clipboard.writeText.mock.lastCall;
+      expect(plan).toContain(
+        `export FI_CONTEXT_ORIGIN='https://public.example.test/app'"'"'s/$api'`,
+      );
+      expect(plan).toContain(
+        "export FI_CONTEXT_ORGANIZATION_ID='22222222-2222-4222-8222-222222222222'",
+      );
+      expect(plan).toContain(
+        "export FI_CONTEXT_WORKSPACE_ID='33333333-3333-4333-8333-333333333333'",
+      );
+      expect(plan).toContain(
+        `python -m fi.skills plan --name 'support-policy' ${selector} --client 'claude-code' --project '.' --allow-preview`,
+      );
+      expect(plan).toContain("python -m fi.skills inspect");
+      expect(plan).toContain("FI_CONTEXT_CREDENTIAL");
+      expect(plan).not.toMatch(
+        /FI_API_KEY|FI_SECRET_KEY|unzip|skills\/download|fi.skills apply/,
+      );
+      panel.unmount();
+      navigator.clipboard.writeText.mockClear();
+      fireEvent.click(openMenu(data));
+      expect(navigator.clipboard.writeText.mock.calls).toEqual([[plan]]);
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith("Install command copied", {
+          variant: "success",
+        }),
+      );
+    });
+
+    it.each([
+      ["viewer", /workspace member access/],
+      ["pending", /Checking workspace access/],
+      ["invalid API", /VITE_PUBLIC_API_ORIGIN/],
+      ["unpublished", /Publish a version/],
+      ["unsafe name", /Choose one skill/],
+    ])("blocks copying for %s", (reason, description) => {
+      access.pending = reason === "pending";
+      access.isViewer = reason === "viewer";
+      if (reason === "invalid API")
+        vi.stubGlobal("__FUTURE_AGI_CONFIG__", {
+          VITE_PUBLIC_API_ORIGIN: "http://invalid.example",
+        });
+      const copy = openMenu({
+        ...skill,
+        ...(reason === "unpublished" && { latestVersion: null, labels: [] }),
+        ...(reason === "unsafe name" && { name: "support-$(id)" }),
+      });
+      expect(copy).toHaveAttribute("aria-disabled", "true");
+      expect(copy).toHaveAccessibleDescription(description);
+      fireEvent.click(copy);
+      expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
+    });
+
+    it("reports a rejected clipboard write", async () => {
+      navigator.clipboard.writeText.mockRejectedValueOnce(new Error("Denied"));
+      fireEvent.click(openMenu(skill));
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          expect.stringMatching(/copy/i),
+          { variant: "error" },
+        ),
+      );
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    });
   });
   it("archives only after confirmation, then returns to the library", async () => {
     show();
@@ -503,8 +581,12 @@ it("mounts Tests without losing immutable result deep links or competing primary
   );
 });
 
+const installScope = {
+  organizationId: "22222222-2222-4222-8222-222222222222",
+  workspaceId: "33333333-3333-4333-8333-333333333333",
+};
 vi.mock("src/api/skills/testing", () => ({
-  useSkillV11Scope: () => ({ identity: access.scope }),
+  useSkillV11Scope: () => ({ identity: access.scope, scope: installScope }),
   useSkillV11Query: runtime.read,
   skillV11Result: ({ data }) => data.result,
 }));
