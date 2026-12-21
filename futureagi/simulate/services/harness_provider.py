@@ -6973,20 +6973,36 @@ class HostedHarnessProvider:
                 "hosted harness workflow cancellation signal failed job=%s",
                 job.id,
             )
+            from simulate.services.live_view_flag import live_view_enabled
             from simulate.tasks.hosted_harness_cancel import (
                 schedule_deferred_harness_cancel,
             )
 
-            if not schedule_deferred_harness_cancel(str(job.id), reason=reason):
-                return Response(
-                    {
-                        "detail": (
-                            "Cancellation was recorded but cleanup could not be "
-                            "scheduled; it will be retried."
-                        )
-                    },
-                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                )
+            if not live_view_enabled(
+                org=getattr(job, "organization_id", None)
+            ) or not schedule_deferred_harness_cancel(str(job.id), reason=reason):
+                try:
+                    from simulate.services.hosted_harness_gateway import (
+                        HostedHarnessGateway,
+                    )
+
+                    HostedHarnessGateway(require_provider=False).cancel(
+                        job, reason=reason
+                    )
+                except Exception:
+                    logger.exception(
+                        "hosted harness direct cancellation fallback failed job=%s",
+                        job.id,
+                    )
+                    return Response(
+                        {
+                            "detail": (
+                                "Cancellation was recorded but cleanup could not be "
+                                "confirmed; it will be retried."
+                            )
+                        },
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
         job.refresh_from_db()
         return Response(serialize_job(job, audience=audience))
 
