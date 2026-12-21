@@ -35,7 +35,7 @@ def test_capability_lost_is_closed_worded_and_hides_guest_text():
     assert FailureCause.CAPABILITY_LOST in CAUSE_WORDS
 
     failure = {
-        "domain": "platform",
+        "domain": "infrastructure",
         "stage": "running_scenarios",
         "code": "capability_lost",
         "message": "internal host detail should not leak",
@@ -63,7 +63,7 @@ def test_capability_lost_is_attributed_as_platform_internal_not_agent_failure():
 def test_harness_serializers_forward_capability_lost_cause():
     failure_ser = HarnessFailureSerializer(
         data={
-            "domain": "platform",
+            "domain": "infrastructure",
             "stage": "running_scenarios",
             "code": "capability_lost",
             "message": "Capability lost during run",
@@ -88,7 +88,7 @@ def test_harness_serializers_forward_capability_lost_cause():
             "evaluations": [],
             "call": None,
             "failure": {
-                "domain": "platform",
+                "domain": "infrastructure",
                 "stage": "running_scenarios",
                 "code": "capability_lost",
                 "message": "Capability lost during run",

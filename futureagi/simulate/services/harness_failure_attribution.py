@@ -434,6 +434,7 @@ _PLATFORM_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
         "service_schema_change_refused",
     ),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
+    "capability_lost": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
 # Guest v1 cause fallback when no v2 reason.code is present (Precedence 4).
