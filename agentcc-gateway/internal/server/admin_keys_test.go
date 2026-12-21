@@ -680,3 +680,30 @@ func TestImportKeys_RequiresAdmin(t *testing.T) {
 		t.Error("key loaded without the admin token")
 	}
 }
+
+func TestImportAuthoringKeyRequiresMeterAndRetainsInternalType(t *testing.T) {
+	h := newTestHandlers("admin-secret")
+	raw := "sk-authoring-test"
+	payload := `{"keys":[{"id":"harness_authoring_test","key_hash":"` + auth.HashKey(raw) + `","key_type":"internal","models":["gemini-3.7-flash"],"expires_at":"2030-01-01T00:00:00Z"}]}`
+	send := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/-/keys/sync", strings.NewReader(payload))
+		setAdminAuth(req, "admin-secret")
+		rec := httptest.NewRecorder()
+		h.ImportKeys(rec, req)
+		return rec
+	}
+	if got := send(); got.Code != 400 {
+		t.Fatalf("accepted without meter: %d", got.Code)
+	}
+	h.authoringMeterReady = true
+	if got := send(); got.Code != 200 {
+		t.Fatalf("import failed: %d %s", got.Code, got.Body.String())
+	}
+	key := h.keyStore.Authenticate(raw)
+	if key == nil {
+		t.Fatal("key not authenticated")
+	}
+	if key.KeyType != "internal" || len(key.AllowedModels) != 1 || key.ExpiresAt == nil {
+		t.Fatal("lost authoring key restrictions")
+	}
+}

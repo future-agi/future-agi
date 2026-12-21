@@ -17,6 +17,19 @@ from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
 from model_hub.utils.prompt_migration import config_to_prompt_messages
 
 
+def _dedup_json(snapshot):
+    """Canonical snapshot text for the unchanged-edit check.
+
+    A composite version records an empty jury as ``"jury": None``; this check
+    runs only when no jury is live, so that marker and its absence (a version
+    saved before juries were versioned) compare equal.
+    """
+    canonical = dict(snapshot or {})
+    if canonical.get("jury") is None:
+        canonical.pop("jury", None)
+    return json.dumps(canonical, sort_keys=True, default=str)
+
+
 def maybe_pin_new_version(eval_metric, request_data, user, organization, workspace):
     """Create and pin a new EvalTemplateVersion if config actually changed.
 
@@ -73,10 +86,8 @@ def maybe_pin_new_version(eval_metric, request_data, user, organization, workspa
     # Sorting keys ensures stable comparison regardless of insertion order.
     current_pinned = eval_metric.pinned_version
     if current_pinned:
-        new_snap_json = json.dumps(snap, sort_keys=True, default=str)
-        old_snap_json = json.dumps(
-            current_pinned.config_snapshot or {}, sort_keys=True, default=str
-        )
+        new_snap_json = _dedup_json(snap)
+        old_snap_json = _dedup_json(current_pinned.config_snapshot)
         if new_snap_json == old_snap_json:
             return None
 

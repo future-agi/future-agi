@@ -18,6 +18,7 @@ from sockets.membership import (
 )
 from sockets.no_workspace import mark_socket, refuse_marked_socket
 from sockets.org_scope import (
+    environment_updates_group,
     epoch_updates_environment_group,
     epoch_updates_group,
     resolve_socket_organization,
@@ -34,16 +35,19 @@ from tfc.middleware.jwt_auth import AUTH_PROTOCOL
 
 logger = structlog.get_logger(__name__)
 
+SCOPED_GROUP_MODES = frozenset({"epochs", "environments"})
+
 
 class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     """
-    WebSocket consumer for simulation grid updates and Epoch status updates.
+    WebSocket consumer for simulation grid, Epoch, and Environment status updates.
 
     - Legacy simulation mode: ``?test_id=<uuid>`` subscribes to the org-scoped
       Redis pub/sub channel for a simulation run.
-    - Epoch mode: ``?scope=epochs[&workspace_id=<uuid>][&fix_run_id=<uuid>]``
-      joins the shared Django Channels ``epoch_updates_{org_id}`` group (no
-      per-socket Redis TCP connection).
+    - Scoped group mode: ``?scope=epochs|environments[&workspace_id=<uuid>][&fix_run_id=<uuid>]``
+      joins shared Django Channels groups (no per-socket Redis TCP connection):
+      ``epoch_updates_{org_id}`` for Epoch events and workspace/org-scoped
+      ``env_updates_{org_id}[_{workspace_id}]`` groups for Environment status updates.
     """
 
     def __init__(self, *args, **kwargs):
@@ -54,12 +58,14 @@ class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         self.test_id: str | None = None
         self.scope_mode: str | None = None
         self.workspace_id: str | None = None
+        self.workspace_is_default: bool = False
         self.environment_id: str | None = None
         self.fix_run_id: str | None = None
         self.user = None
         self.organization_id: str | None = None
         self.user_group_name: str | None = None
         self.epoch_group_name: str | None = None
+        self.environment_group_names: list[str] = []
         self._rejected = False
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(self)
@@ -111,7 +117,7 @@ class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         )
         self.fix_run_id = params.get("fix_run_id", [None])[0] or None
 
-        if not self.test_id and self.scope_mode != "epochs":
+        if not self.test_id and self.scope_mode not in SCOPED_GROUP_MODES:
             await self._reject(4003)
             return
 
@@ -127,8 +133,14 @@ class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             if str(access.org_id) != str(self.organization_id):
                 await self._reject(4403)
                 return
+            self.workspace_is_default = bool(
+                getattr(access.workspace, "is_default", False)
+            )
             self._membership.set_workspace(self.workspace_id)
-        elif self.scope_mode == "epochs" and not self.environment_id:
+        elif self.scope_mode in SCOPED_GROUP_MODES and not (
+            self.scope_mode == "epochs" and self.environment_id
+        ):
+            # An environment-scoped Epoch socket is authorized below instead.
             if not await self._has_global_workspace_access():
                 await self._reject(4403)
                 return
@@ -167,6 +179,22 @@ class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             else:
                 self.epoch_group_name = epoch_updates_group(self.organization_id)
             await self.channel_layer.group_add(self.epoch_group_name, self.channel_name)
+        if (
+            self.scope_mode in SCOPED_GROUP_MODES
+            and not self.fix_run_id
+            and not self.environment_id
+        ):
+            if self.workspace_id:
+                env_groups = [
+                    environment_updates_group(self.organization_id, self.workspace_id)
+                ]
+                if self.workspace_is_default:
+                    env_groups.append(environment_updates_group(self.organization_id))
+            else:
+                env_groups = [environment_updates_group(self.organization_id)]
+            self.environment_group_names = env_groups
+            for group_name in self.environment_group_names:
+                await self.channel_layer.group_add(group_name, self.channel_name)
         await self.join_member_group(self.organization_id)
         self._membership.mark_validated(resolved_at)
         await self.accept(subprotocol=self._accepted_subprotocol())
@@ -286,6 +314,36 @@ class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         """Forward committed issue-to-Epoch updates after live SAML & membership checks."""
         await self._forward_epoch_event(event)
 
+    async def environment_update(self, event: dict[str, Any]) -> None:
+        """Forward committed Environment status updates after live SAML & membership checks."""
+        await self._forward_environment_event(event)
+
+    async def _forward_environment_event(self, event: dict[str, Any]) -> None:
+        if self._socket_closed() or self.fix_run_id or self.environment_id:
+            return
+        if not await self._guard.ensure_live(inbound=False):
+            return
+        if not await self._membership.ensure_member():
+            return
+        payload = event["payload"]
+        data = payload.get("data") or {}
+        event_org = data.get("organization_id")
+        if event_org and str(event_org) != self.organization_id:
+            return
+        if self.workspace_id:
+            event_ws = data.get("workspace_id")
+            if event_ws:
+                if str(event_ws) != self.workspace_id:
+                    return
+            elif not self.workspace_is_default:
+                return
+        if self._socket_closed():
+            return
+        try:
+            await self.send_json(payload)
+        except Exception:
+            logger.exception("Error forwarding Environment update to WebSocket")
+
     async def _forward_epoch_event(self, event: dict[str, Any]) -> None:
         if self._socket_closed():
             return
@@ -339,6 +397,10 @@ class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 if self.epoch_group_name:
                     await self.channel_layer.group_discard(
                         self.epoch_group_name, self.channel_name
+                    )
+                for group_name in self.environment_group_names:
+                    await self.channel_layer.group_discard(
+                        group_name, self.channel_name
                     )
         finally:
             await self._stop_subscriber()

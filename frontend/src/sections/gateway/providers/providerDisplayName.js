@@ -12,6 +12,7 @@ const PROVIDER_LABELS = Object.freeze({
   groq: "Groq",
   together: "Together AI",
   fireworks: "Fireworks AI",
+  greenpt: "GreenPT",
   mistral: "Mistral AI",
   perplexity: "Perplexity",
   "perplexity-chat": "Perplexity Sonar (Chat)",

@@ -142,6 +142,7 @@ type logEntry struct {
 	ResolvedModel      string            `json:"resolved_model,omitempty"`
 	Provider           string            `json:"provider"`
 	PromptTokens       int               `json:"prompt_tokens"`
+	CachedPromptTokens int               `json:"cached_prompt_tokens,omitempty"`
 	CompletionTokens   int               `json:"completion_tokens"`
 	TotalTokens        int               `json:"total_tokens"`
 	StatusCode         int               `json:"status_code"`
@@ -805,6 +806,7 @@ func buildLogEntryV1(rec TraceRecord) logEntry {
 		ResolvedModel:      rec.ResolvedModel,
 		Provider:           rec.Provider,
 		PromptTokens:       rec.PromptTokens,
+		CachedPromptTokens: rec.CachedPromptTokens,
 		CompletionTokens:   rec.CompletionTokens,
 		TotalTokens:        rec.TotalTokens,
 		StatusCode:         rec.StatusCode,
@@ -1756,9 +1758,20 @@ func (f *LogFlusher) SpoolMetrics() []metrics.Family {
 	}
 }
 
-func FormatLogsWebhookURL(controlPlaneURL string) string {
-	return fmt.Sprintf("%s/agentcc/webhook/logs/", controlPlaneURL)
+// FormatLogsWebhookURL returns the request-log webhook endpoint for base,
+// which is either a control plane root or a dedicated logs webhook URL that
+// may already end in the webhook path. Surrounding space and trailing
+// slashes are ignored, so "http://h/" and "http://h/agentcc/webhook/logs"
+// both give "http://h/agentcc/webhook/logs/".
+func FormatLogsWebhookURL(base string) string {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if strings.HasSuffix(base, logsWebhookPath) {
+		return base + "/"
+	}
+	return base + logsWebhookPath + "/"
 }
+
+const logsWebhookPath = "/agentcc/webhook/logs"
 
 // refusedConnection reports whether err indicates a refused TCP connection.
 func refusedConnection(err error) bool {

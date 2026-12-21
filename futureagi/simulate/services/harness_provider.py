@@ -5823,6 +5823,9 @@ class HostedHarnessProvider:
             ]
         try:
             from simulate.services.hosted_harness_gateway import _effective_connector
+            from simulate.services.hosted_harness_ingress import (
+                refuse_callbacks_without_ingress,
+            )
             from simulate.services.phone_telephony import (
                 refuse_while_platform_telephony_paused,
             )
@@ -5838,6 +5841,7 @@ class HostedHarnessProvider:
             _validate_secret_refs_hosted(payload["agent"]["secret_refs"])
             _validate_phone_connectivity(payload)
             _validate_known_hosted_egress(payload, base_url)
+            refuse_callbacks_without_ingress(payload)
             _refuse_unpaired_browser_build(connected_runtime, payload)
             # A replay answers with its job, whatever GitHub says now.
             replayed = find_replayed_job(
@@ -6287,7 +6291,10 @@ class HostedHarnessProvider:
             HOSTED_ENGINE_CATALOG,
             HOSTED_RUNTIME_CATALOG,
         )
-        from simulate.services.hosted_harness_ingress import _public_base_url
+        from simulate.services.hosted_harness_ingress import (
+            _public_base_url,
+            refuse_callbacks_without_ingress,
+        )
         from simulate.services.hosted_sandbox import sandbox_runtime_reference
 
         payload = request.validated_data
@@ -6301,6 +6308,7 @@ class HostedHarnessProvider:
                 payload,
             )
             _validate_known_hosted_egress(payload, base_url)
+            refuse_callbacks_without_ingress(payload)
             organization = request_organization(request)
             if organization is not None:
                 _refuse_unpaired_browser_build(
@@ -6737,8 +6745,6 @@ class HostedHarnessProvider:
                 ),
                 suite_version_id=request.validated_data.get("suite_version_id"),
             )
-            # Also before a Run exists, on the agent the picked versions run.
-            _refuse_paused_run(environment, picks=picks)
             rerun_of = None
             trials = request.validated_data["trials"]
             if (
@@ -8772,6 +8778,7 @@ class HostedHarnessProvider:
         from simulate.services.hosted_sandbox import (
             sandbox_provider_name,
             sandbox_runtime_reference,
+            sandbox_supports_public_ingress,
         )
 
         provider = sandbox_provider_name()
@@ -8783,16 +8790,26 @@ class HostedHarnessProvider:
                 and runtime_build_id
                 and int(getattr(settings, "ALK_E2B_MAX_TTL_SECONDS", 0)) > 0
             )
+        elif provider == "boxd":
+            from simulate.services.hosted_sandbox.boxd import configuration_problem
+
+            configured = configuration_problem() is None
         else:
             configured = bool(getattr(settings, "DAYTONA_API_KEY", "") and runtime_name)
-        return {
+        # Daytona and E2B expose callbacks through the platform relay; the provider-specific
+        # traffic credential never reaches the guest. boxd takes no callbacks.
+        public_ingress = sandbox_supports_public_ingress()
+        health = {
             "configured": configured,
             "provider": provider,
             "sandbox_provider": provider,
-            # Both managed providers now expose callbacks through the platform relay;
-            # the provider-specific traffic credential never reaches the guest.
-            "public_ingress": True,
+            "public_ingress": public_ingress,
         }
+        if not public_ingress:
+            health["public_ingress_detail"] = (
+                f"public callbacks are not supported on {provider} sandboxes"
+            )
+        return health
 
     def _job(self, request, pk):
         return _scoped_job(request, pk)

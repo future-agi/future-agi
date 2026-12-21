@@ -70,6 +70,11 @@ export function buildBindingSavePayload(selection) {
     ) {
       runConfig.choice_scores = selection.choice_scores;
     }
+    // Judge model generation params (temperature / max_tokens). The picker
+    // emits them only when applied for a provider judge model.
+    if (selection.model_params && Object.keys(selection.model_params).length) {
+      runConfig.model_params = selection.model_params;
+    }
   }
   if (selection.data_injection)
     runConfig.data_injection = selection.data_injection;
