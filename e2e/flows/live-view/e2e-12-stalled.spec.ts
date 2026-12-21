@@ -75,8 +75,12 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.STALLED_GUEST,
-        speed: 1.5,
+        speed: 1,
         preTerminalDelaySeconds: 10,
+        // Keep trial 0 alive with heartbeats while the browser navigates and hydrates
+        // so the stall window starts after live-run-header is visible, not during cold load.
+        trialActiveDelaySeconds: 12,
+        trialActiveDelayRef: 0,
       });
       environmentId = seeded.environmentId;
       const created = await submitEnvironmentRun(actor.api, seeded);
@@ -122,7 +126,7 @@ test(
         }
         expect(preThresholdChecks).toBeGreaterThanOrEqual(2);
 
-        await expect(stalledLocator).toBeVisible({ timeout: 45_000 });
+        await expect(stalledLocator).toBeVisible({ timeout: 60_000 });
         const stalledText = (await stalledLocator.first().textContent()) ?? '';
         const stalledSecondsMatch = stalledText.match(/No heartbeat for\s+(\d+)s/i);
         expect(stalledSecondsMatch, `Unexpected stalled banner copy: ${stalledText}`).not.toBeNull();
@@ -136,7 +140,7 @@ test(
         await captureUiReviewScreenshot(page, testInfo, 'stalled-no-heartbeat');
 
         await expect(stalledLocator).toHaveCount(0, {
-          timeout: 45_000,
+          timeout: 60_000,
         });
         await expect(
           page

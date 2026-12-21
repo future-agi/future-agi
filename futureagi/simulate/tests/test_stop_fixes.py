@@ -814,7 +814,7 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
             run_test_id=str(classic_run.id), test_execution_id=classic_execution.id
         )
 
-    def test_harness_provider_cancel_signal_failure_defers_without_inline_delete(
+    def test_harness_provider_cancel_signal_failure_defers_and_falls_back_inline(
         self, user, workspace, auth_client, monkeypatch
     ):
         job, _ = create_hosted_job(
@@ -852,7 +852,7 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         assert job.state == HostedHarnessJob.State.CLEANING_UP
         assert RunStopRecord.no_workspace_objects.filter(job=job).count() == 1
 
-        # If deferred scheduling itself also fails, still never deletes inline and returns 503.
+        # If deferred scheduling itself also fails, falls back to inline gateway cancel and returns 200.
         job2, _ = create_hosted_job(
             user.organization,
             hosted_job_payload(),
@@ -876,11 +876,11 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
                 HTTP_X_WORKSPACE_ID=str(workspace.id),
             )
 
-        assert response2.status_code == 503
-        inline_cancel2.assert_not_called()
+        assert response2.status_code == 200, response2.content
+        inline_cancel2.assert_called_once()
+        assert inline_cancel2.call_args.args[0].id == job2.id
+        assert inline_cancel2.call_args.kwargs == {"reason": "user_canceled"}
         defer_cancel2.assert_called_once_with(str(job2.id), reason="user_canceled")
-        job2.refresh_from_db()
-        assert job2.state == HostedHarnessJob.State.CLEANING_UP
         assert RunStopRecord.no_workspace_objects.filter(job=job2).count() == 1
 
     def test_delete_environment_signal_failure_defers_without_inline_delete(

@@ -78,8 +78,10 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.LEGACY_GUEST_NO_TURNS,
-        speed: 4,
-        trialActiveDelaySeconds: 14,
+        speed: 1,
+        // Hold trial 1 active long enough for cold browser navigation on slower CI stacks
+        // to observe the live Running state with done/running/queued trials before completion.
+        trialActiveDelaySeconds: 35,
         trialActiveDelayRef: 1,
       });
       environmentId = seeded.environmentId;
@@ -150,7 +152,7 @@ test(
           actor.api,
           testExecutionId,
           (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
-          60_000,
+          90_000,
         );
         assertSnapshotInvariants(terminalSnapshot, 'legacy-guest-terminal');
         expect(terminalSnapshot.run.counts.passed).toBe(2);

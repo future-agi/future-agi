@@ -336,7 +336,7 @@ def _unversioned_cancel_reading(
     from simulate.services.harness_cancel import is_unchecked
 
     if not isinstance(environment, HostedHarnessJob):
-        return Reading(
+        return Reading(  # type: ignore[unreachable]
             "not_run", "stop_not_observed", "No run of this agent stopped yet"
         )
 
@@ -480,7 +480,7 @@ def _unversioned_runnable_count(
     hidden: tuple[str, ...],
 ) -> int:
     if not isinstance(environment, HostedHarnessJob):
-        if scenario_keys is not None:
+        if scenario_keys is not None:  # type: ignore[unreachable]
             return len(
                 [key for key in dict.fromkeys(scenario_keys) if key not in hidden]
             )

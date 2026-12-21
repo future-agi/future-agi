@@ -526,9 +526,10 @@ def _harness_scenarios(
     org_ids_by_call: dict[str, Any] = {}
     for execution in executions:
         call_key = str(execution.call_execution_id)
-        execution.source_scenario._job_organization_id = execution.job_organization_id  # type: ignore[attr-defined]
+        job_org_id = getattr(execution, "job_organization_id", None)
+        execution.source_scenario._job_organization_id = job_org_id  # type: ignore[attr-defined]
         scenarios[call_key] = execution.source_scenario
-        org_ids_by_call[call_key] = execution.job_organization_id
+        org_ids_by_call[call_key] = job_org_id
     _attach_harness_attempt_numbers(calls, executions)
     scenario_qs = HostedHarnessScenario.all_objects.filter(
         call_execution_id__in=call_ids
@@ -539,9 +540,10 @@ def _harness_scenarios(
         )
     for scenario in scenario_qs.order_by():
         call_key = str(scenario.call_execution_id)
-        scenario._job_organization_id = scenario.job_organization_id  # type: ignore[attr-defined]
+        job_org_id = getattr(scenario, "job_organization_id", None)
+        scenario._job_organization_id = job_org_id  # type: ignore[attr-defined]
         scenarios.setdefault(call_key, scenario)
-        org_ids_by_call.setdefault(call_key, scenario.job_organization_id)
+        org_ids_by_call.setdefault(call_key, job_org_id)
     # A pinned run shows its suite version's content, as its grouping does.
     keys = {}
     for call in calls:

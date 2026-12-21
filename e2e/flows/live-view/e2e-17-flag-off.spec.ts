@@ -348,7 +348,10 @@ test(
             timeout: UI_READY_TIMEOUT_MS,
           });
           await waitForLegacyRunDetailLoaded(page, { requireZeroSkeletons: true });
-          await expect(page.getByText('67% passed', { exact: true })).toBeVisible({
+          // legacy_guest_no_turns emits zero turns and uploads no transcript, so dev's
+          // silent-agent verdict withhold marks the 2 passed trials Not scored and keeps
+          // the 1 failed trial -> 0% passed on legacy RunDetail.
+          await expect(page.getByText('0% passed', { exact: true })).toBeVisible({
             timeout: UI_READY_TIMEOUT_MS,
           });
           const expandToggle = page.getByRole('checkbox', { name: 'Expand all' });
