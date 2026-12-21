@@ -68,6 +68,7 @@ const JsonCellEditor = forwardRef((props, ref) => {
   const [newKey, setNewKey] = useState("");
   const [newValue, setNewValue] = useState("");
   const [rawMode, setRawMode] = useState(false);
+  const rawEditorRef = useRef(null);
   const originalValueRef = useRef(JSON.stringify(initialValue));
   const [keyExistsError, setKeyExistsError] = useState(false);
 
@@ -132,7 +133,24 @@ const JsonCellEditor = forwardRef((props, ref) => {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [props?.api, showAddField, rawMode]); // Add showAddField to dependencies
+  }, [props?.api, showAddField, rawMode]);
+
+  // Stop Enter keydowns bubbling from the raw JSON editor before they reach
+  // AG Grid's native PopupEditorWrapper listener, which otherwise closes the
+  // popup and discards unsaved raw edits. Bubble phase lets the editor handle
+  // Enter normally to insert a newline.
+  useEffect(() => {
+    if (!rawMode) return undefined;
+    const node = rawEditorRef.current;
+    if (!node) return undefined;
+    const stopEnterPropagation = (e) => {
+      if (e.key === "Enter") {
+        e.stopPropagation();
+      }
+    };
+    node.addEventListener("keydown", stopEnterPropagation);
+    return () => node.removeEventListener("keydown", stopEnterPropagation);
+  }, [rawMode]);
 
   useImperativeHandle(ref, () => ({
     getValue: () => {
@@ -325,11 +343,13 @@ const JsonCellEditor = forwardRef((props, ref) => {
       )}
 
       {rawMode ? (
-        <EditJson
-          params={{ ...props, value: JSON.stringify(value, null, 2) }}
-          onClose={() => setRawMode(false)}
-          onCellValueChanged={handleRawJsonSave}
-        />
+        <div ref={rawEditorRef} data-raw-json-editor="true">
+          <EditJson
+            params={{ ...props, value: JSON.stringify(value, null, 2) }}
+            onClose={() => setRawMode(false)}
+            onCellValueChanged={handleRawJsonSave}
+          />
+        </div>
       ) : (
         <Box
           sx={{

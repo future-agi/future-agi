@@ -14,6 +14,7 @@ vi.mock("@textea/json-viewer", () => ({
 vi.mock("../EditJson", () => ({
   default: ({ params, onClose, onCellValueChanged }) => (
     <div data-testid="raw-json-editor">
+      <textarea data-testid="raw-json-input" defaultValue={params.value} />
       <pre data-testid="raw-json-initial">{params.value}</pre>
       <button
         type="button"
@@ -78,5 +79,42 @@ describe("JsonCellEditor raw JSON mode", () => {
     expect(onCellValueChanged.mock.calls[0][0].newValue).toBe(
       JSON.stringify({ a: 1, b: 2 }),
     );
+  });
+
+  it("stops bubbling Enter keydowns inside raw mode before a parent native popup listener sees them", () => {
+    const ref = createRef();
+    const api = { stopEditing: vi.fn() };
+    const parentKeyDown = vi.fn();
+
+    const { container } = render(
+      <div data-testid="popup-wrapper">
+        <JsonCellEditor
+          ref={ref}
+          value={JSON.stringify({ a: 1 })}
+          api={api}
+          node={{ data: { id: "row-1" } }}
+          column={{ getColId: () => "payload" }}
+          colDef={{
+            field: "payload",
+            cellEditorParams: { onCellValueChanged: vi.fn() },
+          }}
+        />
+      </div>,
+    );
+
+    const popupWrapper = container.querySelector('[data-testid="popup-wrapper"]');
+    popupWrapper.addEventListener("keydown", parentKeyDown);
+
+    fireEvent.click(screen.getByRole("button", { name: /Edit Raw JSON/i }));
+
+    const rawInput = screen.getByTestId("raw-json-input");
+    rawInput.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+
+    expect(parentKeyDown).not.toHaveBeenCalled();
+    expect(api.stopEditing).not.toHaveBeenCalled();
+
+    popupWrapper.removeEventListener("keydown", parentKeyDown);
   });
 });
