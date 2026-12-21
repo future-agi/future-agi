@@ -360,8 +360,14 @@ def test_test_executor_wires_fairness_dispatch_and_release_hooks():
         "dispatch_eval_grading_with_fairness"
         in func_sources["run_new_evals_on_call_executions_task"]
     )
+
+
 def test_harness_run_evals_dispatch_one_enforces_per_org_fairness_cap(monkeypatch):
-    from simulate.services import eval_grading_fairness, harness_run_evals, test_executor
+    from simulate.services import (
+        eval_grading_fairness,
+        harness_run_evals,
+        test_executor,
+    )
 
     monkeypatch.setenv("SIMULATE_EVAL_GRADING_MAX_IN_FLIGHT_PER_ORG", "1")
     fake_redis = _FakeFairnessRedis()
@@ -441,9 +447,7 @@ def test_alk_ingestion_dispatch_evaluations_once_enforces_per_org_fairness_cap(
     monkeypatch.setattr(
         alk_simulate_ingestion,
         "locked_call_metadata_update",
-        lambda _cid, claim_fn, **_kw: {"eval_started": True}
-        if claim_fn({})
-        else None,
+        lambda _cid, claim_fn, **_kw: {"eval_started": True} if claim_fn({}) else None,
     )
 
     dispatched = []
@@ -467,15 +471,24 @@ def test_alk_ingestion_dispatch_evaluations_once_enforces_per_org_fairness_cap(
             ),
         )
 
-    assert alk_simulate_ingestion._dispatch_evaluations_once(
-        _fake_call("ing-a1", "org-a"), ["cfg-1"]
-    ) is True
-    assert alk_simulate_ingestion._dispatch_evaluations_once(
-        _fake_call("ing-a2", "org-a"), ["cfg-1"]
-    ) is True
-    assert alk_simulate_ingestion._dispatch_evaluations_once(
-        _fake_call("ing-b1", "org-b"), ["cfg-2"]
-    ) is True
+    assert (
+        alk_simulate_ingestion._dispatch_evaluations_once(
+            _fake_call("ing-a1", "org-a"), ["cfg-1"]
+        )
+        is True
+    )
+    assert (
+        alk_simulate_ingestion._dispatch_evaluations_once(
+            _fake_call("ing-a2", "org-a"), ["cfg-1"]
+        )
+        is True
+    )
+    assert (
+        alk_simulate_ingestion._dispatch_evaluations_once(
+            _fake_call("ing-b1", "org-b"), ["cfg-2"]
+        )
+        is True
+    )
 
     assert dispatched == [
         (("ing-a1", ["cfg-1"]), {"expected_reset": "reset-1"}),
