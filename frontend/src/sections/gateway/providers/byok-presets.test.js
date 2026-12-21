@@ -204,6 +204,12 @@ describe("BYOK presets against the gateway's presets.go", () => {
       apiFormat: "openai",
       source: "native",
     });
+    expect(PROVIDER_PRESETS.cohere).toMatchObject({
+      label: "Cohere",
+      baseUrl: "https://api.cohere.com/compatibility/v1",
+      apiFormat: "openai",
+      source: "native",
+    });
     expect(PROVIDER_PRESETS.vertex).toMatchObject({ authType: "gcp" });
     expect(PROVIDER_PRESETS.bedrock).toMatchObject({ authType: "aws" });
     for (const id of ["anthropic", "google", "cohere", "custom"]) {
