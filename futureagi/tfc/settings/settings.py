@@ -237,9 +237,9 @@ ALLOWED_HOSTS = _split_env("ALLOWED_HOSTS", "*")
 RL_API_HOSTS = parse_rl_api_hosts(_split_env("RL_API_HOSTS"))
 
 # ── CORS (django-cors-headers) ────────────────────────────────────────────
-# Default: permissive — any browser origin can hit the API. Production
-# self-hosters should set CORS_ALLOWED_ORIGINS (comma-separated) to flip
-# CORS_ALLOW_ALL_ORIGINS off when explicit origins are configured.
+# Provisional until the app URLs are known: explicit CORS_ALLOWED_ORIGINS
+# turn allow-all off here; the final policy (tfc.utils.cors_defaults) is
+# resolved after FRONTEND_BASE_URL below.
 _cors_origins = _split_env("CORS_ALLOWED_ORIGINS")
 if _cors_origins:
     CORS_ALLOW_ALL_ORIGINS = False
@@ -2483,6 +2483,20 @@ APP_BASE_URL = _app_base_url(APP_URL, _APP_URL_SCHEME, _ssl)
 # The UI that links leaving the app point at (emails, the MCP OAuth consent
 # page): FRONTEND_URL when set, else APP_BASE_URL. Empty when neither is set.
 FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstrip("/")
+
+# CORS: explicit origins, else the UI's own origins once it has a public URL,
+# else any origin (see tfc.utils.cors_defaults for why).
+from tfc.utils.cors_defaults import resolve_cors_policy  # noqa: E402
+
+CORS_ALLOW_ALL_ORIGINS, CORS_ALLOWED_ORIGINS = resolve_cors_policy(
+    explicit_origins=_split_env("CORS_ALLOWED_ORIGINS"),
+    origin_regexes=CORS_ALLOWED_ORIGIN_REGEXES,
+    app_base_url=APP_BASE_URL,
+    frontend_base_url=FRONTEND_BASE_URL,
+    base_url=BASE_URL,
+    is_local=_is_local or DEBUG,
+)
+CORS_ORIGIN_ALLOW_ALL = CORS_ALLOW_ALL_ORIGINS
 
 # Where SSO sends the browser back to the UI.
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"
