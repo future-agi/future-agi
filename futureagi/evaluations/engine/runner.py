@@ -187,14 +187,14 @@ def _resolve_effective_multi_choice(
         if isinstance(val, bool):
             return val
     run_config = (request.runtime_config or {}).get("run_config")
-    if isinstance(run_config, dict) and isinstance(
-        run_config.get("multi_choice"), bool
-    ):
-        return run_config["multi_choice"]
-    if isinstance(request.config_overrides, dict) and isinstance(
-        request.config_overrides.get("multi_choice"), bool
-    ):
-        return request.config_overrides["multi_choice"]
+    if isinstance(run_config, dict):
+        run_mc = run_config.get("multi_choice")
+        if isinstance(run_mc, bool):
+            return run_mc
+    if isinstance(request.config_overrides, dict):
+        override_mc = request.config_overrides.get("multi_choice")
+        if isinstance(override_mc, bool):
+            return override_mc
     return bool(getattr(eval_template, "multi_choice", False))
 
 
