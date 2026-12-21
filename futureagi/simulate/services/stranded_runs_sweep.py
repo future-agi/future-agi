@@ -27,6 +27,10 @@ PROMPT_OPTIMISER_MAX_RUNTIME = timedelta(hours=5)
 AGENT_OPTIMISER_STALE_AFTER = timedelta(minutes=75)
 # Hard ceiling for executor-driven test executions whose workflow hung.
 TEST_EXECUTION_MAX_RUNTIME = timedelta(hours=12)
+# Grace window before settling an active CallExecution whose parent run is terminal.
+CALL_EXECUTION_STALE_GRACE = timedelta(minutes=15)
+# Hard ceiling for a call stuck in an active status with no live workflow.
+CALL_EXECUTION_MAX_RUNTIME = timedelta(hours=1)
 
 _BATCH_LIMIT = 100
 
@@ -46,6 +50,10 @@ REASON_TEST_EXEC_TIMEOUT = "Simulation run exceeded its maximum runtime."
 REASON_ORPHANED_RESERVATION = (
     "Execution reservation expired before workflow handoff; start the rerun again."
 )
+REASON_CALL_EXEC_STRANDED = (
+    "Call execution stopped updating before final status sync completed."
+)
+REASON_CALL_EXEC_TIMEOUT = "Call execution exceeded its maximum processing runtime."
 
 
 def _now(now: datetime | None) -> datetime:
@@ -72,6 +80,12 @@ def _test_execution_model():
     from simulate.models.test_execution import TestExecution
 
     return TestExecution
+
+
+def _call_execution_model():
+    from simulate.models.test_execution import CallExecution
+
+    return CallExecution
 
 
 def agent_prompt_optimiser_workflow_running(run_id: str) -> bool:
@@ -500,6 +514,112 @@ def sweep_orphaned_execution_reservations(
     return counts
 
 
+def sweep_stranded_call_executions(
+    now: datetime | None = None,
+) -> dict[str, int]:
+    """Settle active CallExecution rows stranded after provider completion or workflow loss.
+
+    When a call's parent TestExecution is already terminal or the call has been
+    idle past ``CALL_EXECUTION_MAX_RUNTIME`` with no active Temporal workflow,
+    promote calls that already received completion evidence (``ended_at`` or
+    ``transcript_available``) to ``COMPLETED`` and fail the rest with a clear
+    reason. Never disturbs SDK-owned runs or runs with a live workflow.
+    """
+    current = _now(now)
+    call_model = _call_execution_model()
+    exec_model = _test_execution_model()
+    active_statuses = [
+        call_model.CallStatus.PENDING,
+        call_model.CallStatus.REGISTERED,
+        call_model.CallStatus.ONGOING,
+        call_model.CallStatus.ANALYZING,
+    ]
+    terminal_exec_statuses = {
+        exec_model.ExecutionStatus.COMPLETED,
+        exec_model.ExecutionStatus.FAILED,
+        exec_model.ExecutionStatus.CANCELLED,
+    }
+    calls = (
+        call_model.no_workspace_objects.filter(
+            status__in=active_statuses,
+            deleted=False,
+            updated_at__lte=current - CALL_EXECUTION_STALE_GRACE,
+        )
+        .select_related("test_execution")
+        .order_by("updated_at")[:_BATCH_LIMIT]
+    )
+
+    counts = {"checked": 0, "completed": 0, "failed": 0, "errors": 0}
+    for call in calls:
+        counts["checked"] += 1
+        try:
+            execution = getattr(call, "test_execution", None)
+            if execution is not None and is_sdk_owned_test_execution(execution):
+                continue
+
+            parent_terminal = (
+                execution is None or execution.status in terminal_exec_statuses
+            )
+            overdue = (current - call.updated_at) >= CALL_EXECUTION_MAX_RUNTIME
+            if not parent_terminal and not overdue:
+                continue
+
+            if execution is not None:
+                metadata = _execution_metadata(execution)
+                if _test_execution_workflow_running(execution, metadata):
+                    continue
+
+            has_completion_evidence = call.ended_at is not None or bool(
+                getattr(call, "transcript_available", False)
+            )
+            if has_completion_evidence:
+                updated = call_model.no_workspace_objects.filter(
+                    id=call.id,
+                    status__in=active_statuses,
+                ).update(
+                    status=call_model.CallStatus.COMPLETED,
+                    ended_at=call.ended_at or current,
+                    updated_at=current,
+                )
+                if updated:
+                    counts["completed"] += 1
+                    logger.warning(
+                        "stranded_call_execution_completed",
+                        call_execution_id=str(call.id),
+                        previous_status=call.status,
+                    )
+            else:
+                reason = call.ended_reason or (
+                    REASON_CALL_EXEC_TIMEOUT
+                    if overdue and not parent_terminal
+                    else REASON_CALL_EXEC_STRANDED
+                )
+                updated = call_model.no_workspace_objects.filter(
+                    id=call.id,
+                    status__in=active_statuses,
+                ).update(
+                    status=call_model.CallStatus.FAILED,
+                    ended_at=current,
+                    ended_reason=reason,
+                    updated_at=current,
+                )
+                if updated:
+                    counts["failed"] += 1
+                    logger.warning(
+                        "stranded_call_execution_failed",
+                        call_execution_id=str(call.id),
+                        previous_status=call.status,
+                        reason=reason,
+                    )
+        except Exception:
+            counts["errors"] += 1
+            logger.exception(
+                "stranded_call_execution_sweep_failed",
+                call_execution_id=str(call.id),
+            )
+    return counts
+
+
 def sweep_stranded_runs(now: datetime | None = None) -> dict[str, dict[str, int]]:
     """Run all stranded-run sweeps with per-category failure isolation."""
     current = _now(now)
@@ -509,6 +629,7 @@ def sweep_stranded_runs(now: datetime | None = None) -> dict[str, dict[str, int]
         ("agent_optimiser", sweep_stranded_agent_optimiser_runs),
         ("test_executions", sweep_stranded_test_executions),
         ("orphaned_reservations", sweep_orphaned_execution_reservations),
+        ("call_executions", sweep_stranded_call_executions),
     ):
         try:
             results[key] = sweeper(now=current)
