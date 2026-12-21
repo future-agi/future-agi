@@ -52,8 +52,8 @@ const EnterPrisePricingCard = ({
             // @ts-ignore
             icon="solar:buildings-2-linear"
             sx={{
-              width: 24,
-              height: 24,
+              width: 22,
+              height: 22,
               color: "primary.contrastText",
             }}
           />
@@ -93,7 +93,7 @@ const EnterPrisePricingCard = ({
                   <SvgColor
                     // @ts-ignore
                     src="/icons/settings/pricing-list-enterprise.svg"
-                    sx={{ width: "20px", color: "status.success.fg" }}
+                    sx={{ width: "18px", color: "status.success.fg" }}
                   />
                 </Box>
                 <Typography

@@ -45,7 +45,7 @@ const SearchField = ({ searchKey, setSearchKey }) => {
           onClick={() => setShowSearch(true)}
         >
           <Iconify
-            icon="solar:magnifier-linear" width={16}
+            icon="solar:magnifier-linear" width={14}
             sx={{ color: "text.disabled" }}
           />
         </IconButton>

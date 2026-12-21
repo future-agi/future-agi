@@ -28,7 +28,7 @@ const PaginationBox = ({
       }}
     >
       {/* Items counter */}
-      <Typography fontSize={"12px"} color="inherit">
+      <Typography fontSize={"11px"} color="inherit">
         <b>{startItem}</b> to <b>{endItem}</b> of <b>{totalItems}</b>
       </Typography>
 
@@ -65,7 +65,7 @@ const PaginationBox = ({
             display: "flex",
             alignItems: "center",
             gap: 1,
-            fontSize: "12px",
+            fontSize: "11px",
             color: "inherit",
             fontWeight: 400,
           }}

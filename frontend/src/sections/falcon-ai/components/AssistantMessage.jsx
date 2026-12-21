@@ -129,7 +129,7 @@ export default function AssistantMessage({ message, onFeedback }) {
             sx={{
               mt: 0.5,
               color: "error.main",
-              fontSize: 12,
+              fontSize: 11,
             }}
           >
             {message.error}
@@ -139,7 +139,7 @@ export default function AssistantMessage({ message, onFeedback }) {
         {noAnswer && (
           <Typography
             variant="body2"
-            sx={{ mt: 0.5, color: "text.secondary", fontSize: 13 }}
+            sx={{ mt: 0.5, color: "text.secondary", fontSize: 12 }}
           >
             Falcon didn&apos;t answer this message.
           </Typography>
@@ -151,7 +151,7 @@ export default function AssistantMessage({ message, onFeedback }) {
             color="inherit"
             onClick={askAgain}
             title="Put the question back in the message box"
-            startIcon={<Iconify icon="solar:restart-linear" width={14} />}
+            startIcon={<Iconify icon="solar:restart-linear" width={13} />}
             sx={{
               mt: 0.5,
               px: 1,
@@ -230,7 +230,7 @@ export default function AssistantMessage({ message, onFeedback }) {
               }}
               title="Copy"
             >
-              <Iconify icon="solar:copy-linear" width={14} />
+              <Iconify icon="solar:copy-linear" width={13} />
             </IconButton>
 
             <IconButton
@@ -252,7 +252,7 @@ export default function AssistantMessage({ message, onFeedback }) {
                 icon={
                   feedback === "up" ? "solar:like-bold" : "solar:like-linear"
                 }
-                width={14}
+                width={13}
               />
             </IconButton>
 
@@ -277,7 +277,7 @@ export default function AssistantMessage({ message, onFeedback }) {
                     ? "solar:dislike-bold"
                     : "solar:dislike-linear"
                 }
-                width={14}
+                width={13}
               />
             </IconButton>
           </Box>

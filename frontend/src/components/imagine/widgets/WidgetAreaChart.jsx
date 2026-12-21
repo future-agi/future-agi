@@ -35,7 +35,7 @@ export default function WidgetAreaChart({ config }) {
       show: series.length > 1,
       position: "top",
       horizontalAlign: "left",
-      fontSize: "12px",
+      fontSize: "11px",
     },
   };
 

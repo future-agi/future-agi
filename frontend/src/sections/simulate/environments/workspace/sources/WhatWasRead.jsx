@@ -372,7 +372,7 @@ function SheetRead({ source, sheet, at }) {
             size="small"
             variant="outlined"
             startIcon={
-              <Iconify icon="solar:download-minimalistic-linear" width={14} />
+              <Iconify icon="solar:download-minimalistic-linear" width={13} />
             }
             onClick={() =>
               enqueueSnackbar(
@@ -455,7 +455,7 @@ function TreeNode({ name, value, depth, reduce }) {
       >
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={14}
+          width={13}
           sx={{
             transform: open ? "rotate(90deg)" : "none",
             transition: (theme) => theme.transitions.create("transform"),

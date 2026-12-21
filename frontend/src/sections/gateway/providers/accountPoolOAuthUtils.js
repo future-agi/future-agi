@@ -5,10 +5,18 @@ function isPrivateOrBlockedHost(hostname) {
     .replace(/^\[|\]$/g, "")
     .replace(/\.$/, "");
   if (!host) return true;
-  if (host === "metadata.google.internal" || host === "0.0.0.0" || host === "::") {
+  if (
+    host === "metadata.google.internal" ||
+    host === "0.0.0.0" ||
+    host === "::"
+  ) {
     return true;
   }
-  if (/^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) {
+  if (
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host)
+  ) {
     return true;
   }
   const m172 = /^172\.(\d+)\./.exec(host);
@@ -55,8 +63,17 @@ export function isBrowserOAuthCallbackSupported(uri) {
 }
 
 export function normalizeOAuthProviderId(provider) {
-  const raw = String(provider || "").trim().toLowerCase();
+  const raw = String(provider || "")
+    .trim()
+    .toLowerCase();
   switch (raw) {
+    case "anthropic":
+    case "anthropic-oauth":
+    case "claude":
+    case "claude-oauth":
+    case "claude-pro":
+    case "claude-max":
+      return "anthropic-oauth";
     case "openai":
     case "codex":
     case "chatgpt":
@@ -82,6 +99,25 @@ export function normalizeOAuthProviderId(provider) {
     case "openrouter":
     case "openrouter-oauth":
       return "openrouter-oauth";
+    case "qwen":
+    case "qwen-oauth":
+    case "dashscope":
+    case "alibaba":
+      return "qwen-oauth";
+    case "devin":
+    case "cognition":
+    case "devin-oauth":
+      return "devin-oauth";
+    case "meta":
+    case "llama":
+    case "meta-oauth":
+      return "meta-oauth";
+    case "azure":
+    case "azure-entra":
+      return "azure-entra";
+    case "custom":
+    case "custom-oidc":
+      return "custom-oidc";
     default:
       return raw;
   }
@@ -94,7 +130,9 @@ export function hasSavedOAuthClient(configs, provider) {
     if (!cfg || typeof cfg !== "object") return false;
     const cfgProv = normalizeOAuthProviderId(cfg.provider);
     if (cfgProv !== target) return false;
-    return Boolean(String(cfg.client_id || "").trim()) || cfg.configured === true;
+    return (
+      Boolean(String(cfg.client_id || "").trim()) || cfg.configured === true
+    );
   });
 }
 
@@ -117,10 +155,24 @@ export function parseOAuthCallbackInput(rawInput, fallbackState = "") {
       ).trim();
       return { code, state, error: oauthError };
     } catch {
-      // Fall through to bare code parsing.
+      // Fall through to code#state and bare code parsing.
     }
   }
-  return { code: trimmed, state: String(fallbackState || "").trim(), error: "" };
+  const hashIdx = trimmed.indexOf("#");
+  if (hashIdx > 0) {
+    const code = trimmed.slice(0, hashIdx).trim();
+    const pastedState = trimmed.slice(hashIdx + 1).trim();
+    return {
+      code,
+      state: pastedState || String(fallbackState || "").trim(),
+      error: "",
+    };
+  }
+  return {
+    code: trimmed,
+    state: String(fallbackState || "").trim(),
+    error: "",
+  };
 }
 
 export function extractPoolError(
@@ -157,7 +209,7 @@ export function extractPoolError(
     (lowered.includes("redirect_uri") &&
       (lowered.includes("https") || lowered.includes("public host")))
   ) {
-    return "Browser OAuth sign-in requires a public HTTPS HOST_API (or localhost). Open the dashboard over HTTPS, or use OpenAI Codex manual sign-in.";
+    return "Browser OAuth sign-in requires a public HTTPS HOST_API (or localhost). Open the dashboard over HTTPS, or use Claude or OpenAI Codex manual sign-in.";
   }
   if (lowered.startsWith("invalid input:")) {
     const cleaned = raw.slice("invalid input:".length).trim();

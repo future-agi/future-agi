@@ -22,6 +22,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { useSimulationDetailContext } from "./context/SimulationDetailContext";
 import { useSimulationExecutionsGridStoreShallow } from "./states";
 import CustomTooltip from "src/components/tooltip";
+import { getEvalRunErrorMessage } from "src/sections/evals/evalRunError";
 
 const SimulationEvaluationPage = ({
   onClose,
@@ -94,7 +95,7 @@ const SimulationEvaluationPage = ({
     },
     onError: (error) => {
       enqueueSnackbar(
-        error?.response?.data?.error || "Failed to run evaluations",
+        getEvalRunErrorMessage(error, "Failed to run evaluations"),
         { variant: "error" },
       );
     },
@@ -154,17 +155,17 @@ const SimulationEvaluationPage = ({
         alignItems="center"
         mb={0.5}
       >
-        <Typography fontSize={16} fontWeight={600}>
+        <Typography fontSize={14} fontWeight={600}>
           All Evaluations
         </Typography>
         <IconButton onClick={onClose} sx={{ p: 0.5, color: "text.primary" }}>
-          <Iconify icon="solar:close-linear" width={20} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </Box>
       <Typography
         variant="caption"
         color="text.secondary"
-        sx={{ fontSize: "12px", mb: 2 }}
+        sx={{ fontSize: "11px", mb: 2 }}
       >
         Newly added evaluations will be applied in new test run
       </Typography>
@@ -194,16 +195,16 @@ const SimulationEvaluationPage = ({
             borderColor="divider"
             borderRadius={1}
           >
-            <Typography fontSize={12} fontWeight={600} mb={0.5}>
+            <Typography fontSize={11} fontWeight={600} mb={0.5}>
               No evaluations added
             </Typography>
-            <Typography fontSize={12} color="text.secondary" mb={2}>
+            <Typography fontSize={11} color="text.secondary" mb={2}>
               Add evaluations to measure simulation quality
             </Typography>
             <Button
               size="small"
               variant="contained"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={handleAddEvaluationClick}
             >
               Add Evaluation
@@ -255,7 +256,7 @@ const SimulationEvaluationPage = ({
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Enable Tool Call Evaluation (tool calls during the chat will be
               evaluated)
@@ -286,7 +287,7 @@ const SimulationEvaluationPage = ({
                 }
                 onClick={() => setOpenConfirmRunEvaluations(true)}
                 startIcon={
-                  <Iconify icon="solar:play-circle-linear" width={16} />
+                  <Iconify icon="solar:play-circle-linear" width={14} />
                 }
               >
                 Run Evaluation

@@ -238,7 +238,7 @@ export default function GitHostForm({
         <TextLink onClick={onBack}>
           <Iconify
             icon="solar:alt-arrow-left-linear"
-            width={12}
+            width={11}
             sx={{ mr: 0.5 }}
           />
           Back to our SDK
@@ -412,7 +412,7 @@ export default function GitHostForm({
                     >
                       <Iconify
                         icon="solar:lock-keyhole-minimalistic-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.secondary", flexShrink: 0 }}
                       />
                       <Typography sx={{ ...T12, flex: 1, minWidth: 0 }}>

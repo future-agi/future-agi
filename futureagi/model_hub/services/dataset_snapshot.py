@@ -282,7 +282,7 @@ def create_dataset_snapshot(
     if native:
         # Keep the source's exact tenant (including a legacy NULL workspace)
         # against ambient save signals; native identity requires them to match.
-        snapshot_dataset.disable_auto_workspace_assignment = True  # type: ignore[attr-defined]
+        snapshot_dataset.disable_auto_workspace_assignment = True
     snapshot_dataset.save()
 
     # 2. Copy Columns — preserve source/data_type, track provenance via source_id

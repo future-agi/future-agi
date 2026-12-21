@@ -26,7 +26,7 @@ export default function WidgetCodeBlock({ config }) {
           }}
         >
           <Typography
-            sx={{ fontSize: 12, color: "text.secondary", fontWeight: 500 }}
+            sx={{ fontSize: 11, color: "text.secondary", fontWeight: 500 }}
           >
             {language}
           </Typography>
@@ -40,7 +40,7 @@ export default function WidgetCodeBlock({ config }) {
           m: 0,
           px: 1.5,
           py: 1,
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: 1.6,
           fontFamily: "'IBM Plex Mono', monospace",
           color: "text.primary",

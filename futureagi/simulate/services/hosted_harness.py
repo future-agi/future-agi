@@ -103,15 +103,37 @@ logger = structlog.get_logger(__name__)
 
 # A run gets at least this long a scenario, whatever its environment's own limit.
 RUN_SECONDS_PER_SCENARIO = 360
+# Grading reserve added on top of a CLI harness episode timeout_seconds.
+CLI_HARNESS_GRADING_RESERVE_SECONDS = 180
+
+
+def _run_seconds_per_scenario(metadata: Mapping[str, Any] | None) -> int:
+    cli_harness = (metadata or {}).get("cli_harness")
+    if isinstance(cli_harness, Mapping):
+        raw_timeout = cli_harness.get("timeout_seconds")
+        if (
+            isinstance(raw_timeout, int)
+            and not isinstance(raw_timeout, bool)
+            and raw_timeout > 0
+        ):
+            return max(
+                RUN_SECONDS_PER_SCENARIO,
+                raw_timeout + CLI_HARNESS_GRADING_RESERVE_SECONDS,
+            )
+    return RUN_SECONDS_PER_SCENARIO
 
 
 def run_max_duration_seconds(
-    runtime_seconds: int, scenarios: int, slots: int = 1
+    runtime_seconds: int,
+    scenarios: int,
+    slots: int = 1,
+    *,
+    seconds_per_scenario: int = RUN_SECONDS_PER_SCENARIO,
 ) -> int:
-    """A run's time limit: its environment's, or RUN_SECONDS_PER_SCENARIO for each wave of
+    """A run's time limit: its environment's, or ``seconds_per_scenario`` for each wave of
     ``slots`` scenarios running at once, when that is longer."""
     waves = -(-scenarios // max(1, slots))
-    return max(runtime_seconds, waves * RUN_SECONDS_PER_SCENARIO)
+    return max(runtime_seconds, waves * max(1, seconds_per_scenario))
 
 
 def max_executions_per_run() -> int:
@@ -191,7 +213,11 @@ def effective_max_executions_per_run(
 
 
 def _validate_provider_runtime(
-    environment_seconds: int, runtime_seconds: int, slots: int = 1
+    environment_seconds: int,
+    runtime_seconds: int,
+    slots: int = 1,
+    *,
+    seconds_per_scenario: int = RUN_SECONDS_PER_SCENARIO,
 ) -> None:
     """Refuse runs whose derived lifetime cannot fit the selected sandbox plan."""
     from simulate.services.hosted_sandbox import sandbox_runtime_policy
@@ -209,7 +235,7 @@ def _validate_provider_runtime(
         guidance = (
             "reduce the environment runtime before submitting a run"
             if environment_seconds > max_ttl_seconds
-            else f"select at most {max_ttl_seconds // RUN_SECONDS_PER_SCENARIO * slots} executions (scenarios × trials)"
+            else f"select at most {max_ttl_seconds // max(1, seconds_per_scenario) * slots} executions (scenarios × trials)"
         )
         raise HostedHarnessError(
             "run_too_large",
@@ -779,7 +805,8 @@ def create_selected_harness_run(
         enforce_benchmark_run_repeats,
     )
 
-    trials = enforce_benchmark_run_repeats(environment, trials)
+    if not (extra_metadata or {}).get("policy_endpoint"):
+        trials = enforce_benchmark_run_repeats(environment, trials)
     max_executions = max_executions_per_run()
     if len(scenario_keys) * trials > max_executions:
         raise HostedHarnessError(
@@ -793,6 +820,18 @@ def create_selected_harness_run(
         generated_value_names,
         values_gate,
     )
+    from simulate.services.harness_versioning.pair_exclusions import (
+        pair_exclusions,
+        refuse_excluded_scenarios,
+    )
+
+    hidden_for_coder: tuple[str, ...] = ()
+    if coding_agent_key_id is not None:
+        from simulate.selectors.held_back import held_back
+
+        chosen_hb = held_back(environment)
+        if chosen_hb is not None:
+            hidden_for_coder = chosen_hb.scenario_keys
 
     # Before the lock: reading the evidence may download an archive. When it cannot be
     # read, a repeated request is still answered with its run before refusing.
@@ -822,6 +861,7 @@ def create_selected_harness_run(
     # The pins the unpaired browser check was made for before the lock, if it was.
     paired: ResolvedPins | None = None
     paired_contracts: dict[uuid.UUID, dict[str, Any] | None] = {}
+    early_exclusions_pins: ResolvedPins | None = None
     if existing is None:
         early = resolve_run_pins(
             environment,
@@ -830,6 +870,13 @@ def create_selected_harness_run(
             fix_run=fix_run,
             reproduce_import=reproduce_import,
         )
+        if split is None:
+            early_exclusions_pins = early
+            refuse_excluded_scenarios(
+                scenario_keys,
+                pair_exclusions(environment, pins=early),
+                ignore=hidden_for_coder,
+            )
         if early is not None:
             from simulate.services.harness_versioning.validation import (
                 require_pair_runnable,
@@ -948,6 +995,19 @@ def create_selected_harness_run(
                 resolved,
                 rerun_of=rerun_of,
                 cached_contracts=paired_contracts,
+            )
+        if split is None and (
+            early_exclusions_pins is None
+            or resolved is None
+            or getattr(resolved.environment_version, "id", None)
+            != getattr(early_exclusions_pins.environment_version, "id", None)
+            or getattr(resolved.suite_version, "id", None)
+            != getattr(early_exclusions_pins.suite_version, "id", None)
+        ):
+            refuse_excluded_scenarios(
+                scenario_keys,
+                pair_exclusions(environment, pins=resolved),
+                ignore=hidden_for_coder,
             )
         if resolved is not None:
             from simulate.services.harness_versioning.validation import (
@@ -1087,11 +1147,18 @@ def create_selected_harness_run(
                 "sandbox_capacity_unavailable", str(exc), status_code=503
             ) from exc
         environment_seconds = runtime["max_duration_seconds"]
+        per_scenario = _run_seconds_per_scenario(extra_metadata)
         runtime["max_duration_seconds"] = run_max_duration_seconds(
-            environment_seconds, len(manifest), slots
+            environment_seconds,
+            len(manifest),
+            slots,
+            seconds_per_scenario=per_scenario,
         )
         _validate_provider_runtime(
-            environment_seconds, runtime["max_duration_seconds"], slots
+            environment_seconds,
+            runtime["max_duration_seconds"],
+            slots,
+            seconds_per_scenario=per_scenario,
         )
         if seed is not None:
             child_payload["seed"] = seed
@@ -1819,6 +1886,7 @@ def all_run_keys(
     them by name.
     """
     from simulate.models import HarnessSuiteMember
+    from simulate.services.harness_versioning.pair_exclusions import pair_exclusions
 
     resolved = resolve_run_pins(environment, rerun_of=None, picks=picks, fix_run=None)
     if resolved is not None:
@@ -1831,7 +1899,7 @@ def all_run_keys(
             job=environment
         ).order_by("created_at", "id")
         found = list(scenarios.values_list("scenario_key", flat=True))
-    left_out = set(hidden)
+    left_out = set(hidden) | set(pair_exclusions(environment, pins=resolved))
     ordered = dict.fromkeys(found)
     return [key for key in ordered if key not in left_out]
 
@@ -4063,10 +4131,15 @@ def _rebudget_for_admitted(job: HostedHarnessJob, admitted: int) -> None:
     runtime = job.payload["runtime"]
     stored = int(runtime["max_duration_seconds"])
     executions = int(scope_dispatch_to_rerun(job.payload).get("scenario_count") or 1)
-    needed = run_max_duration_seconds(stored, executions, admitted)
+    per_scenario = _run_seconds_per_scenario(job.payload.get("metadata"))
+    needed = run_max_duration_seconds(
+        stored, executions, admitted, seconds_per_scenario=per_scenario
+    )
     if needed == stored:
         return
-    _validate_provider_runtime(stored, needed, admitted)
+    _validate_provider_runtime(
+        stored, needed, admitted, seconds_per_scenario=per_scenario
+    )
     job.payload = {
         **job.payload,
         "runtime": {**runtime, "max_duration_seconds": needed},

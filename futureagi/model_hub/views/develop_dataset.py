@@ -91,6 +91,7 @@ from model_hub.constants import (
 from model_hub.db_routing import DATABASE_FOR_DATASET_LIST
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
+    EXCLUDED_SCENARIO_SOURCES,
     BooleanChoices,
     CellStatus,
     DatasetSourceChoices,
@@ -274,6 +275,7 @@ from model_hub.services.derived_variable_service import (
     rename_derived_variables_in_run_prompter,
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
+from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
@@ -751,12 +753,7 @@ def _scoped_eval_template(request: Any, template_id: object) -> EvalTemplate | N
     template_uuid = _uuid_or_none(template_id)
     if organization is None or template_uuid is None:
         return None
-    return EvalTemplate.no_workspace_objects.filter(
-        Q(organization=organization)
-        | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
-        id=template_uuid,
-        deleted=False,
-    ).first()
+    return scoped_eval_template(organization, template_uuid)
 
 
 def _datasets_in_request_scope(request: Any, dataset_ids: list[Any]) -> bool:
@@ -4727,48 +4724,65 @@ class GetColumnDetailView(APIView):
 
             include_prompt = request.GET.get("include_prompt", False)
             source = request.GET.get("source", None)
+            for_scenario = str(request.GET.get("for_scenario", "")).lower() == "true"
 
             # Get column configuration
             if dataset:
                 column_order = dataset.column_order or []
-                if source is not None and str(source).strip() != "":
-                    resolved_source = _resolve_source_choice(source)
-                    if resolved_source is None:
-                        return self._gm.bad_request(f"Invalid source: {source}")
-                    sources = [resolved_source]
-                else:
-                    if not include_prompt or str(include_prompt).lower() == "false":
-                        sources = [SourceChoices.OTHERS.value]
-                    else:
-                        sources = [
-                            SourceChoices.OTHERS.value,
-                            SourceChoices.RUN_PROMPT.value,
-                        ]
-                columns = Column.no_workspace_objects.filter(
-                    dataset=dataset,
-                    id__in=column_order,
-                    deleted=False,
-                    source__in=sources,
-                ).order_by(
-                    Case(
-                        *[
-                            When(id=uuid.UUID(col_id), then=Value(idx))
-                            for idx, col_id in enumerate(column_order)
-                        ],
-                        default=Value(len(column_order)),
-                        output_field=IntegerField(),
-                    )
+                order_case = Case(
+                    *[
+                        When(id=uuid.UUID(col_id), then=Value(idx))
+                        for idx, col_id in enumerate(column_order)
+                    ],
+                    default=Value(len(column_order)),
+                    output_field=IntegerField(),
                 )
-                column_config = []
-
-                for column in columns:
-                    column_config.append(
+                if for_scenario:
+                    columns = (
+                        Column.no_workspace_objects.filter(
+                            dataset=dataset,
+                            deleted=False,
+                        )
+                        .exclude(source__in=EXCLUDED_SCENARIO_SOURCES)
+                        .order_by(order_case)
+                    )
+                    column_config = [
+                        {
+                            "id": str(column.id),
+                            "name": column.name,
+                            "data_type": column.data_type,
+                            "source": column.source,
+                        }
+                        for column in columns
+                    ]
+                else:
+                    if source is not None and str(source).strip() != "":
+                        resolved_source = _resolve_source_choice(source)
+                        if resolved_source is None:
+                            return self._gm.bad_request(f"Invalid source: {source}")
+                        sources = [resolved_source]
+                    else:
+                        if not include_prompt or str(include_prompt).lower() == "false":
+                            sources = [SourceChoices.OTHERS.value]
+                        else:
+                            sources = [
+                                SourceChoices.OTHERS.value,
+                                SourceChoices.RUN_PROMPT.value,
+                            ]
+                    columns = Column.no_workspace_objects.filter(
+                        dataset=dataset,
+                        id__in=column_order,
+                        deleted=False,
+                        source__in=sources,
+                    ).order_by(order_case)
+                    column_config = [
                         {
                             "id": str(column.id),
                             "name": column.name,
                             "data_type": column.data_type,
                         }
-                    )
+                        for column in columns
+                    ]
             elif exp_dataset:
                 try:
                     experiment = _scoped_experiment_for_dataset(request, exp_dataset)
@@ -14481,13 +14495,13 @@ class DuplicateRowsView(APIView):
                 return self._gm.not_found("Dataset not found")
 
             # Get max order to append new rows at the end
-            last_row = (
-                Row.all_objects.filter(dataset=dataset).order_by("-created_at").first()
+            last_order = (
+                Row.all_objects.filter(dataset=dataset)
+                .order_by("-order")
+                .values_list("order", flat=True)
+                .first()
             )
-            if last_row:
-                max_order = last_row.order
-            else:
-                max_order = -1
+            max_order = -1 if last_order is None else last_order
 
             new_rows = []
             new_cells = []

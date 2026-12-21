@@ -6759,11 +6759,15 @@ class TestExecutor:
                 call_context_for,
                 is_harness_call,
             )
+            from simulate.services.harness_evals import resolve_simulation_eval_model
 
+            effective_model = resolve_simulation_eval_model(
+                eval_config.model, eval_config.mapping
+            )
             if is_harness_call(call_execution):
                 _call_context = (
                     call_context_for(
-                        call_execution, config, eval_template, eval_config.model
+                        call_execution, config, eval_template, effective_model
                     )
                     or _call_context
                 )
@@ -6805,7 +6809,7 @@ class TestExecutor:
                     mappings=updated_mapping,
                     template=eval_template,
                     org=organization,
-                    model=eval_config.model,
+                    model=effective_model,
                     kb_id=resolve_eval_config_kb_id(eval_config),
                     error_localizer=eval_config.error_localizer and not check_run,
                     workspace=call_execution.test_execution.run_test.workspace,
@@ -6842,6 +6846,8 @@ class TestExecutor:
                 eval_output = eval_result.get("output")
                 eval_reason = eval_result.get("reason", "")
 
+                from simulate.utils.verdicts import eval_config_revision
+
                 # Store the evaluation result with eval_config.id as key
                 stored_row = locked_store_eval_row(
                     call_execution,
@@ -6852,6 +6858,7 @@ class TestExecutor:
                         "output_type": eval_result.get("output_type"),
                         "name": eval_config.name,
                         "status": StatusType.COMPLETED.value,
+                        "eval_revision": eval_config_revision(eval_config),
                     },
                     expected_reset=expected_reset,
                 )

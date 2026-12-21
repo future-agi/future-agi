@@ -448,12 +448,16 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             "models_verified": bool(getattr(rec, "models_verified", False)),
             "paused": rec.paused,
             "oauth_provider": rec.oauth_provider,
+            "oauth_scopes": list(getattr(rec, "oauth_scopes", None) or []),
             "priority": rec.priority,
             "weight": rec.weight,
             "daily_token_cap": rec.daily_token_cap,
             "monthly_usd_cap": rec.monthly_usd_cap,
             "credentials": _decrypt_payload(rec.encrypted_credentials),
         }
+        base_url = str(getattr(rec, "base_url", "") or "").strip()
+        if base_url:
+            payload["base_url"] = base_url
         try:
             gw_status, _ = client.account_pools_request(
                 "POST",
@@ -541,25 +545,30 @@ def export_internal_rehydration_state() -> dict[str, list[dict]]:
         effective_models = _merge_model_ids(
             user_models, discovered_models, getattr(rec, "models_list", None)
         )
+        account_payload = {
+            "id": rec.gateway_account_id,
+            "provider": rec.provider,
+            "label": rec.label,
+            "auth_type": rec.auth_type,
+            "scope": (rec.scope or "").strip() or "personal",
+            "models": effective_models,
+            "paused": bool(rec.paused),
+            "oauth_provider": rec.oauth_provider,
+            "oauth_scopes": list(getattr(rec, "oauth_scopes", None) or []),
+            "priority": rec.priority,
+            "weight": rec.weight,
+            "daily_token_cap": rec.daily_token_cap,
+            "monthly_usd_cap": rec.monthly_usd_cap,
+            "credentials": creds,
+        }
+        base_url = str(getattr(rec, "base_url", "") or "").strip()
+        if base_url:
+            account_payload["base_url"] = base_url
         accounts.append(
             {
                 "workspace_id": str(rec.organization_id),
                 "owner_user_id": str(rec.owner_user_id or ""),
-                "account": {
-                    "id": rec.gateway_account_id,
-                    "provider": rec.provider,
-                    "label": rec.label,
-                    "auth_type": rec.auth_type,
-                    "scope": (rec.scope or "").strip() or "personal",
-                    "models": effective_models,
-                    "paused": bool(rec.paused),
-                    "oauth_provider": rec.oauth_provider,
-                    "priority": rec.priority,
-                    "weight": rec.weight,
-                    "daily_token_cap": rec.daily_token_cap,
-                    "monthly_usd_cap": rec.monthly_usd_cap,
-                    "credentials": creds,
-                },
+                "account": account_payload,
             }
         )
     return {"policies": policies, "accounts": accounts}

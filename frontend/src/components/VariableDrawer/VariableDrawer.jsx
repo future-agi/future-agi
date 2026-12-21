@@ -563,7 +563,7 @@ const VariableDrawerChild = React.forwardRef(
                   startIcon={
                     <SvgColor
                       src="/assets/icons/navbar/hugeicons.svg"
-                      width="16px"
+                      width="14px"
                       sx={{ color: "text.primary" }}
                     />
                   }

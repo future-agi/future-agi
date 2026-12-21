@@ -463,7 +463,7 @@ function ChangeRow({ change, onOpen = null }) {
         }}
       >
         {LANE_ICON[change.kind] && (
-          <Iconify icon={LANE_ICON[change.kind]} width={16} />
+          <Iconify icon={LANE_ICON[change.kind]} width={14} />
         )}
       </Box>
       <Box component="span" sx={{ display: "block", flex: 1, minWidth: 0 }}>
@@ -556,7 +556,7 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
         aria-haspopup="dialog"
         aria-expanded={open}
         data-testid="why-all-changes"
-        startIcon={<Iconify icon="solar:menu-dots-bold" width={14} />}
+        startIcon={<Iconify icon="solar:menu-dots-bold" width={13} />}
         onClick={(event) => {
           setLinked(
             new Set(
@@ -760,7 +760,7 @@ export default function ChangeMarkers({ result, from, to, plot = null }) {
                 sx={{
                   position: "absolute",
                   top: CY - 9,
-                  lineHeight: "18px",
+                  lineHeight: "16px",
                   maxWidth: marker.maxWidth,
                   color: marker.main ? "text.primary" : "text.secondary",
                   fontWeight: marker.main ? 500 : 400,

@@ -25,6 +25,7 @@ from django.db.models import (
     Avg,
     Case,
     Count,
+    Exists,
     F,
     Max,
     OuterRef,
@@ -1264,13 +1265,6 @@ class RunTestExecutionView(APIView):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.gm = GeneralMethods()
-        self._test_executor = None
-
-    @property
-    def test_executor(self):
-        if self._test_executor is None:
-            self._test_executor = TestExecutor()
-        return self._test_executor
 
     @viewer_denied("start a paid run")
     @validated_request(
@@ -1464,28 +1458,16 @@ class RunTestExecutionView(APIView):
                 return self.gm.not_found("Simulator agent not found")
 
             # Route to the hosted runner (released SDK) when enabled and the run
-            # is eligible; otherwise fall through to the native Temporal/Celery
-            # paths. Default off — existing flows are unaffected.
+            # is eligible; otherwise dispatch to the Temporal workflow engine.
             if use_hosted_runner:
                 result = self._execute_with_hosted_runner(
                     run_test=run_test,
                     scenario_ids=final_scenario_ids,
                     simulator_id=simulator_id,
                 )
-            # Check if Temporal test execution is enabled
-            elif getattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", False):
+            else:
                 result = self._execute_with_temporal(
                     run_test=run_test,
-                    scenario_ids=final_scenario_ids,
-                    simulator_id=simulator_id,
-                    max_credits=resolved_max_credits,
-                    track_run_budget=enforces_run_limit,
-                )
-            else:
-                # Execute the test using the legacy test executor (Celery)
-                result = self.test_executor.execute_test(
-                    run_test_id=str(run_test.id),
-                    user_id=str(request.user.id),
                     scenario_ids=final_scenario_ids,
                     simulator_id=simulator_id,
                     max_credits=resolved_max_credits,
@@ -1874,17 +1856,24 @@ class TestExecutionCancelView(APIView):
                     run_test__organization=user_organization,
                     run_test__deleted=False,
                 )
-                run_test_id = str(test_execution.run_test_id)
             elif run_test_id:
                 # Verify user has access to this run test
-                get_object_or_404(
+                run_test = get_object_or_404(
                     RunTest,
                     run_test_workspace_filter(request),
                     id=run_test_id,
                     organization=user_organization,
                     deleted=False,
                 )
-                test_execution_id = None
+                latest_execution = (
+                    user_executions()
+                    .filter(run_test=run_test)
+                    .order_by("-created_at")
+                    .first()
+                )
+                if latest_execution is None:
+                    return self.gm.not_found("Test execution not found")
+                test_execution = latest_execution
             else:
                 return self.gm.bad_request(
                     "Either run_test_id or test_execution_id must be provided"
@@ -1921,19 +1910,7 @@ class TestExecutionCancelView(APIView):
                 state=TestExecution.ExecutionStatus.CANCELLING,
             )
 
-            # Check if Temporal test execution is enabled
-            if getattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", False):
-                result = self._cancel_with_temporal(test_execution)
-            else:
-                # Cancel using legacy test executor (Celery)
-                test_executor = TestExecutor(
-                    initialize_voice_service=self._needs_voice_service_for_cancel(
-                        test_execution
-                    )
-                )
-                result = test_executor.cancel_test(
-                    run_test_id=run_test_id, test_execution_id=test_execution_id
-                )
+            result = self._cancel_with_temporal(test_execution)
 
             if result["success"]:
                 response_data = {
@@ -2071,14 +2048,6 @@ class TestExecutionCancelView(APIView):
         except Exception as e:
             logger.exception(f"Failed to cancel Temporal workflow: {str(e)}")
             return self._cancel_via_db(test_execution_id)
-
-    def _needs_voice_service_for_cancel(self, test_execution) -> bool:
-        return (
-            CallExecution.objects.filter(test_execution=test_execution)
-            .exclude(service_provider_call_id__isnull=True)
-            .exclude(service_provider_call_id="")
-            .exists()
-        )
 
     def _cancel_via_db(self, test_execution_id: str) -> dict:
         """Fallback: cancel test execution directly in DB when Temporal is unavailable."""
@@ -3453,6 +3422,9 @@ class TestExecutionDetailView(APIView):
             # ``template_type`` lookup. Bindings to another organization's
             # template are excluded regardless of soft-delete state so their
             # template config is never exposed by the run grid.
+            from model_hub.utils.eval_template_visibility import (
+                visible_eval_template_ids,
+            )
             from simulate.utils.test_execution_utils import (
                 eval_template_visible_to_organization,
             )
@@ -3474,6 +3446,18 @@ class TestExecutionDetailView(APIView):
             all_eval_configs_map = {
                 str(config.id): config for config in all_eval_configs
             }
+            visible_template_ids = visible_eval_template_ids(
+                [
+                    config.eval_template_id
+                    for config in all_eval_configs
+                    if getattr(config, "eval_template_id", None)
+                ],
+                user_organization.id,
+                getattr(request, "workspace", None),
+                has_global_workspace_access=bool(
+                    getattr(request, "has_global_workspace_access", False)
+                ),
+            )
             # The live-only view. The list builds a fresh column order; the map
             # is only what grouping is handed, an argument it accepts and never
             # reads. Filters deliberately resolve against every config instead.
@@ -3515,6 +3499,7 @@ class TestExecutionDetailView(APIView):
                 evaluated_eval_ids=evaluated_eval_ids,
                 harness_eval_outputs=harness_eval_outputs,
                 organization_id=run_organization_id,
+                visible_template_ids=visible_template_ids,
             )
             column_order = test_execution.execution_metadata.get("column_order") or []
 
@@ -3659,6 +3644,7 @@ class TestExecutionDetailView(APIView):
                     # already resolves ``template_type``, the config-name
                     # fallback and the error-localizer flag for live evals.
                     "eval_configs": all_eval_configs_map,
+                    "visible_eval_template_ids": visible_template_ids,
                     "scenarios": scenarios_map,
                     **page_detail_context,
                     "detail_mode": False,
@@ -6838,38 +6824,59 @@ class RunTestExecutionsView(APIView):
             # Apply search filter if search query is provided
             if search_query:
                 pattern = rf"(?i){re.escape(search_query)}"
+                base_executions = user_executions().filter(run_test=run_test)
+                calls_match = CallExecution.objects.filter(
+                    test_execution=OuterRef("pk"),
+                    deleted=False,
+                    scenario__name__regex=pattern,
+                )
 
-                # Search in status
-                status_filtered_ids = test_executions.filter(
+                direct_q = (
                     models.Q(status__regex=pattern)
-                ).values_list("id", flat=True)
+                    | models.Q(agent_definition__agent_name__regex=pattern)
+                    | models.Q(run_test__name__regex=pattern)
+                    | models.Q(Exists(calls_match))
+                )
+                version_match = re.fullmatch(r"v?(\d+)", search_query, re.IGNORECASE)
+                if version_match:
+                    direct_q |= models.Q(
+                        agent_version__version_number=int(version_match.group(1))
+                    )
+
+                direct_filtered_ids = list(
+                    base_executions.filter(direct_q).values_list("id", flat=True)
+                )
 
                 # Search in scenario names by getting scenario IDs and filtering
                 matching_scenario_ids = {
                     str(sid)
                     for sid in Scenarios.objects.filter(
-                        name__regex=pattern, deleted=False
+                        organization=user_organization,
+                        name__regex=pattern,
+                        deleted=False,
                     ).values_list("id", flat=True)
                 }
 
-                # Get test executions that have any of the matching scenarios in their scenario_ids
-                # Use a more efficient approach - filter in DB where possible
+                # Also support matching execution IDs and scenario_ids JSON list
                 scenario_filtered_ids = []
-                if matching_scenario_ids:
-                    # Only iterate over executions if we have matching scenarios
-                    for execution_id, scenario_ids in test_executions.values_list(
-                        "id", "scenario_ids"
-                    ):
-                        if scenario_ids and any(
+                search_lower = search_query.lower()
+                for execution_id, scenario_ids in base_executions.values_list(
+                    "id", "scenario_ids"
+                ):
+                    if search_lower in str(execution_id).lower():
+                        scenario_filtered_ids.append(execution_id)
+                        continue
+                    if (
+                        matching_scenario_ids
+                        and scenario_ids
+                        and any(
                             str(scenario_id) in matching_scenario_ids
                             for scenario_id in scenario_ids
-                        ):
-                            scenario_filtered_ids.append(execution_id)
+                        )
+                    ):
+                        scenario_filtered_ids.append(execution_id)
 
-                # Combine both filter results
-                combined_ids = list(
-                    set(list(status_filtered_ids) + scenario_filtered_ids)
-                )
+                combined_ids = list(set(direct_filtered_ids + scenario_filtered_ids))
                 test_executions = test_executions.filter(id__in=combined_ids)
 
             # Apply status filter if provided

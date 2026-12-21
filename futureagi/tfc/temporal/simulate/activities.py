@@ -28,8 +28,7 @@ from agentic_eval.core.utils.model_config import (
     ModelConfigs,
 )
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    cost_is_unknown,
-    known_total_cost,
+    usage_cost as _usage_cost,
 )
 
 logger = structlog.get_logger(__name__)
@@ -52,6 +51,7 @@ except ImportError:
     token_usage_properties = lambda token_usage: {}
 from agentic_eval.core.llm.llm import LLM
 from model_hub.models.choices import (
+    EXCLUDED_SCENARIO_SOURCES,
     CellStatus,
     DatasetSourceChoices,
     DataTypeChoices,
@@ -165,21 +165,6 @@ def _usage_event_id_kwargs(event_id: str | None) -> dict[str, Any]:
     """``UsageEvent`` keyword arguments for ``event_id``: none when it is
     unknown, so the event gets a fresh id."""
     return {"event_id": event_id} if event_id else {}
-
-
-def _usage_cost(cost: dict | None, **log_fields: Any) -> tuple[float, dict[str, str]]:
-    """The dollars a generation job's usage event bills, and the event
-    properties that flag an unknown price.
-
-    A model with no known price reports ``total_cost: None`` and
-    ``pricing_source: "unknown"``. That bills 0 (and is logged), like an eval
-    run on such a model, and the event says so instead of looking like a free
-    call that was priced.
-    """
-    return (
-        known_total_cost(cost, **log_fields),
-        {"pricing_source": "unknown"} if cost_is_unknown(cost) else {},
-    )
 
 
 # =============================================================================
@@ -956,24 +941,12 @@ async def add_scenario_columns_activity(
 # =============================================================================
 
 
-# Excluded column sources when copying dataset for scenarios
-EXCLUDED_SCENARIO_SOURCES = [
-    SourceChoices.EXPERIMENT.value,
-    SourceChoices.EXPERIMENT_EVALUATION.value,
-    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-    SourceChoices.EVALUATION.value,
-    SourceChoices.EVALUATION_TAGS.value,
-    SourceChoices.EVALUATION_REASON.value,
-    SourceChoices.OPTIMISATION_EVALUATION.value,
-    SourceChoices.OPTIMISATION_EVALUATION_TAGS.value,
-]
-
-
 def _copy_source_dataset(
     source_dataset: Dataset,
     scenario: Scenarios,
     user: User,
     mode: str,
+    selected_column_ids: list[str] | None = None,
 ) -> tuple[Dataset, dict, list, set]:
     """Copy source dataset with columns, rows, and cells.
 
@@ -1005,6 +978,8 @@ def _copy_source_dataset(
     source_columns = Column.objects.filter(
         dataset=source_dataset, deleted=False
     ).exclude(source__in=EXCLUDED_SCENARIO_SOURCES)
+    if selected_column_ids:
+        source_columns = source_columns.filter(id__in=selected_column_ids)
 
     existing_column_names = {col.name for col in source_columns}
 
@@ -1411,7 +1386,13 @@ def _create_dataset_scenario_sync(
             # PHASE 1: Copy source dataset
             # ========================================
             new_dataset, column_id_mapping, new_columns, existing_column_names = (
-                _copy_source_dataset(source_dataset, scenario, user, mode)
+                _copy_source_dataset(
+                    source_dataset,
+                    scenario,
+                    user,
+                    mode,
+                    selected_column_ids=validated_data.get("selected_column_ids"),
+                )
             )
 
             # Bulk create the copied source columns

@@ -60,7 +60,7 @@ export default function DocChip({ mediaRef }) {
       >
         <Iconify
           icon={pdf ? "solar:document-text-linear" : "solar:document-linear"}
-          width={16}
+          width={14}
           sx={{
             color: pdf ? "status.danger.fg" : "text.secondary",
             flexShrink: 0,
