@@ -53,7 +53,7 @@ const SpanMetricBadges = ({ entry, visibleMetrics }) => {
               ? { "data-span-metric": key }
               : { "data-span-metric-empty": key })}
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: count ? "text.secondary" : "text.disabled",
             display: "inline-flex",
             alignItems: "center",

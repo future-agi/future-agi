@@ -59,7 +59,7 @@ export default function BehaviourSection({
     >
       <Iconify
         icon="solar:alt-arrow-down-linear"
-        width={14}
+        width={13}
         sx={{ transform: open ? "rotate(180deg)" : "none" }}
       />
     </IconButton>

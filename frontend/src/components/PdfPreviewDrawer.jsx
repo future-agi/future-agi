@@ -173,7 +173,7 @@ const PdfPreviewDrawer = () => {
                 p: 4,
                 bgcolor: "background.paper",
                 fontFamily: "monospace",
-                fontSize: "12px",
+                fontSize: "11px",
                 lineHeight: 1.8,
                 whiteSpace: "pre-wrap",
                 wordBreak: "break-word",
@@ -389,8 +389,8 @@ const PdfPreviewDrawer = () => {
               <SvgColor
                 src="/assets/icons/action_buttons/ic_download.svg"
                 sx={{
-                  width: 20,
-                  height: 20,
+                  width: 18,
+                  height: 18,
                   color: "text.primary",
                 }}
               />

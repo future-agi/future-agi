@@ -100,7 +100,7 @@ const ConfiguredEvalCard = ({ evalItem, onRemove }) => {
         onClick={onRemove}
         sx={{ p: 0.25, color: "text.secondary" }}
       >
-        <Iconify icon="solar:close-linear" width={16} />
+        <Iconify icon="solar:close-linear" width={14} />
       </IconButton>
     </Box>
   );
@@ -355,7 +355,7 @@ const NewTaskDrawerV2 = ({
               <Typography
                 variant="h6"
                 fontWeight={600}
-                sx={{ fontSize: "16px" }}
+                sx={{ fontSize: "14px" }}
               >
                 New Task
               </Typography>
@@ -365,13 +365,13 @@ const NewTaskDrawerV2 = ({
                 color="primary"
                 target="_blank"
                 rel="noopener noreferrer"
-                sx={{ fontSize: "12px" }}
+                sx={{ fontSize: "11px" }}
               >
                 Learn more
               </Link>
             </Box>
             <IconButton onClick={handleClose} sx={{ p: 0.5 }}>
-              <Iconify icon="solar:close-linear" width={20} />
+              <Iconify icon="solar:close-linear" width={18} />
             </IconButton>
           </Box>
 
@@ -488,7 +488,7 @@ const NewTaskDrawerV2 = ({
                         disabled={!isProjectSelected}
                         onClick={() => setEvalPickerOpen(true)}
                         startIcon={
-                          <Iconify icon="solar:add-linear" width={16} />
+                          <Iconify icon="solar:add-linear" width={14} />
                         }
                         sx={{
                           alignSelf: "flex-start",
@@ -501,7 +501,7 @@ const NewTaskDrawerV2 = ({
                         <Typography
                           variant="caption"
                           color="text.secondary"
-                          sx={{ fontSize: "12px" }}
+                          sx={{ fontSize: "11px" }}
                         >
                           Select a project first to add evaluations.
                         </Typography>
@@ -538,7 +538,7 @@ const NewTaskDrawerV2 = ({
                             <Typography
                               variant="body2"
                               color="text.disabled"
-                              sx={{ fontSize: "12px" }}
+                              sx={{ fontSize: "11px" }}
                             >
                               No evaluations added yet
                             </Typography>

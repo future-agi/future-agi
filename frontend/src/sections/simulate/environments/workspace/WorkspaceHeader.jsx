@@ -140,7 +140,7 @@ export default function WorkspaceHeader({
           }
           sx={{ color: "text.subtitle" }}
         >
-          <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+          <Iconify icon="solar:alt-arrow-left-linear" width={14} />
         </IconButton>
       </CustomTooltip>
 
@@ -165,7 +165,7 @@ export default function WorkspaceHeader({
                   variant="badge"
                   size="sm"
                   dot={false}
-                  icon={<Iconify icon="solar:lock-keyhole-linear" width={12} />}
+                  icon={<Iconify icon="solar:lock-keyhole-linear" width={11} />}
                 />
               </span>
             </CustomTooltip>
@@ -188,7 +188,7 @@ export default function WorkspaceHeader({
                   onClick={() => setRenameOpen(true)}
                   sx={{ color: "text.subtitle" }}
                 >
-                  <Iconify icon="solar:pen-linear" width={15} />
+                  <Iconify icon="solar:pen-linear" width={14} />
                 </IconButton>
               </span>
             </CustomTooltip>
@@ -227,7 +227,7 @@ export default function WorkspaceHeader({
                     size="small"
                     variant="outlined"
                     icon={
-                      <Iconify icon="solar:lock-keyhole-linear" width={12} />
+                      <Iconify icon="solar:lock-keyhole-linear" width={11} />
                     }
                     label={`${lockedRepeats} repeat${lockedRepeats === 1 ? "" : "s"}`}
                   />

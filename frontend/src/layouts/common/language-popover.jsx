@@ -47,11 +47,11 @@ export default function LanguagePopover() {
         startIcon={
           <Iconify
             icon={currentLang.icon}
-            width={16}
+            width={14}
             sx={{ borderRadius: 0.5 }}
           />
         }
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         sx={{
           minWidth: 0,
           px: 1.25,
@@ -109,7 +109,7 @@ export default function LanguagePopover() {
           >
             <Iconify
               icon={option.icon}
-              width={20}
+              width={18}
               sx={{ borderRadius: 0.5, flexShrink: 0 }}
             />
             <Typography

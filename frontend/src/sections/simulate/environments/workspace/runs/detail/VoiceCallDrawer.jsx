@@ -65,7 +65,7 @@ function StatePane({ children, onClose }) {
         onClick={onClose}
         sx={{ position: "absolute", top: 8, right: 8, color: "text.subtitle" }}
       >
-        <Iconify icon="solar:close-linear" width={18} />
+        <Iconify icon="solar:close-linear" width={16} />
       </IconButton>
       {children}
     </Stack>
@@ -357,7 +357,7 @@ export default function VoiceCallDrawer({
       <StatePane onClose={onClose}>
         <Iconify
           icon="solar:danger-triangle-linear"
-          width={22}
+          width={20}
           sx={{ color: "text.subtitle" }}
         />
         <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
@@ -367,17 +367,20 @@ export default function VoiceCallDrawer({
     );
   }
 
+  const processingSkipReason =
+    data?.processing_skipped &&
+    data.processing_skip_reason &&
+    data.processing_skip_reason !== task.outcomeReason
+      ? data.processing_skip_reason
+      : null;
+
   return (
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
-      {task.outcomeReason || data?.processing_skipped ? (
+      {task.outcomeReason || processingSkipReason ? (
         // The paper sizes to the drawer's own (draggable) width: the banner wraps to it, never sets it.
         <Box sx={{ pt: 1.5, contain: "inline-size" }}>
           <OutcomeReason reason={task.outcomeReason} />
-          <OutcomeReason
-            reason={
-              data?.processing_skipped ? data.processing_skip_reason : null
-            }
-          />
+          <OutcomeReason reason={processingSkipReason} />
         </Box>
       ) : null}
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>

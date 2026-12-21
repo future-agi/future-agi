@@ -176,7 +176,7 @@ describe("ScenariosStep", () => {
     const rowHeight = () =>
       getComputedStyle(document.querySelector("tbody tr[aria-label^='Open ']"))
         .height;
-    expect(rowHeight()).toBe("48px");
+    expect(rowHeight()).toBe("44px");
     for (const [name, height] of [
       ["Medium", "80px"],
       ["Large", "100px"],

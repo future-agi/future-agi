@@ -60,8 +60,8 @@ export default function RunAgainMenu({
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={anchor ? "true" : undefined}
-        startIcon={<Iconify icon="solar:refresh-linear" width={15} />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         onClick={(event) => setAnchor(event.currentTarget)}
       >
         Run again
@@ -77,7 +77,7 @@ export default function RunAgainMenu({
         {failed.length > 0 && (
           <MenuItem onClick={pick(() => onRerun("failed", runTrials, failed))}>
             <ListItemIcon>
-              <Iconify icon="solar:restart-linear" width={16} />
+              <Iconify icon="solar:restart-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               {...itemText}
@@ -89,7 +89,7 @@ export default function RunAgainMenu({
         {flaky.length > 0 && (
           <MenuItem onClick={pick(() => onRerun("flaky", flakyTrials, flaky))}>
             <ListItemIcon>
-              <Iconify icon="solar:shuffle-linear" width={16} />
+              <Iconify icon="solar:shuffle-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               {...itemText}
@@ -100,7 +100,7 @@ export default function RunAgainMenu({
         )}
         <MenuItem onClick={pick(onRunAll)}>
           <ListItemIcon>
-            <Iconify icon="solar:play-linear" width={16} />
+            <Iconify icon="solar:play-linear" width={14} />
           </ListItemIcon>
           <ListItemText
             {...itemText}

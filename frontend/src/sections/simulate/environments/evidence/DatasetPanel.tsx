@@ -370,7 +370,7 @@ function DatasetList({
           >
             <Iconify
               icon="solar:database-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Box minWidth={0}>
@@ -631,7 +631,7 @@ function RowsPicker({
       >
         <Iconify
           icon="solar:info-circle-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.tertiary" }}
         />
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>

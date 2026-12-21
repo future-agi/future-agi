@@ -31,7 +31,7 @@ import {
 } from "./live/liveModel";
 
 const row = { direction: "row", alignItems: "center", gap: 1 };
-const small = { typography: "s1", fontSize: 11, color: "text.secondary" };
+const small = { typography: "s1", fontSize: 10, color: "text.secondary" };
 const right = { textAlign: "right", whiteSpace: "nowrap" };
 const pageSize = 50;
 const capital = (word) => word.charAt(0).toUpperCase() + word.slice(1);
@@ -115,7 +115,7 @@ function Cells({
           py: 0.5,
           textAlign: "center",
           borderRadius: "3px",
-          fontSize: 11,
+          fontSize: 10,
           fontWeight: cell?.all ? 600 : undefined,
           bgcolor: fill,
           color: known ? "text.primary" : "text.disabled",
@@ -273,7 +273,7 @@ function TopicGrid({
                 variant="s1"
                 noWrap
                 key={i}
-                sx={{ textAlign: "center", fontSize: 11 }}
+                sx={{ textAlign: "center", fontSize: 10 }}
               >
                 {label}
               </Typography>

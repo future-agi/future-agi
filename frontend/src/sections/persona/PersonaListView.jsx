@@ -227,7 +227,7 @@ const PersonaListView = ({
         cell: ({ row }) => (
           <OverflowCellText
             text={row.original?.name}
-            sx={{ fontWeight: 500, fontSize: "12px" }}
+            sx={{ fontWeight: 500, fontSize: "11px" }}
           />
         ),
       },
@@ -242,7 +242,7 @@ const PersonaListView = ({
         cell: ({ getValue }) => (
           <OverflowCellText
             text={getValue() || "—"}
-            sx={{ fontSize: "12px", color: "text.secondary" }}
+            sx={{ fontSize: "11px", color: "text.secondary" }}
           />
         ),
       },
@@ -270,9 +270,9 @@ const PersonaListView = ({
                     ? "solar:microphone-3-bold"
                     : "solar:chat-round-line-bold"
                 }
-                width={12}
+                width={11}
               />
-              <Typography variant="body2" sx={{ fontSize: "12px" }}>
+              <Typography variant="body2" sx={{ fontSize: "11px" }}>
                 {isVoice ? "Voice" : "Chat"}
               </Typography>
             </Box>
@@ -308,7 +308,7 @@ const PersonaListView = ({
               <OverflowCellText
                 text={displayed.join(" · ")}
                 detail={remaining > 0 ? every : undefined}
-                sx={{ fontSize: "12px", color: "text.primary" }}
+                sx={{ fontSize: "11px", color: "text.primary" }}
               />
               {remaining > 0 && (
                 <CustomTooltip
@@ -322,7 +322,7 @@ const PersonaListView = ({
                   <Typography
                     variant="body2"
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.tertiary",
                       flexShrink: 0,
                       fontVariantNumeric: "tabular-nums",
@@ -358,17 +358,17 @@ const PersonaListView = ({
                   sx={{
                     width: 24,
                     height: 24,
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: 600,
                   }}
                 >
                   {isSystem ? (
-                    <Iconify icon="solar:shield-check-bold" width={14} />
+                    <Iconify icon="solar:shield-check-bold" width={13} />
                   ) : (
                     getInitials(name)
                   )}
                 </Avatar>
-                <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+                <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
                   {name}
                 </Typography>
               </Box>
@@ -394,7 +394,7 @@ const PersonaListView = ({
               <OverflowCellText
                 text={formatDistanceToNow(date, { addSuffix: true })}
                 detail={format(date, "dd-MM-yyyy, h:mm a")}
-                sx={{ fontSize: "12px" }}
+                sx={{ fontSize: "11px" }}
               />
             );
           } catch {
@@ -430,7 +430,7 @@ const PersonaListView = ({
                         }}
                         sx={{ color: "text.secondary" }}
                       >
-                        <Iconify icon="solar:play-linear" width={16} />
+                        <Iconify icon="solar:play-linear" width={14} />
                       </IconButton>
                     </Tooltip>
                     {canCreate && (
@@ -444,7 +444,7 @@ const PersonaListView = ({
                           }}
                           sx={{ color: "text.secondary" }}
                         >
-                          <Iconify icon="solar:copy-linear" width={16} />
+                          <Iconify icon="solar:copy-linear" width={14} />
                         </IconButton>
                       </Tooltip>
                     )}
@@ -463,7 +463,7 @@ const PersonaListView = ({
                           }}
                           sx={{ color: "text.secondary" }}
                         >
-                          <Iconify icon="solar:pen-linear" width={16} />
+                          <Iconify icon="solar:pen-linear" width={14} />
                         </IconButton>
                       </Tooltip>
                     )}
@@ -632,8 +632,8 @@ const PersonaListView = ({
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:filter-linear" width={16} />}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          startIcon={<Iconify icon="solar:filter-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
           onClick={(e) => setFilterAnchorEl(e.currentTarget)}
           sx={{
             borderColor: activeFilterCount > 0 ? "primary.main" : "divider",
@@ -645,7 +645,7 @@ const PersonaListView = ({
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:list-check-bold" width={16} />}
+          startIcon={<Iconify icon="solar:list-check-bold" width={14} />}
           onClick={(e) => setColumnsAnchorEl(e.currentTarget)}
           sx={{
             borderColor: hiddenColumns.length > 0 ? "primary.main" : "divider",
@@ -691,7 +691,7 @@ const PersonaListView = ({
                 variant="contained"
                 color="primary"
                 disabled={!canCreate}
-                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={() => {
                   if (onCreatePersona) {
                     onCreatePersona();

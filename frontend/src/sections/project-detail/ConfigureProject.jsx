@@ -358,7 +358,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                       }}
                     >
                       <Typography
-                        fontSize={"12px"}
+                        fontSize={"11px"}
                         typography={"s2_1"}
                         fontWeight={"fontWeightRegular"}
                         color={"text.secondary"}

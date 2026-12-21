@@ -549,7 +549,7 @@ export default function ContainerImageForm({
                           ? "solar:alt-arrow-up-linear"
                           : "solar:alt-arrow-down-linear"
                       }
-                      width={14}
+                      width={13}
                     />
                   }
                   sx={{
@@ -619,7 +619,7 @@ export default function ContainerImageForm({
                         ? "solar:alt-arrow-up-linear"
                         : "solar:alt-arrow-down-linear"
                     }
-                    width={14}
+                    width={13}
                   />
                 }
                 sx={{

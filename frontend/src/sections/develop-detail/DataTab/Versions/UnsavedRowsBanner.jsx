@@ -44,7 +44,7 @@ const UnsavedRowsBanner = ({
     >
       <Iconify
         icon="solar:danger-triangle-linear"
-        width={16}
+        width={14}
         sx={{ color: "warning.dark", flexShrink: 0 }}
       />
       <Stack sx={{ flex: 1, minWidth: 0 }}>

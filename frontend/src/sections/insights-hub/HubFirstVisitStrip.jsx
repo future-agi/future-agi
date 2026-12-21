@@ -138,7 +138,7 @@ export default function HubFirstVisitStrip({ onHide, children }) {
             onClick={hide}
             sx={{ color: "text.disabled" }}
           >
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </CustomTooltip>
       </Box>

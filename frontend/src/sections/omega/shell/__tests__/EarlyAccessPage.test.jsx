@@ -199,18 +199,18 @@ describe("Settings → Early access", () => {
     expect(screen.queryByTestId("page-404")).toBeNull();
   });
 
-  it("sets its title at 16/600 and its intro at 13/400", async () => {
+  it("sets its title at 14/600 and its intro at 12/400", async () => {
     vi.spyOn(axios, "get").mockResolvedValue({
       data: { can_request: true, products: [row("hub", "Omega Hub")] },
     });
     renderPage();
     await screen.findByText("Omega Hub");
     expect(screen.getByText("Early access")).toHaveStyle({
-      fontSize: "16px",
+      fontSize: "14px",
       fontWeight: "600",
     });
     expect(screen.getByText(INTRO)).toHaveStyle({
-      fontSize: "13px",
+      fontSize: "12px",
       fontWeight: "400",
     });
   });

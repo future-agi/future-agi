@@ -204,7 +204,7 @@ const SaveAndCommit = ({ open, onClose, data, promptName, askName }) => {
               InputProps={{ disableUnderline: true }}
               sx={{
                 flexGrow: 1,
-                fontSize: "16px",
+                fontSize: "14px",
                 "& .MuiInputBase-input": {
                   padding: 0,
                 },

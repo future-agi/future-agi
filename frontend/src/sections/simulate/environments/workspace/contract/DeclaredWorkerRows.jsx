@@ -13,7 +13,7 @@ const CHIP_SX = {
   typography: "s3",
   fontWeight: 500,
   fontFamily: MONO_FONT,
-  lineHeight: "18px",
+  lineHeight: "16px",
   whiteSpace: "nowrap",
 };
 
@@ -36,7 +36,7 @@ export default function DeclaredWorkerRows({ workers }) {
           <Stack direction="row" alignItems="center" spacing={1.5}>
             <Iconify
               icon="solar:users-group-rounded-linear"
-              width={15}
+              width={14}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Typography sx={{ typography: "s1", fontWeight: 500 }}>

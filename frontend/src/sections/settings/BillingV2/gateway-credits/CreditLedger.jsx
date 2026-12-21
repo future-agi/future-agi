@@ -282,7 +282,7 @@ export default function CreditLedger() {
                       sx={{
                         minWidth: col.minWidth,
                         whiteSpace: "nowrap",
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                         color: "text.secondary",
                         bgcolor: "background.paper",
@@ -347,7 +347,7 @@ export default function CreditLedger() {
                           sx={{
                             minWidth: col.minWidth,
                             whiteSpace: "nowrap",
-                            fontSize: 12,
+                            fontSize: 11,
                             color: "text.primary",
                             borderBottom: 1,
                             borderColor: "divider",

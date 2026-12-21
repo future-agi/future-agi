@@ -307,7 +307,7 @@ export default function PairwiseCard({
         >
           <Iconify
             icon="solar:cpu-bolt-linear"
-            width={16}
+            width={14}
             sx={{ color: "info.main", mt: "2px", flexShrink: 0 }}
           />
           <Typography typography="s2" color="text.primary">

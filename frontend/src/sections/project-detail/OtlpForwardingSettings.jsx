@@ -185,7 +185,7 @@ const OtlpForwardingSettings = ({ projectId }) => {
                 setRows((prev) => prev.filter((_, i) => i !== index));
               }}
             >
-              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
             </IconButton>
           </Box>
         ))}
