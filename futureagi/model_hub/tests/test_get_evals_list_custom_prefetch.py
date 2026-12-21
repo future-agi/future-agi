@@ -59,9 +59,7 @@ class TestGetEvalsListCustomPrefetch:
         assert resp_user_built.status_code == status.HTTP_200_OK, resp_user_built.data
         assert resp_all.status_code == status.HTTP_200_OK, resp_all.data
 
-        search_names = {
-            item["name"] for item in resp_search.data["result"]["evals"]
-        }
+        search_names = {item["name"] for item in resp_search.data["result"]["evals"]}
         user_built_names = {
             item["name"] for item in resp_user_built.data["result"]["evals"]
         }
