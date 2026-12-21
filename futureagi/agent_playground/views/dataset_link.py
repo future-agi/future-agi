@@ -17,6 +17,7 @@ from agent_playground.serializers.dataset_link import (
     DeleteRowsSerializer,
     ExecuteRequestSerializer,
 )
+from agent_playground.serializers.graph import max_concurrent_nodes_error_message
 from agent_playground.services.dataset_bridge import (
     _get_exposed_input_display_names,
     execute_rows,
@@ -370,10 +371,16 @@ class GraphDatasetViewSet(GenericViewSet):
 
             serializer = self.get_serializer(data=request.data)
             if not serializer.is_valid():
+                errors = serializer.errors
+                if isinstance(errors, dict) and errors.get("max_concurrent_nodes"):
+                    return self._gm.bad_request(
+                        max_concurrent_nodes_error_message(errors)
+                    )
                 return self._gm.bad_request(serializer.errors)
 
             row_ids = serializer.validated_data.get("row_ids")
             task_queue = serializer.validated_data.get("task_queue")
+            max_concurrent_nodes = serializer.validated_data.get("max_concurrent_nodes")
             dataset = graph_dataset.dataset
 
             if row_ids is not None:
@@ -393,11 +400,15 @@ class GraphDatasetViewSet(GenericViewSet):
                 status=GraphVersionStatus.ACTIVE,
             )
 
+            if max_concurrent_nodes is None:
+                max_concurrent_nodes = graph_dataset.graph.max_concurrent_nodes
+
             execution_ids = execute_rows(
                 graph_version=graph_version,
                 dataset=dataset,
                 row_ids=row_ids,
                 task_queue=task_queue,
+                max_concurrent_nodes=max_concurrent_nodes,
             )
 
             return self._gm.create_response({"execution_ids": execution_ids})

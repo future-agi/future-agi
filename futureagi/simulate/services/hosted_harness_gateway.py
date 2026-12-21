@@ -13,6 +13,7 @@ import ipaddress
 import itertools
 import json
 import logging
+import math
 import os
 import posixpath
 import queue
@@ -97,6 +98,7 @@ from simulate.services.code_archives import (
     stored_commit_archive,
 )
 from simulate.services.harness_alk_features import alk_features
+from simulate.services.harness_build_overrides import NATIVE_PYTHONS
 from simulate.services.harness_credential_probes import (
     AGENTCC_BASE_ALIASES,
     AGENTCC_DEFAULT_HOST,
@@ -232,8 +234,12 @@ from simulate.services.sandbox_admission import (
     upsert_waiting_slot,
 )
 from simulate.services.source_fingerprint import SourceFingerprint, path_order
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import (
+    get_private_object,
+    put_private_object,
+    stat_private_object,
+)
+from tfc.utils.storage_client import get_storage_client
 
 logger = logging.getLogger("simulate.hosted_harness_gateway")
 
@@ -308,11 +314,15 @@ _CHAT_RUNTIME_PATH = (
     "/usr/sbin:/usr/bin:/sbin:/bin"
 )
 _CHAT_POLICY_PATH = "/run/futureagi/chat-capabilities.yaml"
+# The execution-scoped authoring key (harness_authoring_meter.bind_authoring_key). Only
+# authoring processes receive it; ALK uses it only while keeping an authoring ledger.
+AUTHORING_KEY_ENV = "ALK_AUTHORING_GATEWAY_API_KEY"
 # The platform model routing a long-lived ALK process in a sandbox runs with.
 MODEL_ROUTING_EXPORTS = frozenset(
     {
         "ALK_HARNESS",
         "ALK_HARNESS_MODEL",
+        "ALK_AUTHORING_GATEWAY_API_KEY",
         "AGENTCC_BASE_URL",
         "AGENTCC_API_KEY",
         "ALK_CLAUDE_GATEWAY_URL",
@@ -5133,7 +5143,8 @@ _OTEL_EXPORT_NAMES = frozenset(
     {"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}
 )
 # Customer Future AGI URLs or credentials conflict with traceAI export because
-# simulation_mark.customer_code_environment sets FI_BASE_URL to the collector host.
+# simulation_mark.customer_code_environment sets FI_TRACES_URL and FI_BASE_URL
+# to the collector host (FI_TRACES_URL for newer traceAI, FI_BASE_URL for older).
 _TRACEAI_CUSTOMER_FI_EXACT = frozenset(
     {"FI_BASE_URL", "FI_TRACES_URL", "FI_API_KEY", "FI_SECRET_KEY"}
 )
@@ -5155,7 +5166,7 @@ _QUIET_EXPORT_REASONS = frozenset(
         "not_instrumented",
     }
 )
-_MARK_NAME = re.compile(r"(OTEL_|FI_SIMULATION_|FI_BASE_URL$)[A-Z0-9_]*")
+_MARK_NAME = re.compile(r"(OTEL_|FI_SIMULATION_|FI_TRACES_URL$|FI_BASE_URL$)[A-Z0-9_]*")
 # Credentials ride as sandbox secrets; a document that named them would put them in job.json.
 _MARK_FORBIDDEN_NAMES = frozenset(
     {
@@ -6490,6 +6501,21 @@ _PYTHON_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
     "pypi.org",
     "files.pythonhosted.org",
 )
+_PYTHON_DOWNLOAD_EGRESS_DOMAINS: tuple[str, ...] = (
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+)
+_BUNDLED_PYTHON_MINORS: tuple[tuple[int, int], ...] = tuple(
+    sorted(
+        (int(major), int(minor))
+        for major, minor in (ver.split(".", 1) for ver in NATIVE_PYTHONS)
+    )
+)
+_PYTHON_SPEC_CLAUSE_RE = re.compile(
+    r"^(==|!=|<=|>=|~=|<|>)?\s*(\d+)\.(\d+)(?:\.(\d+|\*))?$"
+)
+_PYTHON_RUNTIME_LANGUAGES: frozenset[str] = frozenset({"python", "python3", "py"})
 _NODE_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
     "registry.npmjs.org",
     "registry.yarnpkg.com",
@@ -6497,6 +6523,96 @@ _NODE_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
 _NODE_RUNTIME_LANGUAGES: frozenset[str] = frozenset(
     {"node", "nodejs", "javascript", "js", "typescript", "ts"}
 )
+
+
+def _bundled_python_satisfies(spec: str) -> bool:
+    """True when at least one bundled Python minor satisfies ``spec``.
+
+    Comparisons are evaluated at the ``(major, minor)`` level only; patch-level
+    pins (for example ``3.12.4`` or ``~=3.12.1``) match the bundled interpreter
+    for that minor rather than checking the exact bundled patch release.
+    """
+    raw = spec.strip()
+    if not raw:
+        return True
+    if raw.endswith("+") and not any(ch in raw for ch in "<>=!~,*"):
+        raw = f">={raw[:-1].strip()}"
+    clauses = [part.strip() for part in raw.split(",") if part.strip()]
+    if not clauses:
+        return True
+    parsed: list[tuple[str, tuple[int, int], str | None]] = []
+    for clause in clauses:
+        match = _PYTHON_SPEC_CLAUSE_RE.fullmatch(clause)
+        if not match:
+            return True
+        op, maj, minor, patch = match.groups()
+        parsed.append((op or "==", (int(maj), int(minor)), patch))
+
+    for candidate in _BUNDLED_PYTHON_MINORS:
+        ok = True
+        for op, target, patch in parsed:
+            if op == "==":
+                ok = candidate == target
+            elif op == "~=":
+                # PEP 440 compatible release: ~=X.Y means >=X.Y, ==X.*;
+                # ~=X.Y.Z means >=X.Y.Z, ==X.Y.* (compared at minor level).
+                if patch and patch != "*":
+                    ok = candidate == target
+                else:
+                    ok = candidate[0] == target[0] and candidate[1] >= target[1]
+            elif op == "!=":
+                ok = candidate != target
+            elif op == ">=":
+                ok = candidate >= target
+            elif op == ">":
+                ok = (
+                    candidate >= target
+                    if patch and patch != "*"
+                    else candidate > target
+                )
+            elif op == "<=":
+                ok = candidate <= target
+            elif op == "<":
+                ok = (
+                    candidate <= target
+                    if patch and patch not in ("*", "0")
+                    else candidate < target
+                )
+            if not ok:
+                break
+        if ok:
+            return True
+    return False
+
+
+def _code_agent_requires_python_download(payload: Mapping[str, Any] | None) -> bool:
+    """True when a Python agent declares a version outside bundled Python minors."""
+    if not isinstance(payload, Mapping):
+        return False
+    if _code_agent_runtime_language(payload) not in _PYTHON_RUNTIME_LANGUAGES:
+        return False
+    metadata = payload.get("metadata")
+    candidates: list[Any] = []
+    if isinstance(metadata, Mapping):
+        code_agent = metadata.get("code_agent")
+        if isinstance(code_agent, Mapping):
+            runtime = code_agent.get("runtime")
+            if isinstance(runtime, Mapping):
+                candidates.append(runtime.get("version"))
+                candidates.append(runtime.get("python_version"))
+        meta_runtime = metadata.get("runtime")
+        if isinstance(meta_runtime, Mapping):
+            candidates.append(meta_runtime.get("version"))
+            candidates.append(meta_runtime.get("python_version"))
+        candidates.append(metadata.get("python_version"))
+    payload_runtime = payload.get("runtime")
+    if isinstance(payload_runtime, Mapping):
+        candidates.append(payload_runtime.get("version"))
+        candidates.append(payload_runtime.get("python_version"))
+    for raw in candidates:
+        if isinstance(raw, str) and raw.strip():
+            return not _bundled_python_satisfies(raw)
+    return False
 
 
 def _code_agent_runtime_language(payload: Mapping[str, Any] | None) -> str:
@@ -6525,12 +6641,18 @@ def _code_agent_runtime_language(payload: Mapping[str, Any] | None) -> str:
     return "python"
 
 
-def _default_package_install_egress_domains(language: str | None = None) -> list[str]:
+def _default_package_install_egress_domains(
+    language: str | None = None,
+    *,
+    include_python_downloads: bool = False,
+) -> list[str]:
     """Return minimal package index hosts for the detected runtime language."""
     hosts = list(_PYTHON_PACKAGE_EGRESS_DOMAINS)
     normalized = (language or "python").strip().lower()
     if normalized in _NODE_RUNTIME_LANGUAGES:
         hosts.extend(_NODE_PACKAGE_EGRESS_DOMAINS)
+    elif include_python_downloads and normalized in _PYTHON_RUNTIME_LANGUAGES:
+        hosts.extend(_PYTHON_DOWNLOAD_EGRESS_DOMAINS)
     return hosts
 
 
@@ -6592,6 +6714,7 @@ def _authoring_egress_domains(
     job: Any = None,
     language: str | None = None,
     include_source_hosts: bool = True,
+    include_python_downloads: bool | None = None,
 ) -> list[str]:
     """What authoring reaches: the source host, AgentCC and package indexes.
 
@@ -6599,10 +6722,14 @@ def _authoring_egress_domains(
     Daytona caps the domain allow list at 20 entries, so this stays focused and excludes
     call-time media domains (LiveKit/Deepgram) that only the execution sandbox needs.
     """
+    job_payload = getattr(job, "payload", None) if job is not None else None
     resolved_language = language or (
-        _code_agent_runtime_language(getattr(job, "payload", None))
-        if job is not None
-        else "python"
+        _code_agent_runtime_language(job_payload) if job is not None else "python"
+    )
+    needs_python_download = (
+        _code_agent_requires_python_download(job_payload)
+        if include_python_downloads is None
+        else bool(include_python_downloads)
     )
     source_hosts = (
         [
@@ -6615,10 +6742,17 @@ def _authoring_egress_domains(
         if include_source_hosts
         else []
     )
-    default_authoring_egress = [
-        *source_hosts,
-        *_default_package_install_egress_domains(resolved_language),
-    ]
+    default_authoring_egress = list(
+        dict.fromkeys(
+            [
+                *source_hosts,
+                *_default_package_install_egress_domains(
+                    resolved_language,
+                    include_python_downloads=needs_python_download,
+                ),
+            ]
+        )
+    )
     gateway_host = next(
         iter(
             _platform_egress_hosts(
@@ -6655,7 +6789,11 @@ def _authoring_egress_domains(
     return allowed_domains
 
 
-def _package_install_egress_domains(*, language: str | None = None) -> list[str]:
+def _package_install_egress_domains(
+    *,
+    language: str | None = None,
+    include_python_downloads: bool = False,
+) -> list[str]:
     """The package index hosts a code agent's build installs from.
 
     Defaults are derived from the detected runtime language (PyPI for Python; PyPI plus
@@ -6664,7 +6802,9 @@ def _package_install_egress_domains(*, language: str | None = None) -> list[str]
     ``ALK_HOSTED_EXTRA_PACKAGE_EGRESS_DOMAINS`` extends the resolved hosts without
     discarding defaults.
     """
-    defaults = _default_package_install_egress_domains(language)
+    defaults = _default_package_install_egress_domains(
+        language, include_python_downloads=include_python_downloads
+    )
     extra = _extra_package_install_egress_domains()
     configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
     if configured is None:
@@ -6721,6 +6861,7 @@ def _with_certify_egress(
     max_domains: int | None,
     language: str | None = None,
     include_source_hosts: bool = True,
+    include_python_downloads: bool = False,
 ) -> set[str]:
     """A cache miss certifies in the run sandbox, so it also needs authoring's egress."""
     authoring_hosts = _authoring_egress_domains(
@@ -6729,6 +6870,7 @@ def _with_certify_egress(
         provider_profile=False,
         language=language,
         include_source_hosts=include_source_hosts,
+        include_python_downloads=include_python_downloads,
     )
     merged = _compact_egress_domains([*allowed_domains, *authoring_hosts])
     if max_domains is not None and len(merged) > max_domains:
@@ -6747,9 +6889,13 @@ def _with_package_install_egress(
     *,
     max_domains: int | None,
     language: str | None = None,
+    include_python_downloads: bool = False,
 ) -> set[str]:
     """A code agent's build installs its packages, so the run needs the index hosts."""
-    package_hosts = _package_install_egress_domains(language=language)
+    package_hosts = _package_install_egress_domains(
+        language=language,
+        include_python_downloads=include_python_downloads,
+    )
     if not package_hosts:
         # A configured override with no valid host leaves the run no index to install
         # from, so the run fails visibly rather than launching without one.
@@ -7779,6 +7925,13 @@ class HostedHarnessGateway:
         # attempt or sandbox is created, whether or not the pause is on (a permanently
         # disallowed destination gets a permanent 422 rather than a transient 503 pause).
         refuse_disallowed_destination(job.payload)
+        # A job whose provider calls back into the sandbox needs public ingress; one queued
+        # under a provider without it stops here, before source, attempt or sandbox.
+        from simulate.services.hosted_harness_ingress import (
+            refuse_callbacks_without_ingress,
+        )
+
+        refuse_callbacks_without_ingress(job.payload)
         # A run or rerun that would call over the platform LiveKit project stops while
         # it is paused, before source, attempt or sandbox. Its credential names resolve
         # `auto` as the egress policy does; resolve_authored_connector below only ever
@@ -8221,6 +8374,9 @@ class HostedHarnessGateway:
                     allowed_domains,
                     max_domains=self.client.max_egress_domains,
                     language=_code_agent_runtime_language(payload),
+                    include_python_downloads=_code_agent_requires_python_download(
+                        payload
+                    ),
                 )
             except HostedHarnessError as exc:
                 install_egress_error = exc
@@ -8319,6 +8475,9 @@ class HostedHarnessGateway:
                         max_domains=self.client.max_egress_domains,
                         language=_code_agent_runtime_language(payload),
                         include_source_hosts=_certify_include_source_hosts(payload),
+                        include_python_downloads=_code_agent_requires_python_download(
+                            payload
+                        ),
                     )
                 except HostedHarnessError as exc:
                     certify_egress_error = exc
@@ -8993,6 +9152,24 @@ class HostedHarnessGateway:
             bundle_cache.renew_certify_claim(job)
 
         try:
+            from simulate.services.harness_authoring_meter import (
+                authoring_preflight,
+                bind_authoring_key,
+            )
+
+            # The scoped key reaches the authoring steps only (see authoring_exports);
+            # the run phase keeps the simulator key for the customer and the judge.
+            bind_authoring_key(job, simulator_env, attempt=attempt)
+            # Re-cache with the scoped key added; keep the customer's secrets in the set.
+            cache_attempt_redaction_values(
+                attempt.id,
+                redaction_values(
+                    customer_secrets,
+                    secrets_map,
+                    simulator_env,
+                    extra=export_plan.redaction_values,
+                ),
+            )
             conversation = ensure_conversation(job)
             # A new attempt is chat's new home. Fence out whatever process held the previous
             # lease; chat starts here on demand once this attempt is running.
@@ -9065,9 +9242,18 @@ class HostedHarnessGateway:
                     authoring_secrets_path,
                 )
             simulator_env["ALK_SIMULATOR_FUNDING"] = "platform"
+            # The run phase reads this file for the customer's and the judge's model
+            # credentials. The scoped authoring key stays out of it: authoring steps get
+            # it from authoring_exports, the only channel it travels on.
             sandbox.fs.upload_file(
                 json.dumps(
-                    simulator_env, sort_keys=True, separators=(",", ":")
+                    {
+                        name: value
+                        for name, value in simulator_env.items()
+                        if name != AUTHORING_KEY_ENV
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
                 ).encode(),
                 _SIMULATOR_SECRETS_PATH,
             )
@@ -9185,6 +9371,9 @@ class HostedHarnessGateway:
             # The fallback authoring command precedes hosted_entrypoint. Export platform-owned
             # model routing, including the AgentCC credential needed to drive Gemini through the
             # Claude SDK. Customer target API keys remain in simulator-secrets.json.
+            # The scoped authoring key rides along to the whole chain, but only a process
+            # that keeps an authoring ledger uses it, and hosted_entrypoint (the run phase)
+            # drops it at start: its customer and judge stay on the simulator key.
             authoring_exports = {
                 name: value
                 for name, value in simulator_env.items()
@@ -9198,6 +9387,7 @@ class HostedHarnessGateway:
                     "AGENTCC_API_KEY",
                     "ALK_CLAUDE_GATEWAY_URL",
                     "ALK_CLAUDE_GATEWAY_API_KEY",
+                    "ALK_AUTHORING_GATEWAY_API_KEY",
                 }
             }
             authoring_exports["PATH"] = _CHAT_RUNTIME_PATH
@@ -9524,6 +9714,8 @@ class HostedHarnessGateway:
                     and (solvability := _solvability_step(job, dispatch_payload))
                 ):
                     steps.append(solvability)
+            if preflight := authoring_preflight(simulator_env):
+                steps.insert(0, SandboxCommandStep(preflight.removesuffix(" && ")))
             # Decided with the telephony above: a release run and a build that is not
             # reviewed end with the entrypoint.
             if runs_entrypoint:
@@ -9951,6 +10143,19 @@ class HostedHarnessGateway:
         )
         if capability is None:
             return None  # The attempt, not this chat, owns the shared sandbox.
+        from simulate.services.harness_authoring_meter import (
+            authoring_preflight,
+            bind_authoring_key,
+        )
+
+        bind_authoring_key(job, simulator_env, attempt=attempt, lease=capability.lease)
+        cache_attempt_redaction_values(
+            attempt.id,
+            (
+                *(cached_attempt_redaction_values(attempt.id) or ()),
+                *redaction_values(simulator_env),
+            ),
+        )
         sandbox.fs.upload_file(
             json.dumps(
                 capability.document, sort_keys=True, separators=(",", ":")
@@ -10014,6 +10219,7 @@ class HostedHarnessGateway:
                 "AGENTCC_API_KEY",
                 "ALK_CLAUDE_GATEWAY_URL",
                 "ALK_CLAUDE_GATEWAY_API_KEY",
+                "ALK_AUTHORING_GATEWAY_API_KEY",
                 "CLAUDE_CODE_USE_VERTEX",
             }
         }
@@ -10029,7 +10235,8 @@ class HostedHarnessGateway:
                 env=chat_exports,
                 command=(
                     "umask 077 && "
-                    "python -m fi.alk.harness.hosted_chat_entrypoint "
+                    + authoring_preflight(simulator_env)
+                    + "python -m fi.alk.harness.hosted_chat_entrypoint "
                     f"--job {reviewed_builds.controller_args(job)} --source /work/source "
                     "--workspace /work/authoring "
                     f"--capabilities {_CHAT_CAPABILITIES_PATH} "
@@ -10898,6 +11105,12 @@ class HostedHarnessGateway:
             )
             if capability is None:
                 return None
+            from simulate.services.harness_authoring_meter import (
+                authoring_preflight,
+                bind_authoring_key,
+            )
+
+            bind_authoring_key(job, simulator_env, lease=capability.lease)
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(workspace_archive, "/work/conversation.tar.gz")
             provider_hosts = _remote_browser_provider_hosts(
@@ -10991,7 +11204,8 @@ class HostedHarnessGateway:
                     # Settings go in the environment, never on the command line a process listing shows.
                     env=chat_exports,
                     command=(
-                        "python -m fi.alk.harness.hosted_chat_entrypoint "
+                        authoring_preflight(simulator_env)
+                        + "python -m fi.alk.harness.hosted_chat_entrypoint "
                         f"--job {reviewed_builds.PRIVATE_CONTROLLER_JOB if reviewed else '/work/job.json'} --source /work/source "
                         "--workspace /work/authoring "
                         f"--capabilities {_CHAT_CAPABILITIES_PATH} "
@@ -15027,7 +15241,7 @@ def _authoring_archive_for(job: HostedHarnessJob) -> bytes | None:
     if object_key:
         response = None
         try:
-            response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
+            response = get_private_object(object_key, client=get_storage_client())
             return response.read()
         except S3Error as exc:
             if exc.code != "NoSuchKey":
@@ -15923,7 +16137,7 @@ def _combined_spend(cli: Any, builder: Any) -> dict[str, Any] | None:
     """One attempt's spend from the build CLI's ledger and the builder chat's.
 
     A stage both ledgers name keeps the chat's under a ``chat:`` prefix: billing prices each
-    stage once by name and refuses an attempt whose stages share one.
+    stage once by name. Repeated snapshots within a source retain the same name.
     """
     if not isinstance(builder, dict):
         return cli if isinstance(cli, dict) else None
@@ -15931,6 +16145,20 @@ def _combined_spend(cli: Any, builder: Any) -> dict[str, Any] | None:
         return builder
     try:
         taken = {stage.get("stage") for stage in cli.get("stages") or []}
+        renamed = {}
+        builder_stages = []
+        for stage in builder.get("stages") or []:
+            name = stage.get("stage")
+            # Never turn an absent/blank stage name into a billable "chat:None".
+            if isinstance(name, str) and name.strip():
+                if name not in renamed:
+                    candidate = name
+                    while candidate in taken:
+                        candidate = f"chat:{candidate}"
+                    renamed[name] = candidate
+                    taken.add(candidate)
+                stage = {**stage, "stage": renamed[name]}
+            builder_stages.append(stage)
         return {
             "total_usd": float(cli.get("total_usd") or 0.0)
             + float(builder.get("total_usd") or 0.0),
@@ -15938,12 +16166,7 @@ def _combined_spend(cli: Any, builder: Any) -> dict[str, Any] | None:
             + int(builder.get("unpriced_turns") or 0),
             "stages": [
                 *(cli.get("stages") or []),
-                *(
-                    {**stage, "stage": f"chat:{stage.get('stage')}"}
-                    if stage.get("stage") in taken
-                    else stage
-                    for stage in builder.get("stages") or []
-                ),
+                *builder_stages,
             ],
         }
     except (AttributeError, TypeError, ValueError):
@@ -15958,15 +16181,27 @@ def _ledger_snapshot(ledger: Any) -> dict[str, Any] | None:
     try:
         total = float(ledger.get("total_usd") or 0.0)
         unpriced = int(ledger.get("unpriced_turns") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(total) or total < 0 or unpriced < 0:
         return None
     stages = ledger.get("stages") or []
     # _combined_spend reads every stage's name, so a stage it cannot read must not be kept.
-    if not isinstance(stages, list) or not all(
-        isinstance(stage, dict) and isinstance(stage.get("stage"), (str, type(None)))
-        for stage in stages
-    ):
+    if not isinstance(stages, list):
         return None
+    usable = [
+        {
+            **stage,
+            "stage": stage["stage"].strip()
+            if isinstance(stage.get("stage"), str)
+            else None,
+        }
+        for stage in stages
+        if isinstance(stage, dict) and isinstance(stage.get("stage"), (str, type(None)))
+    ]
+    if stages and not usable:
+        return None
+    stages = usable
     return {"total_usd": total, "unpriced_turns": unpriced, "stages": stages}
 
 
@@ -15981,10 +16216,13 @@ def _record_harness_spend(
 
     Per attempt because a retry's ledger starts at zero, so attempts are summed rather than
     maxed. The build CLI's ledger and the builder chat's are kept apart (``sources``): a read
-    that fails or finds no ledger leaves that ledger's last good snapshot, and within an
-    attempt each ledger only grows, so a reset ledger cannot erase an earlier read. The
-    attempt's figure combines the two snapshots.
+    that fails or finds no ledger leaves that ledger's last good snapshot. A snapshot with
+    fewer stage tokens than the kept one is a restarted process: the kept ledger is archived
+    in ``completed_sources`` and still billed. Token counts, not guest totals or prices,
+    decide this, so the poll never reads the billing configuration.
     """
+    from simulate.services.harness_usage import authoring_ledger_rank
+
     fresh = {
         name: snapshot
         for name, ledger in (("cli", cli), ("builder", builder))
@@ -16026,9 +16264,11 @@ def _record_harness_spend(
             kept = _ledger_snapshot(sources.get(name))
             if kept is None:
                 sources[name] = snapshot
-            elif snapshot["total_usd"] < kept["total_usd"]:
-                # A lower total indicates the in-sandbox process restarted with
-                # a fresh ledger; archive the earlier process total so it stays billed.
+            elif authoring_ledger_rank(snapshot) < authoring_ledger_rank(kept):
+                # Fewer stage tokens indicate the in-sandbox process restarted with a
+                # fresh ledger; archive the earlier ledger so it stays billed. Ranking on
+                # token counts keeps the poll pricing-free, and a forged guest total
+                # cannot replace billable stages with an empty ledger.
                 completed_sources.setdefault(name, []).append(kept)
                 sources[name] = snapshot
             else:
@@ -16046,7 +16286,7 @@ def _record_harness_spend(
         if not isinstance(held, dict):
             # Recorded before the ledgers were kept apart: only a combined figure to beat.
             try:
-                if float(mine.get("total_usd") or 0.0) > total:
+                if authoring_ledger_rank(mine) > authoring_ledger_rank(spend):
                     return False
             except (TypeError, ValueError):
                 pass
@@ -16929,7 +17169,7 @@ def rewrite_authoring_scenarios(
     client = get_storage_client()
     response = None
     try:
-        response = client.get_object(UPLOAD_BUCKET_NAME, object_key)
+        response = get_private_object(object_key, client=client)
         body = response.read()
     except Exception as exc:  # noqa: BLE001 - an archive we cannot read cannot take the edit
         logger.exception("could not read authoring archive for amend job=%s", job.id)
@@ -17014,7 +17254,7 @@ def rewrite_conversation_scenarios(job: HostedHarnessJob, suite: list[dict]) -> 
             continue
         response = None
         try:
-            response = client.get_object(UPLOAD_BUCKET_NAME, object_key)
+            response = get_private_object(object_key, client=client)
             body = response.read()
             rewritten = _rewritten_authoring_archive(body, suite)
             if rewritten is None:
@@ -17060,13 +17300,12 @@ def replace_conversation_workspace(
         f"{conversation.id}/{digest}.tar.gz"
     )
     client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=key,
-        data=io.BytesIO(body),
-        length=len(body),
+    put_private_object(
+        key,
+        io.BytesIO(body),
+        len(body),
         content_type="application/gzip",
+        client=client,
     )
     return HostedHarnessConversation.no_workspace_objects.filter(
         id=conversation.id,
@@ -17447,13 +17686,12 @@ def store_authoring_archive(
         f"harness-authoring/{job.organization_id}/{job.id}/{source_dir}{digest}.tar.gz"
     )
     client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=object_key,
-        data=io.BytesIO(body),
-        length=len(body),
+    put_private_object(
+        object_key,
+        io.BytesIO(body),
+        len(body),
         content_type="application/gzip",
+        client=client,
     )
     stage_outputs = (
         authoring_stage_outputs_from_archive(
@@ -17612,14 +17850,13 @@ def store_source_archive(
     if digest:
         metadata[_FINGERPRINT_METADATA] = digest
     client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=_source_object_key(organization.id, source_id),
-        data=io.BytesIO(body),
-        length=len(body),
+    put_private_object(
+        _source_object_key(organization.id, source_id),
+        io.BytesIO(body),
+        len(body),
         content_type="application/gzip",
         metadata=metadata,
+        client=client,
     )
     return {
         "source_id": source_id,
@@ -17632,8 +17869,9 @@ def store_source_archive(
 
 def _upload_metadata(organization_id: Any, source_id: Any, name: str) -> str | None:
     try:
-        stat = get_storage_client().stat_object(
-            UPLOAD_BUCKET_NAME, _source_object_key(organization_id, str(source_id))
+        stat = stat_private_object(
+            _source_object_key(organization_id, str(source_id)),
+            client=get_storage_client(),
         )
     except (MinioException, HTTPError, ValueError, ParseError) as exc:
         # minio raises the last two for some answers without a body it can read.
@@ -17681,7 +17919,7 @@ def load_source_archive(organization_id: Any, archive_artifact_id: Any) -> bytes
     key = _source_object_key(organization_id, source_id)
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        response = get_private_object(key, client=get_storage_client())
         return response.read()
     except HostedHarnessError:
         raise
