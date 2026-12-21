@@ -263,21 +263,18 @@ const CreateSyntheticDataView = ({
   });
 
   const { mutate: updateSyntheticData, isPending: isUpdating } = useMutation({
-    mutationFn: async (data) => {
+    mutationFn: (data) => {
+      const url = endpoints.develop.updateSyntheticDataset(dataset);
       updateAbortControllerRef.current?.abort();
       const controller = new AbortController();
       updateAbortControllerRef.current = controller;
-      try {
-        return await axios.put(
-          endpoints.develop.updateSyntheticDataset(dataset),
-          data.payload,
-          { signal: controller.signal },
-        );
-      } finally {
+      return Promise.resolve(
+        axios.put(url, data.payload, { signal: controller.signal }),
+      ).finally(() => {
         if (updateAbortControllerRef.current === controller) {
           updateAbortControllerRef.current = null;
         }
-      }
+      });
     },
     onSuccess: (res) => {
       const updatedDatasetId =
