@@ -19,9 +19,26 @@ from simulate.models import AgentDefinition, RunTest, Scenarios
 from simulate.models.test_execution import TestExecution
 from simulate.services.test_executor import TestExecutor
 from simulate.views.run_test import RunTestExecutionView, TestExecutionCancelView
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
 from tfc.settings import settings as app_settings
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
+
+
+def _post(view, path, organization, workspace, user, payload, **view_kwargs):
+    clear_workspace_context()
+    request = APIRequestFactory().post(path, payload, format="json")
+    request.organization = organization
+    request.workspace = workspace
+    force_authenticate(request, user=user)
+    set_workspace_context(workspace=workspace, organization=organization, user=user)
+    try:
+        return view.as_view()(request, **view_kwargs)
+    finally:
+        clear_workspace_context()
 
 
 @pytest.fixture
@@ -61,7 +78,7 @@ def test_temporal_flag_removed_from_settings():
 
 
 def test_execute_always_dispatches_to_temporal_without_flag(
-    user, sim_run_test, monkeypatch
+    organization, workspace, user, sim_run_test, monkeypatch
 ):
     run_test, scenario = sim_run_test
     monkeypatch.setattr(
@@ -79,22 +96,24 @@ def test_execute_always_dispatches_to_temporal_without_flag(
     )
     monkeypatch.setattr(TestExecutor, "execute_test", legacy_execute)
 
-    factory = APIRequestFactory()
-    request = factory.post(
+    response = _post(
+        RunTestExecutionView,
         f"/simulate/run-tests/{run_test.id}/execute/",
+        organization,
+        workspace,
+        user,
         {"scenario_ids": [str(scenario.id)]},
-        format="json",
+        run_test_id=str(run_test.id),
     )
-    force_authenticate(request, user=user)
-
-    response = RunTestExecutionView.as_view()(request, run_test_id=str(run_test.id))
 
     assert response.status_code == status.HTTP_200_OK, response.data
     start_workflow.assert_called_once()
     legacy_execute.assert_not_called()
 
 
-def test_execute_preserves_hosted_runner_precedence(user, sim_run_test, monkeypatch):
+def test_execute_preserves_hosted_runner_precedence(
+    organization, workspace, user, sim_run_test, monkeypatch
+):
     run_test, scenario = sim_run_test
     monkeypatch.setattr(
         "simulate.views.run_test.app_settings.HOSTED_RUNNER_ENABLED",
@@ -121,15 +140,15 @@ def test_execute_preserves_hosted_runner_precedence(user, sim_run_test, monkeypa
         native_start,
     )
 
-    factory = APIRequestFactory()
-    request = factory.post(
+    response = _post(
+        RunTestExecutionView,
         f"/simulate/run-tests/{run_test.id}/execute/",
+        organization,
+        workspace,
+        user,
         {"scenario_ids": [str(scenario.id)]},
-        format="json",
+        run_test_id=str(run_test.id),
     )
-    force_authenticate(request, user=user)
-
-    response = RunTestExecutionView.as_view()(request, run_test_id=str(run_test.id))
 
     assert response.status_code == status.HTTP_200_OK, response.data
     hosted_start.assert_called_once()
@@ -137,12 +156,12 @@ def test_execute_preserves_hosted_runner_precedence(user, sim_run_test, monkeypa
 
 
 def test_cancel_by_execution_id_always_dispatches_to_temporal(
-    user, sim_run_test, monkeypatch
+    organization, workspace, user, sim_run_test, monkeypatch
 ):
     run_test, _ = sim_run_test
     execution = TestExecution.objects.create(
         run_test=run_test,
-        status=TestExecution.ExecutionStatus.IN_PROGRESS,
+        status=TestExecution.ExecutionStatus.RUNNING,
         total_scenarios=1,
     )
     cancel_native = MagicMock(return_value=True)
@@ -160,16 +179,14 @@ def test_cancel_by_execution_id_always_dispatches_to_temporal(
     )
     monkeypatch.setattr(TestExecutor, "cancel_test", legacy_cancel)
 
-    factory = APIRequestFactory()
-    request = factory.post(
+    response = _post(
+        TestExecutionCancelView,
         f"/simulate/test-executions/{execution.id}/cancel/",
+        organization,
+        workspace,
+        user,
         {},
-        format="json",
-    )
-    force_authenticate(request, user=user)
-
-    response = TestExecutionCancelView.as_view()(
-        request, test_execution_id=str(execution.id)
+        test_execution_id=str(execution.id),
     )
 
     assert response.status_code == status.HTTP_200_OK, response.data
@@ -178,7 +195,7 @@ def test_cancel_by_execution_id_always_dispatches_to_temporal(
 
 
 def test_cancel_by_run_test_id_resolves_latest_execution_and_dispatches_temporal(
-    user, sim_run_test, monkeypatch
+    organization, workspace, user, sim_run_test, monkeypatch
 ):
     run_test, _ = sim_run_test
     older = TestExecution.objects.create(
@@ -191,7 +208,7 @@ def test_cancel_by_run_test_id_resolves_latest_execution_and_dispatches_temporal
     )
     latest = TestExecution.objects.create(
         run_test=run_test,
-        status=TestExecution.ExecutionStatus.IN_PROGRESS,
+        status=TestExecution.ExecutionStatus.RUNNING,
         total_scenarios=1,
     )
     cancel_native = MagicMock(return_value=True)
@@ -204,15 +221,15 @@ def test_cancel_by_run_test_id_resolves_latest_execution_and_dispatches_temporal
         MagicMock(return_value=False),
     )
 
-    factory = APIRequestFactory()
-    request = factory.post(
+    response = _post(
+        TestExecutionCancelView,
         f"/simulate/run-tests/{run_test.id}/cancel/",
+        organization,
+        workspace,
+        user,
         {},
-        format="json",
+        run_test_id=str(run_test.id),
     )
-    force_authenticate(request, user=user)
-
-    response = TestExecutionCancelView.as_view()(request, run_test_id=str(run_test.id))
 
     assert response.status_code == status.HTTP_200_OK, response.data
     cancel_native.assert_called_once_with(str(latest.id))
