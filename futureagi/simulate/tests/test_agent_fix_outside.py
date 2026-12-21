@@ -6875,4 +6875,5 @@ class TestAttemptQueryBounds:
         assert verdict_resp.json()["counted"] is True
         assert len(verdict_ctx) < len(detail_ctx)
         verdict_sql = "\n".join(q["sql"] for q in verdict_ctx)
-        assert "fix_label" not in verdict_sql
+        assert '"simulate_hosted_harness_job"."fix_run_id" IN' not in verdict_sql
+        assert "SUM(" not in verdict_sql.upper()
