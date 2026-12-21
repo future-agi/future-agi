@@ -4224,7 +4224,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "SkillsWebhookEndpointCreatedResponse": {"required":["status","result"],"type":"object","properties":{"status":{"type":"boolean"},"result":{"$ref":"#/definitions/SkillsWebhookWebhookEndpointCreated"}}},
     "SkillsWebhookEndpointOutResponse": {"required":["status","result"],"type":"object","properties":{"status":{"type":"boolean"},"result":{"$ref":"#/definitions/SkillsWebhookWebhookEndpointOut"}}},
     "SkillsWebhookEndpointPageResponse": {"required":["status","result"],"type":"object","properties":{"status":{"type":"boolean"},"result":{"$ref":"#/definitions/SkillsWebhookWebhookEndpointPage"}}},
-    "SkillsWebhookWebhookEndpointInput": {"required":["url"],"type":"object","properties":{"url":{"type":"string","maxLength":2048,"minLength":1},"description":{"type":"string","default":"","maxLength":200},"event_types":{"type":"array","items":{"type":"string","maxLength":64,"minLength":1},"maxItems":5}}},
+    "SkillsWebhookWebhookEndpointInput": {"required":["url"],"type":"object","properties":{"url":{"type":"string","maxLength":2048,"minLength":1},"description":{"type":"string","default":"","maxLength":200},"event_types":{"type":"array","items":{"type":"string","maxLength":64,"minLength":1},"maxItems":14}}},
     "SkillsWebhookWebhookEndpointUpdate": {"required":["enabled","revision"],"type":"object","properties":{"enabled":{"type":"boolean"},"revision":{"type":"integer","minimum":1}}},
     "SlackChannelsResponse": {"required":["status","result"],"type":"object","properties":{"status":{"type":"boolean"},"result":{"$ref":"#/definitions/SlackChannelsResult"}}},
     "SlackInstall": {"type":"object","properties":{"connection_id":{"type":"string","format":"uuid"}}},

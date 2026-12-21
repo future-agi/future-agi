@@ -37690,8 +37690,8 @@ export interface SkillsWebhookWebhookEndpointInputApi {
   /** @maxLength 200 */
   description?: string;
   /**
-   * Defaults to every supported type: skill.label.moved
-   * @maxItems 5
+   * Defaults to skill.label.moved. Supported events: skill.archived, skill.label.moved, skill.release_request.decided, skill.release_request.executed, skill.release_request.renewed, skill.release_request.submitted, skill.release_request.superseded, skill.restored, skill.version.created, skill.version.restored
+   * @maxItems 14
    */
   event_types?: string[];
 }
