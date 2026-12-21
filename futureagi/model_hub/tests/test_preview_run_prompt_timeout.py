@@ -89,7 +89,9 @@ def test_preview_stops_early_when_total_timeout_budget_exhausted(
 ):
     dataset = _seed_dataset_and_key(organization, workspace, row_count=3)
     clock_values = iter([100.0, 105.0, 160.0])
-    monkeypatch.setattr(run_prompt_views.time, "monotonic", lambda: next(clock_values))
+    monkeypatch.setattr(
+        run_prompt_views, "_preview_monotonic", lambda: next(clock_values)
+    )
     mock_completion = MagicMock(return_value=_completion("Row 1 output"))
     monkeypatch.setattr(litellm, "completion", mock_completion)
 

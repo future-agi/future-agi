@@ -94,7 +94,7 @@ class ModelHandlerContext:
     dataset_id: str | None = None
     run_id: str | None = None
     source: str | None = None
-    timeout: Optional[float] = None
+    timeout: float | None = None
 
     @classmethod
     def from_run_prompt(

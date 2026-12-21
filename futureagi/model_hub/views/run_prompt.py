@@ -2769,6 +2769,10 @@ PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE = (
 )
 
 
+def _preview_monotonic() -> float:
+    return time.monotonic()
+
+
 class PreviewRunPromptColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -2857,13 +2861,13 @@ class PreviewRunPromptColumnView(APIView):
                 provider=provider,
             )
 
-            responses = []
+            responses: list[Any] = []
             value_infos: dict[str, Any] = {"metadata": {"usage": {}, "cost": {}}}
             preview_deadline = (
-                time.monotonic() + PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS
+                _preview_monotonic() + PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS
             )
             for row in rows:
-                remaining_seconds = preview_deadline - time.monotonic()
+                remaining_seconds = preview_deadline - _preview_monotonic()
                 if remaining_seconds <= 0:
                     remaining_rows = len(rows) - len(responses)
                     logger.warning(
