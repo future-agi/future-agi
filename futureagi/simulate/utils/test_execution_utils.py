@@ -1680,9 +1680,7 @@ def _eval_template_config_visible(
     return template_id is not None and str(template_id) in visible_template_ids
 
 
-def build_eval_column(
-    eval_config, *, organization_id=None, visible_template_ids=None
-):
+def build_eval_column(eval_config, *, organization_id=None, visible_template_ids=None):
     column: dict[str, Any] = {
         "column_name": eval_config.name,
         "id": str(eval_config.id),
@@ -1690,7 +1688,7 @@ def build_eval_column(
         "type": "evaluation",
     }
     eval_template = getattr(eval_config, "eval_template", None)
-    if _eval_template_config_visible(
+    if eval_template is not None and _eval_template_config_visible(
         eval_template, organization_id, visible_template_ids
     ):
         column["eval_config"] = eval_template.config
