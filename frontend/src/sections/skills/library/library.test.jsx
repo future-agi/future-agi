@@ -316,6 +316,35 @@ async function renderImport() {
 }
 
 describe("Skills library", () => {
+  it("shows each Langfuse lock note in its own preview row", async () => {
+    const notes = [
+      "Langfuse lock matched (v3). File contents unverified.",
+      "Langfuse lock entry missing for this path.",
+      "Langfuse lock mismatch. Check the skill name and pinned version.",
+      "Langfuse lockfile invalid.",
+    ];
+    const bundles = notes.map((message, index) => {
+      const item = bundle(`skill-${index}`);
+      item.checks.items.push({
+        code: "langfuse_lock",
+        severity: "info",
+        message,
+      });
+      item.checks.summary.infos = 1;
+      return item;
+    });
+    api.preview.mockResolvedValueOnce({ bundles, rejected: [], skipped: [] });
+    await renderImport();
+    notes.forEach((note, index) => {
+      const checkbox = screen.getByRole("checkbox", {
+        name: `Select skill-${index}`,
+      });
+      expect(checkbox.closest("tr")).toHaveTextContent(note);
+      expect(screen.getAllByText(note)).toHaveLength(1);
+    });
+    expect(api.importSkills).not.toHaveBeenCalled();
+  });
+
   it("renders rows, production and unpublished versions, and workspace-wide metrics", () => {
     api.list.mockReturnValue(
       listResult({
