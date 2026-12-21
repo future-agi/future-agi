@@ -15,7 +15,7 @@ def _sample_query_config():
             {
                 "id": "m1",
                 "type": "system_metric",
-                "metric": "trace_count",
+                "name": "trace_count",
                 "aggregation": "count",
                 "source": "traces",
             }
@@ -129,7 +129,7 @@ class TestDashboardExportImport:
         assert widget["width"] == 8
         assert widget["height"] == 6
         assert widget["chart_config"] == {"chart_type": "column"}
-        assert widget["query_config"]["metrics"][0]["metric"] == "trace_count"
+        assert widget["query_config"]["metrics"][0]["name"] == "trace_count"
 
     def test_export_other_workspace_dashboard_returns_404(
         self, auth_client, organization, user
