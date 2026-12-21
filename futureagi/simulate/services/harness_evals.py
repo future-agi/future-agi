@@ -1265,13 +1265,40 @@ def add_selected_eval(
         return bind_eval_config(run_test, template, mapping)
 
 
+def filter_configs_for_recordings(
+    configs: Iterable[SimulateEvalConfig], run_test_id: Any
+) -> list[SimulateEvalConfig]:
+    """Drop configs whose mapping reads a recording when the environment keeps none."""
+    items = list(configs)
+    if not items:
+        return items
+    from simulate.utils.recording_visibility import run_test_recordings_kept
+
+    if run_test_recordings_kept(run_test_id):
+        return items
+    return [cfg for cfg in items if not reads_recording(getattr(cfg, "mapping", None))]
+
+
 def runnable_eval_configs(run_test_id) -> QuerySet[SimulateEvalConfig]:
     """Configs the evaluator can run, so the platform bills: user-owned configs
-    with an explicit input mapping (excludes harness-managed columns and
-    unmapped configs)."""
-    return SimulateEvalConfig.objects.filter(
+    with an explicit input mapping (excludes harness-managed columns, unmapped
+    configs, and recording-reading configs on environments that keep no
+    recordings)."""
+    qs = SimulateEvalConfig.objects.filter(
         run_test_id=run_test_id, deleted=False, harness_managed=False
     ).exclude(Q(mapping__isnull=True) | Q(mapping={}))
+    from simulate.utils.recording_visibility import run_test_recordings_kept
+
+    if run_test_recordings_kept(run_test_id):
+        return qs
+    recording_ids = [
+        cfg_id
+        for cfg_id, mapping in qs.values_list("id", "mapping")
+        if reads_recording(mapping)
+    ]
+    if recording_ids:
+        return qs.exclude(id__in=recording_ids)
+    return qs
 
 
 def runnable_eval_config_ids(run_test_id) -> list[str]:
