@@ -283,10 +283,18 @@ async def http_router(scope, receive, send):
         await _django_app(scope, receive, send)
 
 
+async def _startup_async_clients() -> None:
+    from tfc.utils.litellm_session import start_litellm_async_session
+
+    await start_litellm_async_session()
+
+
 async def _shutdown_async_clients() -> None:
     from simulate.services.agent_fix_models import close_async_clients
+    from tfc.utils.litellm_session import close_litellm_async_session
 
     await close_async_clients()
+    await close_litellm_async_session()
 
 
 async def lifespan_handler(scope, receive, send):
@@ -302,7 +310,9 @@ async def lifespan_handler(scope, receive, send):
     """
 
     async def _closing_send(message):
-        if message["type"] == "lifespan.shutdown.complete":
+        if message["type"] == "lifespan.startup.complete":
+            await _startup_async_clients()
+        elif message["type"] == "lifespan.shutdown.complete":
             await _shutdown_async_clients()
         await send(message)
 
