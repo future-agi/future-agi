@@ -11,6 +11,7 @@ These utilities are reusable across the codebase (runner, validation, UI port ge
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -207,6 +208,44 @@ def extract_json_path(data: Any, path: str) -> Any:
             current = current[token]
 
     return current
+
+
+def parse_json_container(
+    value: Any, max_chars: int
+) -> dict[str, Any] | list[Any] | None:
+    """Return a dict or list as is, or parse a JSON string of at most max_chars into one."""
+    if isinstance(value, (dict, list)):
+        return value
+    if not isinstance(value, str) or len(value) > max_chars:
+        return None
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, (dict, list)) else None
+
+
+def resolve_variable_or_none(
+    variable_str: str, inputs: dict[str, Any], max_json_chars: int
+) -> Any:
+    """Resolve like resolve_variable, or None when the variable cannot be resolved.
+
+    A port value that is a JSON string (at most max_json_chars) is parsed before
+    its extraction path is applied.
+    """
+    try:
+        return resolve_variable(variable_str, inputs)
+    except ValueError:
+        pass
+    path = parse_variable(variable_str).extraction_path
+    raw = inputs.get(variable_str)
+    data = parse_json_container(raw, max_json_chars) if isinstance(raw, str) else None
+    if path is None or data is None:
+        return None
+    try:
+        return extract_json_path(data, path)
+    except ValueError:
+        return None
 
 
 def resolve_variable(variable_str: str, inputs: dict[str, Any]) -> Any:
