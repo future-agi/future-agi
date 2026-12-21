@@ -33,6 +33,7 @@ import { enqueueSnackbar } from "notistack";
 import { useTheme } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClosableDialog } from "src/components/custom-dialog";
+import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
 import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -1317,6 +1318,14 @@ const AddProviderDialog = ({
       !isSystemOne &&
       (fetchScheduled || fetchModels.isPending));
 
+  const canRefreshModels =
+    PROVIDER_MODEL_DISCOVERY_ENABLED &&
+    !isAwsAuth &&
+    !isVertexAuth &&
+    !isSystemOne &&
+    !requiresDeploymentIds &&
+    (Boolean(apiKey.trim()) || (isEditMode && Boolean(provider?.name)));
+
   // A typed key answered with an empty list; hand-entered models lift it.
   const typedKeyUnverified = !isSystemOne && !!keyFetchError && !manualModels;
 
@@ -1800,7 +1809,9 @@ const AddProviderDialog = ({
                 >
                   {models.length} selected
                 </Typography>
-                {modelsLoading && <CircularProgress size={14} sx={{ ml: 1 }} />}
+                {modelsLoading && !canRefreshModels && (
+                  <CircularProgress size={14} sx={{ ml: 1 }} />
+                )}
                 {hasFetched && modelOptions.length > 0 && (
                   <Typography
                     component="span"
@@ -1813,33 +1824,35 @@ const AddProviderDialog = ({
                 )}
               </Typography>
               <Stack direction="row" spacing={1} alignItems="center">
-                {PROVIDER_MODEL_DISCOVERY_ENABLED &&
-                  !isAwsAuth &&
-                  !isVertexAuth &&
-                  !isSystemOne &&
-                  !requiresDeploymentIds &&
-                  (Boolean(apiKey.trim()) ||
-                    (isEditMode && Boolean(provider?.name))) && (
-                    <Button
-                      size="small"
-                      disabled={modelsLoading}
-                      onClick={() =>
-                        doFetchModels({
-                          providerName:
-                            isEditMode && !apiKey.trim()
-                              ? provider?.name
-                              : undefined,
-                          url: baseUrl.trim(),
-                          key: apiKey.trim() || undefined,
-                          format: apiFormat,
-                          prefix: apiPathPrefix.trim(),
-                        })
-                      }
-                      data-testid="refresh-provider-models-btn"
-                    >
-                      Refresh models
-                    </Button>
-                  )}
+                {canRefreshModels && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={
+                      modelsLoading ? (
+                        <CircularProgress size={14} color="inherit" />
+                      ) : (
+                        <Iconify icon="solar:refresh-linear" width={14} />
+                      )
+                    }
+                    disabled={modelsLoading}
+                    onClick={() =>
+                      doFetchModels({
+                        providerName:
+                          isEditMode && !apiKey.trim()
+                            ? provider?.name
+                            : undefined,
+                        url: baseUrl.trim(),
+                        key: apiKey.trim() || undefined,
+                        format: apiFormat,
+                        prefix: apiPathPrefix.trim(),
+                      })
+                    }
+                    data-testid="refresh-provider-models-btn"
+                  >
+                    Refresh models
+                  </Button>
+                )}
                 {modelOptions.length > 0 && (
                   <Button
                     onClick={handleSelectAll}
