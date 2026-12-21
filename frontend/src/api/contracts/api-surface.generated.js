@@ -143,6 +143,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/possible-edge-mappings/":
         ["get"],
+      "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test-run/":
+        ["post"],
       "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test/":
         ["post"],
       "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": [
@@ -1631,6 +1633,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-benchmarks/imports/{import_id}/parity-fix/": [
         "post",
       ],
+      "/simulate/api/harness-corpora/": ["post"],
       "/simulate/api/harness-environment-designs/": ["post"],
       "/simulate/api/harness-environment-designs/documents/": ["post"],
       "/simulate/api/harness-environment-designs/{id}/continue/": ["post"],
@@ -2878,6 +2881,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/possible-edge-mappings/":
     ["get"],
+  "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test-run/":
+    ["post"],
   "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test/": [
     "post",
   ],
@@ -4262,6 +4267,7 @@ export const API_SURFACE_PATHS = Object.freeze({
     "post",
   ],
   "/simulate/api/harness-benchmarks/imports/{import_id}/parity-fix/": ["post"],
+  "/simulate/api/harness-corpora/": ["post"],
   "/simulate/api/harness-environment-designs/": ["post"],
   "/simulate/api/harness-environment-designs/documents/": ["post"],
   "/simulate/api/harness-environment-designs/{id}/continue/": ["post"],

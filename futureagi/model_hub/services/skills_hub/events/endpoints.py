@@ -31,6 +31,7 @@ from model_hub.selectors.skills_hub_webhooks import (
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.events.outbox import (
     EVENT_TYPES,
+    LABEL_MOVED,
     MAX_ENDPOINTS_PER_WORKSPACE,
 )
 from model_hub.services.skills_hub.events.signing import (
@@ -136,7 +137,7 @@ def _invalid_url() -> SkillsHubError:
 
 def _event_types(value: object) -> list[str]:
     if value is None:
-        return sorted(EVENT_TYPES)
+        return [LABEL_MOVED]
     if (
         not isinstance(value, list)
         or not value

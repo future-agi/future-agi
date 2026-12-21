@@ -110,8 +110,15 @@ def test_system_key_cannot_inspect_quarantine(
 
 @pytest.mark.parametrize("kind", ["skill", "agent_context"])
 def test_original_uuid_recovery_collision_policy_cas_and_replay(
-    principal, context, context_version, hub_skill, publish_skill, kind
+    principal, context, context_version, hub_skill, publish_skill, kind, settings
 ):
+    from cryptography.fernet import Fernet
+
+    from model_hub.models.skills_hub_webhooks import HubSkillWebhookEvent
+    from model_hub.tests.skills_hub.webhook_support import make_endpoint
+
+    settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
+    make_endpoint(workspace=hub_skill.workspace, event_types=["skill.restored"])
     skill = context if kind == "agent_context" else hub_skill
     version = (
         context_version(skill)
@@ -157,6 +164,10 @@ def test_original_uuid_recovery_collision_policy_cas_and_replay(
     assert skill.deleted is False
     assert skill.deleted_at is None
     assert unarchive_resource(**request) == result
+    event = HubSkillWebhookEvent.objects.get()
+    assert event.event_type == "skill.restored"
+    assert event.payload["skill"]["id"] == str(skill.pk)
+    assert request["note"] not in str(event.payload)
     assert skill.versions.get(pk=version.pk).digest == version.digest
     assert skill.labels.get(name="production").version_id == version.pk
 

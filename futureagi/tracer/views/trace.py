@@ -3625,7 +3625,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         except _TRAJECTORY_READ_ERRORS:
             raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
-            if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
+            if is_clickhouse_api_read_unavailable_error(exc):
                 logger.warning(
                     "trace_list_query_unavailable",
                     project_version_id=str(
@@ -3644,7 +3644,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "trace_list_request_failed",
                 error_type=type(exc).__name__,
             )
-            return self._gm.bad_request("Trace data could not be loaded")
+            return self._gm.custom_error_response(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "Trace data could not be loaded",
+                code="server_error",
+            )
 
     @read_data_post
     @bounded_graph_action_request(resource="trace_graph")

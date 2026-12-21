@@ -1701,9 +1701,13 @@ def _withhold_call_detail(
     hold themselves. The fields the detail builds beyond the serializer's own
     (``added``: read from the call's metadata, provider data, eval results and
     earlier attempts) and the merged eval metrics are served with no URL at
-    all (``without_urls``), as is every field with ``every_url``. Changes
-    ``data`` in place.
+    all (``without_urls``), as is every field with ``every_url``. Phase 2
+    graded/visual replay panels (``document_grade``, ``geo_replay``,
+    ``proof_trace``, ``aesthetic_verdict``) are stripped whenever recordings
+    are withheld. Changes ``data`` in place.
     """
+    from simulate.services.browser_surface import VISUAL_EVIDENCE_WITHHOLD_KEYS
+
     source = {
         **call_recording_source(call),
         # Read from the prefetch both callers make.
@@ -1720,6 +1724,10 @@ def _withhold_call_detail(
     for key in (*added, "eval_metrics"):
         if key in data:
             data[key] = without_urls(data[key])
+    visual_evidence = data.get("visual_evidence")
+    if isinstance(visual_evidence, dict):
+        for panel_key in VISUAL_EVIDENCE_WITHHOLD_KEYS:
+            visual_evidence.pop(panel_key, None)
     if every_url:
         withhold_every_url(data)
 

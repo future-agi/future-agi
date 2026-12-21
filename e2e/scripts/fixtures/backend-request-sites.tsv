@@ -351,3 +351,5 @@ stack/skills-failure-screenshot.test.mjs	factory -=browser	2	browser; not an API
 flows/simulate/rl-weighted-reward.spec.ts	binding actor,probe,request	1	backendRequestContext
 flows/simulate/rl-weighted-reward.spec.ts	send request.post CREATE_SESSION	1	backendRequestContext
 flows/simulate/rl-weighted-reward.spec.ts	send request.post CREATE	1	backendRequestContext
+flows/simulate/rl-catalog-and-task-groups.spec.ts	binding page,actor,probe,request	1	backendRequestContext
+flows/simulate/rl-catalog-and-task-groups.spec.ts	send request.get TASK_GROUPS(releaseName	2	backendRequestContext
