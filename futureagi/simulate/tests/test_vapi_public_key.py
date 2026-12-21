@@ -437,7 +437,7 @@ def test_saving_older_vapi_version_with_different_assistant_drops_previous_setti
     assert older_row.config_json["monitorPlan"]["controlAuthenticationEnabled"] is True
 
     response = auth_client.post(
-        f"{AGENTS}{agent.id}/versions/",
+        f"{AGENTS}{agent.id}/versions/create/",
         {
             "source_version_id": str(older_version.id),
             "provider": "vapi",
