@@ -80,7 +80,9 @@ def test_playground_gateway_429_returns_503_with_retry_after(
     assert response.data["message"] == get_error_message("PROTECT_UPSTREAM_UNAVAILABLE")
     assert response["Retry-After"] == "25"
     assert "RATE_LIMITED" not in str(response.data)
-    assert [entry for entry in logs if entry["log_level"] in ("error", "critical")] == []
+    assert [
+        entry for entry in logs if entry["log_level"] in ("error", "critical")
+    ] == []
     assert [
         entry["log_level"]
         for entry in logs
@@ -187,7 +189,9 @@ def test_run_eval_func_marks_log_error_warns_and_propagates_retry_after(
     }
     log_row.save.assert_called_once_with()
     assert emitted == []
-    assert [entry for entry in logs if entry["log_level"] in ("error", "critical")] == []
+    assert [
+        entry for entry in logs if entry["log_level"] in ("error", "critical")
+    ] == []
     assert [
         entry["log_level"]
         for entry in logs

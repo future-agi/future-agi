@@ -2223,7 +2223,8 @@ class TestStandaloneEvalV2UpstreamUnavailable:
                 "/sdk/api/v1/new-eval/",
                 {
                     "eval_name": eval_template.name,
-                    "inputs": inputs or {"input": "test input", "output": "test output"},
+                    "inputs": inputs
+                    or {"input": "test input", "output": "test output"},
                     "is_async": False,
                 },
                 format="json",
@@ -2286,7 +2287,9 @@ class TestStandaloneEvalV2UpstreamUnavailable:
         )
         from tfc.utils.error_codes import get_error_message
 
-        error = UpstreamUnavailableError("SERVICE_ERROR: Managed AI service error (504)")
+        error = UpstreamUnavailableError(
+            "SERVICE_ERROR: Managed AI service error (504)"
+        )
 
         with patch("evaluations.engine.run_eval", side_effect=error):
             response = self._post(sdk_client, eval_template)
@@ -2429,7 +2432,9 @@ class TestStandaloneEvalV2UpstreamUnavailable:
         assert response["Retry-After"] == "20"
         assert run.call_count == 1
 
-    def test_documented_503_response_includes_service_unavailable_and_batch_fields(self):
+    def test_documented_503_response_includes_service_unavailable_and_batch_fields(
+        self,
+    ):
         from drf_yasg import openapi
 
         from sdk.serializers.contracts import SDKEvaluationServerErrorResponseSerializer

@@ -453,7 +453,9 @@ def test_gateway_error_in_first_call_raises_upstream_unavailable(
 
     failure = ManagedServiceError(code, detail, retry_after=retry_after)
     with (
-        patch("ee.licensing.managed_ai.chat_completion", side_effect=failure) as gateway,
+        patch(
+            "ee.licensing.managed_ai.chat_completion", side_effect=failure
+        ) as gateway,
         patch(AGENT_LOGGER) as log,
     ):
         agent = DeterministicAgent(model_name="turing_large")
