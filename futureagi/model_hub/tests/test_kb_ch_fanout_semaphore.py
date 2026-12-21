@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from agentic_eval.core.embeddings import embedding_manager
 from model_hub.utils import kb_indexer
 
 
@@ -93,18 +93,21 @@ def test_kb_indexer_semaphore_released_on_error(monkeypatch):
     sem.release()
 
 
-def test_ch_vector_bulk_upsert_throttles_concurrent_writes(monkeypatch):
+def test_embedding_manager_bulk_insert_throttles_concurrent_ch_writes(monkeypatch):
     limit = 2
     sem = threading.BoundedSemaphore(limit)
-    monkeypatch.setattr(ClickHouseVectorDB, "_write_admission", sem)
+    monkeypatch.setattr(embedding_manager, "_CH_WRITE_ADMISSION", sem)
 
     state_lock = threading.Lock()
     active = 0
     peak = 0
     entered = threading.Barrier(limit)
 
-    class _StubClient:
-        def execute(self, _query, *_args, **_kwargs):
+    class _StubVectorDB:
+        def create_table(self, _table_name):
+            return None
+
+        def bulk_upsert_vectors(self, **_kwargs):
             nonlocal active, peak
             with state_lock:
                 active += 1
@@ -115,20 +118,23 @@ def test_ch_vector_bulk_upsert_throttles_concurrent_writes(monkeypatch):
                 except threading.BrokenBarrierError:
                     pass
                 time.sleep(0.03)
-                return []
+                return ["id-1"]
             finally:
                 with state_lock:
                     active -= 1
 
-    def _run_one(idx: int) -> list[str]:
-        db = ClickHouseVectorDB.__new__(ClickHouseVectorDB)
-        db.client = _StubClient()
-        return db.bulk_upsert_vectors(
+        def close(self):
+            return None
+
+    monkeypatch.setattr(embedding_manager, "ClickHouseVectorDB", _StubVectorDB)
+    mgr = embedding_manager.EmbeddingManager.__new__(embedding_manager.EmbeddingManager)
+
+    def _run_one(idx: int):
+        return mgr.bulk_insert_vectors(
             table_name="syn",
             eval_id="kb-1",
             vectors=[[0.1, 0.2]],
             metadata_list=[{"item_id": f"item-{idx}"}],
-            unique_keys=["item_id"],
         )
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
@@ -141,24 +147,29 @@ def test_ch_vector_bulk_upsert_throttles_concurrent_writes(monkeypatch):
     sem.release()
 
 
-def test_ch_vector_upsert_vector_releases_write_slot_on_error(monkeypatch):
+def test_embedding_manager_releases_write_slot_on_error(monkeypatch):
     sem = threading.BoundedSemaphore(1)
-    monkeypatch.setattr(ClickHouseVectorDB, "_write_admission", sem)
+    monkeypatch.setattr(embedding_manager, "_CH_WRITE_ADMISSION", sem)
 
-    class _FailingClient:
-        def execute(self, _query, *_args, **_kwargs):
+    class _FailingVectorDB:
+        def create_table(self, _table_name):
+            return None
+
+        def bulk_upsert_vectors(self, **_kwargs):
             raise RuntimeError("ch unavailable")
 
-    db = ClickHouseVectorDB.__new__(ClickHouseVectorDB)
-    db.client = _FailingClient()
+        def close(self):
+            return None
+
+    monkeypatch.setattr(embedding_manager, "ClickHouseVectorDB", _FailingVectorDB)
+    mgr = embedding_manager.EmbeddingManager.__new__(embedding_manager.EmbeddingManager)
 
     with pytest.raises(RuntimeError, match="ch unavailable"):
-        db.upsert_vector(
+        mgr.bulk_insert_vectors(
             table_name="syn",
             eval_id="kb-1",
-            vector=[0.1, 0.2],
-            metadata={"item_id": "item-1"},
-            unique_keys=["item_id"],
+            vectors=[[0.1, 0.2]],
+            metadata_list=[{"item_id": "item-1"}],
         )
 
     assert sem.acquire(blocking=False) is True

@@ -25,6 +25,10 @@ from tfc.telemetry import wrap_for_thread
 
 logger = structlog.get_logger(__name__)
 
+# Cap process-wide concurrent ClickHouse vector write fan-out.
+_CH_WRITE_ADMISSION_SLOTS = 8
+_CH_WRITE_ADMISSION = threading.BoundedSemaphore(_CH_WRITE_ADMISSION_SLOTS)
+
 from analytics.utils import mixpanel_slack_notfy
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.develop_dataset import Cell
@@ -465,15 +469,16 @@ class EmbeddingManager:
                     embedding_vector = model.encode(data[column_name])
                     embedding_vector = embedding_vector.tolist()
 
-        db_client.upsert_vector(
-            table_name,
-            eval_id,
-            embedding_vector,
-            data,
-            [unique_key] if isinstance(unique_key, str) else unique_key,
-            exclude_keys,
-            mark_existing_deleted=mark_existing_deleted,
-        )
+        with _CH_WRITE_ADMISSION:
+            db_client.upsert_vector(
+                table_name,
+                eval_id,
+                embedding_vector,
+                data,
+                [unique_key] if isinstance(unique_key, str) else unique_key,
+                exclude_keys,
+                mark_existing_deleted=mark_existing_deleted,
+            )
 
     # @log_performance
     def data_formatter(
@@ -739,13 +744,14 @@ class EmbeddingManager:
                             continue
 
                         try:
-                            new_ids = db_client.bulk_upsert_vectors(
-                                table_name=table_name,
-                                eval_id=eval_id,
-                                vectors=vectors,
-                                metadata_list=metadata_list,
-                                unique_keys=["item_id"],
-                            )
+                            with _CH_WRITE_ADMISSION:
+                                new_ids = db_client.bulk_upsert_vectors(
+                                    table_name=table_name,
+                                    eval_id=eval_id,
+                                    vectors=vectors,
+                                    metadata_list=metadata_list,
+                                    unique_keys=["item_id"],
+                                )
                         except Exception as upsert_exc:
                             logger.error(
                                 "embedding_row_upsert_failed",
@@ -809,13 +815,14 @@ class EmbeddingManager:
             db_client = ClickHouseVectorDB()
             try:
                 db_client.create_table(table_name)
-                new_ids = db_client.bulk_upsert_vectors(
-                    table_name=table_name,
-                    eval_id=eval_id,
-                    vectors=vectors,
-                    metadata_list=metadata_list,
-                    unique_keys=["item_id"],
-                )
+                with _CH_WRITE_ADMISSION:
+                    new_ids = db_client.bulk_upsert_vectors(
+                        table_name=table_name,
+                        eval_id=eval_id,
+                        vectors=vectors,
+                        metadata_list=metadata_list,
+                        unique_keys=["item_id"],
+                    )
                 return new_ids
             finally:
                 db_client.close()
@@ -1682,13 +1689,14 @@ class EmbeddingManager:
                     cell_ids.append(cell_id)
 
             # Perform bulk upsert
-            self.db_client.bulk_upsert_vectors(
-                table_name=table_name,
-                eval_id=eval_id,
-                vectors=vectors,
-                metadata_list=metadata_list,
-                unique_keys=[unique_key],
-            )
+            with _CH_WRITE_ADMISSION:
+                self.db_client.bulk_upsert_vectors(
+                    table_name=table_name,
+                    eval_id=eval_id,
+                    vectors=vectors,
+                    metadata_list=metadata_list,
+                    unique_keys=[unique_key],
+                )
 
             cells_to_update = list(Cell.objects.filter(id__in=cell_ids))
 
