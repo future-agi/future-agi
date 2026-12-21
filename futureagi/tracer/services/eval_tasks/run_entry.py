@@ -253,9 +253,9 @@ def _usage_refusal(config: CustomEvalConfig, task_project) -> str | None:
         from ee.usage.services.metering import check_usage
     except ImportError:
         return None
-    from tracer.utils.eval import _get_api_call_type
+    from tracer.utils.eval import _tracer_eval_api_call_type
 
-    api_call_type = _get_api_call_type(
+    api_call_type = _tracer_eval_api_call_type(
         config.model or "",
         template=config.eval_template,
         runtime_config=config.config,

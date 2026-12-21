@@ -59,6 +59,7 @@ const LLMPromptEditor = ({
   openModelMenuSignal = 0,
   outputType,
   choiceCount,
+  excludeModels = null,
   modelParams,
   onModelParamsChange,
 }) => {
@@ -438,6 +439,7 @@ const LLMPromptEditor = ({
         openModelMenuSignal={openModelMenuSignal}
         outputType={outputType}
         choiceCount={choiceCount}
+        excludeModels={excludeModels}
         aiBar={aiOpen ? aiBar : null}
         onFalconClick={() => setAiOpen(true)}
         aiOpen={aiOpen}
@@ -472,6 +474,7 @@ LLMPromptEditor.propTypes = {
   openModelMenuSignal: PropTypes.number,
   outputType: PropTypes.string,
   choiceCount: PropTypes.number,
+  excludeModels: PropTypes.arrayOf(PropTypes.string),
 };
 
 export default LLMPromptEditor;

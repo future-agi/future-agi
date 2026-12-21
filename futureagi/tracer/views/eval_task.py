@@ -2349,15 +2349,16 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     @transaction.atomic
     def perform_destroy(self, instance):
         # Cascade soft-delete to the task's loggers and eval results so they
-        # don't outlive the deleted task (mirrors mark_eval_tasks_deleted).
-        # Its Instant eval run ends with it; the workflow pauses on commit.
+        # don't outlive the deleted task (mirrors bulk_delete and
+        # mark_eval_tasks_deleted). Lock order: InstantEvalRun -> EvalTask ->
+        # EvalLogger.
         end_instant_runs([instance.id])
+        instance.delete()
         now = timezone.now()
         EvalTaskLogger.objects.filter(eval_task_id=instance.id).update(
             deleted=True, deleted_at=now
         )
         soft_delete_eval_results(EvalLogger.objects.filter(eval_task_id=instance.id))
-        instance.delete()
 
     @primary_required
     @validated_request(

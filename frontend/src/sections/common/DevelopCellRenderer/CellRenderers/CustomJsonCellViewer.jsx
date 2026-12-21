@@ -2,27 +2,7 @@ import { JsonViewer } from "@textea/json-viewer";
 import React from "react";
 import PropTypes from "prop-types";
 import { useTheme } from "@mui/material";
-import { defineDataType } from "@textea/json-viewer";
-
-const MiniImageRender = ({ value }) => (
-  <img
-    width={150}
-    src={value}
-    alt="Base64 Preview"
-    style={{ display: "inline-block" }}
-  />
-);
-
-MiniImageRender.propTypes = {
-  value: PropTypes.string,
-};
-
-const imageType = defineDataType({
-  is: (value) => {
-    return typeof value === "string" && value.startsWith("data:image");
-  },
-  Component: MiniImageRender,
-});
+import { JSON_MEDIA_VALUE_TYPES } from "src/components/custom-json-viewer/jsonMediaValueTypes";
 
 const CustomJsonViewer = ({ object, ...rest }) => {
   const theme = useTheme();
@@ -70,7 +50,7 @@ const CustomJsonViewer = ({ object, ...rest }) => {
         groupArraysAfterLength={10}
         highlightUpdates={false}
         editable={false}
-        valueTypes={[imageType]}
+        valueTypes={JSON_MEDIA_VALUE_TYPES}
         // Disable copy functionality
         enableClipboard={false}
         quotesOnKeys={false}
