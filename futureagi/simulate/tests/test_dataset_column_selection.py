@@ -2,6 +2,7 @@ import uuid
 from unittest.mock import patch
 
 import pytest
+from django.urls import reverse
 from rest_framework import status
 
 from model_hub.models.choices import DataTypeChoices, SourceChoices
@@ -282,3 +283,105 @@ class TestDatasetColumnSelection:
         mock_workflow.assert_called_once()
         call_kwargs = mock_workflow.call_args.kwargs
         assert call_kwargs["validated_data"]["selected_column_ids"] == [str(col_a.id)]
+
+    def test_untouched_default_create_copies_run_prompt_column(
+        self, organization, workspace, user, dataset_with_columns
+    ):
+        source_dataset, col_a, col_b, col_eval = dataset_with_columns
+        col_prompt = Column.objects.create(
+            id=uuid.uuid4(),
+            name="prompt_output",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.RUN_PROMPT.value,
+            dataset=source_dataset,
+        )
+        for row in Row.objects.filter(dataset=source_dataset, deleted=False):
+            Cell.objects.create(
+                id=uuid.uuid4(),
+                row=row,
+                column=col_prompt,
+                value=f"prompt-{row.order}",
+                dataset=source_dataset,
+            )
+
+        agent_def = AgentDefinition.objects.create(
+            agent_name="Agent Default RunPrompt",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            contact_number="+1",
+            inbound=True,
+            description="Test",
+            organization=organization,
+            workspace=workspace,
+            languages=["en"],
+        )
+        sim_agent = SimulatorAgent.objects.create(
+            name="Sim Default RunPrompt",
+            prompt="Prompt",
+            organization=organization,
+            workspace=workspace,
+        )
+        scenario = Scenarios.objects.create(
+            name="Untouched Default Scenario",
+            source="src",
+            scenario_type=Scenarios.ScenarioTypes.DATASET,
+            source_type="agent_definition",
+            organization=organization,
+            workspace=workspace,
+            simulator_agent=sim_agent,
+            agent_definition=agent_def,
+        )
+
+        # Untouched default omits selected_column_ids -> copies OTHERS + run_prompt
+        new_dataset, column_id_mapping, new_columns, existing_names = (
+            _copy_source_dataset(
+                source_dataset,
+                scenario,
+                user,
+                "chat",
+                selected_column_ids=None,
+            )
+        )
+        Column.objects.bulk_create(new_columns)
+        _copy_rows_and_cells(source_dataset, new_dataset, column_id_mapping)
+
+        assert existing_names == {"customer_query", "expected_intent", "prompt_output"}
+        assert str(col_prompt.id) in column_id_mapping
+        assert str(col_a.id) in column_id_mapping
+        assert str(col_b.id) in column_id_mapping
+        assert str(col_eval.id) not in column_id_mapping
+
+    def test_get_column_detail_for_scenario_returns_all_eligible_with_source(
+        self, signed_in_client, dataset_with_columns
+    ):
+        source_dataset, col_a, col_b, col_eval = dataset_with_columns
+        col_prompt = Column.objects.create(
+            id=uuid.uuid4(),
+            name="prompt_output",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.RUN_PROMPT.value,
+            dataset=source_dataset,
+        )
+        col_eval_reason = Column.objects.create(
+            id=uuid.uuid4(),
+            name="eval_reason",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION_REASON.value,
+            dataset=source_dataset,
+        )
+
+        url = reverse(
+            "get-dataset-column-details",
+            kwargs={"dataset_id": source_dataset.id},
+        )
+        response = signed_in_client.get(f"{url}?for_scenario=true")
+        assert response.status_code == status.HTTP_200_OK
+
+        columns = response.data["result"]["columns"]
+        by_id = {col["id"]: col for col in columns}
+        assert str(col_a.id) in by_id
+        assert str(col_b.id) in by_id
+        assert str(col_prompt.id) in by_id
+        assert by_id[str(col_prompt.id)]["source"] == SourceChoices.RUN_PROMPT.value
+        assert by_id[str(col_a.id)]["source"] == SourceChoices.OTHERS.value
+        assert str(col_eval.id) not in by_id
+        assert str(col_eval_reason.id) not in by_id

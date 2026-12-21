@@ -25,6 +25,9 @@ const EXCLUDED_COLUMN_SOURCES = new Set([
   "experiment_evaluation_tags",
   "evaluation",
   "evaluation_tags",
+  "evaluation_reason",
+  "optimisation_evaluation",
+  "optimisation_evaluation_tags",
 ]);
 
 const ImportDatasetOption = ({ control }) => {
@@ -47,9 +50,24 @@ const ImportDatasetOption = ({ control }) => {
   const isTooSmall = hasRowCount && selected.rowCount < MIN_DATASET_ROWS;
 
   const { data: rawColumns, isLoading: isLoadingColumns } =
-    useGetDatasetColumns(selectedDatasetId, {
-      enabled: Boolean(selectedDatasetId),
-    });
+    useGetDatasetColumns(
+      selectedDatasetId,
+      {
+        enabled: Boolean(selectedDatasetId),
+      },
+      { for_scenario: true },
+    );
+
+  // When talking to a backend that does not support `for_scenario=true`,
+  // GetColumnDetailView returns only OTHERS columns without a `source` key.
+  // In that fallback case we keep `selectedColumnIds` omitted so derived
+  // columns (e.g. run_prompt) are never silently dropped on Create.
+  const hasScenarioColumnSupport = useMemo(
+    () =>
+      Array.isArray(rawColumns) &&
+      rawColumns.some((col) => typeof col?.source === "string"),
+    [rawColumns],
+  );
 
   const eligibleColumns = useMemo(() => {
     if (!Array.isArray(rawColumns)) return [];
@@ -70,35 +88,32 @@ const ImportDatasetOption = ({ control }) => {
     name: "config.selectedColumnIds",
   });
 
-  const initializedDatasetRef = useRef(null);
+  const previousDatasetIdRef = useRef(selectedDatasetId);
 
   useEffect(() => {
-    if (!selectedDatasetId) {
-      if (initializedDatasetRef.current !== null) {
-        initializedDatasetRef.current = null;
-        onSelectedColumnsChange(undefined);
-      }
-      return;
+    if (previousDatasetIdRef.current !== selectedDatasetId) {
+      previousDatasetIdRef.current = selectedDatasetId;
+      onSelectedColumnsChange(undefined);
     }
+  }, [selectedDatasetId, onSelectedColumnsChange]);
 
-    if (isLoadingColumns) return;
+  const allEligibleIds = useMemo(
+    () => eligibleColumns.map((col) => col.id),
+    [eligibleColumns],
+  );
 
-    if (initializedDatasetRef.current !== selectedDatasetId) {
-      initializedDatasetRef.current = selectedDatasetId;
-      onSelectedColumnsChange(
-        eligibleColumns.length > 0 ? eligibleColumns.map((c) => c.id) : undefined,
-      );
+  // `selectedColumnIds === undefined` means "all eligible columns selected"
+  // (untouched default or user re-selected every column) so CreateScenarioView
+  // omits `selected_column_ids` and the backend copies all eligible columns.
+  const currentSelection = useMemo(() => {
+    if (!hasScenarioColumnSupport) {
+      return allEligibleIds;
     }
-  }, [
-    selectedDatasetId,
-    isLoadingColumns,
-    eligibleColumns,
-    onSelectedColumnsChange,
-  ]);
+    return Array.isArray(selectedColumnIds)
+      ? selectedColumnIds
+      : allEligibleIds;
+  }, [hasScenarioColumnSupport, selectedColumnIds, allEligibleIds]);
 
-  const currentSelection = Array.isArray(selectedColumnIds)
-    ? selectedColumnIds
-    : [];
   const selectedSet = useMemo(
     () => new Set(currentSelection),
     [currentSelection],
@@ -109,17 +124,29 @@ const ImportDatasetOption = ({ control }) => {
     eligibleColumns.every((col) => selectedSet.has(col.id));
 
   const handleToggleColumn = (columnId) => {
+    if (!hasScenarioColumnSupport) {
+      onSelectedColumnsChange(undefined);
+      return;
+    }
     const next = selectedSet.has(columnId)
       ? currentSelection.filter((id) => id !== columnId)
       : [...currentSelection, columnId];
-    onSelectedColumnsChange(next);
+    const nextSet = new Set(next);
+    const selectsAll =
+      eligibleColumns.length > 0 &&
+      eligibleColumns.every((col) => nextSet.has(col.id));
+    onSelectedColumnsChange(selectsAll ? undefined : next);
   };
 
   const handleToggleAll = () => {
+    if (!hasScenarioColumnSupport) {
+      onSelectedColumnsChange(undefined);
+      return;
+    }
     if (allSelected) {
       onSelectedColumnsChange([]);
     } else {
-      onSelectedColumnsChange(eligibleColumns.map((col) => col.id));
+      onSelectedColumnsChange(undefined);
     }
   };
 

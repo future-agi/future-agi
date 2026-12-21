@@ -16,22 +16,55 @@ const mockDatasets = [
 
 const mockColumnsByDataset = {
   "ds-1": [
-    { id: "col-1", name: "customer_query", source: "others" },
-    { id: "col-2", name: "expected_intent", source: "others" },
-    { id: "col-eval", name: "eval_score", source: "evaluation" },
-    { id: "col-exp", name: "exp_output", source: "experiment" },
+    {
+      id: "col-1",
+      name: "customer_query",
+      data_type: "text",
+      source: "OTHERS",
+    },
+    {
+      id: "col-2",
+      name: "expected_intent",
+      data_type: "text",
+      source: "OTHERS",
+    },
+    {
+      id: "col-prompt",
+      name: "prompt_output",
+      data_type: "text",
+      source: "run_prompt",
+    },
+    {
+      id: "col-eval",
+      name: "eval_score",
+      data_type: "text",
+      source: "evaluation",
+    },
+    {
+      id: "col-exp",
+      name: "exp_output",
+      data_type: "text",
+      source: "experiment",
+    },
+  ],
+  // Real legacy/dev GetColumnDetailView response shape (no `source` field).
+  "ds-legacy": [
+    { id: "col-1", name: "customer_query", data_type: "text" },
+    { id: "col-2", name: "expected_intent", data_type: "text" },
   ],
 };
 
+const mockUseGetDatasetColumns = vi.fn((datasetId, options) => ({
+  data:
+    options?.enabled === false || !datasetId
+      ? undefined
+      : (mockColumnsByDataset[datasetId] ?? []),
+  isLoading: false,
+}));
+
 vi.mock("src/api/develop/develop-detail", () => ({
   useDevelopDatasetList: () => ({ data: mockDatasets }),
-  useGetDatasetColumns: (datasetId, options) => ({
-    data:
-      options?.enabled === false || !datasetId
-        ? undefined
-        : (mockColumnsByDataset[datasetId] ?? []),
-    isLoading: false,
-  }),
+  useGetDatasetColumns: (...args) => mockUseGetDatasetColumns(...args),
 }));
 
 vi.mock("src/components/FromSearchSelectField", () => ({
@@ -62,47 +95,67 @@ describe("ImportDatasetOption column selection", () => {
     vi.clearAllMocks();
   });
 
-  it("renders eligible dataset columns, excludes evaluation/experiment columns, and defaults all to checked", async () => {
+  it("requests for_scenario=true, renders OTHERS + run_prompt columns, excludes eval/experiment, and keeps selectedColumnIds undefined when untouched", async () => {
     const onValues = vi.fn();
     render(<Harness onValues={onValues} />);
+
+    expect(mockUseGetDatasetColumns).toHaveBeenCalledWith(
+      "ds-1",
+      { enabled: true },
+      { for_scenario: true },
+    );
 
     expect(screen.getByText("Columns to import")).toBeTruthy();
     expect(screen.getByLabelText("customer_query")).toBeTruthy();
     expect(screen.getByLabelText("expected_intent")).toBeTruthy();
+    expect(screen.getByLabelText("prompt_output")).toBeTruthy();
     expect(screen.queryByLabelText("eval_score")).toBeNull();
     expect(screen.queryByLabelText("exp_output")).toBeNull();
 
-    await waitFor(() => {
-      expect(onValues).toHaveBeenLastCalledWith(["col-1", "col-2"]);
-    });
     expect(screen.getByLabelText("customer_query").checked).toBe(true);
     expect(screen.getByLabelText("expected_intent").checked).toBe(true);
+    expect(screen.getByLabelText("prompt_output").checked).toBe(true);
+    expect(screen.getByText("(3 of 3 selected)")).toBeTruthy();
+
+    // Untouched default leaves selectedColumnIds undefined so CreateScenarioView
+    // omits selected_column_ids and preserves all eligible columns server-side.
+    await waitFor(() => {
+      expect(onValues).toHaveBeenLastCalledWith(undefined);
+    });
   });
 
-  it("lets users uncheck specific columns and toggle Clear all / Select all", async () => {
+  it("sets selectedColumnIds only when user deselects a column and resets to undefined on Select all", async () => {
     const onValues = vi.fn();
     render(<Harness onValues={onValues} />);
 
-    await waitFor(() => {
-      expect(onValues).toHaveBeenLastCalledWith(["col-1", "col-2"]);
-    });
-
     fireEvent.click(screen.getByLabelText("expected_intent"));
     await waitFor(() => {
-      expect(onValues).toHaveBeenLastCalledWith(["col-1"]);
+      expect(onValues).toHaveBeenLastCalledWith(["col-1", "col-prompt"]);
     });
-    expect(screen.getByText("(1 of 2 selected)")).toBeTruthy();
+    expect(screen.getByText("(2 of 3 selected)")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Select all" }));
     await waitFor(() => {
-      expect(onValues).toHaveBeenLastCalledWith(["col-1", "col-2"]);
+      expect(onValues).toHaveBeenLastCalledWith(undefined);
     });
+    expect(screen.getByText("(3 of 3 selected)")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
     await waitFor(() => {
       expect(onValues).toHaveBeenLastCalledWith([]);
     });
     expect(screen.getByText("Select at least one column")).toBeTruthy();
+  });
+
+  it("falls back to omitting selectedColumnIds when API response lacks source field", async () => {
+    const onValues = vi.fn();
+    render(<Harness defaultDatasetId="ds-legacy" onValues={onValues} />);
+
+    expect(screen.getByLabelText("customer_query").checked).toBe(true);
+    expect(screen.getByLabelText("expected_intent").checked).toBe(true);
+    await waitFor(() => {
+      expect(onValues).toHaveBeenLastCalledWith(undefined);
+    });
   });
 
   it("hides column picker when no dataset is selected", () => {

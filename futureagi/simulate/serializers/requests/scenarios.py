@@ -1,7 +1,10 @@
 from rest_framework import serializers
 
 from common.utils.page_limits import PageSizeIntegerField
-from model_hub.models.choices import DataTypeChoices, SourceChoices
+from model_hub.models.choices import (
+    EXCLUDED_SCENARIO_SOURCES,
+    DataTypeChoices,
+)
 from simulate.models import Scenarios
 from simulate.serializers.requests.query_params import (
     MAX_JSON_ARRAY_QUERY_ITEMS,
@@ -409,15 +412,7 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
 
             source_cols = Column.objects.filter(
                 dataset=source_dataset, deleted=False
-            ).exclude(
-                source__in=[
-                    SourceChoices.EXPERIMENT.value,
-                    SourceChoices.EXPERIMENT_EVALUATION.value,
-                    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-                    SourceChoices.EVALUATION.value,
-                    SourceChoices.EVALUATION_TAGS.value,
-                ]
-            )
+            ).exclude(source__in=EXCLUDED_SCENARIO_SOURCES)
 
             selected_column_ids = data.get("selected_column_ids")
             if selected_column_ids is not None:

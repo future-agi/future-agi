@@ -48,6 +48,7 @@ except ImportError:
     token_usage_properties = lambda token_usage: {}
 from agentic_eval.core.llm.llm import LLM
 from model_hub.models.choices import (
+    EXCLUDED_SCENARIO_SOURCES,
     CellStatus,
     DatasetSourceChoices,
     DataTypeChoices,
@@ -935,19 +936,6 @@ async def add_scenario_columns_activity(
 # =============================================================================
 # Scenario Creation Activities
 # =============================================================================
-
-
-# Excluded column sources when copying dataset for scenarios
-EXCLUDED_SCENARIO_SOURCES = [
-    SourceChoices.EXPERIMENT.value,
-    SourceChoices.EXPERIMENT_EVALUATION.value,
-    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-    SourceChoices.EVALUATION.value,
-    SourceChoices.EVALUATION_TAGS.value,
-    SourceChoices.EVALUATION_REASON.value,
-    SourceChoices.OPTIMISATION_EVALUATION.value,
-    SourceChoices.OPTIMISATION_EVALUATION_TAGS.value,
-]
 
 
 def _copy_source_dataset(
