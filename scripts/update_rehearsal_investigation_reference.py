@@ -635,14 +635,51 @@ PLAIN_TABLES = {
 # (scripts/update_rehearsal_inventory.py). Every source on the plain path has
 # already run 0118, so these are the shapes of the seedable releases and dev.
 # Labels are the first release with each shape (measured). The payload writes
-# only the fields every shape shares, the pre-0117 set kept in SOURCE_FIELDS;
-# 0152 added three nullable finding fields in v1.68.0. A dev change adds a shape.
+# only the fields every shape shares, the pre-0117 set the backfill's
+# SOURCE_FIELDS also lists; 0152 added three nullable finding fields in v1.68.0.
+# Written out, not built from SOURCE_FIELDS: a released shape is never edited,
+# and editing the backfill's list must not edit one. A dev change adds a shape.
 INVESTIGATION_REFERENCE_INVENTORY = check_shapes({
-    'TraceInvestigationJob': {'v1.42.0': tuple(SOURCE_FIELDS['Job'].split())},
-    'TraceInvestigationAttempt': {'v1.40.0': tuple(SOURCE_FIELDS['Attempt'].split())},
-    'TraceInvestigationReport': {'v1.51.0': tuple(SOURCE_FIELDS['Report'].split())},
-    'TraceInvestigationFinding': {'v1.40.0': tuple(SOURCE_FIELDS['Finding'].split()),
-        'v1.68.0': tuple(SOURCE_FIELDS['Finding'].split()) + ('severity', 'title', 'rca')},
+    'TraceInvestigationJob': {
+        'v1.42.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'organization', 'workspace',
+            'project', 'workload_type', 'test_execution', 'call_execution', 'trace_id',
+            'root_span_id', 'root_end_time', 'generation', 'state', 'not_before', 'current_report',
+        ),
+    },
+    'TraceInvestigationAttempt': {
+        'v1.40.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'job', 'generation',
+            'worker_id', 'engine_version', 'status', 'lease_token_digest', 'lease_expires_at',
+            'read_cutoff', 'memory_snapshot_id', 'memory_digest', 'memory', 'limits',
+            'completed_at', 'cancellation_reason',
+        ),
+    },
+    'TraceInvestigationReport': {
+        'v1.51.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'organization', 'workspace',
+            'project', 'source', 'test_execution', 'workload_type', 'trace_id', 'source_record_id',
+            'source_version', 'recorded_at', 'is_current', 'error_message', 'turn_count',
+            'has_issues', 'grouping_gate', 'job', 'attempt', 'idempotency_key', 'result_digest',
+            'contract_version', 'evidence_digest', 'execution_status', 'outcome', 'coverage_scope',
+            'observed_span_count', 'observed_call_count', 'read_complete', 'future_arrivals_known',
+            'model_calls', 'input_tokens', 'output_tokens', 'cost_usd', 'cost_status',
+            'grouping_status',
+        ),
+    },
+    'TraceInvestigationFinding': {
+        'v1.40.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'report', 'finding_id',
+            'ordinal', 'kind', 'statement', 'recovery', 'source_finding_id', 'category',
+            'group_label', 'fix_layer', 'confidence', 'requirement', 'cluster',
+        ),
+        'v1.68.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'report', 'finding_id',
+            'ordinal', 'kind', 'statement', 'recovery', 'source_finding_id', 'category',
+            'group_label', 'fix_layer', 'confidence', 'requirement', 'cluster', 'severity', 'title',
+            'rca',
+        ),
+    },
 })
 PLAIN = '\nPLAIN_TABLES = ' + repr(PLAIN_TABLES) + '\n' + """
 def plain_models():

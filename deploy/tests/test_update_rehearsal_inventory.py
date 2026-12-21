@@ -305,12 +305,90 @@ class SourceReaderTests(unittest.TestCase):
             sources.field_names(None, "tracer", "NoSuchModel")
 
     def test_every_mapped_model_is_defined_in_its_file_here(self):
-        for (app, name), path in sources.MODEL_FILES.items():
+        for (app, name), paths in sources.MODEL_FILES.items():
             with self.subTest(model=app + "." + name):
-                self.assertTrue(path.startswith("futureagi/" + app + "/"), path)
-                self.assertIn(
-                    "class " + name + "(", (ROOT / path).read_text(encoding="utf-8")
+                self.assertIsInstance(paths, tuple)
+                self.assertTrue(paths)
+                for path in paths:
+                    self.assertTrue(path.startswith("futureagi/" + app + "/"), path)
+                self.assertTrue(
+                    any(
+                        "class " + name + "("
+                        in (ROOT / path).read_text(encoding="utf-8")
+                        for path in paths
+                        if (ROOT / path).is_file()
+                    )
                 )
+
+
+class SourcePathTests(unittest.TestCase):
+    """A model may live in another file at another release (MODEL_FILES paths)."""
+
+    def field_names(self, files, revision):
+        source = "class M(models.Model):\n    a = models.CharField(max_length=1)\n"
+        with (
+            mock.patch.dict(sources.MODEL_FILES, {("app", "M"): ("old.py", "new.py")}),
+            mock.patch.object(
+                sources,
+                "_read",
+                lambda rev, path: source if path in files.get(rev, ()) else None,
+            ),
+        ):
+            return sources.field_names(revision, "app", "M")
+
+    def test_each_revision_reads_the_first_listed_file_that_defines_the_model(self):
+        files = {"v1": ("old.py",), "v2": ("new.py",), "v3": ("old.py", "new.py")}
+        for revision in files:
+            with self.subTest(revision=revision):
+                self.assertEqual(self.field_names(files, revision), {"a", "id"})
+
+    def test_a_model_in_none_of_its_files_fails_naming_every_file(self):
+        with self.assertRaisesRegex(
+            AssertionError, r"^model app\.M not in old\.py, new\.py at v4$"
+        ):
+            self.field_names({}, "v4")
+
+
+TRACE_MODEL = "futureagi/tracer/models/trace.py"  # at every tag since the floor
+
+
+class GitReadTests(unittest.TestCase):
+    """_read: None only when the path is absent from that revision's tree."""
+
+    def test_a_path_absent_from_a_revision_reads_as_none(self):
+        floor = sources.upgrade_floor()
+        self.assertIsNone(sources._read(floor, "futureagi/no/such/file.py"))
+        self.assertIn("class Trace(", sources._read(floor, TRACE_MODEL))
+
+    def test_an_unknown_revision_fails_instead_of_reading_as_missing(self):
+        with self.assertRaisesRegex(
+            AssertionError, "^unknown revision no-such-revision-for-this-test"
+        ):
+            sources._read("no-such-revision-for-this-test", "README.md")
+
+    def test_a_failing_read_names_git_s_own_error(self):
+        real = subprocess.run
+
+        def failing_show(command, **kwargs):
+            if command[3] == "show":
+                return SimpleNamespace(
+                    returncode=128, stdout="", stderr="fatal: could not fetch abc123\n"
+                )
+            return real(command, **kwargs)
+
+        floor = sources.upgrade_floor()
+        with (
+            mock.patch.object(sources.subprocess, "run", failing_show),
+            self.assertRaisesRegex(
+                AssertionError,
+                "^git could not read "
+                + TRACE_MODEL
+                + " at "
+                + floor
+                + ": fatal: could not fetch abc123$",
+            ),
+        ):
+            sources._read(floor, TRACE_MODEL)
 
 
 class MismatchTests(unittest.TestCase):

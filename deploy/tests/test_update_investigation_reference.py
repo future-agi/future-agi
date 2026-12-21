@@ -1391,6 +1391,15 @@ class InvestigationInventoryTests(unittest.TestCase):
         problems = inventory_mismatches(m.INVESTIGATION_REFERENCE_INVENTORY, models)
         self.assertFalse(problems, '\n'.join(problems))
 
+    def test_the_plain_path_shapes_are_literals_not_the_backfill_list(self):
+        # A released shape is never edited, so editing the backfill's
+        # SOURCE_FIELDS must not change one: each shape is written out.
+        tree = ast.parse((ROOT / 'scripts/update_rehearsal_investigation_reference.py').read_text())
+        [call] = [node.value for node in tree.body if isinstance(node, ast.Assign)
+                  and [ast.unparse(t) for t in node.targets] == ['INVESTIGATION_REFERENCE_INVENTORY']]
+        self.assertEqual(ast.unparse(call.func), 'check_shapes')
+        self.assertEqual(ast.literal_eval(call.args[0]), m.INVESTIGATION_REFERENCE_INVENTORY)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -90,17 +90,38 @@ def source_revisions(limit=SEEDABLE_RELEASES):
     return [*seedable_releases(limit), MAIN]
 
 
+def _run_git(*args):
+    return subprocess.run(
+        ["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=False
+    )
+
+
 def _read(revision, path):
+    """The file's text, or None when `path` is not in that revision's tree.
+
+    Any other failure (an unknown revision, a blob a partial clone cannot
+    fetch) raises with git's own message instead of reading as missing.
+    """
     if revision is None:
         target = ROOT / path
         return target.read_text(encoding="utf-8") if target.is_file() else None
-    result = subprocess.run(
-        ["git", "-C", str(ROOT), "show", f"{revision}:{path}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return result.stdout if result.returncode == 0 else None
+    found = _run_git("rev-parse", "--verify", "--quiet", revision + "^{commit}")
+    if found.returncode:
+        raise AssertionError(f"unknown revision {revision}: {found.stderr.strip()}")
+    # The tree lists the path without fetching its blob.
+    listed = _run_git("ls-tree", "--name-only", revision, "--", path)
+    if listed.returncode:
+        raise AssertionError(
+            f"git could not list {path} at {revision}: {listed.stderr.strip()}"
+        )
+    if listed.stdout.strip() != path:
+        return None
+    shown = _run_git("show", f"{revision}:{path}")
+    if shown.returncode:
+        raise AssertionError(
+            f"git could not read {path} at {revision}: {shown.stderr.strip()}"
+        )
+    return shown.stdout
 
 
 def read_source(revision, path):
@@ -110,52 +131,58 @@ def read_source(revision, path):
     return text
 
 
-# The file of every seeded model, written out so the planner's scan of the unit
-# modules sees each one (.github/scripts/ci_scope.py UPDATE_CI_PR_PATHS).
+# The files of every seeded model, written out so the planner's scan of the unit
+# modules sees each one (.github/scripts/ci_scope.py UPDATE_CI_PR_PATHS). A model
+# that moves keeps its old file and gains the new one: each revision reads the
+# first listed file that defines the class.
 MODEL_FILES = {
-    ("model_hub", "AnnotationQueue"): "futureagi/model_hub/models/annotation_queues.py",
+    ("model_hub", "AnnotationQueue"): (
+        "futureagi/model_hub/models/annotation_queues.py",
+    ),
     (
         "model_hub",
         "AnnotationsLabels",
-    ): "futureagi/model_hub/models/develop_annotations.py",
-    ("model_hub", "Cell"): "futureagi/model_hub/models/develop_dataset.py",
-    ("model_hub", "Column"): "futureagi/model_hub/models/develop_dataset.py",
-    ("model_hub", "Dataset"): "futureagi/model_hub/models/develop_dataset.py",
-    ("model_hub", "EvalTemplate"): "futureagi/model_hub/models/evals_metric.py",
-    ("model_hub", "QueueItem"): "futureagi/model_hub/models/annotation_queues.py",
-    ("model_hub", "Row"): "futureagi/model_hub/models/develop_dataset.py",
-    ("model_hub", "Score"): "futureagi/model_hub/models/score.py",
-    ("simulate", "CallExecution"): "futureagi/simulate/models/test_execution.py",
+    ): ("futureagi/model_hub/models/develop_annotations.py",),
+    ("model_hub", "Cell"): ("futureagi/model_hub/models/develop_dataset.py",),
+    ("model_hub", "Column"): ("futureagi/model_hub/models/develop_dataset.py",),
+    ("model_hub", "Dataset"): ("futureagi/model_hub/models/develop_dataset.py",),
+    ("model_hub", "EvalTemplate"): ("futureagi/model_hub/models/evals_metric.py",),
+    ("model_hub", "QueueItem"): ("futureagi/model_hub/models/annotation_queues.py",),
+    ("model_hub", "Row"): ("futureagi/model_hub/models/develop_dataset.py",),
+    ("model_hub", "Score"): ("futureagi/model_hub/models/score.py",),
+    ("simulate", "CallExecution"): ("futureagi/simulate/models/test_execution.py",),
     (
         "simulate",
         "CallExecutionSnapshot",
-    ): "futureagi/simulate/models/test_execution.py",
-    ("simulate", "TestExecution"): "futureagi/simulate/models/test_execution.py",
-    ("tracer", "CustomEvalConfig"): "futureagi/tracer/models/custom_eval_config.py",
-    ("tracer", "ErrorClusterTraces"): "futureagi/tracer/models/trace_error_analysis.py",
-    ("tracer", "EvalLogger"): "futureagi/tracer/models/observation_span.py",
-    ("tracer", "EvalTask"): "futureagi/tracer/models/eval_task.py",
-    ("tracer", "ObservationSpan"): "futureagi/tracer/models/observation_span.py",
-    ("tracer", "Project"): "futureagi/tracer/models/project.py",
-    ("tracer", "Trace"): "futureagi/tracer/models/trace.py",
-    ("tracer", "TraceErrorGroup"): "futureagi/tracer/models/trace_error_analysis.py",
+    ): ("futureagi/simulate/models/test_execution.py",),
+    ("simulate", "TestExecution"): ("futureagi/simulate/models/test_execution.py",),
+    ("tracer", "CustomEvalConfig"): ("futureagi/tracer/models/custom_eval_config.py",),
+    ("tracer", "ErrorClusterTraces"): (
+        "futureagi/tracer/models/trace_error_analysis.py",
+    ),
+    ("tracer", "EvalLogger"): ("futureagi/tracer/models/observation_span.py",),
+    ("tracer", "EvalTask"): ("futureagi/tracer/models/eval_task.py",),
+    ("tracer", "ObservationSpan"): ("futureagi/tracer/models/observation_span.py",),
+    ("tracer", "Project"): ("futureagi/tracer/models/project.py",),
+    ("tracer", "Trace"): ("futureagi/tracer/models/trace.py",),
+    ("tracer", "TraceErrorGroup"): ("futureagi/tracer/models/trace_error_analysis.py",),
     (
         "tracer",
         "TraceInvestigationAttempt",
-    ): "futureagi/tracer/models/trace_investigation.py",
+    ): ("futureagi/tracer/models/trace_investigation.py",),
     (
         "tracer",
         "TraceInvestigationFinding",
-    ): "futureagi/tracer/models/trace_investigation.py",
+    ): ("futureagi/tracer/models/trace_investigation.py",),
     (
         "tracer",
         "TraceInvestigationJob",
-    ): "futureagi/tracer/models/trace_investigation.py",
+    ): ("futureagi/tracer/models/trace_investigation.py",),
     (
         "tracer",
         "TraceInvestigationReport",
-    ): "futureagi/tracer/models/trace_investigation.py",
-    ("tracer", "TraceSession"): "futureagi/tracer/models/trace_session.py",
+    ): ("futureagi/tracer/models/trace_investigation.py",),
+    ("tracer", "TraceSession"): ("futureagi/tracer/models/trace_session.py",),
 }
 
 
@@ -241,13 +268,18 @@ def _class_fields(revision, source, name, depth=0):
 
 def field_names(revision, app, name):
     """Concrete field names of `app`'s model class `name` at `revision` (None: this checkout)."""
-    path = MODEL_FILES.get((app, name))
-    if path is None:
+    paths = MODEL_FILES.get((app, name))
+    if paths is None:
         raise AssertionError(f"no reviewed source file for {app}.{name} in MODEL_FILES")
-    source = read_source(revision, path)
-    if not re.search(rf"^class {re.escape(name)}\(", source, re.MULTILINE):
+    defines = re.compile(rf"^class {re.escape(name)}\(", re.MULTILINE)
+    for path in paths:
+        source = _read(revision, path)
+        if source is not None and defines.search(source):
+            break
+    else:
         raise AssertionError(
-            f"model {app}.{name} not in {path} at {revision or 'this checkout'}"
+            f"model {app}.{name} not in {', '.join(paths)} "
+            f"at {revision or 'this checkout'}"
         )
     fields = _class_fields(revision, source, name)
     if not any(fields.values()):

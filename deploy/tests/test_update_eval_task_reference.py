@@ -363,6 +363,31 @@ class EvalTaskReferenceTests(unittest.TestCase):
         for program in (t.CHUNK,t.VERIFY):
             self.assertNotIn('inventory_shape(model,',program)
 
+    def test_a_shape_may_differ_from_another_only_in_its_specs(self):
+        # A release that changes a type, null or max_length but keeps the names
+        # adds a shape; only an identical one is a duplicate.
+        older={'a':('CharField',True,255,None)}
+        newer={'a':('CharField',True,512,None)}
+        self.assertTrue(t._checked({'M':{'v1':older,'dev':newer}}))
+        with self.assertRaisesRegex(ValueError,'^duplicate field or shape for M$'):
+            t._checked({'M':{'v1':older,'dev':dict(older)}})
+
+    def test_schema_checks_the_same_names_shape_whose_specs_match(self):
+        # An older shape with the same names but another max_length comes
+        # first; the model matches the newer one, so the seed goes ahead.
+        env,columns,constraints=schema_env()
+        shapes=env['INVENTORY']['EvalTask']
+        latest=dict(shapes[list(shapes)[-1]])
+        older=dict(latest,name=('CharField',True,128,None))
+        env['INVENTORY']['EvalTask']={'v0':older,**shapes}
+        run_schema(env)
+        # A max_length neither shape has is still a type drift.
+        env,columns,constraints=schema_env()
+        env['INVENTORY']['EvalTask']={'v0':older,**env['INVENTORY']['EvalTask']}
+        env['Task']._meta.get_field('name').max_length=64
+        with self.assertRaisesRegex(AssertionError,'^eval_task_reference: field type drift name$'):
+            run_schema(env)
+
     def test_schema_accepts_v1_67_0_optional_fields_and_positive_int_check(self):
         # The oldest reviewed shape already carries sampling_policy,
         # analysis_source_generation (with its derived >= 0 check) and

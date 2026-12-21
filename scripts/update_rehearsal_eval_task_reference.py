@@ -58,7 +58,9 @@ def eval_task_reference_plan(scale):
 # a model change adds a shape. EvalTask_evals is the auto-created through table
 # of EvalTask.evals; source AST cannot read it, so it keeps one fixed shape.
 def _checked(inventory):
-    check_shapes({model: {label: tuple(specs) for label, specs in shapes.items()}
+    # Each field with its spec, so a shape that keeps the names but changes a
+    # type, null or max_length is a new shape, not a duplicate.
+    check_shapes({model: {label: tuple(specs.items()) for label, specs in shapes.items()}
                   for model, shapes in inventory.items()})
     return inventory
 
@@ -419,6 +421,14 @@ for model in (Project,Template,Config,Task,Membership):
     name=model._meta.object_name
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'eval_task_reference: table/managed drift'
     label=inventory_shape(model,{key:tuple(shape) for key,shape in INVENTORY[name].items()})
+    # Shapes can share names and differ in specs: check the one this model has,
+    # else the first by name, whose spec check below names the drifted field.
+    def spec(field):
+        remote=getattr(field,'remote_field',None)
+        target=remote.model._meta.label if remote is not None else None
+        return (field.get_internal_type(),field.null,field.max_length,target)
+    actual_specs={f.name:spec(f) for f in model._meta.concrete_fields}
+    label=next((key for key,shape in INVENTORY[name].items() if shape==actual_specs),label)
     specs=INVENTORY[name][label]
     for field in model._meta.concrete_fields:
         # Common fields the seed leaves to the model too: nullable, defaulted or sequence-assigned.
