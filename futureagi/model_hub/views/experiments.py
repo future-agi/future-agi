@@ -3402,7 +3402,7 @@ class ExperimentStatsV2View(APIView):
             return self._gm.not_found(get_error_message("EXPERIMENT_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in fetching v2 experiment stats: {str(e)}")
-            return self._gm.internal_server_error(
+            return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_GET_EXP_DATA")
             )
 
