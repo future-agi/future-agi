@@ -529,7 +529,10 @@ export default function SharedView() {
         ) : resourceType === "dashboard" ? (
           <SharedDashboardView dashboard={resourceData} />
         ) : resourceType === "project" ? (
-          <SharedProjectView project={resourceData} />
+          <SharedProjectView
+            project={resourceData}
+            authenticated={Boolean(authenticated)}
+          />
         ) : (
           /* Unsupported resource type — keep a bounded debug payload visible. */
           <Box sx={{ flex: 1, p: 3, overflow: "auto" }}>
@@ -552,8 +555,8 @@ export default function SharedView() {
   );
 }
 
-function SharedProjectView({ project }) {
-  const projectUrl = project?.url_path || null;
+function SharedProjectView({ project, authenticated = false }) {
+  const projectUrl = authenticated ? project?.url_path || null : null;
   const traceType = project?.trace_type || "project";
   const modelType = project?.model_type || null;
 
@@ -918,6 +921,7 @@ const dashboardWidgetShape = PropTypes.shape({
 });
 
 SharedProjectView.propTypes = {
+  authenticated: PropTypes.bool,
   project: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,

@@ -675,9 +675,9 @@ function EvalCreateForm() {
       summary: evalType === "agent" ? summary : undefined,
       error_localizer_enabled: errorLocalizerActive,
       messages: evalType === "llm" ? messages : undefined,
-      // Send [] for LLM evals so the BE can persist a user-cleared list.
+      // Send [] for Agent and LLM evals so the BE can persist a user-cleared list.
       few_shot_examples:
-        evalType === "llm"
+        evalType === "agent" || evalType === "llm"
           ? fewShotExamples.map((ds) => ({ id: ds.id, name: ds.name }))
           : undefined,
       template_format: templateFormat,
@@ -1370,14 +1370,17 @@ function EvalCreateForm() {
                         datasetJsonSchemas={datasetJsonSchemas}
                       />
 
-                      {/* Few-shot examples — dataset selector */}
-                      <FewShotExamples
-                        isJevModel={isJevModel}
-                        modelLabel={decisionLabel}
-                        selectedDatasets={fewShotExamples}
-                        onChange={setFewShotExamples}
-                      />
                     </>
+                  )}
+
+                  {/* Few-shot examples — shared dataset selector across Agents and LLM-As-A-Judge */}
+                  {(evalType === "agent" || evalType === "llm") && (
+                    <FewShotExamples
+                      isJevModel={isJevModel}
+                      modelLabel={decisionLabel}
+                      selectedDatasets={fewShotExamples}
+                      onChange={setFewShotExamples}
+                    />
                   )}
 
                   {/* Code tab — Monaco editor with Falcon AI */}
