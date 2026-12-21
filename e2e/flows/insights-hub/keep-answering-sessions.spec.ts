@@ -17,17 +17,22 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // README's browser first-paint ceiling, not the default 10-second expect budget.
 const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
-// tracer/views/eval_task.py pause_eval_task: stops a continuous task's workflow.
+// tracer/views/eval_task.py: pause_eval_task stops a running task's workflow
+// (it refuses any other status); mark_eval_tasks_deleted removes a task that
+// is not running.
 const PAUSE_TASK = '/tracer/eval-task/pause_eval_task/';
+const DELETE_TASKS = '/tracer/eval-task/mark_eval_tasks_deleted/';
 
-// The live task this flow saves keeps answering every new session until
-// paused; left running, each run of the flow adds one more to the stack.
+// The live task this flow saves keeps answering every new session until it
+// is stopped; left behind, each run of the flow adds one more to the stack. A
+// running task is paused first; one still pending is deleted at once.
 let liveTask: string | undefined;
 test.afterEach(async ({ actor }) => {
   if (!liveTask) return;
   const id = liveTask;
   liveTask = undefined;
-  await actor.api.post(`${PAUSE_TASK}?eval_task_id=${encodeURIComponent(id)}`);
+  await actor.api.post(`${PAUSE_TASK}?eval_task_id=${encodeURIComponent(id)}`).catch(() => undefined);
+  await actor.api.post(DELETE_TASKS, { eval_task_ids: [id] });
 });
 
 // useInstantEval.js startAskRun and page/useAskRun.js (tracer/views/instant_eval_scale.py).
