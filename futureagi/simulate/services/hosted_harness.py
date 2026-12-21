@@ -793,6 +793,18 @@ def create_selected_harness_run(
         generated_value_names,
         values_gate,
     )
+    from simulate.services.harness_versioning.pair_exclusions import (
+        pair_exclusions,
+        refuse_excluded_scenarios,
+    )
+
+    hidden_for_coder: tuple[str, ...] = ()
+    if coding_agent_key_id is not None:
+        from simulate.selectors.held_back import held_back
+
+        chosen_hb = held_back(environment)
+        if chosen_hb is not None:
+            hidden_for_coder = chosen_hb.scenario_keys
 
     # Before the lock: reading the evidence may download an archive. When it cannot be
     # read, a repeated request is still answered with its run before refusing.
@@ -822,6 +834,7 @@ def create_selected_harness_run(
     # The pins the unpaired browser check was made for before the lock, if it was.
     paired: ResolvedPins | None = None
     paired_contracts: dict[uuid.UUID, dict[str, Any] | None] = {}
+    early_exclusions_pins: ResolvedPins | None = None
     if existing is None:
         early = resolve_run_pins(
             environment,
@@ -830,6 +843,13 @@ def create_selected_harness_run(
             fix_run=fix_run,
             reproduce_import=reproduce_import,
         )
+        if split is None:
+            early_exclusions_pins = early
+            refuse_excluded_scenarios(
+                scenario_keys,
+                pair_exclusions(environment, pins=early),
+                ignore=hidden_for_coder,
+            )
         if early is not None:
             from simulate.services.harness_versioning.validation import (
                 require_pair_runnable,
@@ -948,6 +968,19 @@ def create_selected_harness_run(
                 resolved,
                 rerun_of=rerun_of,
                 cached_contracts=paired_contracts,
+            )
+        if split is None and (
+            early_exclusions_pins is None
+            or resolved is None
+            or getattr(resolved.environment_version, "id", None)
+            != getattr(early_exclusions_pins.environment_version, "id", None)
+            or getattr(resolved.suite_version, "id", None)
+            != getattr(early_exclusions_pins.suite_version, "id", None)
+        ):
+            refuse_excluded_scenarios(
+                scenario_keys,
+                pair_exclusions(environment, pins=resolved),
+                ignore=hidden_for_coder,
             )
         if resolved is not None:
             from simulate.services.harness_versioning.validation import (
@@ -1819,6 +1852,7 @@ def all_run_keys(
     them by name.
     """
     from simulate.models import HarnessSuiteMember
+    from simulate.services.harness_versioning.pair_exclusions import pair_exclusions
 
     resolved = resolve_run_pins(environment, rerun_of=None, picks=picks, fix_run=None)
     if resolved is not None:
@@ -1831,7 +1865,7 @@ def all_run_keys(
             job=environment
         ).order_by("created_at", "id")
         found = list(scenarios.values_list("scenario_key", flat=True))
-    left_out = set(hidden)
+    left_out = set(hidden) | set(pair_exclusions(environment, pins=resolved))
     ordered = dict.fromkeys(found)
     return [key for key in ordered if key not in left_out]
 
