@@ -202,9 +202,16 @@ export function useRunDetail(
     // Like the calls table, a finished run is read again while calls are scoring.
     refetchInterval: (query) =>
       ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status) ||
+      query.state.data?.execution?.capacity_queue?.state === "waiting_for_capacity" ||
       query.state.data?.summary?.scoring?.pending > 0
         ? 3000
         : false,
+    // Always re-read a queued run when reopening its detail page so its queue
+    // position isn't stuck on the 5-minute cache after another run leaves.
+    refetchOnMount: (query) =>
+      query.state.data?.execution?.capacity_queue?.state === "waiting_for_capacity"
+        ? "always"
+        : true,
     staleTime: 1000 * 60 * 5,
   });
   const execution = query.data?.execution;
