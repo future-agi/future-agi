@@ -21,6 +21,7 @@ import { FormSelectField } from "src/components/FormSelectField";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { sanitizeSyntheticColumn } from "./sanitizeSyntheticColumn";
 import {
   syntheticDataColumnEventFields,
   syntheticDataEventFields,
@@ -221,12 +222,12 @@ const SyntheticDataDrawer = ({
         if (index === 0) {
           cols[item.name] = item.description;
         }
-        const newItem = {
-          ...item,
-          description: replaceColumn(item.description, item.name),
+        const newItem = sanitizeSyntheticColumn(
+          item,
+          replaceColumn(item.description, item.name),
           property,
-          ...(datasetId && { is_new: true, skip: true }),
-        };
+          datasetId ? { is_new: true, skip: true } : {},
+        );
         return newItem;
       }),
     };

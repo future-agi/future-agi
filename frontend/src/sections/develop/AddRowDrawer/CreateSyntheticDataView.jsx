@@ -28,6 +28,7 @@ import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import PropTypes from "prop-types";
 
 import { getSyntheticDefaultValues } from "./CreateSyntheticData/common";
+import { sanitizeSyntheticColumn } from "./sanitizeSyntheticColumn";
 import { syntheticDataEventFields } from "./syntheticDataEventFields";
 import CreateSyntheticDatasetOptionModal from "./EditSyntheticData/CreateSyntheticDatasetOptionModal";
 import { useEditSyntheticDataStore } from "./EditSyntheticData/state";
@@ -296,12 +297,11 @@ const CreateSyntheticDataView = ({
         if (index === 0) {
           cols[item.name] = item.description;
         }
-        const newItem = {
-          ...item,
-          description: replaceColumn(item.description, item.name),
+        const newItem = sanitizeSyntheticColumn(
+          item,
+          replaceColumn(item.description, item.name),
           property,
-          // ...(datasetId && { is_new: true, skip: true }),  // It need for the perticular dataset
-        };
+        );
         return newItem;
       }),
     };
