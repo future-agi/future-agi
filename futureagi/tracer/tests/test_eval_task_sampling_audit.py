@@ -99,7 +99,7 @@ def test_error_analysis_sampling_rate_update_records_audit_log(
     fake_task.sampling_rate = 0.2
     fake_task.status = "waiting"
 
-    view = error_analysis.TraceErrorTaskUpdateView()
+    view = error_analysis.TraceErrorTaskView()
     view.db = MagicMock()
     view.db.get_or_create_task_for_project.return_value = (fake_task, False)
 
