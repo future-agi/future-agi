@@ -20,6 +20,8 @@ def test_submit_outside_attempt_computes_patch_and_checks_prior_archives_before_
     prior = SimpleNamespace(
         id=uuid.uuid4(),
         request={"outside_candidate": {"number": 1}},
+        base_agent_version_id=uuid.uuid4(),
+        suite_version_id=uuid.uuid4(),
     )
     other_tree = {"agent.py": b"PROMPT = 'other'\n"}
     source_run = SimpleNamespace(

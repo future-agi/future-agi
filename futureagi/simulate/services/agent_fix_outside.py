@@ -23,12 +23,12 @@ from simulate.selectors.agent_fix_outside import (
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
     ArchiveTree,
+    _refuse_locked_changes,
     archive_tree,
     candidate_patch,
     delete_outside_trees,
     pack_tree,
     patch_files,
-    refuse_locked_changes,
     refuse_unwritable,
     run_source_archive,
     store_outside_trees,
@@ -173,7 +173,7 @@ def submit_outside_attempt(
                 reader=reader,
             )
             # Re-check locked paths under the lock if previous left more locks.
-            refuse_locked_changes(request.locked_paths, base, files)
+            _refuse_locked_changes(request.locked_paths, base, files)
             if request.outside_candidate is not None:
                 request.outside_candidate.changed_files = changed_files
             fix_run = create_fix_run(
