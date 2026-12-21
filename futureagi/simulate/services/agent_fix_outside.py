@@ -19,6 +19,7 @@ from simulate.selectors.agent_fix_outside import (
     outside_attempt_request,
     outside_attempts,
     used_attempts,
+    used_attempts_count,
 )
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
@@ -92,9 +93,10 @@ def submit_outside_attempt(
         )
     if blocked := launch_blocker(source_run, usage=False):
         raise blocked
-    counted_before = used_attempts(source_run)
-    if refused := attempts_used(len(counted_before), reader=reader):
+    # A bounded count refuses a run whose attempts are used up before any list loads.
+    if refused := attempts_used(used_attempts_count(source_run), reader=reader):
         raise refused
+    counted_before = used_attempts(source_run)
     commit = base_commit(source_run)
     if commit and sent_base_commit != commit:
         raise HostedHarnessError(
