@@ -327,8 +327,15 @@ def audit_guest_spend(attempt):
     spend = ((metadata.get("harness_spend") or {}).get("attempts") or {}).get(
         str(attempt.attempt_number)
     ) or {}
-    records, _ = priced_authoring_records(spend, at=attempt.created_at)
-    reported = sum(record["credits"] for record in records)
+    # The ledger holds stage totals with no times, while the gateway prices each
+    # request at its own observed_at. Across a price change the same tokens can
+    # cost more than the ledger priced at one instant, so it is priced at the
+    # attempt's start and at every request's instant, and the highest counts.
+    instants = {attempt.created_at, *requests.values_list("observed_at", flat=True)}
+    reported = max(
+        sum(record["credits"] for record in priced_authoring_records(spend, at=at)[0])
+        for at in instants
+    )
     if measured > reported + 0.000001:
         logger.warning(
             "authoring_usage_discrepancy attempt=%s measured_credits=%s reported_credits=%s",

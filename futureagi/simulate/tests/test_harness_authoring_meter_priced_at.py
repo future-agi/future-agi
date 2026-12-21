@@ -113,3 +113,88 @@ def test_a_replayed_request_is_priced_when_it_was_observed(
     usd = charged(request, events)
     assert usd == cost_at(observed)
     assert usd != cost_at(clock)
+
+
+# The harness's own ledger for the attempt has no times, only stage totals.
+LEDGER_STAGE = {
+    "stage": "author",
+    "models": ["gemini-3.7-flash"],
+    "tokens_in": 100_000,
+    "tokens_out": 10_000,
+    "tokens_cached": 20_000,
+}
+
+
+def audited(bound, monkeypatch, capture, caplog, *, started, observed, stage):
+    """Discrepancy lines for an attempt started at `started` whose one gateway
+    request, entry()'s tokens, was observed at `observed`."""
+    import logging
+
+    from simulate.services import harness_authoring_meter as meter
+
+    attempt, key, _, _, _ = bound
+    type(attempt)._base_manager.filter(pk=attempt.pk).update(created_at=started)
+    attempt.refresh_from_db()
+    set_clock(monkeypatch, observed)
+    with capture(execute=True):
+        assert post(entry(key, timestamp=observed.isoformat())).status_code == 200
+    job = attempt.job
+    payload = dict(job.payload or {})
+    payload["metadata"] = {
+        **(payload.get("metadata") or {}),
+        "harness_spend": {
+            "attempts": {str(attempt.attempt_number): {"stages": [stage]}}
+        },
+    }
+    type(job)._base_manager.filter(pk=job.pk).update(payload=payload)
+    attempt.job.refresh_from_db()
+    caplog.set_level(logging.WARNING, logger=meter.__name__)
+    meter.audit_guest_spend(attempt)
+    return [
+        r for r in caplog.records if "authoring_usage_discrepancy" in r.getMessage()
+    ]
+
+
+def test_an_attempt_across_the_cutover_reporting_its_tokens_is_not_a_discrepancy(
+    bound, monkeypatch, django_capture_on_commit_callbacks, caplog
+):
+    # Started in 2026, served in 2027: the gateway's request is priced at the
+    # 2027 rate, so the ledger's same tokens must be allowed that rate too.
+    lines = audited(
+        bound,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        caplog,
+        started=LAST_2026,
+        observed=FIRST_2027,
+        stage=LEDGER_STAGE,
+    )
+    assert lines == []
+
+
+@pytest.mark.parametrize(
+    ("started", "observed"),
+    [
+        pytest.param(LAST_2026, FIRST_2027, id="across-the-cutover"),
+        pytest.param(FIRST_2027, FIRST_2027, id="within-2027"),
+    ],
+)
+def test_an_attempt_that_reports_fewer_tokens_than_served_is_a_discrepancy(
+    bound, monkeypatch, django_capture_on_commit_callbacks, caplog, started, observed
+):
+    half = {
+        **LEDGER_STAGE,
+        "tokens_in": 50_000,
+        "tokens_out": 5_000,
+        "tokens_cached": 10_000,
+    }
+    lines = audited(
+        bound,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        caplog,
+        started=started,
+        observed=observed,
+        stage=half,
+    )
+    assert len(lines) == 1
