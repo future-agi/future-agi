@@ -9,9 +9,11 @@ claim, and the node's runner says whether a repeat is safe.
 
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from django.db import connection
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from agent_playground.models import ExecutionData, NodeExecution
@@ -24,7 +26,12 @@ from agent_playground.services.engine.output_sink import (
 )
 from agent_playground.services.engine.runners.http_request import HttpRequestRunner
 from agent_playground.services.engine.runners.llm_prompt import LLMPromptRunner
-from tfc.temporal.agent_playground.activities import _execute_node_sync, _take_row
+from tfc.temporal.agent_playground.activities import (
+    _claim_node_execution,
+    _execute_node_sync,
+    _record_node_failed_before_run,
+    _take_row,
+)
 from tfc.temporal.agent_playground.tests.test_node_activity_run_twice import (
     SINKS,
     _node_execution,
@@ -270,3 +277,155 @@ def test_a_runner_that_does_not_answer_is_not_repeated(graph_builder):
     assert runner.calls == 0
     assert result["status"] == "FAILED"
     assert NOT_SENT_AGAIN in result["error"]
+
+
+def test_the_claim_returned_is_the_one_written_not_a_later_attempts(graph_builder):
+    version, execution, topology_data, _ = _running_node(
+        graph_builder, "repeatable_template"
+    )
+    seen = _node_execution(execution, version, "A")
+    written = []
+    real_update = QuerySet.update
+
+    def update_then_let_the_next_attempt_take_the_row(self, **values):
+        changed = real_update(self, **values)
+        if not written:
+            row = _node_execution(execution, version, "A")
+            written.append(row.started_at)
+            assert _take_row(row) is not None
+        return changed
+
+    with patch.object(
+        QuerySet, "update", update_then_let_the_next_attempt_take_the_row
+    ):
+        first = _take_row(seen)
+
+    # A read after the update would have returned the next attempt's claim, and
+    # both attempts would then pass the check on the row.
+    assert first.started_at == written[0]
+    assert _node_execution(execution, version, "A").started_at != first.started_at
+
+
+@pytest.mark.parametrize(
+    "behind", [timedelta(0), timedelta(seconds=5)], ids=["same-instant", "clock-behind"]
+)
+def test_a_claim_taken_when_the_clock_is_not_past_started_at_still_changes_it(
+    graph_builder, behind
+):
+    version, execution, topology_data, started = _running_node(
+        graph_builder, "repeatable_template"
+    )
+    seen = _node_execution(execution, version, "A")
+    stale = _node_execution(execution, version, "A")
+
+    with patch("django.utils.timezone.now", return_value=started - behind):
+        first = _take_row(seen)
+
+    assert first.started_at > started
+    assert _node_execution(execution, version, "A").started_at == first.started_at
+    # The attempt that saw the old row can no longer take it.
+    assert _take_row(stale) is None
+
+
+@pytest.mark.parametrize(
+    "status", [NodeExecutionStatus.RUNNING, NodeExecutionStatus.SUCCESS]
+)
+def test_recording_an_early_failure_does_not_overwrite_a_row_another_attempt_wrote(
+    graph_builder, status
+):
+    version, execution, topology_data = _started_run(graph_builder)
+    node = version.nodes.get(name="A")
+    now = timezone.now()
+    NodeExecution.no_workspace_objects.filter(
+        graph_execution=execution, node=node
+    ).update(status=status, started_at=now, completed_at=None, error_message=None)
+
+    # The check for a waiting node ran before the other attempt wrote its row.
+    with patch.object(QuerySet, "exists", return_value=False):
+        _record_node_failed_before_run(str(execution.id), str(node.id), "early")
+
+    row = _node_execution(execution, version, "A")
+    assert row.status == status
+    assert row.error_message is None
+    assert row.started_at == now
+    assert row.completed_at is None
+
+
+def test_recording_an_early_failure_drops_its_insert_when_another_attempt_inserted_first(
+    graph_builder,
+):
+    version, execution, topology_data = _started_run(graph_builder)
+    node = version.nodes.get(name="B")
+    now = timezone.now()
+    real_update = QuerySet.update
+
+    def update_then_the_other_attempt_inserts(self, **values):
+        changed = real_update(self, **values)
+        # Between the conditional update, which found no row, and the insert.
+        NodeExecution.no_workspace_objects.create(
+            graph_execution=execution,
+            node=node,
+            status=NodeExecutionStatus.RUNNING,
+            started_at=now,
+        )
+        return changed
+
+    with patch.object(QuerySet, "update", update_then_the_other_attempt_inserts):
+        _record_node_failed_before_run(str(execution.id), str(node.id), "early")
+
+    row = _node_execution(execution, version, "B")
+    assert row.status == NodeExecutionStatus.RUNNING
+    assert row.error_message is None
+    assert row.started_at == now
+
+
+@pytest.mark.parametrize("attempt", [1, 2])
+def test_a_skipped_node_is_not_run(graph_builder, attempt):
+    runner = _calls_counted(LLMPromptRunner())
+    register_runner("repeatable_template", runner)
+    version, execution, topology_data = _started_run(
+        graph_builder, "repeatable_template"
+    )
+    NodeExecution.no_workspace_objects.filter(
+        graph_execution=execution, node=version.nodes.get(name="A")
+    ).update(status=NodeExecutionStatus.SKIPPED)
+
+    result = _attempt(version, execution, topology_data, attempt=attempt)
+
+    assert runner.calls == 0
+    assert result["status"] == "SKIPPED"
+    assert _node_execution(execution, version, "A").status == (
+        NodeExecutionStatus.SKIPPED
+    )
+
+
+@pytest.mark.parametrize("attempt", [1, 2])
+def test_an_attempt_that_loses_the_insert_race_reads_the_row_again_only_as_a_retry(
+    graph_builder, attempt
+):
+    version, execution, topology_data, started = _running_node(
+        graph_builder, "repeatable_template"
+    )
+    node_id = str(version.nodes.get(name="A").id)
+    real_first = QuerySet.first
+    reads = []
+
+    def first_that_misses_the_row_once(self):
+        reads.append(1)
+        return None if len(reads) == 1 else real_first(self)
+
+    with patch.object(QuerySet, "first", first_that_misses_the_row_once):
+        row, was_running, early = _claim_node_execution(
+            str(execution.id), node_id, attempt
+        )
+
+    if attempt == 1:
+        # A first attempt that loses the insert is a second launch.
+        assert row is None
+        assert early["status"] == "FAILED"
+    else:
+        # A retry sees the row the other attempt wrote and takes it as any
+        # RUNNING row it finds.
+        assert early is None
+        assert was_running
+        assert row.started_at > started

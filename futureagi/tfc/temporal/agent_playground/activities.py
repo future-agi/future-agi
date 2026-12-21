@@ -9,6 +9,7 @@ This ensures OTel context (trace/span info) is propagated to the sync thread.
 """
 
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -419,7 +420,7 @@ def _claim_node_execution(
     have died, the first attempt may still be alive (a thread cannot be
     stopped), or the workflow launched the node twice.  So:
 
-    * a row already SUCCESS or FAILED is returned as it was recorded;
+    * a row already SUCCESS, FAILED or SKIPPED is returned as it was recorded;
     * attempt 1 that finds the row RUNNING is a second launch: it runs nothing
       and leaves the row alone;
     * otherwise the row is taken with one conditional update from the status and
@@ -448,10 +449,21 @@ def _claim_node_execution(
                     started_at=timezone.now(),
                 )
         except IntegrityError:
-            return None, False, _superseded_result(node_id)
-        return row, False, None
+            # Another attempt wrote the row after this one read none.  A first
+            # attempt that loses this is a second launch.  A retry reads the row
+            # again and goes on as for any existing row: the other attempt may be
+            # a stalled one that is about to be superseded, or one that finished.
+            row = rows.first() if attempt > 1 else None
+            if row is None:
+                return None, False, _superseded_result(node_id)
+        else:
+            return row, False, None
 
-    if row.status in (NodeExecutionStatus.SUCCESS, NodeExecutionStatus.FAILED):
+    if row.status in (
+        NodeExecutionStatus.SUCCESS,
+        NodeExecutionStatus.FAILED,
+        NodeExecutionStatus.SKIPPED,
+    ):
         activity.logger.warning(
             f"Node {node_id} is already {row.status}; not running it again"
         )
@@ -460,7 +472,7 @@ def _claim_node_execution(
             "status": row.status.upper(),
             "outputs": {},
         }
-        if row.status == NodeExecutionStatus.FAILED:
+        if row.error_message:
             recorded["error"] = row.error_message
         return None, False, recorded
 
@@ -492,16 +504,24 @@ def _take_row(seen):
 
     The update matches only while the row still has the status and `started_at`
     the attempt saw, so of two attempts that saw the same row only one takes it.
+    The new `started_at` is the claim, so it must differ from the old one: with a
+    clock that has not moved past it (same microsecond, or skew between workers)
+    it is moved one microsecond past it.  It is kept here, not read back: a read
+    after the update could return the claim of an attempt that took the row next.
     """
     from agent_playground.models import NodeExecution
     from agent_playground.models.choices import NodeExecutionStatus
 
+    now = timezone.now()
+    if seen.started_at is not None and now <= seen.started_at:
+        now = seen.started_at + timedelta(microseconds=1)
     taken = NodeExecution.no_workspace_objects.filter(
         pk=seen.pk, status=seen.status, started_at=seen.started_at
-    ).update(status=NodeExecutionStatus.RUNNING, started_at=timezone.now())
+    ).update(status=NodeExecutionStatus.RUNNING, started_at=now)
     if taken == 0:
         return None
-    seen.refresh_from_db()
+    seen.status = NodeExecutionStatus.RUNNING
+    seen.started_at = now
     return seen
 
 
@@ -711,32 +731,38 @@ def _execute_node_sync(
 def _record_node_failed_before_run(
     graph_execution_id: str, node_id: str, error: str
 ) -> None:
-    """Best effort: mark a node FAILED when its activity failed before running it."""
+    """Best effort: mark a node FAILED when its activity failed before running it.
+
+    Only a node still waiting to run is written: a PENDING row is moved to FAILED
+    with one conditional update, and a node with no row gets one inserted.  A row
+    another attempt holds or has finished keeps what that attempt wrote, even if
+    it got there between the two steps (the insert then hits the unique
+    constraint and is dropped).
+    """
     try:
         from agent_playground.models import NodeExecution
         from agent_playground.models.choices import NodeExecutionStatus
 
-        # Only a node still waiting to run: a node that another attempt holds or
-        # has finished keeps what that attempt wrote.
-        taken = (
-            NodeExecution.no_workspace_objects.filter(
-                graph_execution_id=UUID(graph_execution_id),
-                node_id=UUID(node_id),
-            )
-            .exclude(status=NodeExecutionStatus.PENDING)
-            .exists()
+        rows = NodeExecution.no_workspace_objects.filter(
+            graph_execution_id=UUID(graph_execution_id), node_id=UUID(node_id)
         )
-        if taken:
+        failed = {
+            "status": NodeExecutionStatus.FAILED,
+            "completed_at": timezone.now(),
+            "error_message": error,
+        }
+        if rows.filter(status=NodeExecutionStatus.PENDING).update(**failed):
             return
-        NodeExecution.no_workspace_objects.update_or_create(
-            graph_execution_id=UUID(graph_execution_id),
-            node_id=UUID(node_id),
-            defaults={
-                "status": NodeExecutionStatus.FAILED,
-                "completed_at": timezone.now(),
-                "error_message": error,
-            },
-        )
+        try:
+            with transaction.atomic():
+                NodeExecution.no_workspace_objects.create(
+                    graph_execution_id=UUID(graph_execution_id),
+                    node_id=UUID(node_id),
+                    **failed,
+                )
+        except IntegrityError:
+            if rows.first() is None:
+                raise
     except (DatabaseError, ValueError):
         # A database error, or an id that is not a UUID: the activity still
         # returns FAILED to the workflow; only the row is missing.

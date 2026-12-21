@@ -156,9 +156,7 @@ def test_a_failure_before_the_runner_writes_a_failed_row_for_a_node_without_one(
 def _recorder_write_raises(error):
     """Make the failed-row write of the early-failure path raise `error`."""
     return patch.object(
-        type(NodeExecution.no_workspace_objects),
-        "update_or_create",
-        side_effect=error,
+        type(NodeExecution.no_workspace_objects), "create", side_effect=error
     )
 
 
