@@ -12457,6 +12457,14 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
                 )
 
             elif output_type == "run_prompt":
+                from model_hub.views.dynamic_columns import _resolve_branch_tools
+
+                try:
+                    resolved_tools = _resolve_branch_tools(
+                        config.get("tools"), row.dataset
+                    )
+                except ValueError as e:
+                    return None, {"reason": str(e)}
                 executor = RunPrompt(
                     model=config.get("model"),
                     organization_id=org_id,
@@ -12476,7 +12484,7 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
                         "response_format"
                     ),  # Default response format
                     tool_choice=config.get("tool_choice"),  # Default tool choice
-                    tools=config.get("tools"),  # Default tools
+                    tools=resolved_tools,
                     output_format=config.get("output_format"),  # Default output format
                     workspace_id=(
                         row.dataset.workspace.id if row.dataset.workspace else None
