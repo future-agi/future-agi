@@ -25,7 +25,12 @@ import {
   sanitizeToolPayload,
   sanitizeTranscriptDetailed,
 } from "src/sections/simulate/environments/workspace/runs/detail/transcriptSanitize";
-import { fetchRunCalls, runSummaryKey } from "./runCalls";
+import {
+  fetchRunCalls,
+  refetchWaitingRunOnMount,
+  runSummaryKey,
+  runUpdateMatches,
+} from "./runCalls";
 import { scenarioCountsOf } from "./runs";
 import {
   ENVIRONMENT_UPDATE_RESOURCE,
@@ -201,10 +206,7 @@ export function useRunDetail(
   const summaryEnabled = !!executionId && !callsShown;
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: summaryEnabled,
-    matches: (event) =>
-      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN ||
-        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
-      event.test_execution_id === String(executionId),
+    matches: (event) => runUpdateMatches(event, queryClient, executionId),
     onInvalidate: () => {
       queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
     },
@@ -219,6 +221,7 @@ export function useRunDetail(
     },
     // The calls table's own polls keep this fresh while it feeds it.
     enabled: summaryEnabled,
+    refetchOnMount: refetchWaitingRunOnMount,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
     // Like the calls table, a finished run is read again while calls are scoring.

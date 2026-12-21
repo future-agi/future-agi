@@ -194,7 +194,7 @@ test('SIM-E2E-121: a candidate only its must-pass check refused ships on the dev
     contentType: 'application/json',
   });
   const seen = await stubFixApi(page, fixId);
-  const row = page.getByTestId('trial-2');
+  const row = page.getByTestId('candidate-2');
 
   await test.step('ui: check 1, the candidate lists the must-pass check it broke', async () => {
     await page.goto(`/dashboard/simulate/environments/${ENV_ID}/improvements/${fixId}`);
