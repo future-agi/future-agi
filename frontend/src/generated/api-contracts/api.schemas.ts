@@ -42230,6 +42230,7 @@ export interface AgentVersionListResponseApi {
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
   no_code_changes_from?: number | null;
+  readonly can_settle_connector?: boolean;
   source?: AgentVersionSourceApi | null;
   readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   readonly created_at?: string;
@@ -42414,6 +42415,7 @@ export interface AgentVersionResponseApi {
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
   no_code_changes_from?: number | null;
+  readonly can_settle_connector?: boolean;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -42820,6 +42822,7 @@ export interface AgentVersionDetailResponseApi {
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
   no_code_changes_from?: number | null;
+  readonly can_settle_connector?: boolean;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly participants?: readonly HarnessEnvironmentWorkerApi[];

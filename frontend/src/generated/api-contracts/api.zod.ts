@@ -85791,6 +85791,7 @@ export const SimulateAgentDefinitionsVersionsListResponseItem = zod.object({
     ])
     .optional(),
   no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
+  can_settle_connector: zod.boolean().optional(),
   source: zod
     .union([
       zod.object({
@@ -86137,6 +86138,7 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
         ])
         .optional(),
       no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
+      can_settle_connector: zod.boolean().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     })
@@ -86572,6 +86574,7 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
     ])
     .optional(),
   no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
+  can_settle_connector: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   participants: zod
@@ -86786,6 +86789,7 @@ export const SimulateAgentDefinitionsVersionsActivateCreateResponse =
           ])
           .optional(),
         no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
+        can_settle_connector: zod.boolean().optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
         updated_at: zod.iso.datetime({ offset: true }).optional(),
       })
@@ -88041,6 +88045,7 @@ export const SimulateAgentDefinitionsVersionsProductionCreateResponse =
           ])
           .optional(),
         no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
+        can_settle_connector: zod.boolean().optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
         updated_at: zod.iso.datetime({ offset: true }).optional(),
       })
@@ -88234,6 +88239,7 @@ export const SimulateAgentDefinitionsVersionsRestoreCreateResponse = zod.object(
           ])
           .optional(),
         no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
+        can_settle_connector: zod.boolean().optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
         updated_at: zod.iso.datetime({ offset: true }).optional(),
       })
