@@ -117,13 +117,27 @@ export const AUTH_ACCOUNT_ID_KEY = "fai_auth_account_id";
 // last switched to in another tab. When the stored session changes during the
 // read (another sign-in, a sign-out, or a renewed token), that answer is set
 // aside and the session stored then is read once more.
-async function readStoredSession(accessToken) {
+export async function readStoredSession(accessToken, attempts = 3) {
+  const readOnce = async (token) => {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        return await bootstrapCurrentUser(token);
+      } catch (error) {
+        if (isSessionReplaced(error)) throw error;
+        const status = error?.response?.status ?? error?.statusCode;
+        const isAuthError =
+          error?.code === "user_not_found" || (status >= 400 && status < 500);
+        if (isAuthError || attempt === attempts - 1) throw error;
+      }
+    }
+    return null;
+  };
   try {
-    return await bootstrapCurrentUser(accessToken);
+    return await readOnce(accessToken);
   } catch (error) {
     if (!isSessionReplaced(error)) throw error;
     const storedNow = localStorage.getItem(STORAGE_KEY);
-    return storedNow ? bootstrapCurrentUser(storedNow) : null;
+    return storedNow ? readOnce(storedNow) : null;
   }
 }
 

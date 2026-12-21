@@ -96,6 +96,7 @@ function forgetTabSelection() {
 export async function bootstrapCurrentUser(accessToken) {
   const ask = (headers) =>
     axios.get(endpoints.auth.me, {
+      timeout: 15000,
       headers: { Authorization: `Bearer ${accessToken}`, ...headers },
     });
 

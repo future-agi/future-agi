@@ -77,6 +77,7 @@ describe("bootstrapCurrentUser", () => {
 
     expect(axios.get).toHaveBeenCalledTimes(1);
     expect(axios.get).toHaveBeenCalledWith("/accounts/user-info/", {
+      timeout: 15000,
       headers: { Authorization: BEARER, "X-Organization-Id": "org-saved" },
     });
     expect(current).toEqual({ user: USER, accessToken: TOKEN });
