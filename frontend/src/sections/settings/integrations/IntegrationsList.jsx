@@ -33,6 +33,9 @@ import { safeInAppPath } from "src/utils/safeInAppPath";
 import { fToNow } from "src/utils/format-time";
 import { getErrorMessage } from "./utils";
 import { reportInstallOutcome } from "./useGitHubInstallWindow";
+import useIntegrationOAuthWindow, {
+  reportOAuthInstallOutcome,
+} from "./useIntegrationOAuthWindow";
 
 const SLACK_RETURN_TO_KEY = "slack-integration-return-to";
 const GITHUB_RETURN_TO_KEY = "github-integration-return-to";
@@ -63,6 +66,18 @@ export default function IntegrationsList() {
   const completingGitHub = useRef(false);
   const autoStartedInstall = useRef(false);
   const [installMessage, setInstallMessage] = useState(null);
+  const oauthWindow = useIntegrationOAuthWindow({
+    onOutcome: ({ platform, outcome }) => {
+      if (platform === "slack" && outcome === "connected") {
+        setInstallMessage({
+          severity: "success",
+          text: INSTALL_FLOWS.slack.connected,
+        });
+      } else if (platform === "github" && GITHUB_INSTALL_OUTCOMES[outcome]) {
+        setInstallMessage(GITHUB_INSTALL_OUTCOMES[outcome]);
+      }
+    },
+  });
   // null = wizard closed, "" = wizard open (no platform), "langfuse" = wizard open with platform
   const [selectedPlatform, setSelectedPlatform] = useState(null);
 
@@ -84,6 +99,13 @@ export default function IntegrationsList() {
       queryClient.invalidateQueries({
         queryKey: integrationKeys.connections(),
       });
+      if (reportOAuthInstallOutcome({ platform: "slack", outcome: "connected" })) {
+        setInstallMessage({
+          severity: "success",
+          text: INSTALL_FLOWS.slack.connected,
+        });
+        return;
+      }
       const returnTo = safeInAppPath(
         sessionStorage.getItem(SLACK_RETURN_TO_KEY),
       );
@@ -100,9 +122,15 @@ export default function IntegrationsList() {
         });
       }
     } else if (params.get("slack") === "error") {
+      const text = "Could not connect Slack. Please try again.";
+      reportOAuthInstallOutcome({
+        platform: "slack",
+        outcome: "error",
+        message: text,
+      });
       setInstallMessage({
         severity: "error",
-        text: "Could not connect Slack. Please try again.",
+        text,
       });
     }
     const githubOutcome = params.get("github");
@@ -110,7 +138,12 @@ export default function IntegrationsList() {
       queryClient.invalidateQueries({
         queryKey: integrationKeys.connections(),
       });
-      if (reportInstallOutcome({ outcome })) {
+      const handledByGitHubWindow = reportInstallOutcome({ outcome });
+      const handledByOAuthWindow = reportOAuthInstallOutcome({
+        platform: "github",
+        outcome,
+      });
+      if (handledByGitHubWindow || handledByOAuthWindow) {
         setInstallMessage(GITHUB_INSTALL_OUTCOMES[outcome]);
         return;
       }
@@ -146,6 +179,11 @@ export default function IntegrationsList() {
             "Could not connect GitHub. Please try again.",
           );
           reportInstallOutcome({ outcome: "error", message: text });
+          reportOAuthInstallOutcome({
+            platform: "github",
+            outcome: "error",
+            message: text,
+          });
           setInstallMessage({ severity: "error", text });
         },
         onSettled: () => {
@@ -157,6 +195,11 @@ export default function IntegrationsList() {
     } else if (githubOutcome === "error") {
       const text = "Could not connect GitHub. Please try again.";
       reportInstallOutcome({ outcome: "error", message: text });
+      reportOAuthInstallOutcome({
+        platform: "github",
+        outcome: "error",
+        message: text,
+      });
       setInstallMessage({ severity: "error", text });
     }
   }, [
@@ -168,7 +211,7 @@ export default function IntegrationsList() {
   ]);
 
   const startInstall = useCallback(
-    (platformId) => {
+    (platformId, { sameTab = false } = {}) => {
       const flow = INSTALL_FLOWS[platformId];
       setInstallMessage(null);
       const returnTo = safeInAppPath(
@@ -179,6 +222,10 @@ export default function IntegrationsList() {
           platformId === "github" ? GITHUB_RETURN_TO_KEY : SLACK_RETURN_TO_KEY,
           returnTo,
         );
+      }
+      if (!sameTab && !returnTo) {
+        oauthWindow.open(platformId);
+        return;
       }
       const start =
         platformId === "github" ? startGitHubInstall : startSlackInstall;
@@ -201,7 +248,7 @@ export default function IntegrationsList() {
           }),
       });
     },
-    [location.search, startGitHubInstall, startSlackInstall],
+    [location.search, oauthWindow, startGitHubInstall, startSlackInstall],
   );
 
   useEffect(() => {
@@ -221,7 +268,7 @@ export default function IntegrationsList() {
         });
         return;
       }
-      startInstall(platformId);
+      startInstall(platformId, { sameTab: true });
     }
   }, [startInstall, isLoading, location.search, role]);
 
@@ -249,6 +296,112 @@ export default function IntegrationsList() {
       {installMessage && (
         <Alert severity={installMessage.severity} sx={{ mb: 2 }}>
           {installMessage.text}
+        </Alert>
+      )}
+      {oauthWindow.status === "waiting" && (
+        <Alert
+          severity="info"
+          sx={{ mb: 2 }}
+          action={
+            <Box display="flex" gap={1}>
+              <Button color="inherit" size="small" onClick={oauthWindow.focus}>
+                Focus window
+              </Button>
+              <Button
+                color="inherit"
+                size="small"
+                onClick={oauthWindow.dismiss}
+              >
+                Cancel
+              </Button>
+            </Box>
+          }
+        >
+          Complete {INSTALL_FLOWS[oauthWindow.platform]?.label || "integration"}{" "}
+          authorization in the separate window. This page updates automatically
+          when it finishes.
+        </Alert>
+      )}
+      {oauthWindow.status === "checking" && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Checking{" "}
+          {INSTALL_FLOWS[oauthWindow.platform]?.label || "integration"}{" "}
+          connection status…
+        </Alert>
+      )}
+      {oauthWindow.status === "closed" && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={
+            <Box display="flex" gap={1}>
+              <Button color="inherit" size="small" onClick={oauthWindow.retry}>
+                Try again
+              </Button>
+              <Button
+                color="inherit"
+                size="small"
+                onClick={oauthWindow.dismiss}
+              >
+                Dismiss
+              </Button>
+            </Box>
+          }
+        >
+          {INSTALL_FLOWS[oauthWindow.platform]?.label || "Integration"}{" "}
+          authorization window was closed before completing.
+        </Alert>
+      )}
+      {oauthWindow.status === "blocked" && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={
+            <Box display="flex" gap={1}>
+              <Button color="inherit" size="small" onClick={oauthWindow.retry}>
+                Try again
+              </Button>
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => {
+                  const platformId = oauthWindow.platform;
+                  oauthWindow.dismiss();
+                  if (platformId) startInstall(platformId, { sameTab: true });
+                }}
+              >
+                Continue here
+              </Button>
+            </Box>
+          }
+        >
+          Your browser blocked the{" "}
+          {INSTALL_FLOWS[oauthWindow.platform]?.label || "integration"}{" "}
+          authorization window. Allow pop-ups and try again, or continue in this
+          tab.
+        </Alert>
+      )}
+      {oauthWindow.status === "error" && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Box display="flex" gap={1}>
+              <Button color="inherit" size="small" onClick={oauthWindow.retry}>
+                Try again
+              </Button>
+              <Button
+                color="inherit"
+                size="small"
+                onClick={oauthWindow.dismiss}
+              >
+                Dismiss
+              </Button>
+            </Box>
+          }
+        >
+          {oauthWindow.error ||
+            `Could not connect ${INSTALL_FLOWS[oauthWindow.platform]?.label || "integration"}. Please try again.`}
         </Alert>
       )}
       {finishingGitHub ? (
