@@ -698,6 +698,7 @@ const ModelSelector = ({
   openModelMenuSignal = 0,
   outputType,
   choiceCount,
+  excludeModels = null,
 }) => {
   // For each field, pick "controlled" (parent-driven) or "uncontrolled" (local state).
   const [modeLocal, setModeLocal] = useState("agent");
@@ -1032,12 +1033,20 @@ const ModelSelector = ({
     );
   }, [connectors, connectorSearch]);
 
+  const excludedModelSet = useMemo(
+    () => new Set(excludeModels || []),
+    [excludeModels],
+  );
+
   const filteredFagiModels = useMemo(() => {
-    if (!modelSearch) return FAGI_MODELS;
-    return FAGI_MODELS.filter((m) =>
+    const base = excludedModelSet.size
+      ? FAGI_MODELS.filter((m) => !excludedModelSet.has(m.value))
+      : FAGI_MODELS;
+    if (!modelSearch) return base;
+    return base.filter((m) =>
       m.label.toLowerCase().includes(modelSearch.toLowerCase()),
     );
-  }, [modelSearch]);
+  }, [excludedModelSet, modelSearch]);
 
   const filteredDecisionModels = useMemo(
     () =>
