@@ -240,6 +240,7 @@ class RunPrompt:
         dataset_id=None,
         run_id=None,
         source=None,
+        timeout=None,
     ):
         self.model = model
         self.messages = messages
@@ -311,6 +312,8 @@ class RunPrompt:
                 else None
             )
         )
+
+        self.timeout = timeout
 
         # Extract reasoning parameters from run_prompt_config
         # Note: Config can have either camelCase (from frontend/DB) or snake_case (from converted requests)

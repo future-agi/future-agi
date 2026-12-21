@@ -196,6 +196,7 @@ class LLMHandler(BaseModelHandler):
             "tools",
             "tool_choice",
             "reasoning_effort",
+            "timeout",
         )
         kwargs: dict[str, Any] = {
             k: payload[k] for k in allowed if k in payload and payload[k] is not None

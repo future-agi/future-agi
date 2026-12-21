@@ -94,6 +94,7 @@ class ModelHandlerContext:
     dataset_id: str | None = None
     run_id: str | None = None
     source: str | None = None
+    timeout: Optional[float] = None
 
     @classmethod
     def from_run_prompt(
@@ -176,6 +177,7 @@ class ModelHandlerContext:
                 )
                 else None
             ),
+            timeout=getattr(run_prompt_instance, "timeout", None),
         )
 
     # Convenience properties for TTS-specific configuration

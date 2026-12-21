@@ -150,6 +150,9 @@ class PayloadBuilder:
                 "budget_tokens": int(context.thinking_budget),
             }
 
+        if context.timeout is not None:
+            payload["timeout"] = context.timeout
+
         return payload
 
     @staticmethod

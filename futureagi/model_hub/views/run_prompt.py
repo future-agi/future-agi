@@ -2,6 +2,7 @@ import ast
 import base64
 import json
 import re
+import time
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -2760,6 +2761,14 @@ class AddRunPromptColumnView(APIView):
             return self._gm.internal_server_error_response(error_message)
 
 
+PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS = 50.0
+PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS = 25.0
+PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE = (
+    "Error: Preview timed out before this row could complete. "
+    "Try testing fewer rows or a faster model."
+)
+
+
 class PreviewRunPromptColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -2807,8 +2816,10 @@ class PreviewRunPromptColumnView(APIView):
             ):
                 return self._gm.not_found("Dataset not found")
 
-            rows = Row.objects.filter(
-                dataset_id=dataset_id, order__in=row_indices, deleted=False
+            rows = list(
+                Row.objects.filter(
+                    dataset_id=dataset_id, order__in=row_indices, deleted=False
+                ).order_by("order")
             )
 
             if not rows:
@@ -2848,7 +2859,25 @@ class PreviewRunPromptColumnView(APIView):
 
             responses = []
             value_infos: dict[str, Any] = {"metadata": {"usage": {}, "cost": {}}}
+            preview_deadline = (
+                time.monotonic() + PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS
+            )
             for row in rows:
+                remaining_seconds = preview_deadline - time.monotonic()
+                if remaining_seconds <= 0:
+                    remaining_rows = len(rows) - len(responses)
+                    logger.warning(
+                        "prompt_preview_timeout_budget_exhausted",
+                        processed_rows=len(responses),
+                        remaining_rows=remaining_rows,
+                    )
+                    responses.extend(
+                        [PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE] * remaining_rows
+                    )
+                    break
+                row_timeout = min(
+                    PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS, remaining_seconds
+                )
                 try:
                     output_format = config.get("output_format", "string")
                     messages = populate_placeholders(
@@ -2879,6 +2908,7 @@ class PreviewRunPromptColumnView(APIView):
                         output_format=config.get("output_format", "string"),
                         run_prompt_config=config.get("run_prompt_config"),
                         workspace_id=workspace_id,
+                        timeout=row_timeout,
                     )
                     response, value_infos = run_prompt.litellm_response()
 
