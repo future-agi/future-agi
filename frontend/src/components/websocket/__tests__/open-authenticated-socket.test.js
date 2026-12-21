@@ -10,6 +10,7 @@ import {
 } from "src/utils/sessionKeys";
 import {
   ACCOUNT_WAIT_INTERVAL_MS,
+  ACCOUNT_WAIT_TIMEOUT_MS,
   authProtocols,
   isWsUidSupported,
   openAuthenticatedSocket,
@@ -278,6 +279,45 @@ describe("a signed-in tab that does not know its account yet", () => {
       "bearer.token-a",
       "uid.user-a",
     ]);
+  });
+
+  it("invokes onclose and close listeners when closed while waiting", () => {
+    const socket = openSocketWithToken(URL_, "token-a");
+    const onclose = vi.fn();
+    const listener = vi.fn();
+    socket.onclose = onclose;
+    socket.addEventListener("close", listener);
+
+    socket.close(1000, "stopped");
+    socket.close(1000, "stopped");
+
+    expect(opened).toHaveLength(0);
+    expect(socket.readyState).toBe(3);
+    expect(onclose).toHaveBeenCalledTimes(1);
+    expect(onclose).toHaveBeenCalledWith({
+      code: 1000,
+      reason: "stopped",
+      wasClean: true,
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops waiting and closes after ACCOUNT_WAIT_TIMEOUT_MS when no account arrives", () => {
+    const socket = openSocketWithToken(URL_, "token-a");
+    const onclose = vi.fn();
+    socket.onclose = onclose;
+
+    vi.advanceTimersByTime(ACCOUNT_WAIT_TIMEOUT_MS);
+    storeAccountAndWait();
+
+    expect(opened).toHaveLength(0);
+    expect(socket.readyState).toBe(3);
+    expect(onclose).toHaveBeenCalledTimes(1);
+    expect(onclose).toHaveBeenCalledWith({
+      code: 1006,
+      reason: "Account wait timed out",
+      wasClean: false,
+    });
   });
 
   it("opens at once without an offer when there is no session", () => {
