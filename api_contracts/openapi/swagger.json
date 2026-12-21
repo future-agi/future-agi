@@ -276609,14 +276609,14 @@
                     "maxLength": 200
                 },
                 "event_types": {
-                    "description": "Defaults to every supported type: skill.label.moved",
+                    "description": "Defaults to skill.label.moved. Supported events: skill.archived, skill.label.moved, skill.release_request.decided, skill.release_request.executed, skill.release_request.renewed, skill.release_request.submitted, skill.release_request.superseded, skill.restored, skill.version.created, skill.version.restored",
                     "type": "array",
                     "items": {
                         "type": "string",
                         "maxLength": 64,
                         "minLength": 1
                     },
-                    "maxItems": 5
+                    "maxItems": 14
                 }
             }
         },
