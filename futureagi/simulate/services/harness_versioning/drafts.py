@@ -514,13 +514,22 @@ UNBUNDLED = frozenset(
 )
 
 
-def sealed_from(files: Mapping[str, bytes]) -> str:
+# Rolling-deploy transition: accept stamps computed with ``state.json`` alongside
+# ``RESEAL_INPUTS`` before ALK adds ``state.json`` to its ``RESEAL_INPUTS``.
+_RESEAL_INPUTS_WITH_STATE = RESEAL_INPUTS | frozenset({"state.json"})
+
+
+def sealed_from(
+    files: Mapping[str, bytes],
+    *,
+    inputs: frozenset[str] = RESEAL_INPUTS,
+) -> str:
     """The digest ALK stamps for the reseal inputs among ``files``."""
     return canonical_digest(
         {
             path: archives.sha256_hex(data)
             for path, data in files.items()
-            if (path in RESEAL_INPUTS or path.startswith("scenarios/"))
+            if (path in inputs or path.startswith("scenarios/"))
             and not {"__pycache__", "outbound-spool", "telemetry"}
             & set(path.split("/"))
         }
@@ -539,8 +548,12 @@ def _sealed_metadata(split: archives.SplitArchive) -> dict[str, Any]:
 def _stamped(split: archives.SplitArchive) -> bool:
     """Whether the bundle says it was sealed from this tree's reseal inputs."""
     stamp = _sealed_metadata(split).get("sealed_from")
-    return isinstance(stamp, str) and stamp == sealed_from(
-        {**split.environment, **split.suite}
+    if not isinstance(stamp, str):
+        return False
+    files = {**split.environment, **split.suite}
+    return stamp in (
+        sealed_from(files),
+        sealed_from(files, inputs=_RESEAL_INPUTS_WITH_STATE),
     )
 
 

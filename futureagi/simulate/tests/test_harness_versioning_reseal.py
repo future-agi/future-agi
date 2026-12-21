@@ -198,3 +198,28 @@ def test_a_drafts_own_bundle_counts_as_that_draft_recorded_it(
     monkeypatch.setattr(drafts, "fresh_draft", lambda head, piece: draft)
 
     assert drafts._resealed(head, _split(tree, manifest), HASHES) is expected
+
+
+def test_stamped_and_resealed_accept_state_json_digest_during_rollout(head):
+    tree = {**BUILT, "world.sqlite": b"edited", "state.json": b'{"version": 1}'}
+    stamp_without_state = drafts.sealed_from(tree)
+    stamp_with_state = drafts.sealed_from(
+        tree, inputs=drafts._RESEAL_INPUTS_WITH_STATE
+    )
+    assert stamp_with_state != stamp_without_state
+
+    # Both the current (without state.json) and rolled-out (with state.json) stamps
+    # are accepted during the transition window.
+    split_without = _split(tree, _manifest(stamp_without_state))
+    assert drafts._stamped(split_without) is True
+    assert drafts._resealed(head, split_without, HASHES) is True
+
+    split_with = _split(tree, _manifest(stamp_with_state))
+    assert drafts._stamped(split_with) is True
+    assert drafts._resealed(head, split_with, HASHES) is True
+
+    # A stamp computed for a different state.json must still be rejected.
+    edited_tree = {**tree, "state.json": b'{"version": 2}'}
+    stale_split = _split(edited_tree, _manifest(stamp_with_state))
+    assert drafts._stamped(stale_split) is False
+    assert drafts._resealed(head, stale_split, HASHES) is False
