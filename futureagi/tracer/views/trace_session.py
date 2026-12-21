@@ -1135,6 +1135,20 @@ def _soft_delete_trace_session_tree(trace_sessions):
 
             span_writer.retire_trace_spans_on_commit(project_id, trace_ids)
 
+            # Retire Instant eval runs (InstantEvalRun -> EvalTask) before
+            # locking EvalLogger entries so every path keeps the canonical
+            # InstantEvalRun -> EvalTask -> EvalLogger -> InstantEvalAnswer order.
+            project_trace_ids = list(
+                Trace._base_manager.filter(
+                    project_id=project_id, session_id__in=session_ids
+                ).values_list("id", flat=True)
+            )
+            retire_analysis_sources(
+                project_id=project_id,
+                trace_ids=project_trace_ids,
+                session_ids=session_ids,
+            )
+
             config_scope = Q(custom_eval_config__isnull=True) | Q(
                 custom_eval_config__project_id=project_id,
             )
@@ -1176,14 +1190,6 @@ def _soft_delete_trace_session_tree(trace_sessions):
                 pk__in=session_ids,
                 project_id=project_id,
             ).update(deleted=True, deleted_at=now)
-            project_trace_ids = Trace._base_manager.filter(
-                project_id=project_id, session_id__in=session_ids
-            ).values_list("id", flat=True)
-            retire_analysis_sources(
-                project_id=project_id,
-                trace_ids=project_trace_ids,
-                session_ids=session_ids,
-            )
 
             # The durable PG session marker denies grants even if CH cleanup fails.
             def _run_sweep(target_project_id: object = project_id) -> None:
