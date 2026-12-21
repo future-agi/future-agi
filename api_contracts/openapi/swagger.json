@@ -67989,7 +67989,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/PromptTemplate"
+                            "$ref": "#/definitions/PromptCreateDraftRequest"
                         }
                     }
                 ],
@@ -67997,7 +67997,7 @@
                     "201": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/PromptTemplate"
+                            "$ref": "#/definitions/PromptCreateDraftRequest"
                         }
                     },
                     "default": {
@@ -68009,7 +68009,8 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "parameters": []
         },
@@ -255330,6 +255331,73 @@
                     "type": "string",
                     "format": "uuid",
                     "readOnly": true,
+                    "x-nullable": true
+                }
+            }
+        },
+        "PromptCreateDraftRequest": {
+            "required": [
+                "prompt_config"
+            ],
+            "type": "object",
+            "properties": {
+                "prompt_config": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "default": "",
+                    "x-nullable": true
+                },
+                "is_draft": {
+                    "title": "Is draft",
+                    "type": "boolean",
+                    "default": true
+                },
+                "variable_names": {
+                    "title": "Variable names",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "default": {},
+                    "x-nullable": true
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": "",
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "default": {},
+                    "x-nullable": true
+                },
+                "prompt_base_template": {
+                    "title": "Prompt base template",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "prompt_folder": {
+                    "title": "Prompt folder",
+                    "type": "string",
+                    "format": "uuid",
                     "x-nullable": true
                 }
             }

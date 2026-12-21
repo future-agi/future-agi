@@ -55006,14 +55006,31 @@ export const ModelHubPromptTemplatesBulkDeleteBody = zod.object({
 /**
  * Create a draft version of the PromptTemplate and return its details.
  */
-export const modelHubPromptTemplatesCreateDraftBodyNameMax = 2000;
+export const modelHubPromptTemplatesCreateDraftBodyNameDefault = ``;
+export const modelHubPromptTemplatesCreateDraftBodyIsDraftDefault = true;
+export const modelHubPromptTemplatesCreateDraftBodyVariableNamesDefault = {};
+export const modelHubPromptTemplatesCreateDraftBodyDescriptionDefault = ``;
+export const modelHubPromptTemplatesCreateDraftBodyMetadataDefault = {};
 
 export const ModelHubPromptTemplatesCreateDraftBody = zod.object({
-  name: zod.string().min(1).max(modelHubPromptTemplatesCreateDraftBodyNameMax),
-  description: zod.string().optional(),
-  variable_names: zod.looseObject({}).optional(),
+  prompt_config: zod.array(
+    zod.looseObject({}).describe("Any valid JSON value."),
+  ),
+  name: zod.string().default(modelHubPromptTemplatesCreateDraftBodyNameDefault),
+  is_draft: zod
+    .boolean()
+    .default(modelHubPromptTemplatesCreateDraftBodyIsDraftDefault),
+  variable_names: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .default(modelHubPromptTemplatesCreateDraftBodyVariableNamesDefault),
+  description: zod
+    .string()
+    .default(modelHubPromptTemplatesCreateDraftBodyDescriptionDefault),
+  metadata: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .default(modelHubPromptTemplatesCreateDraftBodyMetadataDefault),
+  prompt_base_template: zod.guid().optional(),
   prompt_folder: zod.guid().optional(),
-  placeholders: zod.looseObject({}).optional(),
 });
 
 /**

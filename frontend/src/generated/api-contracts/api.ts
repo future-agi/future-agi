@@ -1883,6 +1883,7 @@ import type {
   ProjectUsersAggregateGraphDataRequestApi,
   ProjectVersionApi,
   PromptBaseTemplateApi,
+  PromptCreateDraftRequestApi,
   PromptDerivedVariablesResponseApi,
   PromptExecutionApi,
   PromptFolderApi,
@@ -77659,7 +77660,7 @@ export const modelHubPromptTemplatesBulkDelete = async (
 };
 
 export type modelHubPromptTemplatesCreateDraftResponse201 = {
-  data: PromptTemplateApi;
+  data: PromptCreateDraftRequestApi;
   status: 201;
 };
 
@@ -77689,7 +77690,7 @@ export const getModelHubPromptTemplatesCreateDraftUrl = () => {
  * Create a draft version of the PromptTemplate and return its details.
  */
 export const modelHubPromptTemplatesCreateDraft = async (
-  promptTemplateApi: NonReadonly<PromptTemplateApi>,
+  promptCreateDraftRequestApi: PromptCreateDraftRequestApi,
   options?: RequestInit,
 ): Promise<modelHubPromptTemplatesCreateDraftResponse> => {
   return apiMutator<modelHubPromptTemplatesCreateDraftResponse>(
@@ -77698,7 +77699,7 @@ export const modelHubPromptTemplatesCreateDraft = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(promptTemplateApi),
+      body: JSON.stringify(promptCreateDraftRequestApi),
     },
   );
 };

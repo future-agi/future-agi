@@ -29391,6 +29391,32 @@ export interface PromptTemplateApi {
   readonly created_by?: string;
 }
 
+/**
+ * Any valid JSON value.
+ */
+export type PromptCreateDraftRequestApiPromptConfigItem = {
+  [key: string]: unknown;
+};
+
+export type PromptCreateDraftRequestApiVariableNames = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type PromptCreateDraftRequestApiMetadata = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface PromptCreateDraftRequestApi {
+  prompt_config: PromptCreateDraftRequestApiPromptConfigItem[];
+  name?: string;
+  is_draft?: boolean;
+  variable_names?: PromptCreateDraftRequestApiVariableNames;
+  description?: string;
+  metadata?: PromptCreateDraftRequestApiMetadata;
+  prompt_base_template?: string;
+  prompt_folder?: string;
+}
+
 export type DerivedVariablePreviewRequestApiContent = {
   [key: string]: unknown;
 };
