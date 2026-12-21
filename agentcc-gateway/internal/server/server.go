@@ -122,6 +122,7 @@ type Server struct {
 	triggerBudget          triggerIngressBudget
 	keyScopes              *keyScopeState // scoped keys (key_scope.go)
 	accountPoolMgr         *accountpool.Manager
+	copilotPoolCache       *copilotPoolCache
 	accountPoolHandler     *accountpool.HTTPHandler
 	accountPoolInitErr     error
 	accountPoolTestLimiter *poolTestRateLimiter
@@ -484,6 +485,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	s.initAccountPools(redisClient)
 	if s.accountPoolMgr != nil {
 		handlers.SetAccountPoolManager(s.accountPoolMgr, s.resolveAccountPoolCaller)
+		handlers.copilotPoolCache = s.copilotPoolCache
 	}
 	// Configured Redis is authoritative even when unavailable: never fall back
 	// to a per-process claim store and risk duplicate managed charges.
@@ -1434,6 +1436,9 @@ func (s *Server) shutdown(ctx context.Context) error {
 	}
 	if s.accountPoolMgr != nil {
 		s.accountPoolMgr.Stop()
+	}
+	if s.copilotPoolCache != nil {
+		s.copilotPoolCache.CloseAll()
 	}
 
 	// Drain active hijacked WebSocket realtime sessions: net/http's

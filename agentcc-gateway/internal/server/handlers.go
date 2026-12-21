@@ -88,8 +88,10 @@ type Handlers struct {
 	rateLimiter      *ratelimitplugin.Plugin
 
 	// Enterprise multi-account credential pooling.
-	accountPoolMgr    *accountpool.Manager
-	accountPoolCaller accountpool.CallerResolver
+	accountPoolMgr             *accountpool.Manager
+	accountPoolCaller          accountpool.CallerResolver
+	copilotPoolCache           *copilotPoolCache
+	allowConfigBaseURLForOAuth bool // test-only: always false in production
 
 	// Key store for early org_id peek (before auth plugin runs).
 	keyStore *authpkg.KeyStore
