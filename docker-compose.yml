@@ -166,7 +166,8 @@ services:
       S3_ACCESS_KEY: ${MINIO_ROOT_USER:-futureagi}
       S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-futureagi}
       S3_BUCKET: futureagi
-      PRIVATE_STORAGE_BUCKET: ${PRIVATE_STORAGE_BUCKET:-futureagi-private}
+      # Empty = unset: the app defaults to futureagi-private on bundled MinIO only.
+      PRIVATE_STORAGE_BUCKET: ${PRIVATE_STORAGE_BUCKET:-}
 
       # --- Postgres and ClickHouse -----------------------------------------
       PG_HOST: postgres

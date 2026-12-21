@@ -134721,6 +134721,63 @@
                 }
             ]
         },
+        "/tracer/feed/issues/{cluster_id}/rca-trace/": {
+            "get": {
+                "operationId": "tracer_feed_issues_rca-trace_list",
+                "description": "GET /tracer/feed/issues/{cluster_id}/rca-trace/",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RcaTraceApiResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "cluster_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/tracer/feed/issues/{cluster_id}/redirect/": {
             "get": {
                 "operationId": "tracer_feed_issues_redirect_list",
@@ -367706,7 +367763,8 @@
                     "minLength": 1,
                     "x-nullable": true
                 }
-            }
+            },
+            "x-nullable": true
         },
         "RcaSummary": {
             "type": "object",
@@ -367751,7 +367809,8 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/RcaTrailStep"
-                    }
+                    },
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -368379,6 +368438,36 @@
                 },
                 "result": {
                     "$ref": "#/definitions/OverviewResponse"
+                }
+            }
+        },
+        "RcaTraceResponse": {
+            "required": [
+                "trace"
+            ],
+            "type": "object",
+            "properties": {
+                "trace": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RcaTrailStep"
+                    }
+                }
+            }
+        },
+        "RcaTraceApiResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/RcaTraceResponse"
                 }
             }
         },
