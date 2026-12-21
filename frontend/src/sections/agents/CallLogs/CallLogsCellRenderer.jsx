@@ -129,6 +129,7 @@ const CallLogsCellRenderer = (props) => {
       "assistant-ended-call": "info",
       "silence-timed-out": "danger",
       "max-duration-reached": "warning",
+      "exceeded-max-duration": "warning",
       error: "danger",
     };
     const key = (value || "").toLowerCase();

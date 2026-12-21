@@ -2222,6 +2222,7 @@ import type {
   ScenarioEditResponseApi,
   ScenarioErrorResponseApi,
   ScenarioListResponseApi,
+  ScenarioMultiDatasetResponseApi,
   ScenarioPromptsUpdateResponseApi,
   ScoreAnalyticsResponseApi,
   ScoreAnalyticsRetrieveParams,
@@ -137355,23 +137356,18 @@ export const simulateScenariosCreateCreate = async (
 };
 
 export type simulateScenariosGetColumnsListResponse200 = {
-  data: ScenarioListResponseApi;
+  data: ScenarioMultiDatasetResponseApi;
   status: 200;
 };
 
-export type simulateScenariosGetColumnsListResponse404 = {
+export type simulateScenariosGetColumnsListResponse400 = {
   data: ScenarioErrorResponseApi;
-  status: 404;
-};
-
-export type simulateScenariosGetColumnsListResponse500 = {
-  data: ScenarioErrorResponseApi;
-  status: 500;
+  status: 400;
 };
 
 export type simulateScenariosGetColumnsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
 };
 
 export type simulateScenariosGetColumnsListResponseSuccess =
@@ -137379,8 +137375,7 @@ export type simulateScenariosGetColumnsListResponseSuccess =
     headers: ApiResponseHeaders;
   };
 export type simulateScenariosGetColumnsListResponseError = (
-  | simulateScenariosGetColumnsListResponse404
-  | simulateScenariosGetColumnsListResponse500
+  | simulateScenariosGetColumnsListResponse400
   | simulateScenariosGetColumnsListResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -137391,7 +137386,7 @@ export type simulateScenariosGetColumnsListResponse =
   | simulateScenariosGetColumnsListResponseError;
 
 export const getSimulateScenariosGetColumnsListUrl = (
-  params?: SimulateScenariosGetColumnsListParams,
+  params: SimulateScenariosGetColumnsListParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -137413,11 +137408,11 @@ export const getSimulateScenariosGetColumnsListUrl = (
 };
 
 /**
- * Returns a paginated list of scenarios for the user's organization.
- * @summary List scenarios
+ * Returns column configurations for multiple scenarios.
+ * @summary Get multi-dataset column configs
  */
 export const simulateScenariosGetColumnsList = async (
-  params?: SimulateScenariosGetColumnsListParams,
+  params: SimulateScenariosGetColumnsListParams,
   options?: RequestInit,
 ): Promise<simulateScenariosGetColumnsListResponse> => {
   return apiMutator<simulateScenariosGetColumnsListResponse>(

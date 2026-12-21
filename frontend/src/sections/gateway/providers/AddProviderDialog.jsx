@@ -799,7 +799,7 @@ const AddProviderDialog = ({
   useEffect(() => {
     if (!PROVIDER_MODEL_DISCOVERY_ENABLED || !open || !isEditMode || !provider)
       return;
-    if (apiKey.trim()) return;
+    if (apiKey.trim() || movesStoredKey) return;
     if (
       isAwsAuth ||
       isVertexAuth ||
@@ -826,6 +826,7 @@ const AddProviderDialog = ({
     apiPathPrefix,
     apiKey,
     apiFormat,
+    movesStoredKey,
     open,
     isEditMode,
     isAwsAuth,
