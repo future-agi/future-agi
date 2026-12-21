@@ -1,7 +1,5 @@
 """Explicit invite acceptance endpoint for existing active users."""
 
-from drf_yasg import openapi
-from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -20,6 +18,16 @@ MISMATCH_USER_MESSAGE = (
     "Please logout first to use this invitation link."
 )
 SUPPORT_SESSION_MESSAGE = "Support sessions cannot accept organization invitations."
+
+
+class ExistingUserInvitePreviewQuerySerializer(serializers.Serializer):
+    token = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        trim_whitespace=True,
+        help_text="Signed invite token from the invitation email.",
+    )
 
 
 class ExistingUserInviteAcceptRequestSerializer(serializers.Serializer):
@@ -96,23 +104,15 @@ class ExistingUserInviteAcceptAPIView(APIView):
 
         return invite, None
 
-    @swagger_auto_schema(
-        manual_parameters=[
-            openapi.Parameter(
-                "token",
-                openapi.IN_QUERY,
-                description="Signed invite token from the invitation email.",
-                type=openapi.TYPE_STRING,
-                required=True,
-            )
-        ],
+    @validated_request(
+        query_serializer=ExistingUserInvitePreviewQuerySerializer,
         responses={
             200: ExistingUserInvitePreviewResponseSerializer,
             **ACCOUNTS_ERROR_RESPONSES,
         },
     )
     def get(self, request):
-        token = (request.query_params.get("token") or "").strip()
+        token = (request.validated_query.get("token") or "").strip()
         invite, error_response = self._resolve_invite(request, token)
         if error_response is not None:
             return error_response
