@@ -68,7 +68,9 @@ def _b64url_decode(encoded: str) -> bytes | None:
         return None
     padding = "=" * (-len(encoded) % 4)
     try:
-        return base64.urlsafe_b64decode(encoded.encode("ascii") + padding.encode("ascii"))
+        return base64.urlsafe_b64decode(
+            encoded.encode("ascii") + padding.encode("ascii")
+        )
     except (ValueError, UnicodeEncodeError):
         return None
 
@@ -133,7 +135,9 @@ def verify_execution_submit_token(
     now: float | None = None,
 ) -> tuple[UUID, UUID] | None:
     """Verify a scoped execution submit token and return ``(execution_id, org_id)``."""
-    if not isinstance(token, str) or not token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX):
+    if not isinstance(token, str) or not token.startswith(
+        EXECUTION_SUBMIT_TOKEN_PREFIX
+    ):
         return None
     body = token[len(EXECUTION_SUBMIT_TOKEN_PREFIX) :]
     parts = body.split(".")

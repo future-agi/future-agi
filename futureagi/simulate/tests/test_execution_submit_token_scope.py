@@ -41,9 +41,13 @@ def test_mint_and_verify_execution_submit_token_roundtrip_and_refusals():
         org_id,
     )
     assert verify_execution_submit_token(token, secret=secret, now=1061.0) is None
-    assert verify_execution_submit_token(token, secret="other-secret", now=1030.0) is None
     assert (
-        verify_execution_submit_token(token[:-1] + ("A" if token[-1] != "A" else "B"), secret=secret, now=1030.0)
+        verify_execution_submit_token(token, secret="other-secret", now=1030.0) is None
+    )
+    assert (
+        verify_execution_submit_token(
+            token[:-1] + ("A" if token[-1] != "A" else "B"), secret=secret, now=1030.0
+        )
         is None
     )
 
@@ -137,7 +141,9 @@ def test_execution_submit_token_auth_supports_rotation_and_rejects_invalid():
 def test_ingestion_view_enforces_execution_and_organization_scope():
     org_a = Organization.objects.create(name="Scoped Token Org A")
     ws_a = Workspace.objects.create(name="Default", organization=org_a, is_default=True)
-    rt_a = RunTest._base_manager.create(name="Run A", organization=org_a, workspace=ws_a)
+    rt_a = RunTest._base_manager.create(
+        name="Run A", organization=org_a, workspace=ws_a
+    )
     exec_a1 = TestExecution._base_manager.create(run_test=rt_a)
     exec_a2 = TestExecution._base_manager.create(run_test=rt_a)
     call_a1 = CallExecution._base_manager.create(test_execution=exec_a1)
@@ -145,7 +151,9 @@ def test_ingestion_view_enforces_execution_and_organization_scope():
 
     org_b = Organization.objects.create(name="Scoped Token Org B")
     ws_b = Workspace.objects.create(name="Default", organization=org_b, is_default=True)
-    rt_b = RunTest._base_manager.create(name="Run B", organization=org_b, workspace=ws_b)
+    rt_b = RunTest._base_manager.create(
+        name="Run B", organization=org_b, workspace=ws_b
+    )
     exec_b1 = TestExecution._base_manager.create(run_test=rt_b)
 
     view = ALKSimulateIngestionViewSet()
