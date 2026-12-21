@@ -267,13 +267,17 @@ def recover_task(task: EvalTask, *, stale_running_seconds: int) -> dict:
                     )
                 task.start_time = floor
                 task.status = EvalTaskStatus.RUNNING
+                task.failure_reason = None
                 EvalTask.no_workspace_objects.filter(id=task.id).update(
-                    status=task.status, start_time=task.start_time
+                    status=task.status,
+                    start_time=task.start_time,
+                    failure_reason=None,
                 )
             elif task.status == EvalTaskStatus.FAILED:
                 task.status = EvalTaskStatus.PENDING
+                task.failure_reason = None
                 EvalTask.no_workspace_objects.filter(id=task.id).update(
-                    status=task.status
+                    status=task.status, failure_reason=None
                 )
 
         # Commit state before dispatch (the worker must see it), then recheck

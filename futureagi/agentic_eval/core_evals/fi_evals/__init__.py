@@ -102,6 +102,9 @@ from agentic_eval.core_evals.fi_evals.grounded.grounded_evaluator import (
     GroundedEvaluator,
 )
 from agentic_eval.core_evals.fi_evals.grounded.wrapper import AnswerSimilarity
+from agentic_eval.core_evals.fi_evals.tool_call_error_recovery import (
+    ToolCallErrorRecovery,
+)
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -233,4 +236,5 @@ __all__ = [
     "IsRefusal",
     "LatencyCheck",
     "FleissKappa",
+    "ToolCallErrorRecovery",
 ]

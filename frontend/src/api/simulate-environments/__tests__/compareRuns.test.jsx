@@ -339,7 +339,7 @@ describe("useCompareRuns", () => {
       .getQueryCache()
       .findAll({ queryKey: compareRunsKeyPrefix });
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     client.setQueryData(query.queryKey, scoring(0));
     expect(query.options.refetchInterval(query)).toBe(false);
     unmount();
@@ -360,7 +360,7 @@ describe("useCompareRuns", () => {
     const [query] = client
       .getQueryCache()
       .findAll({ queryKey: compareRunsKeyPrefix });
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
 
     axios.get.mockRejectedValue({ statusCode: 400 });
     await client.refetchQueries({ queryKey: compareRunsKeyPrefix });
