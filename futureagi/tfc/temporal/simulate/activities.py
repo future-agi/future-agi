@@ -27,6 +27,7 @@ from temporalio.exceptions import ApplicationError
 from agentic_eval.core.utils.model_config import (
     ModelConfigs,
 )
+from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 
 logger = structlog.get_logger(__name__)
 
@@ -47,7 +48,6 @@ try:
 except ImportError:
     token_usage_properties = lambda token_usage: {}
 from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
