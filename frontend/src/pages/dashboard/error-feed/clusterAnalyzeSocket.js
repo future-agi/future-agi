@@ -773,6 +773,27 @@ export async function startRun({ clusterId, projectId, token, workspaceId }) {
 
 // ── Follow-up (Falcon takes over — plain chat, no skill) ─────────────────────
 
+function buildCachedFollowUpMessage(thread, question) {
+  const synth = [...(thread?.messages ?? [])]
+    .reverse()
+    .find(
+      (m) =>
+        m.type === MESSAGE_TYPE.SYNTHESIS &&
+        m.category !== "error" &&
+        Boolean(m.headline),
+    );
+  if (!synth) return question;
+  const parts = [
+    "Context from the previous root-cause analysis for this error cluster:",
+    `Root cause: ${synth.headline}`,
+  ];
+  if (synth.fix) {
+    parts.push(`Suggested fix: ${synth.fix}`);
+  }
+  parts.push("", `Follow-up question: ${question}`);
+  return parts.join("\n");
+}
+
 export async function runFollowUp({
   clusterId,
   question,
@@ -785,11 +806,16 @@ export async function runFollowUp({
 
   const thread =
     useErrorFeedStore.getState().analyzeThreadsByCluster[clusterId];
-  const conversationId = thread?.conversationId;
-  if (!conversationId) return; // no run yet — nothing to follow up on
+  if (!thread || thread.followUpRunState === RUN_STATE.STREAMING) return;
+  let conversationId = thread.conversationId;
+  const needsConversation = !conversationId;
+  if (needsConversation && !thread.cachedOnly) return; // no run yet — nothing to follow up on
 
   const baseId = `fu-${Date.now()}`;
   const subagentMsgId = `${baseId}-sa`;
+  const outboundMessage = needsConversation
+    ? buildCachedFollowUpMessage(thread, text)
+    : text;
 
   patchThread(clusterId, (t) => ({
     ...t,
@@ -812,6 +838,55 @@ export async function runFollowUp({
       },
     ],
   }));
+
+  if (needsConversation) {
+    let conversation;
+    try {
+      conversation = await createConversation(
+        `Cluster ${clusterId} analysis`,
+        "error-feed",
+        { hidden: true },
+      );
+    } catch {
+      patchThread(clusterId, (t) => ({
+        ...t,
+        followUpRunState: RUN_STATE.DONE,
+        messages: t.messages.map((m) =>
+          m.id === subagentMsgId
+            ? {
+                ...m,
+                status: STREAM_STATUS.DONE,
+                answer:
+                  "Couldn't start a follow-up conversation. Please ask again.",
+              }
+            : m,
+        ),
+      }));
+      return;
+    }
+    conversationId = conversation?.result?.id ?? conversation?.id;
+    if (!conversationId) {
+      patchThread(clusterId, (t) => ({
+        ...t,
+        followUpRunState: RUN_STATE.DONE,
+        messages: t.messages.map((m) =>
+          m.id === subagentMsgId
+            ? {
+                ...m,
+                status: STREAM_STATUS.DONE,
+                answer: "Couldn't connect to the server. Please ask again.",
+              }
+            : m,
+        ),
+      }));
+      return;
+    }
+    patchThread(clusterId, (t) => ({
+      ...t,
+      conversationId,
+      cachedOnly: false,
+    }));
+  }
 
   let answer = "";
   const openCalls = new Map(); // call_id → step id
@@ -959,7 +1034,7 @@ export async function runFollowUp({
     await send(
       {
         type: "chat",
-        message: text,
+        message: outboundMessage,
         conversation_id: conversationId,
         context: {
           page: "error-feed",
