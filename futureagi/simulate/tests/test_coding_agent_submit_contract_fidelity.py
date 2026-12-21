@@ -19,7 +19,7 @@ def test_locked_paths_form_data_emits_collection_format_multi():
         type=openapi.TYPE_ARRAY,
         items=openapi.Items(type=openapi.TYPE_STRING),
     )
-    inspector = RepeatedQueryArrayInspector(None, None, None, None, None)
+    inspector = RepeatedQueryArrayInspector(None, None, None, None, None, [])
     result = inspector.process_result(param, "field_to_swagger_object", field)
     assert result["collectionFormat"] == "multi"
 
