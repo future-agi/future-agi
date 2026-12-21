@@ -32,6 +32,9 @@ def test_run_test_executions_search_matches_agent_version_status_and_call_scenar
     version = AgentVersion.no_workspace_objects.create(
         agent_definition=agent,
         version_number=7,
+        version_name="v7",
+        configuration_snapshot={},
+        commit_message="test",
         organization=org,
         workspace=ws,
     )
@@ -83,7 +86,7 @@ def test_run_test_executions_search_matches_agent_version_status_and_call_scenar
         req.workspace = ws
         resp = view(req, run_test_id=run_test.id)
         assert resp.status_code == 200
-        return {row["id"] for row in resp.data["data"]["results"]}
+        return {row["id"] for row in resp.data["results"]}
 
     assert _run_search("Billing Support") == {str(exec_match.id)}
     assert _run_search("v7") == {str(exec_match.id)}
