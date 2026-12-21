@@ -37,20 +37,20 @@ test('AGENT-E2E-028: code node test-run endpoint rejects non-code nodes without 
       'GET /agent-playground/graphs/{id}/ preserves the seeded draft version and node list unchanged',
     ],
   }),
-}, async ({ api }, testInfo) => {
+}, async ({ actor }, testInfo) => {
   const name = `e2e-code-node-test-run-${testInfo.workerIndex}-${Date.now().toString(36)}`;
-  const graph = (await api.post<GraphDetailResponse>(GRAPHS, { name })).result;
+  const graph = (await actor.api.post<GraphDetailResponse>(GRAPHS, { name })).result;
   const versionId = graph.active_version.id;
   expect(graph.active_version.status).toBe('draft');
 
-  const templates = await api.get<NodeTemplatesResponse>(TEMPLATES);
+  const templates = await actor.api.get<NodeTemplatesResponse>(TEMPLATES);
   const promptTemplate = templates.result.node_templates.find((item) => item.name === 'llm_prompt');
   expect(promptTemplate).toBeDefined();
 
   const nodeId = randomUUID();
   const nodeName = `e2e_non_code_${testInfo.workerIndex}_${Date.now().toString(36)}`;
   const versionPath = `${GRAPHS}${graph.id}/versions/${versionId}/`;
-  await api.post(`${versionPath}nodes/`, {
+  await actor.api.post(`${versionPath}nodes/`, {
     id: nodeId,
     type: 'atomic',
     name: nodeName,
@@ -61,7 +61,7 @@ test('AGENT-E2E-028: code node test-run endpoint rejects non-code nodes without 
   await test.step('POST test-run on a non-code node returns HTTP 400', async () => {
     let caught: ApiError | null = null;
     try {
-      await api.post(`${versionPath}nodes/${nodeId}/test-run/`, { inputs: {} });
+      await actor.api.post(`${versionPath}nodes/${nodeId}/test-run/`, { inputs: {} });
     } catch (err) {
       if (err instanceof ApiError) {
         caught = err;
@@ -74,7 +74,7 @@ test('AGENT-E2E-028: code node test-run endpoint rejects non-code nodes without 
   });
 
   await test.step('draft graph and seeded node remain unchanged', async () => {
-    const after = (await api.get<GraphDetailResponse>(`${GRAPHS}${graph.id}/`)).result;
+    const after = (await actor.api.get<GraphDetailResponse>(`${GRAPHS}${graph.id}/`)).result;
     expect(after.active_version.id).toBe(versionId);
     expect(after.active_version.status).toBe('draft');
     expect(after.active_version.nodes.map((n) => ({ id: n.id, name: n.name }))).toEqual([
