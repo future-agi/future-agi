@@ -31,6 +31,7 @@ from simulate.models.harness_versioning import (
 from simulate.selectors.held_back import (
     CAUSE_WORDS,
     START_TIMEOUT_LINE,
+    VERIFY_HELD_BACK_TOTAL_KEY,
     coding_agent_failure_message,
     coding_agent_run,
     failure_cause,
@@ -609,7 +610,42 @@ class TestVerify:
         run = _verify(environment, _second_agent(environment), trials=5)
 
         assert run.payload["metadata"]["trials"] == 2 // cases
+        assert VERIFY_HELD_BACK_TOTAL_KEY not in run.payload["metadata"]
         assert _executions(run).count() == cases * (2 // cases)
+
+    def test_held_back_set_larger_than_cap_freezes_deterministic_sample(
+        self, environment, user, settings
+    ):
+        _new_default_suite(
+            environment,
+            user,
+            [
+                *NAMES[:2],
+                "refund_late_order",
+                "update_home_address",
+                "report_lost_item",
+                "cancel_subscription",
+            ],
+        )
+        all_held_back = _suite_keys(environment)[:4]
+        _hold(environment, all_held_back)
+        settings.HARNESS_MAX_EXECUTIONS_PER_RUN = 2
+
+        first_run = _verify(environment, _second_agent(environment), trials=3)
+        second_run = _verify(environment, environment.agent_version, trials=3)
+
+        first_meta = first_run.payload["metadata"]
+        second_meta = second_run.payload["metadata"]
+        assert first_meta["trials"] == 1
+        assert len(first_meta["selected_scenario_keys"]) == 2
+        assert set(first_meta["selected_scenario_keys"]).issubset(all_held_back)
+        assert first_meta[VERIFY_HELD_BACK_TOTAL_KEY] == 4
+        assert _executions(first_run).count() == 2
+        assert (
+            second_meta["selected_scenario_keys"]
+            == first_meta["selected_scenario_keys"]
+        )
+        assert second_meta[VERIFY_HELD_BACK_TOTAL_KEY] == 4
 
     def test_a_version_is_verified_once(self, environment, temporal):
         candidate = _second_agent(environment)
