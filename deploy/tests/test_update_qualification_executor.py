@@ -163,21 +163,9 @@ class TransactionPathTests(unittest.TestCase):
     def _failing_forward(self, error, *, sample=None):
         driver = object.__new__(q.QualificationRehearsal)
         events = []
-        @contextmanager
-        def failing_start():
-            raise error
-            yield
-        driver.locks = nullcontext
-        driver.forward_budget = nullcontext
-        driver.running_target = failing_start
-        driver.record = mock.Mock()
-        driver._collect_diagnostics = mock.Mock(
-            side_effect=sample or (lambda: events.append('sample')))
-        driver.recover = mock.Mock(side_effect=lambda exc: events.append('restore'))
-        with self.assertRaises(type(error)) as caught:
-            driver.run_forward_and_failure()
-        self.assertIs(caught.exception, error)
-        driver.recover.assert_called_once_with(error)
+        self._failing_forward_with(
+            driver, error, mock.Mock(side_effect=sample or (lambda: events.append('sample'))),
+            recover=lambda exc: events.append('restore'))
         return driver, events
 
     def test_a_forward_error_samples_the_candidate_once_before_the_restore(self):
@@ -205,6 +193,70 @@ class TransactionPathTests(unittest.TestCase):
                 driver, events = self._failing_forward(p.RehearsalError('forward failed'), sample=sample)
                 driver._collect_diagnostics.assert_called_once_with()
                 self.assertEqual(events, ['restore'])
+
+    def test_a_hanging_last_sample_starts_the_restore_within_two_read_budgets(self):
+        # The real sampler chain, with every docker read hanging: the shipping
+        # layer and the snapshot layer each read through their own 15 s
+        # supervisor, and the target layer reads nothing, so the restore starts
+        # within 30 s of the failure. The clock is fake; each read is a real
+        # process that never answers, killed at its deadline.
+        import sys
+
+        from deploy.update import docker_host
+
+        now = [0.0]
+
+        def clock():
+            now[0] += 0.25
+            return now[0]
+
+        hang = [sys.executable, '-c', 'import time; time.sleep(600)']
+
+        class Installation:
+            environ, env, env_overlay = {}, {}, {}
+
+            def containers(self):
+                return json.loads(self.runner(hang).stdout)
+
+        reads = []
+        runner = docker_host.ReadOnlyRunner
+
+        def bounded_runner(timeout):
+            reads.append(timeout)
+            return runner(timeout, clock=clock)
+
+        def sample():
+            q.QualificationRehearsal._collect_diagnostics(driver)
+
+        error = p.RehearsalError('readiness failed')
+        driver = object.__new__(q.QualificationRehearsal)
+        driver.installation = Installation()
+        driver.project = 'futureagi-qualification'
+        driver._diagnostic_data = {'collection_errors': [], 'product_logs': {}, 'resources': []}
+        started = []
+        with mock.patch.object(docker_host, 'ReadOnlyRunner', bounded_runner):
+            self._failing_forward_with(driver, error, sample,
+                                       recover=lambda exc: started.append(now[0]))
+        self.assertEqual(reads, [15, 15])
+        self.assertEqual([e['kind'] for e in driver._diagnostic_data['collection_errors']],
+                         ['timeout', 'timeout'])
+        self.assertLessEqual(started[0], 2 * 15 + 1)
+
+    def _failing_forward_with(self, driver, error, sample, *, recover):
+        @contextmanager
+        def failing_start():
+            raise error
+            yield
+        driver.locks = nullcontext
+        driver.forward_budget = nullcontext
+        driver.running_target = failing_start
+        driver.record = mock.Mock()
+        driver._collect_diagnostics = sample
+        driver.recover = mock.Mock(side_effect=recover)
+        with self.assertRaises(type(error)) as caught:
+            driver.run_forward_and_failure()
+        self.assertIs(caught.exception, error)
+        driver.recover.assert_called_once_with(error)
 
     def test_forward_budget_is_restored_before_recovery_even_on_failure(self):
         driver = object.__new__(q.QualificationRehearsal)
