@@ -724,6 +724,8 @@ def _resolve_prompt_chain_from_run_prompter(runner, row):
             col_id,
             model_name="",
             template_format=rp_config.get("template_format"),
+            # Rebuilds the prompt text for an eval; nothing is sent from here.
+            strict=False,
         )
 
         return _format_messages_to_prompt_chain(populated_messages)
@@ -849,6 +851,8 @@ def _resolve_special_value(value, row, runner):
                 col_id,
                 model_name="",
                 template_format=tf,
+                # Rebuilds the prompt text for an eval; nothing is sent from here.
+                strict=False,
                 escape_mustache=False,
             )
 

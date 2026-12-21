@@ -24,6 +24,7 @@ from django.db.models import Avg, Count, Q, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from minio.error import S3Error
+from urllib3.response import BaseHTTPResponse
 
 from simulate.constants.hosted_harness import (
     EGRESS_BLOCKED,
@@ -89,6 +90,12 @@ from simulate.utils.processing_outcomes import (
 from simulate.utils.test_execution_utils import is_fix_check_run
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.temporal.common.db_limits import local_limits
+from tfc.utils.private_storage import (
+    get_private_object,
+    put_private_object,
+    remove_private_object,
+    stat_private_object,
+)
 from tfc.utils.storage_client import (
     DEFAULT_PRESIGN_EXPIRY,
     PRIVATE_PREFIXES,
@@ -564,10 +571,53 @@ def _bounded_ingestion_transaction(
         raise
 
 
+def _get_artifact_object(object_key: str, client: Any = None) -> BaseHTTPResponse:
+    """Open a stored artifact: private prefixes from the private bucket (with the
+    upload-bucket fallback), everything else from the upload bucket."""
+    storage = client if client is not None else get_storage_client()
+    if object_key.startswith(PRIVATE_PREFIXES):
+        return get_private_object(object_key, client=storage)
+    response: BaseHTTPResponse = storage.get_object(UPLOAD_BUCKET_NAME, object_key)
+    return response
+
+
+def _put_artifact_object(
+    object_key: str,
+    data: Any,
+    size: int,
+    *,
+    content_type: str,
+    client: Any = None,
+) -> None:
+    """Write a stored artifact to the bucket its prefix belongs to."""
+    storage = client if client is not None else get_storage_client()
+    if object_key.startswith(PRIVATE_PREFIXES):
+        put_private_object(
+            object_key, data, size, content_type=content_type, client=storage
+        )
+        return
+    storage.put_object(
+        bucket_name=UPLOAD_BUCKET_NAME,
+        object_name=object_key,
+        data=cast(BinaryIO, data),
+        length=size,
+        content_type=content_type,
+    )
+
+
+def _remove_artifact_object(object_key: str, client: Any = None) -> None:
+    """Remove a stored artifact from the bucket its prefix belongs to."""
+    storage = client if client is not None else get_storage_client()
+    if object_key.startswith(PRIVATE_PREFIXES):
+        remove_private_object(object_key, client=storage)
+        return
+    storage.remove_object(UPLOAD_BUCKET_NAME, object_key)
+
+
 def _read_storage_object_bytes(object_key: str) -> bytes:
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
+        response = _get_artifact_object(object_key)
         return response.read()
     finally:
         if response is not None:
@@ -1087,7 +1137,10 @@ def ingest_result_receipt(
 
 def _artifact_object_exists(object_key: str) -> bool:
     try:
-        get_storage_client().stat_object(UPLOAD_BUCKET_NAME, object_key)
+        if object_key.startswith(PRIVATE_PREFIXES):
+            stat_private_object(object_key, client=get_storage_client())
+        else:
+            get_storage_client().stat_object(UPLOAD_BUCKET_NAME, object_key)
     except S3Error as exc:
         if exc.code == "NoSuchKey":
             return False
@@ -1216,13 +1269,7 @@ def ingest_artifact(
         object_key = stored.object_key
         content_type = stored.content_type
         try:
-            get_storage_client().put_object(
-                bucket_name=UPLOAD_BUCKET_NAME,
-                object_name=object_key,
-                data=cast(BinaryIO, temporary),
-                length=size,
-                content_type=content_type,
-            )
+            _put_artifact_object(object_key, temporary, size, content_type=content_type)
         finally:
             temporary.close()
         return stored, False
@@ -1236,12 +1283,12 @@ def ingest_artifact(
     storage_client = get_storage_client()
     staged = False
     try:
-        storage_client.put_object(
-            bucket_name=UPLOAD_BUCKET_NAME,
-            object_name=staging_key,
-            data=cast(BinaryIO, temporary),
-            length=size,
+        _put_artifact_object(
+            staging_key,
+            temporary,
+            size,
             content_type=content_type,
+            client=storage_client,
         )
         staged = True
 
@@ -1318,12 +1365,12 @@ def ingest_artifact(
         # final write fails.
         try:
             temporary.seek(0)
-            storage_client.put_object(
-                bucket_name=UPLOAD_BUCKET_NAME,
-                object_name=object_key,
-                data=cast(BinaryIO, temporary),
-                length=size,
+            _put_artifact_object(
+                object_key,
+                temporary,
+                size,
                 content_type=content_type,
+                client=storage_client,
             )
         except Exception:
             with transaction.atomic():
@@ -1359,7 +1406,7 @@ def ingest_artifact(
         temporary.close()
         if staged:
             try:
-                storage_client.remove_object(UPLOAD_BUCKET_NAME, staging_key)
+                _remove_artifact_object(staging_key, client=storage_client)
             except Exception:  # noqa: BLE001
                 logger.warning(
                     "failed to remove staged harness artifact", exc_info=True
@@ -3530,9 +3577,7 @@ def _read_hosted_json_artifact(
         if prefetched_bytes is not None and artifact.object_key in prefetched_bytes:
             raw_bytes = prefetched_bytes[artifact.object_key]
         else:
-            response = get_storage_client().get_object(
-                UPLOAD_BUCKET_NAME, artifact.object_key
-            )
+            response = _get_artifact_object(artifact.object_key)
             raw_bytes = response.read()
         raw = _decode_artifact_text(raw_bytes, field=field)
         return _load_artifact_json(raw, field=field)
@@ -4075,9 +4120,7 @@ def parse_hosted_tool_trace_rows(
         if prefetched_bytes is not None and artifact.object_key in prefetched_bytes:
             raw_bytes = prefetched_bytes[artifact.object_key]
         else:
-            response = get_storage_client().get_object(
-                UPLOAD_BUCKET_NAME, artifact.object_key
-            )
+            response = _get_artifact_object(artifact.object_key)
             raw_bytes = response.read()
         raw = _decode_artifact_text(raw_bytes, field="tool trace artifact")
         tool_name_keys = {"name", "tool", "tool_name"}
@@ -4525,9 +4568,7 @@ def _ingest_hosted_transcript(
         if prefetched_bytes is not None and artifact.object_key in prefetched_bytes:
             raw_bytes = prefetched_bytes[artifact.object_key]
         else:
-            response = get_storage_client().get_object(
-                UPLOAD_BUCKET_NAME, artifact.object_key
-            )
+            response = _get_artifact_object(artifact.object_key)
             raw_bytes = response.read()
         raw = _decode_artifact_text(raw_bytes, field="transcript artifact")
         try:
