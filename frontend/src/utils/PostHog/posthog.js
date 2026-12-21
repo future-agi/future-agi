@@ -493,11 +493,94 @@ const isFramePageAutocapture = (event) =>
   POSTHOG_AUTOCAPTURED_EVENTS.includes(event?.event) &&
   isEmbedFramePath(eventPathname(event));
 
+// Pages whose browser tab title includes a record name or identifier.
+// PostHog receives a fixed page name while the browser tab title stays as-is.
+const DYNAMIC_TITLE_ROUTES = [
+  { pattern: /^\/dashboard\/users\/[^/]+(?:\/|$)/, title: "User Details" },
+  {
+    pattern: /^\/dashboard\/observe\/[^/]+\/trace\/[^/]+(?:\/|$)/,
+    title: "Trace",
+  },
+  {
+    pattern: /^\/dashboard\/observe\/[^/]+\/voice\/[^/]+(?:\/|$)/,
+    title: "Voice call",
+  },
+  {
+    pattern: /^\/dashboard\/models\/[^/]+\/datasets\/[^/]+(?:\/|$)/,
+    title: "Dataset Detail",
+  },
+  {
+    pattern: /^\/dashboard\/models\/[^/]+\/optimize\/[^/]+(?:\/|$)/,
+    title: "Optimize Detail",
+  },
+  {
+    pattern: /^\/dashboard\/agents\/connected\/[^/]+(?:\/|$)/,
+    title: "Agents",
+  },
+  { pattern: /^\/dashboard\/falcon-ai\/[^/]+(?:\/|$)/, title: "Falcon AI" },
+  { pattern: /^\/shared(?:\/|$)/, title: "Shared View" },
+];
+
+const DYNAMIC_TITLE_PATTERNS = [
+  { pattern: /^.+ - User Details$/, title: "User Details" },
+  { pattern: /^Trace — .+$/, title: "Trace" },
+  { pattern: /^Voice call — .+$/, title: "Voice call" },
+  {
+    pattern: /^(?:Row \d+|New row) · .+ · Future AGI$/,
+    title: "Dataset Row",
+  },
+  { pattern: /^.+ \| Webhooks$/, title: "Webhooks" },
+  { pattern: /^.+ · Agents$/, title: "Agents" },
+];
+
+export const sanitizePageTitle = (title, pathname = "") => {
+  if (typeof title !== "string" || !title) return title;
+  if (typeof pathname === "string" && pathname) {
+    const routeMatch = DYNAMIC_TITLE_ROUTES.find(({ pattern }) =>
+      pattern.test(pathname),
+    );
+    if (routeMatch) return routeMatch.title;
+  }
+  const titleMatch = DYNAMIC_TITLE_PATTERNS.find(({ pattern }) =>
+    pattern.test(title),
+  );
+  return titleMatch ? titleMatch.title : title;
+};
+
+export const withoutRecordTitles = (event) => {
+  if (!event || typeof event !== "object") return event;
+  const props = event.properties;
+  if (!props || typeof props !== "object") return event;
+  const hasTitle = typeof props.title === "string";
+  const hasDollarTitle = typeof props.$title === "string";
+  if (!hasTitle && !hasDollarTitle) return event;
+  const pathname = eventPathname(event);
+  const nextTitle = hasTitle
+    ? sanitizePageTitle(props.title, pathname)
+    : props.title;
+  const nextDollarTitle = hasDollarTitle
+    ? sanitizePageTitle(props.$title, pathname)
+    : props.$title;
+  if (nextTitle === props.title && nextDollarTitle === props.$title) {
+    return event;
+  }
+  return {
+    ...event,
+    properties: {
+      ...props,
+      ...(hasTitle ? { title: nextTitle } : {}),
+      ...(hasDollarTitle ? { $title: nextDollarTitle } : {}),
+    },
+  };
+};
+
 // The before_send hook: stored values first, then the event itself.
 const beforeSend = (event) => {
   keepSharedTokensOutOfStoredValues();
   if (isFramePageAutocapture(event)) return null;
-  return withoutDocumentAddresses(withoutSharedTokens(event));
+  return withoutRecordTitles(
+    withoutDocumentAddresses(withoutSharedTokens(event)),
+  );
 };
 
 const isReplayBlockedLocation = (href, pathname) => {
@@ -567,9 +650,10 @@ export const initPostHog = () => {
       // Session replay
       session_recording: {
         maskAllInputs: false,
-        // Never record network request/response bodies (e.g. one-time keys or
-        // provider credentials) in session replay.
+        // Never record network requests, headers, or bodies in session replay.
+        recordHeaders: false,
         recordBody: false,
+        maskNetworkRequestFn: () => null,
         // maskReplayInput decides per input value as it is recorded: passwords
         // everywhere, credential inputs carrying AUTH_REPLAY_MASK_CLASS, and
         // all values on replay-blocked pages (authentication, shared, and other
@@ -587,8 +671,11 @@ export const initPostHog = () => {
         // URL blocklist; kept for that setting.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
       },
-      // Capture performance / web vitals
-      capture_performance: true,
+      // Capture web vitals without recording network requests in session replay
+      capture_performance: {
+        network_timing: false,
+        web_vitals: true,
+      },
       capture_pageleave: true,
       // SPA: capture pageview on history change (pushState/replaceState)
       capture_pageview: "history_change",
