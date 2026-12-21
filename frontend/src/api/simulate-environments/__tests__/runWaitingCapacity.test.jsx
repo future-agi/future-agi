@@ -75,7 +75,10 @@ describe("a run waiting for capacity", () => {
     // A simulation-run update for another run never moves this one.
     expect(
       runUpdateMatches(
-        { ...jobEvent("ex-1"), resource: ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN },
+        {
+          ...jobEvent("ex-1"),
+          resource: ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN,
+        },
         queryClient,
         "ex-2",
       ),
@@ -87,8 +90,12 @@ describe("a run waiting for capacity", () => {
   });
 
   it("is refetched on every mount, a settled run is not", () => {
-    expect(refetchWaitingRunOnMount({ state: { data: waiting(1) } })).toBe("always");
-    expect(refetchWaitingRunOnMount({ state: { data: finished() } })).toBe(true);
+    expect(refetchWaitingRunOnMount({ state: { data: waiting(1) } })).toBe(
+      "always",
+    );
+    expect(refetchWaitingRunOnMount({ state: { data: finished() } })).toBe(
+      true,
+    );
   });
 });
 
