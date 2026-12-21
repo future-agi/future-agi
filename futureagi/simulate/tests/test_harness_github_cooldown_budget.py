@@ -22,7 +22,11 @@ def test_public_github_retries_during_cooldown_do_not_spend_workspace_reads(sett
     settings.HARNESS_GITHUB_ORG_HOURLY_LIMIT = 2
     org_id = uuid.uuid4()
     ws_id = uuid.uuid4()
-    source = {"kind": "github", "repository": "octocat/hello-world", "visibility": "public"}
+    source = {
+        "kind": "github",
+        "repository": "octocat/hello-world",
+        "visibility": "public",
+    }
     reset_key = _reset_key(None)
 
     cache.clear()
