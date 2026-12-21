@@ -31,6 +31,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Organization
 from accounts.utils import get_request_organization
+from model_hub.utils.workspace_scope import request_organization
 from agentic_eval.core.utils.jinja_utils import (
     SpacedPlaceholderPositionError,
     SpacedPlaceholderUnclassifiableError,
@@ -186,7 +187,7 @@ except ImportError:
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 EMPTY_RUN_PROMPT_RESPONSE_ERROR = "Model returned an empty response"
@@ -229,26 +230,35 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
 
 def _request_column_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Column.objects.none()
     return Column.objects.filter(
         _request_workspace_filter(request, field_name="dataset__workspace"),
-        dataset__organization=_request_organization(request),
+        dataset__organization=organization,
         deleted=False,
         dataset__deleted=False,
     )
 
 
 def _request_run_prompter_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return RunPrompter.objects.none()
     return RunPrompter.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
@@ -1747,11 +1757,12 @@ class LitellmAPIView(CreateAPIView):
             )
             messages = remove_empty_text_from_messages(messages)
 
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden("Organization context is required.")
             run_prompt = RunPrompt(
                 model=validated_data.get("model"),
-                organization_id=(
-                    getattr(request, "organization", None) or request.user.organization
-                ).id,
+                organization_id=organization.id,
                 messages=messages,
                 temperature=validated_data.get("temperature"),
                 frequency_penalty=validated_data.get("frequency_penalty"),
@@ -2630,9 +2641,9 @@ class AddRunPromptColumnView(APIView):
             run_prompt_config = config.get("run_prompt_config", {})
 
             # Get dataset and enforce organization isolation
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden("Organization context is required.")
             try:
                 dataset = Dataset.objects.get(id=dataset_id)
             except Dataset.DoesNotExist:
@@ -2673,8 +2684,7 @@ class AddRunPromptColumnView(APIView):
                     model=config.get(
                         "model", ""
                     ),  # Add default values for potentially None fields
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     messages=messages,  # Default empty message
                     temperature=run_prompt_config.get("temperature"),
                     frequency_penalty=run_prompt_config.get("frequency_penalty"),
@@ -2813,12 +2823,8 @@ class PreviewRunPromptColumnView(APIView):
             # Enforce organization isolation
             if not dataset:
                 return self._gm.not_found("Dataset not found")
-            if (
-                dataset.organization_id
-                != (
-                    getattr(request, "organization", None) or request.user.organization
-                ).id
-            ):
+            organization = _request_organization(request)
+            if organization is None or dataset.organization_id != organization.id:
                 return self._gm.not_found("Dataset not found")
 
             rows = list(
@@ -3266,9 +3272,9 @@ class RetrieveRunPromptOptionsView(APIView):
     )
     def get(self, request, *args, **kwargs):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden("Organization context is required.")
             organization_id = getattr(organization, "id", organization)
             workspace = getattr(request, "workspace", None)
             workspace_id = getattr(workspace, "id", None)
@@ -3316,8 +3322,7 @@ class RetrieveRunPromptOptionsView(APIView):
 
             # Get available tools for the organization
             given_tools = Tools.objects.filter(
-                organization=getattr(request, "organization", None)
-                or request.user.organization
+                organization=organization
             ).values("id", "name", "config", "config_type", "description")
             tools = []
             for tool in given_tools:
@@ -3387,12 +3392,11 @@ class DatasetRunPromptStatsView(APIView):
         try:
             # Enforce organization isolation - verify dataset belongs to user's org
             dataset = Dataset.objects.filter(id=dataset_id, deleted=False).first()
+            organization = _request_organization(request)
             if (
                 not dataset
-                or dataset.organization_id
-                != (
-                    getattr(request, "organization", None) or request.user.organization
-                ).id
+                or organization is None
+                or dataset.organization_id != organization.id
             ):
                 return self._gm.not_found("Dataset not found")
 
@@ -3468,9 +3472,7 @@ class LiteLLMModelListView(APIView):
     )
     def get(self, request, *args, **kwargs):
         # Get the organization from the request
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
         query = request.validated_query_data
         if query.get("model_type") == "decision":
             from model_hub.selectors.decision_models import get_decision_catalog
@@ -3687,9 +3689,9 @@ class LiteLLMModelVoicesView(APIView):
                 )
 
             # Get the organization from the request
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden("Organization context is required.")
 
             # Initialize model manager to get model details
             model_manager = LiteLLMModelManager(
@@ -3816,9 +3818,9 @@ class RunPromptForRowsView(APIView):
                 return self._gm.bad_request(get_error_message("MISSING_ROW_IDS"))
 
             # Enforce organization isolation - verify all run_prompts belong to user's org
-            user_org = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_org = _request_organization(request)
+            if user_org is None:
+                return self._gm.forbidden("Organization context is required.")
             user_org_id = user_org.id if hasattr(user_org, "id") else user_org
             run_prompters = list(
                 RunPrompter.objects.filter(id__in=run_prompt_ids, deleted=False)
