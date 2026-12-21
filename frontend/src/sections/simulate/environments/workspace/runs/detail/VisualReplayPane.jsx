@@ -777,7 +777,7 @@ export default function VisualReplayPane({
                   size="small"
                   variant="outlined"
                   data-testid="replay-persona-chip"
-                  icon={<Iconify icon="solar:user-circle-linear" width={14} />}
+                  icon={<Iconify icon="solar:user-circle-linear" width={13} />}
                   label={
                     persona.role ? `${persona.name} · ${persona.role}` : persona.name
                   }
@@ -860,7 +860,7 @@ export default function VisualReplayPane({
                 flex: 1,
                 minWidth: 0,
                 fontFamily: "monospace",
-                fontSize: 12,
+                fontSize: 11,
                 color: "grey.300",
                 bgcolor: "grey.900",
                 px: 1.25,
@@ -879,7 +879,7 @@ export default function VisualReplayPane({
               onClick={() => navigator.clipboard?.writeText(currentUrl)}
               sx={{ color: "grey.400", p: 0.25 }}
             >
-              <Iconify icon="solar:copy-linear" width={14} />
+              <Iconify icon="solar:copy-linear" width={13} />
             </IconButton>
           </Tooltip>
           {headlessActions.length > 0 && (
@@ -955,7 +955,7 @@ export default function VisualReplayPane({
             <Button
               size="small"
               variant="outlined"
-              startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
+              startIcon={<Iconify icon="solar:play-circle-linear" width={13} />}
               onClick={handleOpenProviderReplay}
               data-testid="provider-replay-button"
               sx={{
@@ -1086,7 +1086,7 @@ export default function VisualReplayPane({
                         borderRadius: 0.75,
                         bgcolor: "rgba(2,6,23,0.85)",
                         color: "grey.200",
-                        fontSize: 11,
+                        fontSize: 10,
                         lineHeight: 1.45,
                         overflowX: "auto",
                         maxHeight: 180,
@@ -1106,7 +1106,7 @@ export default function VisualReplayPane({
                         borderRadius: 0.75,
                         bgcolor: "rgba(244,63,94,0.12)",
                         color: "error.light",
-                        fontSize: 11,
+                        fontSize: 10,
                         lineHeight: 1.4,
                         overflowX: "auto",
                         maxHeight: 120,
@@ -1125,7 +1125,7 @@ export default function VisualReplayPane({
                         borderRadius: 0.75,
                         bgcolor: "rgba(16,185,129,0.12)",
                         color: "success.light",
-                        fontSize: 11,
+                        fontSize: 10,
                         lineHeight: 1.4,
                         overflowX: "auto",
                         maxHeight: 160,
@@ -1144,7 +1144,7 @@ export default function VisualReplayPane({
                         borderRadius: 0.75,
                         bgcolor: "rgba(2,6,23,0.75)",
                         color: "grey.300",
-                        fontSize: 11,
+                        fontSize: 10,
                         overflowX: "auto",
                         maxHeight: 120,
                         whiteSpace: "pre-wrap",
@@ -1217,7 +1217,7 @@ export default function VisualReplayPane({
             />
           ) : (
             <Stack alignItems="center" spacing={1} sx={{ color: "grey.400", py: 6 }}>
-              <Iconify icon="solar:videocamera-record-linear" width={28} />
+              <Iconify icon="solar:videocamera-record-linear" width={25} />
               <Typography variant="caption">
                 No video or keyframe captured for this step
               </Typography>
@@ -1271,7 +1271,7 @@ export default function VisualReplayPane({
           >
             <Iconify
               icon={playing ? "solar:pause-bold" : "solar:play-bold"}
-              width={16}
+              width={14}
             />
           </IconButton>
 
@@ -1299,7 +1299,7 @@ export default function VisualReplayPane({
                     data-testid="replay-prev-step"
                     sx={{ color: "grey.200", p: 0.25, "&.Mui-disabled": { color: "grey.600" } }}
                   >
-                    <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+                    <Iconify icon="solar:alt-arrow-left-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -1313,7 +1313,7 @@ export default function VisualReplayPane({
                     data-testid="replay-next-step"
                     sx={{ color: "grey.200", p: 0.25, "&.Mui-disabled": { color: "grey.600" } }}
                   >
-                    <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+                    <Iconify icon="solar:alt-arrow-right-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -1791,7 +1791,7 @@ export default function VisualReplayPane({
                 <Typography
                   variant="body2"
                   noWrap
-                  sx={{ flex: 1, fontFamily: "monospace", fontSize: 12 }}
+                  sx={{ flex: 1, fontFamily: "monospace", fontSize: 11 }}
                 >
                   {stepLabel(step)}
                 </Typography>

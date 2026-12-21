@@ -1758,7 +1758,7 @@ export default function AnnotateWorkspaceView() {
                 >
                   <Iconify
                     icon="solar:lock-linear"
-                    width={48}
+                    width={43}
                     color="text.disabled"
                   />
                   <Typography variant="subtitle1" color="text.secondary">

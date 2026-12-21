@@ -39,7 +39,7 @@ const getDefaultOptions = (isDark, axis) => ({
       const color = opts.w.globals.colors[opts.seriesIndex];
       const value = opts.w.globals.seriesPercent[opts.seriesIndex];
       const percentage = value?.[0]?.toFixed(0);
-      return `<span style="font-size: 16px;display:flex;gap:8px;align-items: center;"><span style="width: 16px; height: 16px; background-color: ${escapeHtml(color)}"></span> <span>${escapeHtml(seriesName)}</span><span>${escapeHtml(percentage)}%</span></span>`;
+      return `<span style="font-size: 14px;display:flex;gap:8px;align-items: center;"><span style="width: 16px; height: 16px; background-color: ${escapeHtml(color)}"></span> <span>${escapeHtml(seriesName)}</span><span>${escapeHtml(percentage)}%</span></span>`;
     },
   },
 });

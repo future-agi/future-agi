@@ -244,7 +244,7 @@ export default function ChangeRow({
           >
             <Iconify
               icon="solar:alt-arrow-right-linear"
-              width={14}
+              width={13}
               sx={{
                 color: "text.tertiary",
                 transition: (theme) => theme.transitions.create("transform"),

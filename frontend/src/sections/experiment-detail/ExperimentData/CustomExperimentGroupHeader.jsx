@@ -51,7 +51,7 @@ const LegacyGroupHeader = ({
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
-          sx={{ width: 20, height: 20, color: "info.main" }}
+          sx={{ width: 18, height: 18, color: "info.main" }}
         />
       );
     } else if (
@@ -62,7 +62,7 @@ const LegacyGroupHeader = ({
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_optimize.svg`}
-          sx={{ width: 20, height: 20, color: "primary.main" }}
+          sx={{ width: 18, height: 18, color: "primary.main" }}
         />
       );
     } else if (group.origin === "annotation_label") {
@@ -87,14 +87,14 @@ const LegacyGroupHeader = ({
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_image.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (group.dataType === "audio") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_audio.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     }
@@ -116,7 +116,7 @@ const LegacyGroupHeader = ({
         {renderIcon()}
         <Typography
           fontWeight={600}
-          fontSize="12px"
+          fontSize="11px"
           color={"text.secondary"}
           sx={{
             textOverflow: "ellipsis",

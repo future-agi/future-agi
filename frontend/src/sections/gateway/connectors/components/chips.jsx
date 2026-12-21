@@ -58,25 +58,25 @@ export function TierBadge({ provider, connected = false }) {
   let icon;
   if (tier === "listed") {
     icon = (
-      <SvgIcon sx={{ fontSize: 14 }}>
+      <SvgIcon sx={{ fontSize: 12 }}>
         <path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16z" />
       </SvgIcon>
     );
   } else if (tier === "verified") {
     icon = (
-      <SvgIcon sx={{ fontSize: 14 }}>
+      <SvgIcon sx={{ fontSize: 12 }}>
         <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.9-4.9 1.4 1.4-6.3 6.3z" />
       </SvgIcon>
     );
   } else if (tier === "official") {
     icon = (
-      <SvgIcon sx={{ fontSize: 14 }}>
+      <SvgIcon sx={{ fontSize: 12 }}>
         <path d="M12 2 4 5v6.1c0 5 3.4 9.7 8 10.9 4.6-1.2 8-5.9 8-10.9V5l-8-3zm-1 14-3.5-3.5 1.4-1.4L11 13.2l4.6-4.6 1.4 1.4L11 16z" />
       </SvgIcon>
     );
   } else if (tier === "optimized") {
     icon = (
-      <SvgIcon sx={{ fontSize: 14 }}>
+      <SvgIcon sx={{ fontSize: 12 }}>
         <path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z" />
       </SvgIcon>
     );

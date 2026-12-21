@@ -1,5 +1,5 @@
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
-import EmptyState from "src/components/empty-state";
+import LandingPageCard from "src/components/LandingPageCard/LandingPageCard";
 import React, {
   forwardRef,
   useCallback,
@@ -577,7 +577,7 @@ function DraggableWidgetCard({
               {!isReadOnly && (
                 <Iconify
                   icon="solar:grip-vertical-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled", mr: 0.5, flexShrink: 0 }}
                 />
               )}
@@ -615,7 +615,7 @@ function DraggableWidgetCard({
                         navigate(widgetEditPath(widget, dashboardId, timeQuery))
                       }
                     >
-                      <Iconify icon="solar:pen-linear" width={16} />
+                      <Iconify icon="solar:pen-linear" width={14} />
                     </IconButton>
                   </Tooltip>
                   <Tooltip title="More">
@@ -626,7 +626,7 @@ function DraggableWidgetCard({
                     >
                       <Iconify
                         icon="solar:menu-dots-vertical-linear"
-                        width={16}
+                        width={14}
                       />
                     </IconButton>
                   </Tooltip>
@@ -721,7 +721,7 @@ function DragOverlayCard({ widget }) {
       <Stack direction="row" alignItems="center" spacing={0.5}>
         <Iconify
           icon="solar:grip-vertical-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.disabled" }}
         />
         <Typography variant="subtitle2" noWrap>
@@ -741,7 +741,7 @@ function DragOverlayCard({ widget }) {
       >
         <Iconify
           icon="solar:graph-up-linear"
-          width={24}
+          width={22}
           sx={{ color: "text.disabled" }}
         />
       </Box>
@@ -1429,17 +1429,17 @@ export default function DashboardDetailView() {
         sx={{ px: 3, pt: 2, pb: 0 }}
       >
         <Breadcrumbs
-          separator={<Iconify icon="solar:alt-arrow-right-linear" width={16} />}
+          separator={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
         >
           <Link
             underline="hover"
             color="text.secondary"
-            sx={{ cursor: "pointer", fontSize: "12px" }}
+            sx={{ cursor: "pointer", fontSize: "11px" }}
             onClick={() => navigate(paths.dashboard.dashboards.root)}
           >
             Dashboards
           </Link>
-          <Typography color="text.primary" fontSize="12px">
+          <Typography color="text.primary" fontSize="11px">
             {dashboard.name}
           </Typography>
         </Breadcrumbs>
@@ -1454,7 +1454,7 @@ export default function DashboardDetailView() {
             >
               <Iconify
                 icon="solar:clock-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary" }}
               />
               <Typography variant="caption" color="text.secondary" noWrap>
@@ -1470,7 +1470,7 @@ export default function DashboardDetailView() {
                 isRefreshing ? (
                   <CircularProgress size={14} color="inherit" />
                 ) : (
-                  <Iconify icon="solar:refresh-linear" width={16} />
+                  <Iconify icon="solar:refresh-linear" width={14} />
                 )
               }
               onClick={handleRefreshDashboard}
@@ -1486,7 +1486,7 @@ export default function DashboardDetailView() {
               onClick={() => setShareDialogOpen(true)}
               sx={{ color: "text.secondary" }}
             >
-              <Iconify icon="solar:share-linear" width={20} />
+              <Iconify icon="solar:share-linear" width={18} />
             </IconButton>
           </Tooltip>
           {!isReadOnly && (
@@ -1496,7 +1496,7 @@ export default function DashboardDetailView() {
                 aria-label="Dashboard options"
                 onClick={(e) => setDashMenuAnchor(e.currentTarget)}
               >
-                <Iconify icon="solar:menu-dots-linear" width={20} />
+                <Iconify icon="solar:menu-dots-linear" width={18} />
               </IconButton>
             </Tooltip>
           )}
@@ -1524,7 +1524,7 @@ export default function DashboardDetailView() {
               icon={
                 <Iconify
                   icon="solar:calendar-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "inherit !important" }}
                 />
               }
@@ -1593,7 +1593,7 @@ export default function DashboardDetailView() {
           typographyProps={{
             variant: "h4",
             sx: {
-              fontSize: "24px",
+              fontSize: "22px",
               fontWeight: 600,
               color: "text.primary",
               lineHeight: 1.3,
@@ -1612,7 +1612,7 @@ export default function DashboardDetailView() {
             sx: {
               color: dashboard.description ? "text.secondary" : "text.disabled",
               mt: 0.5,
-              fontSize: "12px",
+              fontSize: "11px",
               whiteSpace: "pre-wrap",
               wordBreak: "break-word",
             },
@@ -1626,11 +1626,39 @@ export default function DashboardDetailView() {
         sx={{ px: 3, pt: 2, pb: 4, flex: 1, overflow: "visible" }}
       >
         {!hasWidgets ? (
-          <EmptyState
-            icon="solar:graph-up-linear"
-            title="No widgets yet"
-            description="Add a widget to start visualizing data."
-            action={
+          <Box
+            sx={{
+              textAlign: "center",
+              py: 6,
+              maxWidth: 680,
+              mx: "auto",
+            }}
+          >
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+              <Typography
+                variant="m1"
+                fontWeight="fontWeightSemiBold"
+                color="text.primary"
+              >
+                No widgets yet
+              </Typography>
+              <Typography
+                variant="s1"
+                fontWeight="fontWeightRegular"
+                color="text.secondary"
+                sx={{ mb: 3 }}
+              >
+                Choose how you want to start building this dashboard.
+              </Typography>
+            </Box>
+            <Box
+              sx={{
+                display: "flex",
+                justifyContent: "center",
+                gap: 2,
+                flexWrap: "wrap",
+              }}
+            >
               <CustomTooltip
                 show={isReadOnly}
                 type=""
@@ -1638,23 +1666,66 @@ export default function DashboardDetailView() {
                 size="small"
                 arrow
               >
-                <span>
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    size="small"
+                <Box
+                  data-testid="empty-dashboard-custom-chart-card"
+                  role={isReadOnly ? undefined : "button"}
+                  aria-label={isReadOnly ? undefined : "Add widget"}
+                  tabIndex={isReadOnly ? undefined : 0}
+                  onKeyDown={
+                    isReadOnly
+                      ? undefined
+                      : (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            navigate(
+                              widgetEditorPath(dashboardId, "new", timeQuery),
+                            );
+                          }
+                        }
+                  }
+                  onClick={
+                    isReadOnly
+                      ? undefined
+                      : () =>
+                          navigate(
+                            widgetEditorPath(dashboardId, "new", timeQuery),
+                          )
+                  }
+                  sx={{
+                    flex: "1 1 250px",
+                    maxWidth: 320,
+                    cursor: isReadOnly ? "default" : "pointer",
+                  }}
+                >
+                  <LandingPageCard
+                    title="Add custom chart"
+                    description="Build a widget from scratch with your own metrics, filters, and chart type."
+                    image="/assets/prompt/write-prompt.svg"
+                    showAction
+                    availableFeature
                     disabled={isReadOnly}
-                    onClick={() =>
-                      navigate(widgetEditorPath(dashboardId, "new", timeQuery))
-                    }
-                  >
-                    Add widget
-                  </Button>
-                </span>
+                  />
+                </Box>
               </CustomTooltip>
-            }
-            sx={{ pt: 6, pb: 6 }}
-          />
+              <Box
+                data-testid="empty-dashboard-template-card"
+                sx={{
+                  flex: "1 1 250px",
+                  maxWidth: 320,
+                  cursor: "default",
+                }}
+              >
+                <LandingPageCard
+                  title="Use a template"
+                  description="Start from a pre-built dashboard layout tailored to common observability views."
+                  image="/assets/prompt/generate-prompt.svg"
+                  showAction
+                  availableFeature={false}
+                  disabled
+                />
+              </Box>
+            </Box>
+          </Box>
         ) : (
           <>
             <DndContext
@@ -1721,7 +1792,7 @@ export default function DashboardDetailView() {
                               },
                             }}
                           >
-                            <Iconify icon="solar:add-linear" width={14} />
+                            <Iconify icon="solar:add-linear" width={13} />
                           </IconButton>
                         </Tooltip>
                       )}
@@ -1842,31 +1913,31 @@ export default function DashboardDetailView() {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={16} />
+            <Iconify icon="solar:pen-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Edit</ListItemText>
         </MenuItem>
         <MenuItem onClick={handleDuplicateWidget}>
           <ListItemIcon>
-            <Iconify icon="solar:copy-linear" width={16} />
+            <Iconify icon="solar:copy-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Duplicate</ListItemText>
         </MenuItem>
         <MenuItem onClick={(e) => setWidthMenuAnchor(e.currentTarget)}>
           <ListItemIcon>
-            <Iconify icon="solar:scaling-linear" width={16} />
+            <Iconify icon="solar:scaling-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Resize Width</ListItemText>
           <Iconify
             icon="solar:alt-arrow-right-linear"
-            width={16}
+            width={14}
             sx={{ ml: 1 }}
           />
         </MenuItem>
         <Divider />
         <MenuItem onClick={handleDeleteWidget}>
           <ListItemIcon>
-            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Delete</ListItemText>
         </MenuItem>
@@ -1887,7 +1958,7 @@ export default function DashboardDetailView() {
             onClick={() => handleWidthChange(opt.value)}
           >
             <ListItemIcon>
-              <Iconify icon={opt.icon} width={16} />
+              <Iconify icon={opt.icon} width={14} />
             </ListItemIcon>
             <ListItemText>{opt.label}</ListItemText>
           </MenuItem>
@@ -1909,7 +1980,7 @@ export default function DashboardDetailView() {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={16} />
+            <Iconify icon="solar:pen-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Rename</ListItemText>
         </MenuItem>
@@ -1920,14 +1991,14 @@ export default function DashboardDetailView() {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:add-linear" width={16} />
+            <Iconify icon="solar:add-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Add Widget</ListItemText>
         </MenuItem>
         <Divider />
         <MenuItem onClick={handleDeleteDashboard}>
           <ListItemIcon>
-            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Delete Dashboard</ListItemText>
         </MenuItem>

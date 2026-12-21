@@ -1092,18 +1092,31 @@ def build_trace_context(
             _span_count = len(_ch_spans)
             _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
             repeated_ids = repeated_usage_summary_ids([vars(s) for s in _ch_spans])
-            _total_tokens = sum(
-                s.total_tokens or 0
-                for s in _ch_spans
-                if s.attrs_string.get("fi.usage.contribution") != "none"
-                and (s.observation_type == "llm" or s.id not in repeated_ids)
-            )
+            _total_tokens = 0
+            _total_cost = 0.0
+            _known_cost_facts = 0
+            _unknown_cost_facts = 0
+            for s in _ch_spans:
+                additive = s.attrs_string.get("fi.usage.contribution") != "none" and (
+                    s.observation_type == "llm" or s.id not in repeated_ids
+                )
+                if additive:
+                    _total_tokens += s.total_tokens or 0
+                cost, known_cost, unknown_cost = _span_cost_accounting(
+                    s, additive=additive
+                )
+                _total_cost += cost
+                _known_cost_facts += int(known_cost)
+                _unknown_cost_facts += int(unknown_cost)
             _total_latency = sum((s.latency_ms or 0) for s in _ch_spans)
             _agg = {
                 "span_count": _span_count,
                 "error_count": _error_count,
                 "total_tokens": _total_tokens,
                 "total_latency_ms": _total_latency,
+                "total_cost": _total_cost,
+                "known_cost_facts": _known_cost_facts,
+                "unknown_cost_facts": _unknown_cost_facts,
             }
 
             _span_evidence_failed = False
@@ -1155,6 +1168,24 @@ def build_trace_context(
         return None
 
     _created_at = getattr(trace, "created_at", None)
+    _agg_cost = float(_agg.get("total_cost") or 0.0)
+    _agg_known = int(_agg.get("known_cost_facts") or 0)
+    _agg_unknown = int(_agg.get("unknown_cost_facts") or 0)
+    _trace_cost_note = (
+        (
+            "Incomplete cost: total_cost is NOT a complete total. "
+            "It is a numeric compatibility amount (rounded known subtotal). "
+            "Unknown price is not free. "
+            if _agg_unknown
+            else ""
+        )
+        + "Costs describe observed additive usage only, excluding source "
+        "summaries; monetary coverage does not prove capture completeness."
+    )
+    if _read_note:
+        _trace_cost_note = (
+            "Partial read: totals cover only the spans read. " + _trace_cost_note
+        )
     payload = {
         "id": str(getattr(trace, "id", "") or ""),
         "name": getattr(trace, "name", None),
@@ -1163,6 +1194,14 @@ def build_trace_context(
         "error_count": _agg.get("error_count") or 0,
         "total_tokens": _agg.get("total_tokens") or 0,
         "total_latency_ms": _agg.get("total_latency_ms") or 0,
+        "total_cost": float(round(_agg_cost, 6)) if _agg_cost else 0,
+        "cost_coverage": _context_cost_coverage(
+            _agg_cost,
+            _agg_known,
+            _agg_unknown,
+            read_truncated=bool(_read_note),
+        ),
+        "cost_note": _trace_cost_note,
         "has_error": bool(_agg.get("error_count") or 0),
         "span_evidence_available": _span_evidence_available,
         "spans_truncated": _spans_truncated,
@@ -1267,6 +1306,35 @@ def _session_trace_page(trace_qs, session_trace_ids, ch_spans):
         key=lambda t: _created_sort_key(getattr(t, "created_at", None)),
     )
     return page[:_SESSION_CONTEXT_TRACE_LIMIT], pg_count + len(span_derived)
+
+
+def _span_cost_accounting(span, *, additive: bool) -> tuple[float, bool, bool]:
+    """Return ``(known_cost, is_known_fact, is_unknown_fact)`` for one span.
+
+    Mirrors ``usage_coverage_sql``: ``None`` alone does not invent unknown
+    pricing for unmarked legacy or tokenless activity.
+    """
+    attrs = getattr(span, "attrs_string", None) or {}
+    cost_raw = getattr(span, "cost", None)
+    has_usage = (
+        (getattr(span, "total_tokens", None) or 0) > 0
+        or (getattr(span, "prompt_tokens", None) or 0) > 0
+        or (getattr(span, "completion_tokens", None) or 0) > 0
+        or getattr(span, "observation_type", None) == "llm"
+        or attrs.get("fi.usage.scope") == "turn"
+    )
+    unknown_cost = additive and has_usage and attrs.get("fi.cost.kind") == "unknown"
+    known_cost = (
+        additive
+        and not unknown_cost
+        and (
+            has_usage
+            or cost_raw not in (None, 0)
+            or attrs.get("fi.cost.kind") in ("provider_reported", "estimated")
+        )
+    )
+    cost = float(cost_raw or 0.0) if known_cost else 0.0
+    return cost, known_cost, unknown_cost
 
 
 def _context_cost_coverage(
@@ -2427,6 +2495,43 @@ def _eval_config_output(custom_eval_config, eval_template=None):
         return "score"
 
 
+def _is_code_eval_template(template) -> bool:
+    """Return True when ``template`` is a custom/system code evaluator."""
+    if template is None:
+        return False
+    if getattr(template, "eval_type", None) == "code":
+        return True
+    cfg = getattr(template, "config", None)
+    if isinstance(cfg, dict):
+        return str(cfg.get("eval_type_id") or "").strip() == "CustomCodeEval"
+    return False
+
+
+def _tracer_eval_api_call_type(
+    model,
+    *,
+    template=None,
+    runtime_config=None,
+    mappings=None,
+) -> str:
+    """Resolve the APICallType used for metering and rate-limiting tracer evals.
+
+    Code evaluators execute in the code-executor rather than on Turing Large,
+    so they are bucketed under ``code_evaluator`` instead of
+    ``turing_large_evaluator``.
+    """
+    if _is_code_eval_template(template):
+        return APICallTypeChoices.CODE_EVALUATOR.value
+    return str(
+        _get_api_call_type(
+            model,
+            template=template,
+            runtime_config=runtime_config,
+            mappings=mappings,
+        )
+    )
+
+
 def _enforce_tracer_routed_usage_limit(
     organization, api_call_type: str, *, api_call_log_row=None
 ) -> None:
@@ -3306,7 +3411,7 @@ def _execute_evaluation(
         source_config["feedback_id"] = str(feedback_id)
     _stamp_eval_version(source_config, eval_model, resolved_version)
 
-    api_call_type = _get_api_call_type(
+    api_call_type = _tracer_eval_api_call_type(
         run_model,
         template=run_template,
         runtime_config=custom_eval_config.config,
@@ -5830,7 +5935,7 @@ def _execute_evaluation_for_trace(
         source_config["feedback_id"] = str(feedback_id)
     _stamp_eval_version(source_config, eval_template, resolved_version)
 
-    api_call_type = _get_api_call_type(
+    api_call_type = _tracer_eval_api_call_type(
         run_model,
         template=run_template,
         runtime_config=custom_eval_config.config,
@@ -6119,7 +6224,7 @@ def _execute_evaluation_for_session(
         source_config["feedback_id"] = str(feedback_id)
     _stamp_eval_version(source_config, eval_template, resolved_version)
 
-    api_call_type = _get_api_call_type(
+    api_call_type = _tracer_eval_api_call_type(
         run_model,
         template=run_template,
         runtime_config=custom_eval_config.config,

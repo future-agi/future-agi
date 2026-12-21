@@ -95,8 +95,8 @@ const ModelButtonField = ({
               buttonIcon || (
                 <Iconify
                   icon="solar:graph-linear"
-                  width="16px"
-                  height="16px"
+                  width="14px"
+                  height="14px"
                   sx={{
                     cursor: "pointer",
                     color: "text.primary",
@@ -150,8 +150,8 @@ const ModelButtonField = ({
                 buttonIcon || (
                   <Iconify
                     icon="solar:graph-linear"
-                    width="16px"
-                    height="16px"
+                    width="14px"
+                    height="14px"
                     sx={{
                       cursor: "pointer",
                       color: "text.primary",
@@ -189,7 +189,7 @@ const ModelButtonField = ({
             >
               <SvgColor
                 src="/assets/icons/custom/lucide--chevron-down.svg"
-                sx={{ width: "16px", height: "16px" }}
+                sx={{ width: "14px", height: "14px" }}
               />
             </IconButton>
           ) : (
@@ -204,7 +204,7 @@ const ModelButtonField = ({
             >
               <SvgColor
                 src="/assets/icons/custom/lucide--chevron-down.svg"
-                sx={{ width: "16px", height: "16px" }}
+                sx={{ width: "14px", height: "14px" }}
               />
             </IconButton>
           )}

@@ -77,7 +77,7 @@ export default function OutlineToggle({
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",
-            fontSize: 14,
+            fontSize: 13,
             lineHeight: 1,
             fontWeight: 600,
             bgcolor: "background.paper",

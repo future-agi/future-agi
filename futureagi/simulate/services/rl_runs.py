@@ -621,6 +621,13 @@ def policy_model(job: HostedHarnessJob) -> str | None:
     return str(model).strip() or None if model else None
 
 
+_ACTIVE_JOB_STATES = tuple(
+    state.value
+    for state in HostedHarnessJob.State
+    if state.value not in TERMINAL_JOB_STATES
+)
+
+
 def forget_ended_policy_keys() -> int:
     """Delete the stored trainer keys of path-B runs and test evaluations that have ended, as a
     terminal run never launches again. Returns how many were deleted."""
@@ -632,24 +639,8 @@ def forget_ended_policy_keys() -> int:
     stored_names = list(stored.values_list("name", flat=True))
     if not stored_names:
         return 0
-    ended_jobs = list(
-        HostedHarnessJob.no_workspace_objects.filter(
-            state__in=TERMINAL_JOB_STATES,
-            payload__metadata__policy_endpoint__secret__in=stored_names,
-        ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
-    )
-    ended_evals = list(
-        RlEvaluation.no_workspace_objects.filter(
-            state__in=(
-                RlEvaluation.State.COMPLETED,
-                RlEvaluation.State.FAILED,
-                RlEvaluation.State.CANCELED,
-            ),
-            policy_secret__in=stored_names,
-        ).values_list("policy_secret", flat=True)
-    )
-    # A hosted-agent auto held-out reuses the run's policy secret, so keep it while any
-    # live evaluation or non-terminal job still references it.
+    # Scope to the small active-state set (indexed by idx_hjob_state_deadline)
+    # rather than scanning all historical terminal HostedHarnessJob JSONB rows.
     live_eval_secrets = set(
         RlEvaluation.no_workspace_objects.filter(
             state__in=(RlEvaluation.State.PENDING, RlEvaluation.State.RUNNING),
@@ -657,25 +648,52 @@ def forget_ended_policy_keys() -> int:
         ).values_list("policy_secret", flat=True)
     )
     live_job_secrets = set(
-        HostedHarnessJob.no_workspace_objects.exclude(
-            state__in=TERMINAL_JOB_STATES,
-        )
-        .filter(
+        HostedHarnessJob.no_workspace_objects.filter(
+            state__in=_ACTIVE_JOB_STATES,
             split=TaskSplit.TRAIN,
             payload__metadata__policy_endpoint__secret__in=stored_names,
-        )
-        .values_list("payload__metadata__policy_endpoint__secret", flat=True)
+        ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
     )
     in_use = live_eval_secrets | live_job_secrets
-    to_delete = [name for name in set(ended_jobs + ended_evals) if name not in in_use]
+    candidates = [name for name in stored_names if name not in in_use]
+    if not candidates:
+        return 0
+    # Confirm each candidate belongs to an ended evaluation or terminal job
+    # (scoped by the secret's organization so idx_hjob_org_state narrows it).
+    ended_evals = list(
+        RlEvaluation.no_workspace_objects.filter(
+            state__in=(
+                RlEvaluation.State.COMPLETED,
+                RlEvaluation.State.FAILED,
+                RlEvaluation.State.CANCELED,
+            ),
+            policy_secret__in=candidates,
+        ).values_list("policy_secret", flat=True)
+    )
+    remaining = [name for name in candidates if name not in set(ended_evals)]
+    ended_jobs: list[str] = []
+    if remaining:
+        org_ids = list(
+            stored.filter(name__in=remaining)
+            .values_list("organization_id", flat=True)
+            .distinct()
+        )
+        ended_jobs = list(
+            HostedHarnessJob.no_workspace_objects.filter(
+                organization_id__in=org_ids,
+                state__in=TERMINAL_JOB_STATES,
+                split=TaskSplit.TRAIN,
+                payload__metadata__policy_endpoint__secret__in=remaining,
+            ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
+        )
+    to_delete = list(set(ended_jobs) | set(ended_evals))
     if not to_delete:
         return 0
     deleted, _ = stored.filter(name__in=to_delete).delete()
-    ended_eval_to_clear = [name for name in ended_evals if name not in in_use]
-    if ended_eval_to_clear:
-        RlEvaluation.no_workspace_objects.filter(
-            policy_secret__in=ended_eval_to_clear
-        ).update(policy_secret="")
+    if ended_evals:
+        RlEvaluation.no_workspace_objects.filter(policy_secret__in=ended_evals).update(
+            policy_secret=""
+        )
     return deleted
 
 
@@ -1391,30 +1409,44 @@ def stop_runs() -> dict[str, int]:
     )
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
-    live = _stoppable_runs().exclude(state__in=TERMINAL_JOB_STATES)
-    unlocked = list(live.filter(locked_version__unlocked_at__isnull=False))
+    live_runs = list(
+        _stoppable_runs()
+        .filter(state__in=_ACTIVE_JOB_STATES)
+        .select_related("locked_version")
+    )
+    if not live_runs:
+        return {"rl_unlocked": 0, "rl_key_revoked": 0}
+    unlocked = [
+        run
+        for run in live_runs
+        if run.locked_version is not None and run.locked_version.unlocked_at is not None
+    ]
     unlocked_ids = {run.id for run in unlocked}
+    remaining_runs = [run for run in live_runs if run.id not in unlocked_ids]
     key_ids = {
         str(value)
-        for value in live.exclude(id__in=unlocked_ids).values_list(
-            "payload__metadata__rl_api_key_id", flat=True
-        )
-        if value
+        for run in remaining_runs
+        if (value := ((run.payload or {}).get("metadata") or {}).get("rl_api_key_id"))
     }
     # A key that no longer exists (hard-deleted) is revoked too. Never scoped to a workspace
     # context: one left over from a request must not read a valid key as missing.
-    usable_keys = {
-        str(key_id)
-        for key_id in OrgApiKey.no_workspace_objects.filter(
-            id__in=key_ids, enabled=True, deleted=False
-        ).values_list("id", flat=True)
-    }
-    revoked_keys = key_ids - usable_keys
-    revoked = list(
-        live.exclude(id__in=unlocked_ids).filter(
-            payload__metadata__rl_api_key_id__in=list(revoked_keys)
-        )
+    usable_keys = (
+        {
+            str(key_id)
+            for key_id in OrgApiKey.no_workspace_objects.filter(
+                id__in=key_ids, enabled=True, deleted=False
+            ).values_list("id", flat=True)
+        }
+        if key_ids
+        else set()
     )
+    revoked_keys = key_ids - usable_keys
+    revoked = [
+        run
+        for run in remaining_runs
+        if str(((run.payload or {}).get("metadata") or {}).get("rl_api_key_id") or "")
+        in revoked_keys
+    ]
     stopped = {"rl_unlocked": 0, "rl_key_revoked": 0}
     for runs, reason in (
         (unlocked, RL_UNLOCKED_CANCEL_REASON),

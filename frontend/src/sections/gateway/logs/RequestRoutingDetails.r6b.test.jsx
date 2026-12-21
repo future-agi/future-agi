@@ -48,7 +48,7 @@ const AUTO_META = {
 };
 
 // Shell contract section 5: below 640 px a table becomes stacked cards (12 px
-// padding, radius 8, 12 px meta lines), so nothing scrolls sideways.
+// padding, radius 8, 11 px meta lines), so nothing scrolls sideways.
 function stubWidth(width) {
   window.matchMedia = vi.fn((query) => {
     const max = /max-width:\s*([\d.]+)px/.exec(query);
@@ -85,7 +85,7 @@ describe("Auto routing ranking below 640 px", () => {
     const meta = within(cards[0]).getByText(
       "Tier 0.91 · Score 0.97 · Est. cost $0.0123 · Latency 840ms · Success 99.8%",
     );
-    expect(meta).toHaveStyle({ fontSize: "12px" });
+    expect(meta).toHaveStyle({ fontSize: "11px" });
   });
 
   it("stays a table at 640 px", () => {

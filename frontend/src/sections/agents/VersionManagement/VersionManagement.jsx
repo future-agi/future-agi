@@ -74,7 +74,7 @@ const VersionManagement = ({
                 connected ? "solar:arrow-right-up-linear" : "solar:add-linear"
               }
               color="background.paper"
-              width={20}
+              width={18}
             />
           }
           onClick={() =>

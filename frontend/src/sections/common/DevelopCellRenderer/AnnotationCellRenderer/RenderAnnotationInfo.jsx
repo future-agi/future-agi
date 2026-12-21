@@ -26,8 +26,8 @@ const RenderAnnotationInfo = ({ annotationData }) => {
         <CustomTooltip show={true} title={"Changed by human"} arrow>
           <Iconify
             icon="la:user-edit"
-            width="24px"
-            height="24px"
+            width="22px"
+            height="22px"
             sx={{ color: "cyan.main" }}
           />
         </CustomTooltip>
@@ -38,8 +38,8 @@ const RenderAnnotationInfo = ({ annotationData }) => {
         <CustomTooltip show={true} title={"Auto annotated and verified"} arrow>
           <Iconify
             icon="bitcoin-icons:verify-outline"
-            width="28px"
-            height="28px"
+            width="25px"
+            height="25px"
             sx={{ color: "success.main" }}
           />
         </CustomTooltip>
@@ -50,8 +50,8 @@ const RenderAnnotationInfo = ({ annotationData }) => {
         <CustomTooltip show={true} title={"Auto annotated"} arrow>
           <Iconify
             icon="solar:stars-minimalistic-linear"
-            width="24px"
-            height="24px"
+            width="22px"
+            height="22px"
             sx={{ color: "status.warning.fg" }}
           />
         </CustomTooltip>

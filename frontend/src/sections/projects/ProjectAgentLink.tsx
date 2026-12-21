@@ -366,7 +366,7 @@ function LinkAgentPickerDialog({
                             ? "solar:check-circle-bold"
                             : "solar:circle-linear"
                         }
-                        width={16}
+                        width={14}
                         sx={{
                           color: selected ? "primary.main" : "text.disabled",
                           flexShrink: 0,
@@ -501,7 +501,7 @@ export default function ProjectAgentLink({
       >
         <Iconify
           icon="solar:link-minimalistic-2-linear"
-          width={14}
+          width={13}
           sx={{ flexShrink: 0 }}
         />
         <Box component="span" sx={{ flexShrink: 0 }}>
@@ -541,7 +541,7 @@ export default function ProjectAgentLink({
       >
         <Iconify
           icon="solar:link-broken-minimalistic-linear"
-          width={14}
+          width={13}
           sx={{ flexShrink: 0 }}
         />
         <Box component="span">Agent: not linked</Box>

@@ -222,7 +222,7 @@ export default function CatalogueEntryDrawer({
               onClick={handleClose}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             >
-              <Iconify icon="solar:close-linear" width={18} />
+              <Iconify icon="solar:close-linear" width={16} />
             </IconButton>
           </Stack>
 
@@ -292,7 +292,7 @@ export default function CatalogueEntryDrawer({
                           sx={LINK_OUT_SX}
                         >
                           View on source
-                          <Iconify icon="solar:arrow-right-up-linear" width={13} />
+                          <Iconify icon="solar:arrow-right-up-linear" width={12} />
                         </Link>
                       )}
                     </Stack>
@@ -365,7 +365,7 @@ export default function CatalogueEntryDrawer({
                       sx={LINK_OUT_SX}
                     >
                       View on source
-                      <Iconify icon="solar:arrow-right-up-linear" width={13} />
+                      <Iconify icon="solar:arrow-right-up-linear" width={12} />
                     </Link>
                   )}
                   <InterestAction

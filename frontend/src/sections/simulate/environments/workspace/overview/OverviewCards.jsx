@@ -44,7 +44,7 @@ export function ToolsCard({ env, agentConnected }) {
         >
           <Iconify
             icon="solar:settings-minimalistic-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.subtitle", flexShrink: 0 }}
           />
           <Box flex={1} minWidth={0}>
@@ -136,7 +136,7 @@ export function HardRulesCard({ env }) {
           <Stack direction="row" alignItems="center" spacing={1.25}>
             <Iconify
               icon="solar:shield-check-linear"
-              width={15}
+              width={14}
               sx={{ color: "text.subtitle", flexShrink: 0 }}
             />
             <Typography sx={{ typography: "s1", color: "text.subtitle" }}>
@@ -153,7 +153,7 @@ export function HardRulesCard({ env }) {
           >
             <Iconify
               icon="solar:shield-check-linear"
-              width={15}
+              width={14}
               sx={{ color: "text.subtitle", flexShrink: 0, mt: "1px" }}
             />
             <Typography

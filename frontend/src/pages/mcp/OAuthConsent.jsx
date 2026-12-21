@@ -385,7 +385,7 @@ export default function OAuthConsent() {
                   }}
                 >
                   More permissions below
-                  <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                  <Iconify icon="solar:alt-arrow-down-linear" width={13} />
                 </div>
               </div>
             )}

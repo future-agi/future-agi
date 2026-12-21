@@ -316,7 +316,7 @@ const PasteRowsDialog = ({ open, onClose, datasetId }) => {
             color: "text.secondary",
           }}
         >
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       )}
       <DialogTitle id="paste-rows-title" sx={{ pr: 6 }}>
@@ -344,7 +344,7 @@ const PasteRowsDialog = ({ open, onClose, datasetId }) => {
             spellCheck: false,
             "data-testid": "paste-rows-text",
           }}
-          sx={{ "& textarea": { fontFamily: "monospace", fontSize: 12 } }}
+          sx={{ "& textarea": { fontFamily: "monospace", fontSize: 11 } }}
         />
         {parsed.error ? (
           <Typography
@@ -465,7 +465,7 @@ const PasteRowsDialog = ({ open, onClose, datasetId }) => {
                       />
                       <Iconify
                         icon="solar:arrow-right-linear"
-                        width={14}
+                        width={13}
                         sx={{ color: "text.disabled", flexShrink: 0 }}
                       />
                       <Select

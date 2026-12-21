@@ -120,11 +120,11 @@ function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
               dot={false}
               icon={
                 needsAccess ? (
-                  <Iconify icon="solar:lock-keyhole-linear" width={12} />
+                  <Iconify icon="solar:lock-keyhole-linear" width={11} />
                 ) : comingSoon ? (
-                  <Iconify icon="solar:clock-circle-linear" width={12} />
+                  <Iconify icon="solar:clock-circle-linear" width={11} />
                 ) : (
-                  <Iconify icon="solar:globe-linear" width={12} />
+                  <Iconify icon="solar:globe-linear" width={11} />
                 )
               }
             />
@@ -207,7 +207,7 @@ function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
             >
               <Iconify
                 icon="solar:info-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -415,7 +415,7 @@ export default function ChooseStep({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifer-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.tertiary" }}
                 />
               </InputAdornment>
@@ -431,7 +431,7 @@ export default function ChooseStep({
                     searchInputRef.current?.focus();
                   }}
                 >
-                  <Iconify icon="solar:close-circle-linear" width={16} />
+                  <Iconify icon="solar:close-circle-linear" width={14} />
                 </IconButton>
               </InputAdornment>
             ) : null,

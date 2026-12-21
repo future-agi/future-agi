@@ -210,7 +210,7 @@ const RunRowMenu = ({
       {...extra}
     >
       <ListItemIcon>
-        <Iconify icon={icon} width={18} />
+        <Iconify icon={icon} width={16} />
       </ListItemIcon>
       <ListItemText primaryTypographyProps={{ typography: "s1" }}>
         {label}
@@ -236,7 +236,7 @@ const RunRowMenu = ({
           }}
           data-testid={`row-run-menu-${run.label}`}
         >
-          <Iconify icon="solar:menu-dots-linear" width={18} />
+          <Iconify icon="solar:menu-dots-linear" width={16} />
         </IconButton>
       </CustomTooltip>
       <Menu
@@ -263,7 +263,7 @@ const RunRowMenu = ({
               }}
             >
               <ListItemIcon sx={{ mt: 0.25, opacity: 0.6 }}>
-                <Iconify icon="solar:transfer-horizontal-linear" width={18} />
+                <Iconify icon="solar:transfer-horizontal-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 sx={{ my: 0 }}
@@ -294,7 +294,7 @@ const RunRowMenu = ({
         {compareOffered && compareState === "retry" && onSideBySideRetry && (
           <MenuItem dense onClick={() => onSideBySideRetry(run.run_id)}>
             <ListItemIcon>
-              <Iconify icon="solar:refresh-linear" width={18} />
+              <Iconify icon="solar:refresh-linear" width={16} />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s1" }}>
               Try again

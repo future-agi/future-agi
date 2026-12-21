@@ -193,7 +193,7 @@ export default function EnvValueRows({
         <Button variant="outlined"
           size="small"
           onClick={() => setPasting((o) => !o)}
-          startIcon={<Iconify icon="solar:clipboard-text-linear" width={12} />}
+          startIcon={<Iconify icon="solar:clipboard-text-linear" width={11} />}
           sx={shortcutSx}
         >
           Paste .env
@@ -201,7 +201,7 @@ export default function EnvValueRows({
         <Button variant="outlined"
           size="small"
           onClick={() => envFileRef.current?.click()}
-          startIcon={<Iconify icon="solar:upload-linear" width={12} />}
+          startIcon={<Iconify icon="solar:upload-linear" width={11} />}
           sx={shortcutSx}
         >
           Upload .env
@@ -385,7 +385,7 @@ export default function EnvValueRows({
                   >
                     <Iconify
                       icon="solar:trash-bin-trash-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.secondary" }}
                     />
                   </IconButton>
@@ -425,7 +425,7 @@ export default function EnvValueRows({
         <Button variant="outlined"
           size="small"
           onClick={() => fileRef.current?.click()}
-          startIcon={<Iconify icon="solar:upload-linear" width={12} />}
+          startIcon={<Iconify icon="solar:upload-linear" width={11} />}
           sx={shortcutSx}
         >
           Upload credential file
@@ -453,7 +453,7 @@ export default function EnvValueRows({
             >
               <Iconify
                 icon="solar:file-check-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
               <Typography
@@ -470,7 +470,7 @@ export default function EnvValueRows({
                 aria-label={`Remove ${f.name}`}
                 onClick={() => onFiles(files.filter((x) => x.name !== f.name))}
               >
-                <Iconify icon="solar:close-linear" width={16} />
+                <Iconify icon="solar:close-linear" width={14} />
               </IconButton>
             </Stack>
           ))}

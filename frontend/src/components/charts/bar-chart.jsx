@@ -68,19 +68,19 @@ export default function BarChart({ size }) {
 
         // Define the HTML structure of the tooltip
         const tooltipHtml = `
-          <div class="apexcharts-tooltip-title" style="font-size: 16px; font-weight: 600; margin-bottom: 4px;">
+          <div class="apexcharts-tooltip-title" style="font-size: 14px; font-weight: 600; margin-bottom: 4px;">
             ${data.x}
           </div>
           <div style="margin: 5px;">
-            <div style="font-size: 12px; margin-bottom: 2px;">
+            <div style="font-size: 11px; margin-bottom: 2px;">
               <span>False Negative Rate: </span>
               <span style="font-weight: 600;">${data.falseNegativeRate}</span>
             </div>
-            <div style="font-size: 12px; margin-bottom: 2px;">
+            <div style="font-size: 11px; margin-bottom: 2px;">
               <span>% Volume: </span>
               <span style="font-weight: 600;">${data.volumePercent}</span>
             </div>
-            <div style="font-size: 12px;">
+            <div style="font-size: 11px;">
               <span>Impact Score: </span>
               <span style="font-weight: 600;">${data.impactScore}</span>
             </div>
@@ -90,7 +90,7 @@ export default function BarChart({ size }) {
         return tooltipHtml;
       },
       style: {
-        fontSize: "12px",
+        fontSize: "11px",
         fontFamily: undefined,
       },
       x: {

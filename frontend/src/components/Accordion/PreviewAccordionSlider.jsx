@@ -67,12 +67,12 @@ export default function PreviewAccordionSlider({
                   <Iconify
                     color="text.primary"
                     icon="solar:command-linear"
-                    height={12}
-                    width={12}
+                    height={11}
+                    width={11}
                   />
                 </IconButton>
                 <Typography
-                  fontSize={12}
+                  fontSize={11}
                   fontWeight={theme.typography.fontWeightMedium}
                   sx={{ paddingRight: "5px" }}
                   color="text.primary"
@@ -90,8 +90,8 @@ export default function PreviewAccordionSlider({
                 >
                   <Iconify
                     icon="solar:trash-bin-trash-bold"
-                    height={16}
-                    width={16}
+                    height={14}
+                    width={14}
                   />
                 </IconButton>
               )}
@@ -127,7 +127,7 @@ export default function PreviewAccordionSlider({
           >
             <Typography
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 600,
                 color: theme.palette.text.secondary,
               }}

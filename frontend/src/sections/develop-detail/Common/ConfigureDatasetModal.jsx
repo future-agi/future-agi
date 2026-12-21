@@ -309,8 +309,8 @@ const ConfigureDatasetModal = ({
                 startIcon={
                   <SvgColor
                     sx={{
-                      width: "16px",
-                      height: "16px",
+                      width: "14px",
+                      height: "14px",
                     }}
                     src="/assets/icons/ic_delete.svg"
                   />
@@ -345,8 +345,8 @@ const ConfigureDatasetModal = ({
                 startIcon={
                   <Iconify
                     icon="solar:refresh-linear"
-                    width={14}
-                    height={14}
+                    width={13}
+                    height={13}
                     sx={{
                       path: {
                         strokeWidth: 1.5,

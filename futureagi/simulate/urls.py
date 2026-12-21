@@ -148,6 +148,7 @@ from .views import (
     RunTestDetailView,
     RunTestListView,
     ScenarioDetailView,
+    ScenarioMultiDatasetColumnsView,
     ScenariosListView,
     SimulatorAgentDetailView,
     SimulatorAgentListView,
@@ -654,8 +655,7 @@ urlpatterns = [
     path("scenarios/", ScenariosListView.as_view(), name="scenarios-list"),
     path(
         "scenarios/get-columns/",
-        ScenariosListView.as_view(),
-        {"action": "multi-dataset"},
+        ScenarioMultiDatasetColumnsView.as_view(),
         name="get-columns",
     ),
     path("scenarios/create/", CreateScenarioView.as_view(), name="scenarios-create"),

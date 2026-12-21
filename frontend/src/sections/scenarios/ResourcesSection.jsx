@@ -71,8 +71,8 @@ const ResourcesSection = () => {
             <SvgColor
               src="/assets/icons/action_buttons/ic_filled_play_button.svg"
               sx={{ color: "primary.main" }}
-              width={20}
-              height={20}
+              width={18}
+              height={18}
             />
             <Typography
               typography="s1_2"
