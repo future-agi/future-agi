@@ -91,6 +91,13 @@ def test_session_formatter_emits_only_explicit_source_witness(as_tuple):
     )
 
 
+def _assert_rows_preserved(actual, expected):
+    # Typed core cells serialize as null when absent; every sent cell survives.
+    assert len(actual) == len(expected)
+    for got, sent in zip(actual, expected, strict=True):
+        assert {key: got[key] for key in sent} == sent
+
+
 def test_typed_trace_sidecar_retains_dynamic_cells_and_project_coordinates():
     payload = {
         "metadata": {"total_rows": 2},
@@ -119,13 +126,17 @@ def test_typed_trace_sidecar_retains_dynamic_cells_and_project_coordinates():
         "next_cursor_fingerprint": None,
         "query_error_code": None,
     }
-    assert old.data == {**payload, "metadata": metadata}
+    assert {k: v for k, v in old.data.items() if k != "table"} == {
+        **{k: v for k, v in payload.items() if k != "table"},
+        "metadata": metadata,
+    }
+    _assert_rows_preserved(old.data["table"], payload["table"])
     typed = {PROJECT: {"same": capture(0)}, "other": {"same": capture(3)}}
     new = TraceObserveListResultSerializer(
         data={**payload, "trace_capture_coverage": typed}
     )
     assert new.is_valid(), new.errors
-    assert new.data["table"] == payload["table"]
+    _assert_rows_preserved(new.data["table"], payload["table"])
     assert new.data["metadata"] == metadata
     assert new.data["trace_capture_coverage"] == typed
     invalid = TraceObserveListResultSerializer(

@@ -26,6 +26,8 @@ export function onboardingSteps({
   providerCount = 0,
   keyCount = 0,
   requestCount,
+  gatewaySuccessfulRequestCount = 0,
+  loggingOff = false,
   managedOn = false,
   managedOffered = false,
   readiness,
@@ -48,7 +50,7 @@ export function onboardingSteps({
   const key = readiness
     ? representedStatus(readiness.key)
     : countStatus(keyCount);
-  const request = requestQuery
+  const baseRequest = requestQuery
     ? requestQuery.isError ||
       requestQuery.error ||
       requestQuery.isPending ||
@@ -56,6 +58,15 @@ export function onboardingSteps({
       ? "unknown"
       : countStatus(requestQuery.data)
     : countStatus(requestCount);
+  // Only confirmed successful gateway requests may complete step 3 when
+  // request logging is off; failed attempts and key last_used_at never qualify.
+  const successfulCounterObserved =
+    Number.isSafeInteger(gatewaySuccessfulRequestCount) &&
+    gatewaySuccessfulRequestCount > 0;
+  const request =
+    baseRequest === "not-ready" && loggingOff && successfulCounterObserved
+      ? "ready"
+      : baseRequest;
   const creditsReady = readiness?.managed === "ready";
   const consoleTry = canRunConsole && tryModelHref && tryItAvailable;
   const requestGuide = consoleTry

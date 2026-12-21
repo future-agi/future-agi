@@ -2871,6 +2871,7 @@ class EvalTemplateVersionCreateRequestSerializer(serializers.Serializer):
     )
     model = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     config_snapshot = serializers.JSONField(required=False, allow_null=True)
+    test_mapping = serializers.JSONField(required=False, allow_null=True)
 
 
 class EvalTemplateVersionItemSerializer(serializers.Serializer):
@@ -2883,6 +2884,7 @@ class EvalTemplateVersionItemSerializer(serializers.Serializer):
     config_snapshot = serializers.JSONField(required=False)
     created_by_name = serializers.CharField(required=False, allow_blank=True)
     created_at = serializers.CharField(required=False, allow_blank=True)
+    test_mapping = serializers.JSONField(required=False, allow_null=True)
 
 
 class EvalTemplateVersionListResponseResultSerializer(serializers.Serializer):
@@ -2900,6 +2902,7 @@ class EvalTemplateVersionResponseResultSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     version_number = serializers.IntegerField()
     is_default = serializers.BooleanField()
+    test_mapping = serializers.JSONField(required=False, allow_null=True)
 
 
 class EvalTemplateVersionResponseSerializer(serializers.Serializer):

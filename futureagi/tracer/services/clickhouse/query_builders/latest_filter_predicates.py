@@ -31,6 +31,10 @@ from tracer.utils.filter_operators import (
     normalize_span_attribute_filter_type,
     validate_json_map_filter_value,
 )
+from tracer.utils.input_output_search import (
+    INPUT_OUTPUT_SEARCH_COLUMN,
+    validate_input_output_search,
+)
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 _MAX_ATTRIBUTE_KEY_UTF8_BYTES = ATTRIBUTE_KEY_MAX_UTF8_BYTES
@@ -2404,6 +2408,66 @@ def _content_column_plan(
     )
 
 
+def _input_output_search_plan(
+    item: dict[str, Any],
+    *,
+    index: int,
+    trace_mode: bool,
+    project_ids: Any = None,
+) -> LatestFilterPredicate:
+    """Latest-state plan for the Observe toolbar input/output search leaf.
+
+    A span matches when its latest input OR its latest output contains the
+    literal text, case-insensitively, over the same JSON-string-unwrapped
+    value the input/output filters compare; a trace matches when any of its
+    latest live spans does, as the filter builder's trace_id wrap does. The
+    two sides are separate aggregates and never joined, so text split across
+    input and output cannot match.
+    """
+
+    _, config = _parts(item)
+    try:
+        needle = validate_input_output_search(
+            str(config.get("filter_type") or config.get("filterType") or "").lower(),
+            normalize_filter_op(
+                str(config.get("filter_op") or config.get("filterOp") or "")
+            ),
+            config.get("filter_value", config.get("filterValue")),
+        )
+    except ValueError as exc:
+        raise UnsupportedFilterShapeError(str(exc)) from exc
+    _refuse_content_comparison(project_ids)
+    param = f"latest_filter_input_output_{index}"
+    columns = ("input", "output")
+    aliases = tuple(f"latest_{column}_search_{index}" for column in columns)
+
+    def either(values: tuple[str, ...]) -> str:
+        return (
+            "("
+            + " OR ".join(
+                build_literal_text_predicate(
+                    _content_value_sql(value), param, "contains", case_insensitive=True
+                )
+                for value in values
+            )
+            + ")"
+        )
+
+    seed_predicate = either(columns)
+    return LatestFilterPredicate(
+        aggregates=tuple(
+            f"argMax({column}, _peerdb_version) AS {alias}"
+            for column, alias in zip(columns, aliases, strict=True)
+        ),
+        predicate=either(aliases),
+        seed_predicate=seed_predicate,
+        params={param: needle},
+        scope="any" if trace_mode else "span",
+        raw_witness_predicate=seed_predicate,
+        raw_witness_rank=10,
+    )
+
+
 _NUMERIC_SYSTEM_COLUMNS = {
     "latency_ms",
     "cost",
@@ -2441,6 +2505,10 @@ def _system_metric_plan(
     ):
         return _environment_release_column_plan(
             item, index=index, column=key, trace_mode=trace_mode
+        )
+    if key == INPUT_OUTPUT_SEARCH_COLUMN:
+        return _input_output_search_plan(
+            item, index=index, trace_mode=trace_mode, project_ids=project_ids
         )
     if key in _CONTENT_SYSTEM_METRICS:
         # The stored content columns, not typed-map keys: the fallback below

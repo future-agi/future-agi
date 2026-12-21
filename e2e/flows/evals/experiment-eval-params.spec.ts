@@ -175,6 +175,15 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
     expect(r.value).toContain('within [1, 30]');
   }
 
+  // Adding an evaluation and scoring it is refused while a run is going: let this run finish first.
+  await expect.poll(async () => {
+    const rows = await probe.pg<{ status: string }>(
+      'SELECT status FROM model_hub_experimentstable WHERE id = $1 AND NOT deleted',
+      [experimentId],
+    );
+    return ['Queued', 'Running'].includes(rows[0]?.status ?? 'Running');
+  }, POLL.ASYNC_JOB).toBe(false);
+
   // 4. Open Experiment Detail page and add a second word_count_in_range via Manage Evals drawer
   await page.goto(`/dashboard/develop/${datasetId}?tab=experiments`, { waitUntil: 'domcontentloaded' });
   await page.getByText(expName, { exact: true }).first().click();
