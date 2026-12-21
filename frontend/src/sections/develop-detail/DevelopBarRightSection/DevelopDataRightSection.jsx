@@ -68,6 +68,7 @@ import { useHostHeaderMenu } from "../DevelopBar/headerMenuStore";
 import {
   resolveDevelopDatasetAccess,
   toolbarAccessGate,
+  usesClassicDatasetWrites,
 } from "src/sections/develop-detail/DataTab/dataAccessGate";
 
 // Toolbar doors that start a run (they need Run access as well as Edit).
@@ -265,8 +266,9 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
   };
   const addBlank = () => {
     // L1 (the capability contract): the real backend has no change-set; a blank row
-    // is written at once (dev's add_empty_rows), then the grid refreshes.
-    if (gridWritesClassic()) {
+    // is written at once (dev's add_empty_rows), then the grid refreshes. It
+    // follows the Row view's write mode, which can't edit a staged `new-` row.
+    if (usesClassicDatasetWrites(gridWritesClassic(), endpoints)) {
       axios.post(endpoints.develop.addEmptyRow(dataset), { num_rows: 1 }).then(
         () => {
           refreshGrid?.();
