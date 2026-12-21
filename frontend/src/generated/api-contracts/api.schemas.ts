@@ -74135,6 +74135,15 @@ export interface OverviewApiResponseApi {
   result: OverviewResponseApi;
 }
 
+export interface RcaTraceResponseApi {
+  trace: RcaTrailStepApi[];
+}
+
+export interface RcaTraceApiResponseApi {
+  status?: boolean;
+  result: RcaTraceResponseApi;
+}
+
 export interface FeedRedirectApi {
   /** @minLength 1 */
   requested_cluster_id: string;
