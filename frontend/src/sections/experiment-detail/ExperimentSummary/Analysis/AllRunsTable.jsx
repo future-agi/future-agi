@@ -65,7 +65,22 @@ import {
   timeText,
   tokensText,
   allRunsChartWord,
+  allRunsToCsv,
 } from "./allRunsModel";
+import { csvFileName } from "src/sections/common/Analysis/analysisCsv";
+
+
+function downloadCsvFile(csvText, filename) {
+  const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
 
 const cellBox = {
   display: "flex",
@@ -970,6 +985,25 @@ const AllRunsTable = ({
         <Stack direction="row" alignItems="center" gap={1}>
           {view === "table" && (
             <ColumnsMenu layout={layout} buttonVariant="label" />
+          )}
+          {view === "table" && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              data-testid="all-runs-export-csv"
+              disabled={rows.length === 0}
+              startIcon={
+                <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              }
+              onClick={() => {
+                const csv = allRunsToCsv(rows, evals, { hasRank, maxTrials });
+                downloadCsvFile(csv, csvFileName("experiment-summary"));
+              }}
+              sx={{ typography: "s2", borderColor: "divider" }}
+            >
+              Export CSV
+            </Button>
           )}
           <CustomTooltip
             show={view !== "table"}
