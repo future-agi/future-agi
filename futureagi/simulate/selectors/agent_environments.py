@@ -12,18 +12,15 @@ from django.db.models import (
     Case,
     Exists,
     F,
-    Func,
     OuterRef,
     Q,
     QuerySet,
     TextField,
-    UUIDField,
     Value,
     When,
 )
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce
-from django.db.models.lookups import Exact
 
 from simulate.models import HostedHarnessJob
 from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
@@ -49,33 +46,11 @@ LISTED = (
     | UNSTARTED_AUTO
 ) & Q(payload__metadata__benchmark_job__isnull=True)
 
-_METADATA_AGENT_ID = Cast(
-    Func(
-        KT("payload__metadata__agent_definition_id"),
-        Value(
-            r"^(?:urn:uuid:)?[{]?([0-9a-fA-F]{8}(?:-?[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12})[}]?$"
-        ),
-        function="SUBSTRING",
-        output_field=TextField(),
-    ),
-    UUIDField(),
-)
-
-# A build holds its agent through the version it was made from (or its metadata
-# agent_definition_id when failed/cancelled before a version was attached) until
-# its scenarios are submitted and it is linked to a test; from then on, through
-# the test. An environment of a deleted test is no agent's.
+# A build holds its agent through the version it was made from until its scenarios are submitted
+# and it is linked to a test; from then on, through the test. An environment of a deleted test is
+# no agent's.
 OWNER = Case(
-    When(
-        run_test__isnull=True,
-        agent_version__isnull=False,
-        then=F("agent_version__agent_definition_id"),
-    ),
-    When(
-        run_test__isnull=True,
-        agent_version__isnull=True,
-        then=_METADATA_AGENT_ID,
-    ),
+    When(run_test__isnull=True, then=F("agent_version__agent_definition_id")),
     When(run_test__deleted=False, then=F("run_test__agent_definition_id")),
     default=None,
 )
@@ -88,42 +63,18 @@ def in_scope(workspace: Any) -> Q:
     return Q(workspace__isnull=True) if workspace is None else Q(workspace=workspace)
 
 
-def _metadata_owned_by(agent_id: Any) -> Q:
-    if isinstance(agent_id, OuterRef):
-        return Q(run_test__isnull=True, agent_version__isnull=True) & Q(
-            Exact(
-                KT("payload__metadata__agent_definition_id"),
-                Cast(agent_id, TextField()),
-            )
-        )
-    return Q(
-        run_test__isnull=True,
-        agent_version__isnull=True,
-        payload__metadata__agent_definition_id=str(agent_id),
-    )
-
-
 def owned_by(agent_id: Any) -> Q:
     """The environments that test ``agent_id``: ``OWNER`` as a filter that can use indexes."""
-    return (
-        Q(run_test__isnull=True, agent_version__agent_definition_id=agent_id)
-        | _metadata_owned_by(agent_id)
-        | Q(run_test__deleted=False, run_test__agent_definition_id=agent_id)
+    return Q(run_test__isnull=True, agent_version__agent_definition_id=agent_id) | Q(
+        run_test__deleted=False, run_test__agent_definition_id=agent_id
     )
 
 
 def owned_by_any(agent_ids: Iterable[Any]) -> Q:
     """The environments that test any of ``agent_ids``, as ``owned_by`` reads one."""
     ids = list(agent_ids)
-    str_ids = [str(agent_id) for agent_id in ids]
-    return (
-        Q(run_test__isnull=True, agent_version__agent_definition_id__in=ids)
-        | Q(
-            run_test__isnull=True,
-            agent_version__isnull=True,
-            payload__metadata__agent_definition_id__in=str_ids,
-        )
-        | Q(run_test__deleted=False, run_test__agent_definition_id__in=ids)
+    return Q(run_test__isnull=True, agent_version__agent_definition_id__in=ids) | Q(
+        run_test__deleted=False, run_test__agent_definition_id__in=ids
     )
 
 

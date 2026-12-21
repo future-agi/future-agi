@@ -705,6 +705,40 @@ def test_agent_filter_includes_failed_and_canceled_builds_linked_via_metadata(
 
 
 @pytest.mark.django_db
+def test_cross_tenant_metadata_build_does_not_affect_delete_guard_or_owned_by(
+    auth_client, organization, workspace
+):
+    from accounts.models import Organization
+    from simulate.selectors.agent_environments import (
+        environment_jobs,
+        owned_by,
+        owned_by_any,
+        testing_environment_counts,
+    )
+
+    target = _agent(organization, workspace, "Northwind")
+    other_org = Organization.objects.create(name="Other Tenant Org")
+    cross_tenant_build = _set(
+        _payload(
+            _environment(target, 1),
+            metadata={"agent_definition_id": str(target.id)},
+        ),
+        organization=other_org,
+        workspace=None,
+        run_test=None,
+        agent_version=None,
+        state=State.FAILED,
+    )
+    assert cross_tenant_build.organization_id == other_org.id
+    assert testing_environment_counts([target.id]) == {}
+    assert environment_jobs().filter(owned_by(target.id)).count() == 0
+    assert environment_jobs().filter(owned_by_any([target.id])).count() == 0
+    assert (
+        _ids(_get(auth_client, workspace, agent_definition_id=str(target.id))) == set()
+    )
+
+
+@pytest.mark.django_db
 def test_search_matches_the_shown_name_or_the_repository(
     auth_client, organization, workspace
 ):
