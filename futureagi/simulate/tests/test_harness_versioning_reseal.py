@@ -198,6 +198,8 @@ def test_a_drafts_own_bundle_counts_as_that_draft_recorded_it(
     monkeypatch.setattr(drafts, "fresh_draft", lambda head, piece: draft)
 
     assert drafts._resealed(head, _split(tree, manifest), HASHES) is expected
+
+
 def test_stamped_accepts_digest_with_or_without_state_json(head):
     tree = {**BUILT, "world.sqlite": b"edited", "state.json": b'{"adopted": true}'}
     without_state = drafts.sealed_from(tree)
