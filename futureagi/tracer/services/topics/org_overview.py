@@ -709,7 +709,7 @@ def _all_units_of(mods, project, unit: str, window, stamp, store) -> Callable[[]
     are counted here, in each read."""
 
     def count() -> int:
-        return store.facts(project, unit=unit, window=window).count()
+        return int(store.facts(project, unit=unit, window=window).count())
 
     shared = getattr(getattr(mods, "analytics", None), "shared_read", None)
     if stamp is None or shared is None:
