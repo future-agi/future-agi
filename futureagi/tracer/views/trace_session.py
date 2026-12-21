@@ -1135,6 +1135,14 @@ def _soft_delete_trace_session_tree(trace_sessions):
 
             span_writer.retire_trace_spans_on_commit(project_id, trace_ids)
 
+            # Mark the already-locked sessions deleted before retiring analysis
+            # sources so deleted_source_ids() sees them and retires every change
+            # explanation holding an example pair.
+            TraceSession.no_workspace_objects.filter(
+                pk__in=session_ids,
+                project_id=project_id,
+            ).update(deleted=True, deleted_at=now)
+
             # Retire Instant eval runs (InstantEvalRun -> EvalTask) before
             # locking EvalLogger entries so every path keeps the canonical
             # InstantEvalRun -> EvalTask -> EvalLogger -> InstantEvalAnswer order.
@@ -1186,10 +1194,6 @@ def _soft_delete_trace_session_tree(trace_sessions):
                     observation_span__isnull=True,
                 ).order_by("pk")
             )
-            TraceSession.no_workspace_objects.filter(
-                pk__in=session_ids,
-                project_id=project_id,
-            ).update(deleted=True, deleted_at=now)
 
             # The durable PG session marker denies grants even if CH cleanup fails.
             def _run_sweep(target_project_id: object = project_id) -> None:

@@ -47,6 +47,11 @@ def test_session_tree_delete_retires_instant_runs_before_locking_eval_logger():
         events.append("soft_delete_eval_results")
         return 0
 
+    mock_session_filter = MagicMock()
+    mock_session_filter.update.side_effect = lambda **_kwargs: events.append(
+        "soft_delete_sessions"
+    )
+
     with (
         patch.object(trace_session_views.transaction, "atomic"),
         patch.object(trace_session_views.transaction, "on_commit"),
@@ -63,7 +68,7 @@ def test_session_tree_delete_retires_instant_runs_before_locking_eval_logger():
         patch.object(
             trace_session_views.TraceSession.no_workspace_objects,
             "filter",
-            return_value=MagicMock(),
+            return_value=mock_session_filter,
         ),
         patch.object(
             trace_session_views.Trace.no_workspace_objects,
@@ -103,10 +108,13 @@ def test_session_tree_delete_retires_instant_runs_before_locking_eval_logger():
     ):
         trace_session_views._soft_delete_trace_session_tree([session])
 
+    assert "soft_delete_sessions" in events
     assert "retire_analysis_sources" in events
     assert "soft_delete_eval_results" in events
-    assert events.index("retire_analysis_sources") < events.index(
-        "soft_delete_eval_results"
+    assert (
+        events.index("soft_delete_sessions")
+        < events.index("retire_analysis_sources")
+        < events.index("soft_delete_eval_results")
     )
 
 
