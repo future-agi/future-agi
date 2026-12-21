@@ -1076,45 +1076,53 @@ const SimulationTestMode = React.forwardRef(
                       .map((turn) => `${turn.speaker}: ${turn.text}`)
                       .join("\n")
                   : "";
-            flat.call.voice_recording =
+            let voiceRecording =
               callData.audio_url ||
               rec.combined ||
               rec.recording_url ||
               rec.mono ||
               "";
-            flat.call.stereo_recording =
+            let stereoRecording =
               rec.stereo ||
               rec.stereo_recording_url ||
               callData.stereo_recording_url ||
               "";
-            flat.call.assistant_recording =
+            let assistantRecording =
               rec.assistant || rec.assistant_recording || "";
-            flat.call.customer_recording =
+            let customerRecording =
               rec.customer || rec.customer_recording || "";
 
             if (
-              !flat.call.voice_recording ||
-              !flat.call.stereo_recording ||
-              !flat.call.assistant_recording ||
-              !flat.call.customer_recording
+              !voiceRecording ||
+              !stereoRecording ||
+              !assistantRecording ||
+              !customerRecording
             ) {
               const pcd = callData.provider_call_data;
               if (pcd && typeof pcd === "object") {
                 for (const providerData of Object.values(pcd)) {
                   const pRec = providerData?.recording;
                   if (pRec && typeof pRec === "object") {
-                    if (!flat.call.voice_recording && pRec.combined)
-                      flat.call.voice_recording = pRec.combined;
-                    if (!flat.call.stereo_recording && pRec.stereo)
-                      flat.call.stereo_recording = pRec.stereo;
-                    if (!flat.call.assistant_recording && pRec.assistant)
-                      flat.call.assistant_recording = pRec.assistant;
-                    if (!flat.call.customer_recording && pRec.customer)
-                      flat.call.customer_recording = pRec.customer;
+                    if (!voiceRecording && pRec.combined)
+                      voiceRecording = pRec.combined;
+                    if (!stereoRecording && pRec.stereo)
+                      stereoRecording = pRec.stereo;
+                    if (!assistantRecording && pRec.assistant)
+                      assistantRecording = pRec.assistant;
+                    if (!customerRecording && pRec.customer)
+                      customerRecording = pRec.customer;
                   }
                 }
               }
             }
+
+            // Expose only recording tracks this call's provider actually produced.
+            if (voiceRecording) flat.call.voice_recording = voiceRecording;
+            if (stereoRecording) flat.call.stereo_recording = stereoRecording;
+            if (assistantRecording)
+              flat.call.assistant_recording = assistantRecording;
+            if (customerRecording)
+              flat.call.customer_recording = customerRecording;
           }
 
           // agent_prompt — server-side resolves to the agent_version
