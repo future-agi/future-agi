@@ -64,7 +64,7 @@ const StatusBadge = ({ status }) => {
       status={status}
       label={_.capitalize(status)}
       role={config.role}
-      icon={<Iconify icon={config.icon} width={14} />}
+      icon={<Iconify icon={config.icon} width={13} />}
     />
   );
 };
@@ -118,14 +118,14 @@ const HoverChipList = ({ items, label, emptyText }) => {
         <Typography
           variant="caption"
           noWrap
-          sx={{ color: "text.primary", fontSize: "12px", fontWeight: 500 }}
+          sx={{ color: "text.primary", fontSize: "11px", fontWeight: 500 }}
         >
           {firstItem}
         </Typography>
         {remaining > 0 && (
           <Typography
             variant="caption"
-            sx={{ color: "text.tertiary", fontSize: "12px", pl: 0.5 }}
+            sx={{ color: "text.tertiary", fontSize: "11px", pl: 0.5 }}
           >
             +{remaining} other{remaining > 1 ? "s" : ""}
           </Typography>
@@ -170,7 +170,7 @@ const HoverChipList = ({ items, label, emptyText }) => {
                 key={idx}
                 variant="caption"
                 noWrap
-                sx={{ color: "text.primary", fontSize: "12px" }}
+                sx={{ color: "text.primary", fontSize: "11px" }}
               >
                 {text}
               </Typography>
@@ -524,7 +524,7 @@ const TaskListView = ({
         header: "Project",
         size: 150,
         cell: ({ getValue }) => (
-          <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+          <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
             {getValue() || "—"}
           </Typography>
         ),
@@ -554,7 +554,7 @@ const TaskListView = ({
         header: "Sampling",
         size: 150,
         cell: ({ getValue, row }) => (
-          <Typography variant="body2" sx={{ fontSize: "12px" }}>
+          <Typography variant="body2" sx={{ fontSize: "11px" }}>
             {compactSamplingLabel(row.original.sampling_policy, getValue())}
           </Typography>
         ),
@@ -597,7 +597,7 @@ const TaskListView = ({
                     >
                       <Iconify
                         icon="solar:pause-circle-linear"
-                        width={16}
+                        width={14}
                         sx={{
                           color: canManageTasks
                             ? "text.secondary"
@@ -628,7 +628,7 @@ const TaskListView = ({
                     >
                       <Iconify
                         icon="solar:play-circle-linear"
-                        width={16}
+                        width={14}
                         sx={{
                           color: canManageTasks
                             ? "text.secondary"
@@ -653,7 +653,7 @@ const TaskListView = ({
           if (!val) return null;
           try {
             return (
-              <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
                 {formatDistanceToNow(new Date(val), { addSuffix: true })}
               </Typography>
             );
@@ -677,7 +677,7 @@ const TaskListView = ({
             );
           try {
             return (
-              <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
                 {formatDistanceToNow(new Date(val), { addSuffix: true })}
               </Typography>
             );
@@ -749,7 +749,7 @@ const TaskListView = ({
                 variant="outlined"
                 color="error"
                 startIcon={
-                  <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                  <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                 }
                 onClick={() => setDeleteTarget(selectedItems.map((item) => item.id))}
                 disabled={
@@ -773,7 +773,7 @@ const TaskListView = ({
             <Button
               variant="contained"
               color="primary"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={onCreateTask}
               disabled={
                 !RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][
@@ -832,7 +832,7 @@ const TaskListView = ({
                 variant="contained"
                 color="primary"
                 size="small"
-                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={onCreateTask}
                 disabled={!canCreateTask}
               >
@@ -846,7 +846,7 @@ const TaskListView = ({
                 variant="outlined"
                 color="primary"
                 size="small"
-                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 disabled
               >
                 Create task

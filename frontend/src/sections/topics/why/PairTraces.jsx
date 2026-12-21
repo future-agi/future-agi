@@ -105,7 +105,7 @@ function SpanRow({ row, side, scale }) {
           <Iconify
             aria-hidden
             icon={getTypeConfig(other.kind).mdiIcon}
-            width={14}
+            width={13}
           />
           <Typography variant="s1" noWrap>
             {other.name}
@@ -136,7 +136,7 @@ function SpanRow({ row, side, scale }) {
           <Iconify
             aria-hidden
             icon={getTypeConfig(span.kind).mdiIcon}
-            width={14}
+            width={13}
             sx={{ color: "text.tertiary", flexShrink: 0 }}
           />
           <Typography

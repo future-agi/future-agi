@@ -128,7 +128,7 @@ function ProviderCell({ data }) {
             component="span"
             sx={{
               fontFamily: GATEWAY_MONO,
-              fontSize: 11,
+              fontSize: 10,
               color: "text.secondary",
               px: 0.65,
               py: 0.1,
@@ -155,7 +155,7 @@ function ProviderCell({ data }) {
               key={surface}
               component="span"
               sx={{
-                fontSize: 11,
+                fontSize: 10,
                 fontWeight: 600,
                 lineHeight: 1.35,
                 px: 0.6,
@@ -210,7 +210,7 @@ function StatusCell({ data, context }) {
             px: 0.85,
             py: 0.2,
             borderRadius: 99,
-            fontSize: 11,
+            fontSize: 10,
             fontWeight: 600,
             fontFamily: GATEWAY_MONO,
             color: testResult.ok ? "success.main" : "error.main",

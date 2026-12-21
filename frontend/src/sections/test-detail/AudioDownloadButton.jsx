@@ -135,7 +135,7 @@ const AudioDownloadButton = ({
               <Iconify
                 icon="solar:volume-cross-linear"
                 sx={{
-                  fontSize: 20,
+                  fontSize: 16,
                 }}
               />
             </ListItemIcon>
@@ -159,7 +159,7 @@ const AudioDownloadButton = ({
               <Iconify
                 icon="solar:volume-loud-linear"
                 sx={{
-                  fontSize: 20,
+                  fontSize: 16,
                 }}
               />
             </ListItemIcon>
@@ -183,7 +183,7 @@ const AudioDownloadButton = ({
               <Iconify
                 icon="solar:microphone-3-linear"
                 sx={{
-                  fontSize: 20,
+                  fontSize: 16,
                 }}
               />
             </ListItemIcon>
@@ -207,7 +207,7 @@ const AudioDownloadButton = ({
               <Iconify
                 icon="solar:user-speak-linear"
                 sx={{
-                  fontSize: 20,
+                  fontSize: 16,
                 }}
               />
             </ListItemIcon>

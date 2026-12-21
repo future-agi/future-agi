@@ -218705,6 +218705,11 @@
                     "title": "Data type",
                     "type": "string",
                     "x-nullable": true
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },
@@ -340515,6 +340520,14 @@
                     "title": "Dataset id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "selected_column_ids": {
+                    "description": "Optional list of source dataset column IDs to import when kind is 'dataset'. If omitted, all eligible columns are imported.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
                 },
                 "kind": {
                     "title": "Kind",

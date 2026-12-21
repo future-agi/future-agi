@@ -151,7 +151,7 @@ export default function ActorLimits({
       >
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={16}
+          width={14}
           sx={{
             flexShrink: 0,
             color: "text.tertiary",

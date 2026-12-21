@@ -59,7 +59,7 @@ function statusChipSx(color) {
     const tone = statusTone(theme, color);
     return {
       height: 20,
-      fontSize: 12,
+      fontSize: 11,
       borderRadius: "4px",
       color: tone.text,
       borderColor: tone.border,
@@ -72,7 +72,7 @@ function statusChipSx(color) {
 function neutralChipSx(theme) {
   return {
     height: 20,
-    fontSize: 12,
+    fontSize: 11,
     borderRadius: "4px",
     color: "text.secondary",
     borderColor: neutralBorder(theme, 0.12),
@@ -780,7 +780,7 @@ function ScoreReviewCell({
             aria-label={`Open feedback for ${label.name} / ${
               annotator.name || annotator.email || "annotator"
             }`}
-            startIcon={<Iconify icon="solar:pen-new-square-bold" width={14} />}
+            startIcon={<Iconify icon="solar:pen-new-square-bold" width={13} />}
             sx={{ mt: 1, alignSelf: "flex-start" }}
           >
             {feedbackDraft.trim() ? "Edit feedback" : "Feedback"}
@@ -867,7 +867,7 @@ function ScoreReviewSurface({
           flexWrap="wrap"
           sx={{ mb: 1, minWidth: 0 }}
         >
-          <Iconify icon="solar:user-check-rounded-bold" width={20} />
+          <Iconify icon="solar:user-check-rounded-bold" width={18} />
           <Typography variant="subtitle2" sx={{ flex: 1, minWidth: 0 }}>
             Answer review
           </Typography>
@@ -995,7 +995,7 @@ function ScoreReviewSurface({
   return (
     <Box sx={{ mb: 1.5 }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-        <Iconify icon="solar:widget-4-bold" width={20} />
+        <Iconify icon="solar:widget-4-bold" width={18} />
         <Typography variant="subtitle2" sx={{ flex: 1, minWidth: 0 }}>
           Score matrix
         </Typography>
@@ -1278,7 +1278,7 @@ function FeedbackDraftSummary({ feedbackDrafts, onRemove }) {
         useFlexGap
         flexWrap="wrap"
       >
-        <Iconify icon="solar:target-bold" width={20} />
+        <Iconify icon="solar:target-bold" width={18} />
         <Typography variant="subtitle2" sx={{ flex: 1, minWidth: 0 }}>
           Feedback to send
         </Typography>
@@ -1434,7 +1434,7 @@ function ReviewActivityPanel({ comments }) {
         spacing={1}
         sx={{ px: 1.5, py: 1.25, bgcolor: "background.neutral" }}
       >
-        <Iconify icon="solar:history-bold" width={20} />
+        <Iconify icon="solar:history-bold" width={18} />
         <Typography variant="subtitle2" sx={{ flex: 1 }}>
           Review activity
         </Typography>
@@ -1732,7 +1732,7 @@ export default function AnnotationComparisonPanel({
           spacing={1}
           sx={{ minWidth: 0 }}
         >
-          <Iconify icon="solar:clipboard-list-bold" width={20} />
+          <Iconify icon="solar:clipboard-list-bold" width={18} />
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography variant="caption" color="text.secondary">
               {itemContextLabel(item, itemId)}
@@ -1787,7 +1787,7 @@ export default function AnnotationComparisonPanel({
             useFlexGap
             flexWrap="wrap"
           >
-            <Iconify icon="solar:flag-bold" width={18} />
+            <Iconify icon="solar:flag-bold" width={16} />
             <Typography variant="subtitle2" sx={{ flex: 1, minWidth: 0 }}>
               Open requested changes
             </Typography>
@@ -2094,7 +2094,7 @@ export default function AnnotationComparisonPanel({
             flexWrap="wrap"
             sx={{ flexShrink: 0 }}
           >
-            <Iconify icon="solar:checklist-minimalistic-bold" width={20} />
+            <Iconify icon="solar:checklist-minimalistic-bold" width={18} />
             <Typography
               variant="caption"
               color="text.secondary"
@@ -2118,7 +2118,7 @@ export default function AnnotationComparisonPanel({
               fullWidth
               disabled={isApproveDisabled}
               onClick={() => onApprove?.({ notes: "", labelComments: [] })}
-              startIcon={<Iconify icon="solar:check-circle-bold" width={20} />}
+              startIcon={<Iconify icon="solar:check-circle-bold" width={18} />}
               sx={{
                 bgcolor: "text.primary",
                 color: "background.paper",
@@ -2134,7 +2134,7 @@ export default function AnnotationComparisonPanel({
               fullWidth
               disabled={isPending || !hasRequestFeedback}
               onClick={() => onReject?.(buildReviewPayload())}
-              startIcon={<Iconify icon="solar:close-circle-bold" width={20} />}
+              startIcon={<Iconify icon="solar:close-circle-bold" width={18} />}
               sx={{
                 borderColor: (theme) => statusTone(theme, "error").border,
                 bgcolor: (theme) => statusTone(theme, "error").bg,

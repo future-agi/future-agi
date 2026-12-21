@@ -215,7 +215,7 @@ export default function FixMyAgentDrawer({
               bgcolor: "status.discovery.bg",
             }}
           >
-            <Iconify icon="solar:magic-stick-3-linear" width={16} />
+            <Iconify icon="solar:magic-stick-3-linear" width={14} />
           </Box>
           <Box flex={1} minWidth={0}>
             <Typography sx={{ typography: "m2", fontWeight: 500 }}>
@@ -241,13 +241,13 @@ export default function FixMyAgentDrawer({
           <Tab
             value="diagnosis"
             label="Diagnosis"
-            icon={<Iconify icon="solar:document-medicine-linear" width={14} />}
+            icon={<Iconify icon="solar:document-medicine-linear" width={13} />}
             iconPosition="start"
           />
           <Tab
             value="imagine"
             label="Imagine"
-            icon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
+            icon={<Iconify icon="solar:magic-stick-3-linear" width={13} />}
             iconPosition="start"
           />
         </CustomTabs>
@@ -294,7 +294,7 @@ export default function FixMyAgentDrawer({
               >
                 <Iconify
                   icon="solar:info-circle-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary", flexShrink: 0 }}
                 />
                 <Typography sx={{ typography: "s1", color: "text.secondary" }}>
@@ -310,7 +310,7 @@ export default function FixMyAgentDrawer({
                 color="primary"
                 onClick={onLaunch}
                 startIcon={
-                  <Iconify icon="solar:magic-stick-3-bold" width={16} />
+                  <Iconify icon="solar:magic-stick-3-bold" width={14} />
                 }
               >
                 Run Epoch

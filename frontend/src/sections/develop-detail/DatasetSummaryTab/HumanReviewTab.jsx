@@ -184,7 +184,7 @@ const HumanReviewTab = ({
                     navigate(paths.dashboard.annotations.annotate(queue.id))
                   }
                   startIcon={
-                    <Iconify icon="solar:user-check-linear" width={16} />
+                    <Iconify icon="solar:user-check-linear" width={14} />
                   }
                 >
                   {queue.pending

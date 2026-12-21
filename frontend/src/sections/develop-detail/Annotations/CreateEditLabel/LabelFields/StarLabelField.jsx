@@ -18,13 +18,13 @@ const ControlledRating = ({ control, fieldName, settings }) => {
         <Iconify
           icon="solar:star-bold"
           sx={{ fontSize: "inherit" }}
-          width={25}
+          width={23}
         />
       }
       emptyIcon={
         <Iconify
           icon="solar:star-linear"
-          width={25}
+          width={23}
           sx={{ fontSize: "inherit" }}
         />
       }
@@ -76,13 +76,13 @@ const StarLabelField = ({ control, label, fieldName, settings }) => {
             <Iconify
               icon="solar:star-bold"
               sx={{ fontSize: "inherit" }}
-              width={25}
+              width={23}
             />
           }
           emptyIcon={
             <Iconify
               icon="solar:star-linear"
-              width={25}
+              width={23}
               sx={{ fontSize: "inherit" }}
             />
           }

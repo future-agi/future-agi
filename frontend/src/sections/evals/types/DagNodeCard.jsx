@@ -36,7 +36,7 @@ import {
   updateNode,
 } from "./dagEditorModel";
 
-const fieldSx = { "& .MuiInputBase-root": { fontSize: "13px" } };
+const fieldSx = { "& .MuiInputBase-root": { fontSize: "12px" } };
 const NEW_TARGETS = [
   { value: "new:judge", label: "New question" },
   { value: "new:check", label: "New check" },
@@ -103,7 +103,7 @@ export default function DagNodeCard({
               onChange(removeNode(dag, node.id));
             }}
           >
-            <Iconify icon="solar:trash-bin-trash-bold" width={16} />
+            <Iconify icon="solar:trash-bin-trash-bold" width={14} />
           </IconButton>
         ) : null}
       </Stack>
@@ -286,7 +286,7 @@ export default function DagNodeCard({
                   disabled={disabled}
                   onClick={() => onChange(removeOption(dag, node.id, i))}
                 >
-                  <Iconify icon="solar:close-linear" width={14} />
+                  <Iconify icon="solar:close-linear" width={13} />
                 </IconButton>
               ) : null}
             </Stack>
