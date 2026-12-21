@@ -234,7 +234,7 @@ export default function OfficialBenchmarkScoreCard({
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={16}
+            width={14}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         </Stack>
@@ -319,7 +319,7 @@ export default function OfficialBenchmarkScoreCard({
             <Alert
               severity="warning"
               variant="outlined"
-              icon={<Iconify icon="solar:danger-triangle-linear" width={16} />}
+              icon={<Iconify icon="solar:danger-triangle-linear" width={14} />}
               sx={{ py: 0.5 }}
             >
               {subsetLine}

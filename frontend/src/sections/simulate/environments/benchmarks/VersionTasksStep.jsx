@@ -153,7 +153,7 @@ export default function VersionTasksStep({
         <Alert
           severity="info"
           variant="outlined"
-          icon={<Iconify icon="solar:info-circle-linear" width={16} />}
+          icon={<Iconify icon="solar:info-circle-linear" width={14} />}
         >
           Importing a new upstream revision requires a fresh score parity check.
           Scores on the previous locked release stay unchanged.
@@ -357,7 +357,7 @@ export default function VersionTasksStep({
                 severity="warning"
                 variant="outlined"
                 icon={
-                  <Iconify icon="solar:danger-triangle-linear" width={16} />
+                  <Iconify icon="solar:danger-triangle-linear" width={14} />
                 }
               >
                 {subsetNotice}

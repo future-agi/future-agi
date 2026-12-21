@@ -218,8 +218,8 @@ export default function CallTurnTimeline({ lanes, calls, onFocusTurn }) {
                             position: "absolute",
                             top: 0,
                             left,
-                            fontSize: 11,
-                            lineHeight: "14px",
+                            fontSize: 10,
+                            lineHeight: "13px",
                             color:
                               t.gap > 2000 ? "warning.dark" : "text.secondary",
                             fontVariantNumeric: "tabular-nums",
@@ -237,8 +237,8 @@ export default function CallTurnTimeline({ lanes, calls, onFocusTurn }) {
                             position: "absolute",
                             top: 16 + TRACK_H - 2,
                             left: x(t.end) - 6,
-                            fontSize: 12,
-                            lineHeight: "12px",
+                            fontSize: 11,
+                            lineHeight: "11px",
                             pointerEvents: "none",
                           }}
                         >
@@ -252,8 +252,8 @@ export default function CallTurnTimeline({ lanes, calls, onFocusTurn }) {
                             position: "absolute",
                             top: 16 + TRACK_H * 2 + ROW_GAP - 7,
                             left: left + Math.min(w, 10) - 5,
-                            fontSize: 11,
-                            lineHeight: "11px",
+                            fontSize: 10,
+                            lineHeight: "10px",
                             color: "text.primary",
                             pointerEvents: "none",
                           }}
@@ -279,7 +279,7 @@ export default function CallTurnTimeline({ lanes, calls, onFocusTurn }) {
                 position: "absolute",
                 left: x(t),
                 transform: t ? "translateX(-50%)" : "none",
-                fontSize: 11,
+                fontSize: 10,
                 color: "text.secondary",
                 fontVariantNumeric: "tabular-nums",
               }}

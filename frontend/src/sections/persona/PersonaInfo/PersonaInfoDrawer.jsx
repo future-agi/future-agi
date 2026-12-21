@@ -37,7 +37,7 @@ const PersonaInfoDrawer = ({
             color: "text.primary",
           }}
         >
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
         <PersonaInfo
           editPersona={editPersona}

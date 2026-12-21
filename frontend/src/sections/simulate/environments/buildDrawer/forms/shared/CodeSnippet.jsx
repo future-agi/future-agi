@@ -58,7 +58,7 @@ export default function CodeSnippet({ code, copyLabel = "Copy" }) {
         >
           <Iconify
             icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-            width={16}
+            width={14}
             sx={{ color: copied ? "text.primary" : "text.secondary" }}
           />
         </IconButton>

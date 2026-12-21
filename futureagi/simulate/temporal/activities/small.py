@@ -35,7 +35,9 @@ from simulate.temporal.types.activities import (
     UpdateCallStatusInput,
 )
 from simulate.utils.processing_outcomes import (
+    CONCURRENCY_LIMIT_REASON,
     build_skipped_eval_output_payload,
+    is_concurrency_limit_failure,
     set_processing_skip_metadata,
 )
 from simulate.utils.verdicts import is_sealed_verdict, store_eval_row
@@ -136,6 +138,15 @@ def _persist_processing_skip_state_locked(
 
         processing_skipped = input.processing_skipped
         skip_reason = input.processing_skip_reason
+
+        if is_concurrency_limit_failure(
+            call.ended_reason, call.error_message, skip_reason
+        ):
+            if processing_skipped and not is_concurrency_limit_failure(skip_reason):
+                skip_reason = CONCURRENCY_LIMIT_REASON
+            if not (call.error_message or "").strip():
+                call.error_message = CONCURRENCY_LIMIT_REASON
+                update_fields.append("error_message")
 
         if processing_skipped is not None:
             call_metadata = set_processing_skip_metadata(

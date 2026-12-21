@@ -22,7 +22,7 @@ export default function ComparePicker({ trials, split, splitKind, onPick }) {
         onClick={(e) => setAnchor(e.currentTarget)}
         sx={{ p: 0.25, ml: -0.75, color: "text.secondary" }}
       >
-        <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+        <Iconify icon="solar:alt-arrow-down-linear" width={13} />
       </IconButton>
       <Menu
         anchorEl={anchor}

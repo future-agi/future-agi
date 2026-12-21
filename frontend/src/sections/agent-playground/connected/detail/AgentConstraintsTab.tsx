@@ -118,7 +118,7 @@ function HintIcon({ text }: { text?: string }) {
           flexShrink: 0,
         }}
       >
-        <Iconify icon="solar:info-circle-linear" width={14} />
+        <Iconify icon="solar:info-circle-linear" width={13} />
       </Box>
     </CustomTooltip>
   );
@@ -242,7 +242,7 @@ function OutLine({
     >
       <Iconify
         icon={icon}
-        width={14}
+        width={13}
         sx={{ color: "text.disabled", flexShrink: 0 }}
       />
       <Typography
@@ -306,7 +306,7 @@ function MustPassSection({
             >
               <Iconify
                 icon="solar:shield-check-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.tertiary", flexShrink: 0 }}
               />
               <Link
@@ -988,7 +988,7 @@ export default function AgentConstraintsTab() {
                                     ? "solar:lock-keyhole-minimalistic-linear"
                                     : "solar:check-linear"
                                 }
-                                width={14}
+                                width={13}
                               />
                             ) : undefined
                           }
@@ -1052,7 +1052,7 @@ export default function AgentConstraintsTab() {
                       spacing={0.5}
                       sx={{ color: "warning.main" }}
                     >
-                      <Iconify icon="solar:danger-triangle-linear" width={14} />
+                      <Iconify icon="solar:danger-triangle-linear" width={13} />
                       <Typography
                         sx={{ typography: "s3", color: "warning.main" }}
                       >

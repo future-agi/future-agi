@@ -643,7 +643,7 @@ const IterateResultBanner = ({
       size="small"
       variant="outlined"
       data-testid="iterate-banner-full-run"
-      startIcon={<Iconify icon="solar:play-circle-linear" width={16} />}
+      startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
       onClick={() => {
         useIterateStore.getState().patchDraft(fullRun.baseId, fullRun.draft);
         navigate(fullRun.href);
@@ -666,7 +666,7 @@ const IterateResultBanner = ({
           navigate(`${pathname}?${next.toString()}`, { replace: true });
         } else navigate(pathsHref);
       }}
-      startIcon={<Iconify icon="solar:git-branch-linear" width={16} />}
+      startIcon={<Iconify icon="solar:git-branch-linear" width={14} />}
       data-testid="iterate-banner-paths"
       sx={{
         whiteSpace: "nowrap",
@@ -688,7 +688,7 @@ const IterateResultBanner = ({
       variant="outlined"
       color="inherit"
       onClick={() => navigate(compareHref)}
-      startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+      startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
       data-testid="iterate-banner-compare"
       sx={{
         whiteSpace: "nowrap",
@@ -717,7 +717,7 @@ const IterateResultBanner = ({
           color="inherit"
           disabled={!canEdit || guardBusy}
           onClick={runGuard}
-          startIcon={<Iconify icon="solar:play-linear" width={16} />}
+          startIcon={<Iconify icon="solar:play-linear" width={14} />}
           data-testid="iterate-banner-guard"
           sx={{
             typography: "s2",
@@ -771,7 +771,7 @@ const IterateResultBanner = ({
       >
         <Iconify
           icon={icon}
-          width={18}
+          width={16}
           data-testid="iterate-banner-icon"
           sx={{ color: toneColor, mt: open ? 0.25 : 0, flexShrink: 0 }}
         />
@@ -1029,7 +1029,7 @@ const IterateResultBanner = ({
                 >
                   <Iconify
                     icon="solar:check-circle-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.secondary" }}
                   />
                   <Typography typography="s2" sx={{ flex: 1, minWidth: 240 }}>
@@ -1060,7 +1060,7 @@ const IterateResultBanner = ({
                 >
                   <Iconify
                     icon="solar:danger-triangle-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "amber.500" }}
                   />
                   <Typography typography="s2" sx={{ flex: 1, minWidth: 240 }}>
@@ -1091,7 +1091,7 @@ const IterateResultBanner = ({
           >
             <Iconify
               icon={open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
-              width={16}
+              width={14}
             />
           </IconButton>
         </CustomTooltip>
@@ -1102,7 +1102,7 @@ const IterateResultBanner = ({
             onClick={() => dismiss(candId)}
             sx={{ mt: open ? -0.25 : 0 }}
           >
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </CustomTooltip>
       </Stack>

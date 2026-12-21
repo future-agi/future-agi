@@ -94,7 +94,7 @@ const CollapsibleToolCard = ({ icon, label, body, monoLabel = false }) => {
         onKeyDown={handleKeyDown}
         sx={headerSx}
       >
-        <Iconify icon={icon} width={14} sx={iconSx} />
+        <Iconify icon={icon} width={13} sx={iconSx} />
         <Typography typography="s1" sx={labelSx}>
           {label}
         </Typography>
@@ -102,7 +102,7 @@ const CollapsibleToolCard = ({ icon, label, body, monoLabel = false }) => {
           icon={
             open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
           }
-          width={14}
+          width={13}
           sx={iconSx}
         />
       </Box>

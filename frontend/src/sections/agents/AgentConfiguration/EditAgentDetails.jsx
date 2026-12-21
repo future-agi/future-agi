@@ -587,8 +587,8 @@ const EditAgentDetails = ({
                       src="/assets/icons/ic_refresh.svg"
                       sx={{
                         animation: `${spin} 1s linear infinite`,
-                        width: "16px",
-                        height: "16px",
+                        width: "14px",
+                        height: "14px",
                       }}
                     />
                     <Typography
@@ -611,7 +611,7 @@ const EditAgentDetails = ({
                   >
                     <SvgColor
                       src="/assets/icons/ic_success_fill.svg"
-                      sx={{ width: 16, height: 16, color: "status.success.fg" }}
+                      sx={{ width: 14, height: 14, color: "status.success.fg" }}
                     />
                     <Typography
                       typography={"s3"}
