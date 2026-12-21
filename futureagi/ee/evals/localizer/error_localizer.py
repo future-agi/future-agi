@@ -419,7 +419,7 @@ class ErrorLocalizer:
         self.evaluation_explanation = evaluation_explanation
         self.choices = choices
         self.organization_id = organization_id
-        self.cost = {"total_cost": 0.0}
+        self.cost: dict[str, Any] = {"total_cost": 0.0}
 
     @cached_property
     def _llm(self) -> LLM:
