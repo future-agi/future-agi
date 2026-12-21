@@ -43,9 +43,7 @@ def test_has_non_retryable_authoring_marker(output, expected):
         (3599.9, 3600, 1, "transient model session drop", False),
     ],
 )
-def test_authoring_budget_exhausted(
-    elapsed, max_duration, exit_code, output, expected
-):
+def test_authoring_budget_exhausted(elapsed, max_duration, exit_code, output, expected):
     assert (
         _authoring_budget_exhausted(
             elapsed_seconds=elapsed,
