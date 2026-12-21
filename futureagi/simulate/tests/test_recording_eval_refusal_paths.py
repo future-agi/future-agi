@@ -200,8 +200,14 @@ class TestApplyEvalGroupRecordingRefusal:
             "_get_eval_templates_for_group",
             lambda *_a, **_kw: [template],
         )
+        bulk_spy = MagicMock(return_value=[SimpleNamespace(id=uuid4())])
+        fake_config_cls = MagicMock(side_effect=lambda **kw: SimpleNamespace(**kw))
+        fake_config_cls.objects = SimpleNamespace(
+            filter=lambda **_kw: [],
+            bulk_create=bulk_spy,
+        )
         monkeypatch.setattr(
-            eval_group_service.SimulateEvalConfig.objects, "filter", lambda **_kw: []
+            eval_group_service, "SimulateEvalConfig", fake_config_cls
         )
         monkeypatch.setattr(
             eval_group_service,
@@ -217,10 +223,6 @@ class TestApplyEvalGroupRecordingRefusal:
         )
         monkeypatch.setattr(
             eval_group_service, "_filter_global_params_for_template", lambda _t, p: p
-        )
-        bulk_spy = MagicMock(return_value=[SimpleNamespace(id=uuid4())])
-        monkeypatch.setattr(
-            eval_group_service.SimulateEvalConfig.objects, "bulk_create", bulk_spy
         )
         monkeypatch.setattr(
             eval_group_service,
