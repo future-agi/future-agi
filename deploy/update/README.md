@@ -56,7 +56,15 @@ observed conflict (see recovery below). This is preservation, not compare-and-sw
    `apply --stage` stops here: the env file selects the release and its
    verified images are on the host, but nothing restarted (see production
    below).
-5. **Restart and verify.** Standalone restarts with `docker compose up -d` and
+5. **Restart and verify.** First, on a Standalone install on the bundled
+   object store, a manual `apply` asks the release's verified image, on the
+   `app-data` volume mounted read-only, whether the volume still holds the
+   files of the MinIO store earlier releases bundled, which this release's
+   object store does not serve. While it does, `apply` stops here, puts the
+   version keys back, keeps the previous release running and names
+   `deploy/standalone/migrate-object-store`
+   ([INSTALLATION.md › Upgrading](../../INSTALLATION.md#upgrading)); it never
+   runs the migration itself. Standalone restarts with `docker compose up -d` and
    waits the way `./bin/install` does: migrations extend the wait up to
    `INSTALL_READY_MAX_SECONDS`. Distributed and production use
    `up -d --wait` like `./bin/install` and `deploy/setup.sh`. `up` never
