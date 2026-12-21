@@ -8,6 +8,26 @@ when Temporal validates workflows in its sandbox.
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+# Default used when a graph has no user-set step concurrency.
+# Keep this as the single source of truth; callers and models import it.
+DEFAULT_MAX_CONCURRENT_NODES = 10
+MAX_CONCURRENT_NODES_ERROR = "Step concurrency must be an integer greater than zero."
+# The column is a PostgreSQL integer, so larger values cannot be stored.
+MAX_CONCURRENT_NODES_LIMIT = 2_147_483_647
+MAX_CONCURRENT_NODES_TOO_LARGE_ERROR = (
+    f"Step concurrency must be at most {MAX_CONCURRENT_NODES_LIMIT}."
+)
+
+
+def validate_max_concurrent_nodes(value: Any) -> int:
+    """Refuse values the engine cannot honour before a run starts."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(MAX_CONCURRENT_NODES_ERROR)
+    if value > MAX_CONCURRENT_NODES_LIMIT:
+        raise ValueError(MAX_CONCURRENT_NODES_TOO_LARGE_ERROR)
+    return int(value)
+
+
 # =============================================================================
 # Output Sink Config
 # =============================================================================
@@ -129,6 +149,9 @@ class GetReadyNodesOutput:
         str
     ]  # Nodes still waiting (not ready, not skip, not terminal)
     status: str
+    branch_skip_node_ids: list[str] = field(
+        default_factory=list
+    )  # Subset of skip_nodes skipped as "Branch not taken"
 
 
 @dataclass
@@ -163,7 +186,7 @@ class ExecuteGraphInput:
     graph_execution_id: str
     graph_version_id: str
     input_payload: dict[str, Any]
-    max_concurrent_nodes: int = 10
+    max_concurrent_nodes: int = DEFAULT_MAX_CONCURRENT_NODES
     task_queue: str = "tasks_l"
     parent_node_execution_id: Optional[str] = None  # Set when executing as module
     # Output sink configuration
@@ -174,6 +197,8 @@ class ExecuteGraphInput:
     node_sink_overrides: dict[str, list[OutputSinkConfig]] = field(
         default_factory=dict
     )  # Per-node overrides keyed by node ID
+
+    native_context: dict | None = None
 
 
 @dataclass
@@ -291,6 +316,11 @@ class ExecuteNodeStandaloneOutput:
 
 
 __all__ = [
+    "DEFAULT_MAX_CONCURRENT_NODES",
+    "MAX_CONCURRENT_NODES_ERROR",
+    "MAX_CONCURRENT_NODES_LIMIT",
+    "MAX_CONCURRENT_NODES_TOO_LARGE_ERROR",
+    "validate_max_concurrent_nodes",
     # Output sink config
     "OutputSinkConfig",
     # Activity types

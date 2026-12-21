@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "celerdata"
+version: "1.0.1"
+name: "CelerData Cloud"
+description: "Managed StarRocks real-time lakehouse engine for low-latency analytical SQL."
+vendor:
+  name: "CelerData"
+  domains:
+    - "celerdata.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "lakehouse"
+  - "olap"
+  - "real-time-analytics"
+tags:
+  - "celerdata"
+  - "starrocks"
+  - "olap"
+  - "lakehouse"
+docsUrl: "https://docs.celerdata.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.celerdata.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

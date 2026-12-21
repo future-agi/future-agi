@@ -58,12 +58,14 @@ function partOf(actor) {
 export default function ActorRow({
   envId,
   actor,
+  callerLine = null,
   locked,
   onEdit,
   onRemove,
   loudChannels,
   deleting,
   busy,
+  busyReason = null,
   byName = false,
 }) {
   const [open, setOpen] = useState(false);
@@ -71,6 +73,8 @@ export default function ActorRow({
   const title = byName
     ? { main: actor.name || actor.id, speaksAs: "" }
     : actorTitle(actor);
+  const line =
+    callerLine || (actor.goal ? `${C.wants}: ${actor.goal}` : null);
   // Off while removing so the removed actor's view is not refetched.
   const {
     data: view,
@@ -106,7 +110,7 @@ export default function ActorRow({
             bgcolor: "background.neutral",
           }}
         >
-          <Iconify icon="solar:users-group-two-rounded-linear" width={16} />
+          <Iconify icon="solar:users-group-two-rounded-linear" width={14} />
         </Box>
         <Box
           flex={1}
@@ -136,9 +140,9 @@ export default function ActorRow({
               </Typography>
             </OverflowTooltip>
           </Box>
-          {actor.goal ? (
+          {line ? (
             <Box>
-              <OverflowTooltip title={`${C.wants}: ${actor.goal}`}>
+              <OverflowTooltip title={line}>
                 <Typography
                   noWrap
                   sx={{
@@ -147,7 +151,7 @@ export default function ActorRow({
                     ...ONE_LINE,
                   }}
                 >
-                  {`${C.wants}: ${actor.goal}`}
+                  {line}
                 </Typography>
               </OverflowTooltip>
             </Box>
@@ -224,7 +228,12 @@ export default function ActorRow({
           </Button>
           {!locked && (
             <>
-              <CustomTooltip show size="small" arrow title={C.edit}>
+              <CustomTooltip
+                show
+                size="small"
+                arrow
+                title={busyReason || C.edit}
+              >
                 <span>
                   <IconButton
                     size="small"
@@ -234,13 +243,18 @@ export default function ActorRow({
                   >
                     <Iconify
                       icon="solar:pen-new-square-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: busy ? "text.disabled" : "text.secondary" }}
                     />
                   </IconButton>
                 </span>
               </CustomTooltip>
-              <CustomTooltip show size="small" arrow title={C.remove}>
+              <CustomTooltip
+                show
+                size="small"
+                arrow
+                title={busyReason || C.remove}
+              >
                 <span>
                   <IconButton
                     size="small"
@@ -250,7 +264,7 @@ export default function ActorRow({
                   >
                     <Iconify
                       icon="solar:trash-bin-trash-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: busy ? "text.disabled" : "text.secondary" }}
                     />
                   </IconButton>
@@ -318,6 +332,7 @@ export default function ActorRow({
 }
 
 ActorRow.propTypes = {
+  callerLine: PropTypes.string,
   envId: PropTypes.string.isRequired,
   actor: PropTypes.object.isRequired,
   locked: PropTypes.bool,
@@ -326,6 +341,7 @@ ActorRow.propTypes = {
   loudChannels: PropTypes.arrayOf(PropTypes.string),
   deleting: PropTypes.bool,
   busy: PropTypes.bool,
+  busyReason: PropTypes.string,
   // Shown under its role's heading, titled by name.
   byName: PropTypes.bool,
 };

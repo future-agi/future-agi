@@ -150,6 +150,41 @@ class TestCreate:
         assert body["cases"][1]["transcript"]["turns"][1]["text"] == "On its way."
         assert body["production"] is False
 
+    def test_a_transcript_keeps_its_own_id_and_else_its_name(
+        self, client, environment, no_observe
+    ):
+        """The id a JSON transcript gives itself is its source reference, so the
+        review can name the real conversation; without one, the file name is."""
+        messages = [{"role": "user", "content": "Cancel it"}]
+
+        made = _post(
+            client,
+            environment,
+            _transcript(
+                json.dumps({"id": "chat_refund_two", "messages": messages}),
+                "json",
+                "export.json",
+            ),
+            _transcript(
+                json.dumps([{"role": "user", "content": "Where is my parcel?"}]),
+                "json",
+                "chat.json",
+            ),
+        ).json()
+
+        assert list(
+            EvidenceImportCase.objects.order_by("position").values_list(
+                "source_id", "source_ref"
+            )
+        ) == [("transcript-1", "chat_refund_two"), ("transcript-2", "chat.json")]
+        review = client.get(
+            f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{made['id']}/review/"
+        )
+        assert [row["source_ref"] for row in review.json()["cases"]] == [
+            "chat_refund_two",
+            "chat.json",
+        ]
+
     def test_system_and_tool_messages_left_out_are_named(
         self, client, environment, no_observe
     ):
@@ -252,6 +287,26 @@ class TestRefused:
         assert body["message"] == (
             "Transcript 2 (calls.csv): Line 3: Unknown speaker 'boss': use User or "
             "Agent."
+        )
+        assert not EvidenceImport.no_workspace_objects.exists()
+
+    def test_a_text_transcript_with_mid_turn_unknown_speaker_is_refused(
+        self, client, environment
+    ):
+        bad = "User: e2e-ask-0: where is my refund\nManager: let me check"
+
+        response = _post(
+            client,
+            environment,
+            _transcript(bad, "text", "Pasted transcript"),
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = response.json()
+        assert body["error"] == "transcript_unreadable"
+        assert body["message"] == (
+            "Transcript 1 (Pasted transcript): Line 2: Unknown speaker 'Manager': "
+            "use User or Agent."
         )
         assert not EvidenceImport.no_workspace_objects.exists()
 
@@ -434,3 +489,78 @@ class TestStored:
         assert "[turn 1] user: Refund my order, I'm <EMAIL_ADDRESS>" in text
         assert "-- tool calls: missing" in text
         assert EMAIL not in text
+
+    def test_review_case_reports_redacted_pii_categories_for_stored_transcript(
+        self, client, environment, no_observe
+    ):
+        phone = "415-555-0199"
+        body = _post(
+            client,
+            environment,
+            _transcript(
+                text=f"User: Email me at {EMAIL} or call {phone}\nAgent: Noted.",
+                name=f"chat with {EMAIL}",
+            ),
+        ).json()
+        case_id = body["cases"][0]["id"]
+
+        detail = client.get(
+            f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{body['id']}/cases/{case_id}/"
+        )
+
+        assert detail.status_code == status.HTTP_200_OK, detail.content
+        counts = {
+            row["entity"]: (row["count"], row["replacement"])
+            for row in detail.json()["redaction_counts"]
+        }
+        assert counts["emails"] == (2, "<EMAIL_ADDRESS>")
+        assert counts["phone_numbers"] == (1, "<PHONE_NUMBER>")
+        serialized = json.dumps(detail.json())
+        assert EMAIL not in serialized
+        assert phone not in serialized
+
+    def test_review_case_ignores_literal_placeholders_when_import_redacted_nothing(
+        self, client, environment, no_observe
+    ):
+        body = _post(
+            client,
+            environment,
+            _transcript(
+                text="User: Use <EMAIL_ADDRESS> as the template token.\nAgent: Done.",
+                name="template chat",
+            ),
+        ).json()
+        assert body["redaction"]["total"] == 0
+        case_id = body["cases"][0]["id"]
+
+        detail = client.get(
+            f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{body['id']}/cases/{case_id}/"
+        )
+
+        assert detail.status_code == status.HTTP_200_OK, detail.content
+        assert detail.json()["redaction_counts"] == []
+
+    def test_review_case_falls_back_to_import_total_when_redacted_span_was_truncated(
+        self, client, environment, no_observe
+    ):
+        body = _post(
+            client,
+            environment,
+            _transcript(
+                text="User: Where is my order?\nAgent: On its way.",
+                name="clean kept portion",
+            ),
+        ).json()
+        EvidenceImport.no_workspace_objects.filter(id=body["id"]).update(
+            redaction={"method": "presidio", "reason": "", "total": 1}
+        )
+        case_id = body["cases"][0]["id"]
+
+        detail = client.get(
+            f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{body['id']}/cases/{case_id}/"
+        )
+
+        assert detail.status_code == status.HTTP_200_OK, detail.content
+        assert detail.json()["redaction_counts"] == [
+            {"entity": "other", "count": 1, "replacement": "<REDACTED>"}
+        ]

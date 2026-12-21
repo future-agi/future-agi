@@ -172,11 +172,13 @@ function PromptMenu({
         ref={attachmentAnchorEl}
         disabled={disabled}
         size="small"
+        sx={{ p: 0 }}
+        aria-label="Message actions"
       >
         <SvgColor
           sx={{
-            height: 16,
-            width: 16,
+            height: 14,
+            width: 14,
             color: "text.primary",
             rotate: "90deg",
           }}
@@ -286,12 +288,13 @@ const PromptTopSection = ({
             }}
             size="small"
             {...dragHandleProps}
+            aria-label="Drag to reorder"
           >
             <SvgColor
               sx={{
                 rotate: "90deg",
-                height: 16,
-                width: 16,
+                height: 14,
+                width: 14,
               }}
               src="/assets/icons/ic_dragger_rect.svg"
             />
@@ -323,6 +326,7 @@ const PromptTopSection = ({
               size="small"
               onClick={onImprovePrompt}
               disabled={disabled}
+              aria-label="Improve prompt"
             >
               <SVGColor
                 src="/assets/icons/components/ic_improve_prompt.svg"
@@ -339,6 +343,7 @@ const PromptTopSection = ({
               ref={attachmentAnchorEl}
               disabled={disabled}
               color="text.primary"
+              aria-label="Attach files"
             >
               <SVGColor
                 src="/assets/icons/components/ic_attachment.svg"

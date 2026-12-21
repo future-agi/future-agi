@@ -21,6 +21,9 @@ def concrete_path(template):
             return "production"
         if name == "source":
             return "skills_text"
+        if name == "operation_key":
+            # A rollback receipt is read by the operation key the rollback was sent with.
+            return "22222222-2222-4222-8222-222222222222"
         assert name.endswith("_id"), (template, name)
         return "11111111-1111-4111-8111-111111111111"
 
@@ -55,6 +58,34 @@ def test_archived_skill_routes_are_mounted(template, method, name):
     assert method in view.http_method_names
     assert callable(getattr(view, method, None))
     assert view.private_resource is True
+
+
+def test_files_by_hash_route_is_mounted_beside_the_file_route():
+    # A literal segment under files/, so it never shadows the file read.
+    by_hash = resolve(
+        concrete_path(PREFIX + "{skill_id}/versions/{number}/files/by-hash/"),
+        urlconf=__name__,
+    )
+    assert by_hash.url_name == "skills-files-by-hash"
+    assert callable(getattr(by_hash.func.view_class, "get", None))
+    read = resolve(
+        concrete_path(PREFIX + "{skill_id}/versions/{number}/files/"),
+        urlconf=__name__,
+    )
+    assert read.url_name == "skills-file"
+
+
+def test_replace_version_labels_route_is_mounted():
+    match = resolve(
+        concrete_path(PREFIX + "{skill_id}/versions/{number}/labels/"),
+        urlconf=__name__,
+    )
+    assert match.url_name == "skills-version-labels"
+    assert match.kwargs["number"] == 1
+    view = match.func.view_class
+    assert callable(getattr(view, "put", None))
+    assert getattr(view, "get", None) is None
+    assert getattr(view, "delete", None) is None
 
 
 def test_unknown_path_parameters_are_not_silently_substituted():

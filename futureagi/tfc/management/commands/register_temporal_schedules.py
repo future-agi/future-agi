@@ -33,9 +33,11 @@ from tfc.temporal.schedules import (
     a_describe_schedule,
     a_list_schedules,
     a_pause_schedule,
+    a_reconcile_stale_task_runner_schedules,
     a_register_schedules,
     a_trigger_schedule,
     a_unpause_schedule,
+    get_all_schedules,
 )
 
 
@@ -123,7 +125,7 @@ class Command(BaseCommand):
         if options["model_hub_only"]:
             schedules = MODEL_HUB_SCHEDULES
         else:
-            schedules = ALL_SCHEDULES
+            schedules = get_all_schedules(base_schedules=ALL_SCHEDULES)
 
         client = await get_client()
 
@@ -161,6 +163,18 @@ class Command(BaseCommand):
             schedules,
             cleanup_orphans=options["cleanup_orphans"],
         )
+        if not options["model_hub_only"] and not options["cleanup_orphans"]:
+            reconciled = await a_reconcile_stale_task_runner_schedules(client)
+            if reconciled["paused"]:
+                self.stdout.write(
+                    "Paused stale TaskRunner schedules: "
+                    + ", ".join(reconciled["paused"])
+                )
+            if reconciled["unpaused"]:
+                self.stdout.write(
+                    "Auto-unpaused restored TaskRunner schedules: "
+                    + ", ".join(reconciled["unpaused"])
+                )
 
         self.stdout.write(
             self.style.SUCCESS(f"Successfully registered {len(schedules)} schedules")
@@ -169,9 +183,14 @@ class Command(BaseCommand):
         # List what was registered
         self.stdout.write("\nRegistered schedules:")
         for config in schedules:
+            cadence = (
+                f"cron '{config.cron_expression}'"
+                if config.cron_expression
+                else f"every {config.interval_seconds}s"
+            )
             self.stdout.write(
                 f"  - {config.schedule_id}: {config.activity_name} "
-                f"(every {config.interval_seconds}s on queue '{config.queue}')"
+                f"({cadence} on queue '{config.queue}')"
             )
 
     async def _list_schedules(self, client):

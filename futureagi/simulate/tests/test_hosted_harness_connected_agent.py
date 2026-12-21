@@ -27,6 +27,7 @@ from simulate.services.hosted_harness import (
     provision_scenarios,
     register_attempt,
 )
+from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_harness_provider import _v1_payload
 from simulate.tests.test_hosted_harness_channels import _headers, _payload
@@ -424,12 +425,12 @@ def test_a_database_error_outside_the_provider_insert_leaves_nothing_behind(
         return real_save(self, *args, **kwargs)
 
     def update(self, **kwargs):
+        # Other snapshot writes merge a SQL expression; only the switch's is a dict.
+        snapshot = kwargs.get("configuration_snapshot")
         if (
             self.model is AgentVersion
-            and (kwargs.get("configuration_snapshot") or {}).get(
-                "observability_enabled"
-            )
-            is True
+            and isinstance(snapshot, dict)
+            and snapshot.get("observability_enabled") is True
         ):
             _divide_by_zero()
         return real_update(self, **kwargs)
@@ -860,17 +861,20 @@ def test_a_code_agent_saved_with_a_changed_max_concurrency_keeps_it(
     agent = _stored_agent_without_a_prompt(
         organization, workspace, f"creds-conc-{provider}"
     )
+    concurrency = DEFAULT_ORG_LIMIT
+    if concurrency == settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY:
+        concurrency = 1
 
     saved = auth_client.post(
         f"/simulate/agent-definitions/{agent.id}/versions/create/",
-        _livekit_page_body(provider=provider, livekit_max_concurrency=10),
+        _livekit_page_body(provider=provider, livekit_max_concurrency=concurrency),
         format="json",
     )
 
     assert saved.status_code == 201, saved.content
     newest = _newest_version(agent)
-    assert newest.configuration_snapshot["livekit_max_concurrency"] == 10
-    assert _credentials_of(newest).get().max_concurrency == 10
+    assert newest.configuration_snapshot["livekit_max_concurrency"] == concurrency
+    assert _credentials_of(newest).get().max_concurrency == concurrency
 
 
 @pytest.mark.django_db

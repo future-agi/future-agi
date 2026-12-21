@@ -1,8 +1,11 @@
 """Daemon-free regression oracles. These fixtures are NOT product qualification."""
 import copy
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import hashlib
+import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -144,7 +147,7 @@ class BudgetAndInventoryTests(unittest.TestCase):
     def test_enrollment_budget_is_valid_and_each_measured_timeout_is_explicit(self):
         with tempfile.TemporaryDirectory() as temp:
             *_,proof=fixture(Path(temp)/'evidence')
-            policy=real.acceptance_policy(proof['predecessors'])
+            policy=real.acceptance_policy(proof['predecessors'],mode='upgrade')
         allowance=real.source_observation_seconds(policy,real.PRE_COLD_SOURCE_OBSERVATIONS)
         self.assertEqual(policy.tick_timeout_seconds,policy.required_tick_budget_seconds+allowance)
         self.assertLess(policy.tick_timeout_seconds,21600)
@@ -193,6 +196,7 @@ class BudgetAndInventoryTests(unittest.TestCase):
         unit=workflow.split('\n  unit:\n',1)[1].split('\n  compose:\n',1)[0]
         self.assertIn('uses: ./.github/actions/setup-helm-tools',unit)
         self.assertIn('fetch-depth: 0',unit,'historical data regressions need the release tags')
+        self.assertIn('filter: blob:none',unit)
         self.assertIn('persist-credentials: false',unit)
         self.assertIn('FUTURE_AGI_UPDATE_TEST_COSIGN=%s',unit)
         self.assertLess(unit.index('FUTURE_AGI_UPDATE_TEST_COSIGN=%s'),unit.index('python -m unittest discover'))
@@ -369,7 +373,7 @@ class AcceptanceSequenceTests(unittest.TestCase):
             self.assertEqual(harness.automatic_publisher.call_args.kwargs['deadline'],inputs['deadline_monotonic'])
             self.assertEqual(harness.automatic_publisher.call_args.kwargs['acceptance_reserve_seconds'],
                              real.acceptance_reserve_seconds('a-b-c'))
-            policy.assert_called_once_with(['measured-A-B', 'measured-B-C'])
+            policy.assert_called_once_with(['measured-A-B', 'measured-B-C'], mode='a-b-c')
 
     def test_actual_forward_acceptance_checks_B_then_C_and_preserves_B_generation(self):
         """Finite orchestration fixture only, not product qualification evidence."""
@@ -571,7 +575,7 @@ class NativeFixturePermissionTests(unittest.TestCase):
 
 
 class CIDiagnosticTests(unittest.TestCase):
-    def test_failed_native_build_retains_bounded_redacted_errors_not_private_argv(self):
+    def test_failed_native_build_retains_only_operation_and_error_status(self):
         with tempfile.TemporaryDirectory(dir=Path.home()) as temp, \
              patch.dict(os.environ, {'EXAMPLE_API_KEY': 'generated-secret-for-test'}):
             driver = acceptance.NativeAcceptance(Path(temp))
@@ -585,34 +589,114 @@ class CIDiagnosticTests(unittest.TestCase):
             data = json.loads(path.read_bytes())
             row = data['commands'][0]
             self.assertEqual((row['operation'], row['exit_code']), ('build', 7))
-            self.assertIn('ERROR build failed', row['stderr_tail'])
+            self.assertEqual(row['stderr_class'], 'other')
+            self.assertNotIn('ERROR build failed', path.read_text())
             self.assertNotIn('generated-secret-for-test', path.read_text())
             self.assertNotIn('abc.def.secret', path.read_text())
             self.assertNotIn('private-argv', path.read_text())
             self.assertNotIn('private stdout', path.read_text())
             self.assertFalse(data['qualification_evidence'])
 
+    def test_acceptance_diagnostics_drop_credential_lines_and_skip_other_tools(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            driver = acceptance.NativeAcceptance(Path(temp))
+            def fail(argv, **kwargs):
+                kwargs['stderr'].write(b'ENV FOO_SECRET=abc\n'
+                                       b'pulling https://u:p@host/repo\n'
+                                       b'Error: manifest unknown\n')
+                return subprocess.CompletedProcess(argv, 1, b'')
+            with patch.object(acceptance.subprocess, 'run', side_effect=fail):
+                with self.assertRaises(RuntimeError):
+                    driver.command(['docker', '--context', real.CONTEXT, 'manifest', 'inspect', 'x'])
+                # git and other tools are not docker tools: no tail at all.
+                with self.assertRaises(RuntimeError):
+                    driver.command(['git', 'rev-parse', 'HEAD'])
+                # Registry inspection and pulls use the same error classes.
+                with self.assertRaises(RuntimeError):
+                    driver.command(['docker', '--context', real.CONTEXT, 'pull', 'x'])
+            path = Path(temp)/'command-diagnostics.json'
+            text = path.read_text()
+            docker_row, git_row, pull_row = json.loads(text)['commands']
+            self.assertEqual(docker_row['stderr_class'], 'manifest_unknown')
+            self.assertEqual(pull_row['stderr_class'], 'manifest_unknown')
+            self.assertNotIn('Error: manifest unknown', text)
+            for leaked in ('FOO_SECRET', 'abc', 'u:p@', 'https://u:p@host'):
+                self.assertNotIn(leaked, text)
+            self.assertEqual((git_row['operation'], git_row['exit_code']), ('rev-parse', 1))
+            self.assertNotIn('stderr_tail', git_row)
+
     def test_product_diagnostics_are_bounded_read_only_owned_and_scrub_generated_credentials(self):
-        h = real.ProductHarness(Path.home()/'fagi-unit-diagnostics', ROOT, 'fagi-upd-e2e-real-unit')
+        temp = tempfile.TemporaryDirectory(dir=Path.home())
+        self.addCleanup(temp.cleanup)
+        h = real.ProductHarness(Path(temp.name), ROOT, 'fagi-upd-e2e-real-unit')
         h._secret_values.add('actual-generated-secret')
-        cid = 'a'*64
-        row = dict(Config={'Env': ['SECRET_KEY=actual-generated-secret'], 'Labels': {
-            'com.docker.compose.project': h.project, 'com.docker.compose.service': 'app'}},
-            State=dict(Status='running', Health={'Status': 'unhealthy'}, ExitCode=0, OOMKilled=False), RestartCount=2)
+        user_id = 'acceptance-signup-user-id'
+        signup = json.dumps(dict(event='signup_auto_login', user_id=user_id)).encode()
+        pending_id = 'unregistered-witness-user-id'
+        failed_login = json.dumps(
+            dict(event='login_infrastructure_unavailable', user_id=pending_id)
+        ).encode()
+        account_event = ("request_failed user_id=" + pending_id).encode()
+        sentinel = b"runner-only-plain-stderr"
+        services = {"b" * 64: "postgres", "a" * 64: "app"}
+
         def read(argv, **kwargs):
             command = argv[3:]
-            if command[0] == 'ps':
-                stdout = cid.encode()
-            elif command[0] == 'inspect':
+            if command[0] == "ps":
+                stdout = "\n".join(services).encode()
+            elif command[0] == "inspect":
+                row = {
+                    "Config": {
+                        "Env": ["SECRET_KEY=actual-generated-secret"],
+                        "Labels": {
+                            "com.docker.compose.project": h.project,
+                            "com.docker.compose.service": services[command[-1]],
+                        },
+                    },
+                    "State": {
+                        "Status": "running",
+                        "Health": {"Status": "unhealthy"},
+                        "ExitCode": 0,
+                        "OOMKilled": False,
+                    },
+                    "RestartCount": 2,
+                }
                 stdout = json.dumps([row]).encode()
             else:
-                self.assertEqual(command[:2], ['logs', '--timestamps'])
-                return subprocess.CompletedProcess(argv, 0, b'failure actual-generated-secret', b'Bearer api.token.value')
+                self.assertEqual(command[:2], ["logs", "--timestamps"])
+                if services[command[-1]] == "postgres":
+                    return subprocess.CompletedProcess(argv, 1, signup, sentinel)
+                stderr = (b"Bearer api.token.value", signup, account_event, sentinel)
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    b"failure actual-generated-secret\n" + failed_login,
+                    b"\n".join(stderr),
+                )
             return subprocess.CompletedProcess(argv, 0, stdout, b'')
-        with patch('deploy.update.processes.ProcessSupervisor') as supervisor, patch.object(h, 'record') as record:
+        with patch('deploy.update.processes.ProcessSupervisor') as supervisor:
             supervisor.return_value.side_effect = read
-            data = h.collect_diagnostics(RuntimeError('must not upload arbitrary exception text'))
-        encoded = json.dumps(data)
+            h.collect_diagnostics(RuntimeError('arbitrary exception text'))
+        encoded = (h.evidence / 'acceptance-diagnostics.json').read_text()
+        data = json.loads(encoded)
+        self.assertNotIn(sentinel.decode(), encoded)
+        self.assertEqual(data["collection_errors"], ["log_read_failed"])
+        self.assertEqual(
+            data["services"]["postgres"]["logs"],
+            {"events": {"signup_auto_login": 1}, "dropped_lines": 1},
+        )
+        self.assertEqual(
+            data["services"]["app"]["logs"],
+            {
+                "events": {
+                    "signup_auto_login": 1,
+                    "login_infrastructure_unavailable": 1,
+                },
+                "dropped_lines": 4,
+            },
+        )
+        self.assertNotIn(pending_id, encoded)
+        self.assertNotIn(user_id, encoded)
         self.assertNotIn('actual-generated-secret', encoded)
         self.assertNotIn('api.token.value', encoded)
         self.assertNotIn('SECRET_KEY', encoded)
@@ -621,19 +705,297 @@ class CIDiagnosticTests(unittest.TestCase):
         self.assertEqual(data['exception_type'], 'RuntimeError')
         self.assertFalse(data['qualification_evidence'])
         self.assertEqual(supervisor.call_args.kwargs['output_limit'], 65536)
-        self.assertEqual(record.call_args.args[0], 'acceptance-diagnostics.json')
 
     def test_artifact_paths_are_an_explicit_safe_diagnostic_allowlist(self):
         text = (ROOT/'.github/workflows/update-ci.yml').read_text()
         for mode in ('upgrade', 'abc'):
             paths = [line.strip() for line in text.splitlines() if line.strip().startswith('~/fagi-upd-e2e-real-'+mode)]
             self.assertTrue(any('/qualification/diagnostics.json' in path for path in paths))
-            self.assertTrue(any('/installed-v*.json' in path for path in paths))
+            self.assertTrue(any(path.endswith('/installed-releases.json') for path in paths))
             for path in paths:
                 self.assertFalse(path.endswith(('/', '**', '*', '.env', '.key', '.tar', '.private.json')), path)
                 self.assertNotIn('witness-', path)
+                # Report names are exact: only the directories may be patterns.
+                self.assertNotIn('*', path.rsplit('/', 1)[1], path)
         unit = text.split('\n  unit:\n', 1)[1].split('\n  compose:\n', 1)[0]
         self.assertIn('timeout-minutes: 30', unit)
+        self.assertNotIn('pr-mirror-probe', ''.join(
+            line for line in text.splitlines() if 'upload' in line or line.strip().startswith('${{ runner.temp }}')))
+
+    def test_upload_selectors_choose_only_the_intended_reports(self):
+        import glob
+        text = (ROOT/'.github/workflows/update-ci.yml').read_text()
+        for mode, collector in (('upgrade', ('collector-identity-forward.json', 'collector-identity-restore.json')),
+                                ('abc', ())):
+            intended = {'installed-releases.json', *collector}
+            private = {'installed-v1.2.3.json', 'installed-v1.private.json', 'collector-identity-other.json',
+                       'collector-identity-forward.private.json'}
+            with tempfile.TemporaryDirectory() as temp:
+                home, runner = Path(temp)/'home', Path(temp)/'runner'
+                evidence = home/('fagi-upd-e2e-real-%s-1-1' % mode)/'acceptance'/'fagi-upd-e2e-real-x'
+                evidence.mkdir(parents=True)
+                runner.mkdir()
+                for name in intended | private:
+                    (evidence/name).write_text('{}')
+                (runner/'pr-mirror-probe.json').write_text('SENTINEL-RAW-IMAGE-INSPECT')
+                selectors = [line.strip().replace('${{ github.run_id }}', '1').replace('${{ github.run_attempt }}', '1')
+                             .replace('${{ runner.temp }}', str(runner)).replace('~', str(home), 1)
+                             for line in text.splitlines()
+                             if line.strip().startswith(('~/fagi-upd-e2e-real-' + mode, '${{ runner.temp }}/'))]
+                chosen = {Path(match).name for pattern in selectors for match in glob.glob(pattern)}
+                self.assertEqual(chosen, intended)
+
+    def test_cron_delivery_counts_export_only_fixed_counts(self):
+        import textwrap
+        text = (ROOT/'.github/workflows/update-ci.yml').read_text()
+        marker = "python3 -I -c '\n"
+        pieces = text.split(marker)[1:]
+        self.assertEqual(len(pieces), 2)
+        journal = ('2026-12-10T01:02:03+0000 host CRON[1]: (runner) CMD (umask 077; '
+                   '/bin/bash -- /home/runner/bin/update run --env-file /x/.env '
+                   '</dev/null >/dev/null 2>&1)\n'
+                   '2026-12-10T01:02:04+0000 host other[2]: PRIVATE-FIELD-VALUE\n'
+                   # A cron line for a different command is dropped, not counted.
+                   '2026-12-10T01:02:05+0000 host CRON[3]: (runner) CMD '
+                   '(/home/runner/bin/update status)\n')
+        for piece in pieces:
+            code = textwrap.dedent(piece.split("\n          ' > ", 1)[0])
+            result = subprocess.run([sys.executable, '-I', '-c', code], input=journal.encode(),
+                                    capture_output=True, check=True)
+            self.assertEqual(json.loads(result.stdout), {
+                'schema_version': 1, 'events': {'cron_delivery': 1}, 'dropped_lines': 2})
+            self.assertNotIn(b'2026-12-10', result.stdout)
+            self.assertNotIn(b'PRIVATE', result.stdout)
+
+
+class ProgressObservabilityTests(unittest.TestCase):
+    """Job-log markers and success-path timings: closed tokens and numbers only."""
+
+    SNAPSHOT = ('acceptance/fagi-upd-e2e-real-publisher-unit/v1.55.1/qualification/'
+                'milestones/qualification/%s/diagnostics.json')
+
+    def test_package_result_keeps_only_closed_qualification_phase_fields(self):
+        from deploy.tests.update_e2e import automatic_publisher as publisher
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            qualified = Path(temp)/'qualification'
+            self.assertEqual(publisher.qualification_phase_timings(qualified), [])
+            (qualified/'rows').mkdir(parents=True)
+            path = qualified/'rows'/'diagnostics.json'
+            timings = [
+                dict(phase='source_first_boot', outcome='passed', duration_seconds=12.345,
+                     refusal='NEVER-ECHO-REFUSAL', log_tail='NEVER-ECHO-LOG'),
+                dict(phase='target_migrations', outcome='failed', duration_seconds=7),
+                dict(phase='Bad-Phase', outcome='passed', duration_seconds=1.0),
+                dict(phase='x'*65, outcome='passed', duration_seconds=1.0),
+                dict(phase='', outcome='passed', duration_seconds=1.0),
+                dict(phase='interrupted_phase', outcome='interrupted', duration_seconds=1.0),
+                dict(phase='negative', outcome='passed', duration_seconds=-0.5),
+                dict(phase='boolean', outcome='passed', duration_seconds=True),
+                dict(phase='text', outcome='passed', duration_seconds='3'),
+                dict(phase=['list'], outcome=['passed'], duration_seconds=1.0),
+                dict(outcome='passed', duration_seconds=1.0),
+                'NEVER-ECHO-ROW']
+            path.write_text(json.dumps(dict(schema_version=1, assertion_timings={'NEVER-ECHO-CASE': 1},
+                product=dict(active_phase='cleanup', phase_timings=timings,
+                             product_logs={'app': {'stderr': 'NEVER-ECHO-LOGS'}}))))
+            projected = publisher.qualification_phase_timings(qualified)
+            self.assertEqual(projected, [
+                dict(phase='source_first_boot', outcome='passed', duration_seconds=12.3),
+                dict(phase='target_migrations', outcome='failed', duration_seconds=7.0)])
+            self.assertNotIn('NEVER-ECHO', json.dumps(projected))
+            # Oversized, truncated, duplicated or misplaced input: empty, never an exception.
+            with patch.object(publisher.rehearsal, 'MAX_EVIDENCE_BYTES', 16):
+                self.assertEqual(publisher.qualification_phase_timings(qualified), [])
+            for raw in ('{"product":', '[]', '{"product":[]}', '{"product":{"phase_timings":{}}}',
+                        '{"phase_timings":[]}', '{"product":{"phase_timings":[]},"product":{}}'):
+                with self.subTest(raw=raw):
+                    path.write_text(raw)
+                    self.assertEqual(publisher.qualification_phase_timings(qualified), [])
+        source = Path(publisher.__file__).read_text()
+        self.assertIn("qualification_phases=qualification_phase_timings(output/'qualification')", source)
+
+    def test_heartbeat_phase_is_a_closed_token_from_the_newest_snapshot(self):
+        import time
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            out = Path(temp)
+            self.assertEqual(acceptance.active_phase(out), 'running')
+            older, newer = out/(self.SNAPSHOT % 'primary'), out/(self.SNAPSHOT % 'integrity')
+            for path in (older, newer):
+                path.parent.mkdir(parents=True)
+            now = time.time()
+            def write(path, raw, age):
+                path.write_text(raw)
+                os.utime(path, (now-age, now-age))
+            write(older, json.dumps(dict(active_phase='source_first_boot')), 20)
+            write(newer, json.dumps(dict(active_phase='backup_integrity', product_logs='NEVER-ECHO')), 10)
+            self.assertEqual(acceptance.active_phase(out), 'backup_integrity')
+            with patch.object(acceptance, 'PHASE_READ_BYTES', 8):
+                self.assertEqual(acceptance.active_phase(out), 'running')
+            # A string outside the known vocabulary is never printed.
+            for value in ('target_migrations', 'Bad Phase!', 'x'*65, '', 'NEVER-ECHO-PHASE'):
+                with self.subTest(value=value):
+                    write(newer, json.dumps(dict(active_phase=value)), 10)
+                    self.assertEqual(acceptance.active_phase(out), 'other')
+            for value in (7, None, ['backup_integrity'], {'phase': 'backup_integrity'}):
+                with self.subTest(value=value):
+                    write(newer, json.dumps(dict(active_phase=value)), 10)
+                    self.assertEqual(acceptance.active_phase(out), 'running')
+            # Snapshots are rewritten in place while qualification runs.
+            for raw in ('{"active_phase":"backup_integ', '', '[]'):
+                with self.subTest(raw=raw):
+                    write(newer, raw, 10)
+                    self.assertEqual(acceptance.active_phase(out), 'running')
+
+    def test_heartbeat_phase_from_a_stale_snapshot_is_running(self):
+        import time
+        self.assertEqual(acceptance.PHASE_STALE_SECONDS, 2*acceptance.HEARTBEAT_SECONDS)
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            out = Path(temp)
+            path = out/(self.SNAPSHOT % 'primary')
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(dict(active_phase='source_first_boot')))
+            now = time.time()
+            for age, expected in ((10, 'source_first_boot'),
+                                  (acceptance.PHASE_STALE_SECONDS-60, 'source_first_boot'),
+                                  (acceptance.PHASE_STALE_SECONDS+60, 'running'),
+                                  (24*60*60, 'running')):
+                with self.subTest(age=age):
+                    os.utime(path, (now-age, now-age))
+                    self.assertEqual(acceptance.active_phase(out), expected)
+
+    def test_heartbeat_phase_reads_the_deeper_interruption_snapshots(self):
+        import time
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            out = Path(temp)
+            primary = out/(self.SNAPSHOT % 'primary')
+            deeper = out/(self.SNAPSHOT % 'interruptions/interruption-backup_sealed')
+            for path in (primary, deeper):
+                path.parent.mkdir(parents=True)
+            primary.write_text(json.dumps(dict(active_phase='source_assertions')))
+            deeper.write_text(json.dumps(dict(active_phase='interruption_restore')))
+            now = time.time()
+            os.utime(primary, (now-30, now-30))
+            os.utime(deeper, (now-5, now-5))
+            self.assertEqual(acceptance.active_phase(out), 'interruption_restore')
+            # Newest across both depths wins, in either order.
+            os.utime(primary, (now-1, now-1))
+            self.assertEqual(acceptance.active_phase(out), 'source_assertions')
+            # Only the fixed depths are read, never an arbitrary deeper file.
+            primary.unlink()
+            deeper.unlink()
+            stray = out/(self.SNAPSHOT % 'interruptions/interruption-backup_sealed/nested')
+            stray.parent.mkdir(parents=True)
+            stray.write_text(json.dumps(dict(active_phase='interruption_restore')))
+            self.assertEqual(acceptance.active_phase(out), 'running')
+
+    def test_known_phases_match_the_rehearsal_sources(self):
+        import re
+        scripts = ROOT/'scripts'
+        qualification = (scripts/'update_rehearsal_qualification.py').read_text()
+        operations = qualification.split('    def execute(self):\n', 1)[1].split(
+            '        for name, operation in operations:', 1)[0]
+        found = re.findall(r"\('([a-z_]+)', ", operations)
+        self.assertEqual(len(found), 15, found)
+        milestone = (scripts/'update_rehearsal_milestone.py').read_text()
+        for constant, count in (('STAGES', 6), ('BOUNDED_MILESTONES', 5)):
+            literal = re.search(r'^'+constant+r' = \(([^)]*)\)', milestone, re.M)
+            self.assertIsNotNone(literal, constant)
+            names = re.findall(r"'([a-z_]+)'", literal.group(1))
+            self.assertEqual(len(names), count, names)
+            found.extend(names)
+        shipping = re.findall(r"self\._phase\('([a-z_]+)'", (scripts/'update_rehearsal_shipping.py').read_text())
+        self.assertEqual(len(shipping), 3, shipping)
+        found.extend(shipping)
+        self.assertIsInstance(acceptance.KNOWN_PHASES, frozenset)
+        self.assertEqual(set(found), acceptance.KNOWN_PHASES)
+        for name in acceptance.KNOWN_PHASES:
+            self.assertTrue(re.fullmatch(r'[a-z_]{1,64}', name), name)
+
+    def test_acceptance_markers_are_closed_and_the_heartbeat_stops(self):
+        import io
+        import re
+        import threading
+        import time
+        start = re.compile(r'update-e2e: acceptance start mode=(a-b-c|upgrade)')
+        beat = re.compile(r'update-e2e: \+[0-9]+s phase=[a-z_]{1,64}')
+        end = re.compile(r'update-e2e: acceptance end rc=-?[0-9]+ seconds=[0-9]+')
+        for outcome in ('returned', 'timed_out'):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+                out = Path(temp)
+                snapshot = out/(self.SNAPSHOT % 'primary')
+                snapshot.parent.mkdir(parents=True)
+                # A fresh snapshot: staleness is PHASE_STALE_SECONDS, which the
+                # shortened HEARTBEAT_SECONDS below does not change.
+                snapshot.write_text(json.dumps(dict(active_phase='source_first_boot',
+                                                    product_logs='NEVER-ECHO-LOG')))
+                driver = acceptance.NativeAcceptance(out)
+                stderr = io.StringIO()
+                def run(argv, **kwargs):
+                    # Bounded wait until the heartbeat has printed at least once.
+                    deadline = time.monotonic()+10
+                    while 'phase=' not in stderr.getvalue() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    kwargs['stdout'].write(b'NEVER-ECHO-CHILD-OUTPUT\n')
+                    if outcome == 'timed_out':
+                        raise subprocess.TimeoutExpired(argv, 1)
+                    return subprocess.CompletedProcess(argv, 1)
+                with patch.object(driver, 'published', return_value=({}, out)), \
+                     patch.object(acceptance, 'HEARTBEAT_SECONDS', 0.01), \
+                     patch.object(acceptance.subprocess, 'run', side_effect=run), \
+                     patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}), \
+                     patch.object(acceptance.sys, 'stderr', stderr):
+                    if outcome == 'timed_out':
+                        with self.assertRaises(subprocess.TimeoutExpired):
+                            driver.run_tests('a-b-c', None)
+                    else:
+                        self.assertEqual(driver.run_tests('a-b-c', None), 1)
+                self.assertFalse(any(t.name == 'update-e2e-heartbeat' and t.is_alive()
+                                     for t in threading.enumerate()))
+                lines = stderr.getvalue().splitlines()
+                self.assertTrue(start.fullmatch(lines[0]), lines)
+                self.assertTrue(end.fullmatch(lines[-1]), lines)
+                self.assertEqual(lines[-1].split()[3], 'rc=1' if outcome == 'returned' else 'rc=-1')
+                beats = lines[1:-1]
+                self.assertTrue(beats, lines)
+                for line in beats:
+                    self.assertTrue(beat.fullmatch(line), line)
+                self.assertIn('phase=source_first_boot', beats[0])
+                self.assertNotIn('NEVER-ECHO', stderr.getvalue())
+                self.assertNotIn(temp, stderr.getvalue())
+
+    def test_each_external_command_prints_one_closed_line(self):
+        import io
+        import re
+        line = re.compile(r'update-e2e: command index=[0-9]+ tool=[a-z0-9_.-]{1,32} '
+                          r'outcome=(passed|failed) seconds=[0-9]+\.[0-9]')
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp, \
+             patch.dict(os.environ, {'EXAMPLE_API_KEY': 'generated-secret-for-test'}):
+            driver = acceptance.NativeAcceptance(Path(temp))
+            def run(argv, **kwargs):
+                kwargs['stderr'].write(b'NEVER-ECHO-STDERR generated-secret-for-test\n')
+                if argv[-1] == 'hang':
+                    raise subprocess.TimeoutExpired(argv, 1)
+                return subprocess.CompletedProcess(argv, 0 if argv[-1] == 'ok' else 3, b'NEVER-ECHO-STDOUT')
+            stderr = io.StringIO()
+            with patch.object(acceptance.subprocess, 'run', side_effect=run), \
+                 patch.object(acceptance.sys, 'stderr', stderr):
+                driver.command(['/usr/bin/git', 'rev-parse', '--private-argv', 'ok'])
+                with self.assertRaises(RuntimeError):
+                    driver.command(['docker', '--build-arg', 'TOKEN=private-argv', 'fail'])
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    driver.command(['/opt/Private Tool/Run Me', 'hang'])
+            lines = stderr.getvalue().splitlines()
+            self.assertEqual(len(lines), 3, lines)
+            for text in lines:
+                self.assertTrue(line.fullmatch(text), text)
+            self.assertEqual([text.split()[2:5] for text in lines], [
+                ['index=1', 'tool=git', 'outcome=passed'],
+                ['index=2', 'tool=docker', 'outcome=failed'],
+                ['index=3', 'tool=other', 'outcome=failed']])
+            for secret in ('NEVER-ECHO', 'private-argv', 'generated-secret-for-test', 'Private Tool', temp):
+                self.assertNotIn(secret, stderr.getvalue())
+            # The diagnostics file keeps its own bounded record per command.
+            self.assertEqual(len(json.loads((Path(temp)/'command-diagnostics.json').read_bytes())['commands']), 3)
 
 
 class RestoreSequenceTests(unittest.TestCase):
@@ -645,7 +1007,8 @@ class RestoreSequenceTests(unittest.TestCase):
     runner._finish event), never a synthetic acceptance shortcut.
     """
 
-    def _exercise_restore_fixture(self, *, latch_event=True, extra_proof=False, latch=True):
+    def _exercise_restore_fixture(self, *, latch_event=True, extra_proof=False, latch=True,
+                                  history_reserve=None, history_error=False):
         import time
         from datetime import datetime, timedelta, timezone
         from unittest.mock import Mock
@@ -751,8 +1114,19 @@ class RestoreSequenceTests(unittest.TestCase):
             policy = SimpleNamespace(tick_timeout_seconds=1200, check_interval_seconds=300,
                 required_tick_budget_seconds=1200, probe_timeout_seconds=30, stability_period_seconds=180)
             wait = e2e.wait_for
+            sampled = []
+            def history(store_, destination_, containers_, *, activation):
+                # Sampled while the installation is still active, before deactivation.
+                self.assertNotIn(('setup', '--deactivate'), [c.args[:2] for c in h.bin_update.call_args_list])
+                sampled.append(True)
+                if history_error:
+                    raise RuntimeError('history sample failed')
+                return {'schema_version': 1, 'qualification_evidence': False}
+            reserve = automatic.SUCCESS_HISTORY_RESERVE_SECONDS if history_reserve is None else history_reserve
             case = automatic.AutomaticLifecycleE2E('test_one_opt_in_scheduled_A_B_C')
-            with patch.object(automatic, 'selected_store', return_value=store), \
+            with patch.object(automatic, 'scheduler_history', side_effect=history), \
+                 patch.object(automatic, 'SUCCESS_HISTORY_RESERVE_SECONDS', reserve), \
+                 patch.object(automatic, 'selected_store', return_value=store), \
                  patch.object(automatic, 'BaselineStore', return_value=baseline), \
                  patch.object(automatic, 'load_setup_configuration', return_value=config), \
                  patch.object(automatic, 'inspect_activation', return_value=SimpleNamespace(active=True)), \
@@ -778,10 +1152,29 @@ class RestoreSequenceTests(unittest.TestCase):
             result = recorded['acceptance-result.json']
             self.assertEqual((result['scenario'], result['automatic_runs'], result['backups']), ('restore', 1, 1))
             self.assertEqual(result['witness_gaps'], [{'domain': 'shared_files'}])
+            if history_reserve is None and not history_error:
+                self.assertEqual(sampled, [True])
+                self.assertEqual(recorded['scheduler-history.json']['sample'], 'after_success')
+            else:
+                # Skipped or failed: nothing recorded, and the run still passes.
+                self.assertEqual(sampled, [] if history_reserve is not None else [True])
+                self.assertNotIn('scheduler-history.json', recorded)
             h.cleanup.assert_called_once()
 
     def test_restore_branch_accepts_only_the_real_restore_records_and_a_later_latched_cron_wake(self):
         self._exercise_restore_fixture()
+
+    def test_success_history_sample_reserves_the_deactivation_budget(self):
+        self.assertEqual(real.BIN_UPDATE_SECONDS, 600)
+        from deploy.tests import test_update_e2e_automatic as automatic
+        self.assertEqual(automatic.SUCCESS_HISTORY_RESERVE_SECONDS, real.BIN_UPDATE_SECONDS+300)
+
+    def test_success_history_sample_is_skipped_when_the_deadline_is_near(self):
+        # The fixture deadline is 100000 s away: a larger reserve leaves no room.
+        self._exercise_restore_fixture(history_reserve=200000)
+
+    def test_success_history_sample_failure_never_fails_the_run(self):
+        self._exercise_restore_fixture(history_error=True)
 
     def test_restore_without_a_later_latched_wake_is_not_accepted(self):
         with self.assertRaisesRegex(AssertionError, 'blocked by restored target latch'):
@@ -1149,7 +1542,7 @@ class NativeBoundaryTests(unittest.TestCase):
         from deploy.update.schedule import successful_check_deadline
         with tempfile.TemporaryDirectory() as temp:
             *_,proof=fixture(Path(temp)/'measurements')
-            policy=real.acceptance_policy(proof['predecessors'],source_boot_seconds=280)
+            policy=real.acceptance_policy(proof['predecessors'],mode='upgrade',source_boot_seconds=280)
             self.assertEqual(policy.wait_timeout_seconds,620)
             self.assertEqual(policy.recovery_startup_timeout_seconds,620)
             self.assertEqual(policy.pull_timeout_seconds,300)
@@ -1164,8 +1557,12 @@ class NativeBoundaryTests(unittest.TestCase):
             self.assertGreater(real.setup_timeout_seconds(policy),4*policy.stability_period_seconds)
             required=real.scheduler_wait_budget(policy,100000,now=1)
             self.assertEqual(required,policy.tick_timeout_seconds+660)
-            with self.assertRaisesRegex(TimeoutError,'remaining native job time'):
+            with self.assertRaises(TimeoutError) as refused:
                 real.scheduler_wait_budget(policy,required,now=1)
+            self.assertEqual(str(refused.exception),
+                'measured acceptance budgets exceed remaining native job time: remaining=%.0fs, '
+                'tick_timeout_seconds=%ds, scheduler_delivery_seconds=660s, scheduler_wait_budget=%ds'
+                % (required-1,policy.tick_timeout_seconds,required))
             start=datetime(2026,10,29,tzinfo=timezone.utc)
             # Positive-only production jitter can defer a nominal five-minute
             # check to the SECOND cron delivery. Cover the real due function.
@@ -1174,7 +1571,23 @@ class NativeBoundaryTests(unittest.TestCase):
             self.assertLess(2*real.CRON_PERIOD_SECONDS+60,required)
             for value in (0,-1,float('nan'),float('inf'),True,4201):
                 with self.subTest(value=value),self.assertRaisesRegex(ValueError,'source boot measurement'):
-                    real.acceptance_policy(proof['predecessors'],source_boot_seconds=value)
+                    real.acceptance_policy(proof['predecessors'],mode='upgrade',source_boot_seconds=value)
+
+    def test_scheduler_wait_refusal_names_remaining_time_and_budget_terms(self):
+        policy=SimpleNamespace(tick_timeout_seconds=1800)
+        delivery=2*real.CRON_PERIOD_SECONDS+60
+        required=1800+delivery
+        self.assertEqual(real.scheduler_wait_budget(policy,100+required+1,now=100),required)
+        # Exactly the budget left is still refused; the message carries every term.
+        for remaining in (required,required-500):
+            with self.subTest(remaining=remaining):
+                with self.assertRaises(TimeoutError) as refused:
+                    real.scheduler_wait_budget(policy,100+remaining,now=100)
+                message=str(refused.exception)
+                self.assertTrue(message.startswith('measured acceptance budgets exceed remaining native job time: '))
+                for term in ('remaining=%ds'%remaining,'tick_timeout_seconds=1800s',
+                             'scheduler_delivery_seconds=%ds'%delivery,'scheduler_wait_budget=%ds'%required):
+                    self.assertIn(term,message)
 
     def test_measured_source_boot_clamps_at_startup_policy_boundary(self):
         from deploy.update.contracts import AUTOMATIC_POLICY_BOUNDS, POLICY_BOUNDS
@@ -1185,9 +1598,44 @@ class NativeBoundaryTests(unittest.TestCase):
             *_,proof=fixture(Path(temp)/'measurements')
             for source_boot_seconds in (source_at_limit,source_at_limit+.5):
                 with self.subTest(source_boot_seconds=source_boot_seconds):
-                    policy=real.acceptance_policy(proof['predecessors'],source_boot_seconds=source_boot_seconds)
+                    policy=real.acceptance_policy(proof['predecessors'],mode='upgrade',
+                                                  source_boot_seconds=source_boot_seconds)
                     self.assertEqual(policy.wait_timeout_seconds,startup_limit)
                     self.assertEqual(policy.recovery_startup_timeout_seconds,startup_limit)
+
+    def test_one_opt_in_waits_out_a_shorter_stability_period_than_the_upgrade_legs(self):
+        # a-b-c waits out 120 s per healthy-source observation; the upgrade legs
+        # keep 180 s. Every observation must still outlast the 90 s probe window.
+        self.assertEqual(real.stability_seconds('a-b-c'),120)
+        self.assertEqual(real.stability_seconds('upgrade'),real.STABILITY_SECONDS)
+        self.assertEqual(real.STABILITY_SECONDS,180)
+        self.assertGreater(real.stability_seconds('a-b-c'),real.SETUP_PROBE_TIMEOUT_SECONDS)
+        for mode in ('restore','A-B-C','',None):
+            with self.subTest(mode=mode),self.assertRaisesRegex(ValueError,'unknown acceptance mode'):
+                real.stability_seconds(mode)
+        with tempfile.TemporaryDirectory() as temp:
+            *_,proof=fixture(Path(temp)/'measurements')
+            # mode is required: a caller that forgets it never gets a default period.
+            with self.assertRaises(TypeError):
+                real.acceptance_policy(proof['predecessors'])
+            with self.assertRaisesRegex(ValueError,'unknown acceptance mode'):
+                real.acceptance_policy(proof['predecessors'],mode='restore')
+            abc=real.acceptance_policy(proof['predecessors'],mode='a-b-c',source_boot_seconds=280)
+            upgrade=real.acceptance_policy(proof['predecessors'],mode='upgrade',source_boot_seconds=280)
+        self.assertEqual(abc.stability_period_seconds,120)
+        self.assertEqual(upgrade.stability_period_seconds,180)
+        # The same tick and setup identities hold at the a-b-c period.
+        observation=max(abc.probe_timeout_seconds,90)+abc.stability_period_seconds
+        self.assertEqual(abc.tick_timeout_seconds,abc.required_tick_budget_seconds+7*observation)
+        self.assertGreaterEqual(abc.tick_timeout_seconds-abc.pull_timeout_seconds-7*observation,
+                                abc.required_cold_budget_seconds)
+        self.assertGreaterEqual(real.setup_timeout_seconds(abc),4*observation+600)
+        # Only the stability period differs; every measured timeout is shared.
+        for field in ('wait_timeout_seconds','recovery_startup_timeout_seconds','migration_timeout_seconds',
+                      'backup_timeout_seconds','restore_timeout_seconds','pull_timeout_seconds',
+                      'check_interval_seconds'):
+            self.assertEqual(getattr(abc,field),getattr(upgrade,field),field)
+        self.assertLess(abc.tick_timeout_seconds,upgrade.tick_timeout_seconds)
 
     def test_actual_cron_install_inspect_and_remove_use_real_renderer_with_fake_OS_only(self):
         from deploy.tests.test_update_scheduler_install import ActivationTests
@@ -1251,9 +1699,14 @@ class NativeBoundaryTests(unittest.TestCase):
 
     def test_acceptance_reserve_is_derived_from_measured_boot_cron_and_stability(self):
         start=2*real.MEASURED_FIRST_BOOT_SECONDS+60
-        boot=start+4*real.STABILITY_SECONDS  # fresh A plus four setup stability passes
-        update=2*real.CRON_PERIOD_SECONDS+60+start+real.STABILITY_SECONDS+7*real.STABILITY_SECONDS
+        def terms(stability):
+            boot=start+4*stability  # fresh A plus four setup stability passes
+            update=2*real.CRON_PERIOD_SECONDS+60+start+stability+7*stability
+            return boot,update
+        # Each mode's reserve uses that mode's stability period.
+        boot,update=terms(real.stability_seconds('a-b-c'))
         self.assertEqual(real.acceptance_reserve_seconds('a-b-c'),boot+2*update)
+        boot,update=terms(real.stability_seconds('upgrade'))
         self.assertEqual(real.acceptance_reserve_seconds('upgrade'),2*(boot+update)+start+2*real.CRON_PERIOD_SECONDS+60)
         # Including setup and pre-stop observations, acceptance must leave at
         # least half the job for qualification (and PR builds in upgrade mode).
@@ -1262,6 +1715,48 @@ class NativeBoundaryTests(unittest.TestCase):
             self.assertLess(real.acceptance_reserve_seconds(mode),acceptance.JOB_SECONDS//2)
         with self.assertRaises(ValueError):
             real.acceptance_reserve_seconds('restore')
+
+    def test_a_single_scenario_job_reserves_time_for_its_own_scenario_only(self):
+        start=2*real.MEASURED_FIRST_BOOT_SECONDS+60
+        boot=start+4*real.STABILITY_SECONDS
+        update=2*real.CRON_PERIOD_SECONDS+60+start+real.STABILITY_SECONDS+7*real.STABILITY_SECONDS
+        forward=boot+update
+        restore=boot+update+start+2*real.CRON_PERIOD_SECONDS+60
+        self.assertEqual(real.acceptance_reserve_seconds('upgrade',['forward']),forward)
+        self.assertEqual(real.acceptance_reserve_seconds('upgrade',['restore']),restore)
+        # Both scenarios, named or by default, keep the reserve as before.
+        for scenarios in (None,['forward','restore']):
+            self.assertEqual(real.acceptance_reserve_seconds('upgrade',scenarios),forward+restore)
+        self.assertEqual(real.acceptance_reserve_seconds('a-b-c',['forward']),real.acceptance_reserve_seconds('a-b-c'))
+        for mode,scenarios in (('upgrade',[]),('upgrade',['forward','forward']),('upgrade',['other']),
+                               ('a-b-c',['restore'])):
+            with self.subTest(mode=mode,scenarios=scenarios), self.assertRaises(ValueError):
+                real.acceptance_reserve_seconds(mode,scenarios)
+
+    def test_restore_only_reserve_is_a_lower_bound_so_the_setup_guard_refuses_at_it(self):
+        # The reserve only bounds qualification and is a LOWER bound: it never
+        # covers setup plus one measured scheduled update, so a leg left with
+        # just the reserve is refused by the setup guard, which names every
+        # term. Asserted as that property so moved constants keep it valid.
+        with tempfile.TemporaryDirectory() as temp:
+            *_,proof=fixture(Path(temp)/'measurements')
+            policy=real.acceptance_policy(proof['predecessors'],mode='upgrade',
+                                          source_boot_seconds=real.MEASURED_FIRST_BOOT_SECONDS)
+        setup=real.setup_timeout_seconds(policy)
+        now=1
+        reserve=real.acceptance_reserve_seconds('upgrade',['restore'])
+        self.assertLess(reserve,real.acceptance_reserve_seconds('upgrade'))
+        wait=real.scheduler_wait_budget(policy,100000,now=now)
+        self.assertLessEqual(reserve,setup+wait)
+        # The setup guard's own boundary: the first second past setup plus one update.
+        real.require_setup_and_update_budget(setup+wait+1,setup,wait)
+        for remaining in (reserve,setup+wait,wait+1):
+            with self.subTest(remaining=remaining):
+                with self.assertRaises(TimeoutError) as raised:
+                    real.require_setup_and_update_budget(remaining,setup,wait)
+                self.assertEqual(str(raised.exception),
+                    'setup and one scheduled update exceed remaining native job time: '
+                    'remaining=%ds, setup_timeout_seconds=%ds, scheduler_wait_budget=%ds'%(remaining,setup,wait))
 
     def test_product_operations_use_the_runner_proven_isolated_invocation(self):
         h=real.ProductHarness(Path.home()/'fagi-unit-app-python',ROOT,'fagi-upd-e2e-real-unit')
@@ -1314,6 +1809,64 @@ class NativeBoundaryTests(unittest.TestCase):
             self.assertEqual([c.args[1] for c in exercise.call_args_list],[versions,versions])
             self.assertEqual(publisher.hide_releases.call_count,2)
 
+    def run_scenario_selection(self,mode,**selection):
+        """Runs the automatic test method on mocks; `scenarios` is set only when given."""
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        from deploy.tests import test_update_e2e_automatic as automatic
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            versions=('v1.53.0','v1.54.0','v1.55.0') if mode == 'a-b-c' else ('v1.55.0','v1.55.1')
+            inputs=dict(mode=mode,versions=versions,base=temp,candidates={v:{} for v in versions},
+                deployment_dirs={},run_id=123,deadline_monotonic=9999999999,**selection)
+            path=Path(temp)/'inputs.json'; path.write_text(json.dumps(inputs))
+            publisher=Mock()
+            publisher.transition.return_value='measured'
+            harness=Mock()
+            harness.automatic_publisher.return_value=nullcontext(publisher)
+            case=automatic.AutomaticLifecycleE2E('test_one_opt_in_scheduled_A_B_C')
+            with patch.dict(os.environ,{'FAGI_UPDATE_ACCEPTANCE_INPUTS':str(path)}), \
+                 patch.object(automatic.e2e,'Harness',return_value=harness), \
+                 patch.object(automatic,'acceptance_policy',return_value='measured-policy'), \
+                 patch.object(case,'exercise') as exercise:
+                try:
+                    case.test_one_opt_in_scheduled_A_B_C()
+                    error=None
+                except AssertionError as raised:
+                    error=raised
+            return error,versions,publisher,harness,exercise
+
+    def test_one_upgrade_scenario_runs_alone_after_the_same_single_qualification(self):
+        for scenario,restore in (('forward',False),('restore',True)):
+            with self.subTest(scenario=scenario):
+                error,versions,publisher,harness,exercise=self.run_scenario_selection('upgrade',scenarios=[scenario])
+                self.assertIsNone(error)
+                self.assertEqual([c.args for c in publisher.prepare.call_args_list],[(v,) for v in versions])
+                self.assertEqual([c.kwargs['restore'] for c in exercise.call_args_list],[restore])
+                self.assertEqual([c.args[1] for c in exercise.call_args_list],[versions])
+                self.assertEqual(publisher.hide_releases.call_count,1)
+        # Both named, in either order, runs forward then restore, as the default does.
+        for both in (['forward','restore'],['restore','forward']):
+            error,versions,publisher,harness,exercise=self.run_scenario_selection('upgrade',scenarios=both)
+            self.assertIsNone(error)
+            self.assertEqual([c.kwargs['restore'] for c in exercise.call_args_list],[False,True])
+        # No `scenarios` key: every scenario of the mode, unchanged.
+        for mode,expected in (('upgrade',[False,True]),('a-b-c',[False])):
+            error,versions,publisher,harness,exercise=self.run_scenario_selection(mode)
+            self.assertIsNone(error)
+            self.assertEqual([c.kwargs['restore'] for c in exercise.call_args_list],expected)
+
+    def test_a_bad_scenario_selection_fails_before_any_qualification(self):
+        for mode,scenarios in (('upgrade',[]),('upgrade',['forward','forward']),('upgrade',['both']),
+                               ('upgrade',['Forward']),('upgrade',['one-opt-in']),('upgrade','forward'),
+                               ('upgrade',None),('upgrade',[None]),('upgrade',{'forward':True}),
+                               ('a-b-c',['restore']),('a-b-c',['forward','restore']),('a-b-c',[])):
+            with self.subTest(mode=mode,scenarios=scenarios):
+                error,versions,publisher,harness,exercise=self.run_scenario_selection(mode,scenarios=scenarios)
+                self.assertIsInstance(error,AssertionError)
+                harness.automatic_publisher.assert_not_called()
+                publisher.prepare.assert_not_called()
+                exercise.assert_not_called()
+
     def test_test_only_fault_stops_only_exact_pre_success_candidate_after_migrations(self):
         h=real.ProductHarness(Path.home()/'fagi-unit-fixed-fault',ROOT,'fagi-upd-e2e-real-unit')
         h.ports={'BACKEND_PORT':1234}
@@ -1341,6 +1894,718 @@ class NativeBoundaryTests(unittest.TestCase):
                     self.assertEqual(record.call_args.args[1]['fault_seam'],real.FAULT_SEAM)
         from scripts.build_update_compatibility_proof import implementation_inventory
         self.assertTrue(all(real.FAULT_SEAM not in (ROOT/name).read_text() for name in implementation_inventory()))
+
+
+# The MinIO-to-launcher crossing: a Real automatic leg ends "manual by design".
+# While the source release runs MinIO as its object store and the candidate
+# runs the launcher (deploy/standalone/bin/objects-store), the candidate's
+# health check cannot pass until deploy/standalone/migrate-object-store runs,
+# which no automatic update does (INSTALLATION.md, Upgrading). A refused leg
+# ends in the named outcome only when the refusal has that exact shape.
+MINIO_CONF = """\
+[program:redis]
+command=redis-server /etc/futureagi/secrets/redis.conf
+
+[program:objects]
+command=minio server /data/objects --address 127.0.0.1:9007 --console-address 127.0.0.1:9006 --quiet
+user=objects
+"""
+
+LAUNCHER_CONF = """\
+[program:objects]
+command=/opt/futureagi/bin/objects-store versitygw --port 127.0.0.1:9007 --allow-any-region --health /minio/health/live --quiet posix --sidecar /data/objects-meta --versioning-dir /data/objects-versions /data/objects
+autorestart=true
+"""
+
+
+class ObjectStoreProgramTests(unittest.TestCase):
+    def test_minio_and_the_launcher_are_told_apart_by_the_program_run(self):
+        self.assertEqual(acceptance.object_store_program(MINIO_CONF), "minio")
+        # The launcher's own arguments name /minio/health/live: not MinIO.
+        self.assertEqual(acceptance.object_store_program(LAUNCHER_CONF), "launcher")
+
+    def test_anything_else_is_unknown(self):
+        for text in (
+            None,
+            b"[program:objects]\ncommand=minio server /data\n",
+            "",
+            "[program:redis]\ncommand=redis-server\n",
+            "[program:objects]\nuser=objects\n",
+            "[program:objects]\ncommand=\n",
+            "[program:objects]\ncommand=/usr/bin/minio-wrapper server /data\n",
+            "[program:objects]\ncommand=minio gateway s3\n",
+            "[program:objects]\ncommand=/opt/other/bin/objects-store versitygw /data\n",
+            "[program:objects]\ncommand='unbalanced\n",
+            "[program:objects\ncommand=minio server /data\n",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(acceptance.object_store_program(text))
+
+    def test_this_checkout_runs_the_launcher(self):
+        conf = (ROOT / "deploy/standalone/supervisord.conf").read_text()
+        self.assertEqual(acceptance.object_store_program(conf), "launcher")
+
+
+class CrossingSwitchTests(unittest.TestCase):
+    def test_the_switch_holds_only_from_minio_to_the_launcher(self):
+        self.assertTrue(acceptance.minio_crossing(MINIO_CONF, LAUNCHER_CONF))
+        for source, candidate in (
+            (LAUNCHER_CONF, LAUNCHER_CONF),
+            (MINIO_CONF, MINIO_CONF),
+            (LAUNCHER_CONF, MINIO_CONF),
+            (None, LAUNCHER_CONF),
+            (MINIO_CONF, None),
+            ("", ""),
+        ):
+            with self.subTest(source=source, candidate=candidate):
+                self.assertFalse(acceptance.minio_crossing(source, candidate))
+
+
+# The forward leg's qualification refusal on a PR containing the launcher,
+# upgrading from v1.68.0 (Update CI run 50651334720): only the fields the
+# checks read, container ids replaced by synthetic ones.
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "minio-crossing-refusal.json"
+
+
+def refusal():
+    return json.loads(FIXTURE.read_text())
+
+
+def product(diagnostic):
+    return diagnostic["product"]["product"]
+
+
+def candidate_samples(diagnostic):
+    """The samples whose containers are neither the source's nor the restored ones."""
+    resources = product(diagnostic)["resources"]
+    first = {row["ID"] for row in resources[0]["stats"]}
+    last = {row["ID"] for row in resources[-1]["stats"]}
+    return [
+        r for r in resources if {row["ID"] for row in r["stats"]} not in (first, last)
+    ]
+
+
+class ManualByDesignTests(unittest.TestCase):
+    def assertRed(self, diagnostic):
+        self.assertFalse(acceptance.manual_by_design(diagnostic))
+
+    def test_the_observed_refusal_is_manual_by_design(self):
+        self.assertTrue(acceptance.manual_by_design(refusal()))
+
+    def test_any_other_refusal_stays_red(self):
+        for key, value in (
+            ("refusal_code", "migration_stalled"),
+            ("refusal_code", None),
+            ("stage", "install_and_boot_source"),
+        ):
+            with self.subTest(key=key, value=value):
+                diagnostic = refusal()
+                diagnostic["failure"][key] = value
+                self.assertRed(diagnostic)
+
+    def test_a_candidate_that_never_reached_ready_stays_red(self):
+        diagnostic = refusal()
+        for sample in candidate_samples(diagnostic):
+            if sample.get("bootstrap", {}).get("phase") == "ready":
+                sample["bootstrap"]["phase"] = "api"
+        self.assertRed(diagnostic)
+
+    def test_a_candidate_app_that_restarted_exited_or_was_killed_stays_red(self):
+        for field, value in (
+            ("restart_count", 1),
+            ("exit_code", 137),
+            ("oom_killed", True),
+            ("status", "exited"),
+            ("status", "restarting"),
+            ("health", "healthy"),
+            ("health", "unhealthy"),
+        ):
+            with self.subTest(field=field, value=value):
+                diagnostic = refusal()
+                candidate_samples(diagnostic)[-1]["containers"]["app"][field] = value
+                self.assertRed(diagnostic)
+
+    def test_a_database_that_was_not_healthy_under_the_candidate_stays_red(self):
+        for service in ("postgres", "clickhouse"):
+            for field, value in (
+                ("health", "unhealthy"),
+                ("restart_count", 2),
+                ("status", "exited"),
+            ):
+                with self.subTest(service=service, field=field):
+                    diagnostic = refusal()
+                    candidate_samples(diagnostic)[0]["containers"][service][field] = (
+                        value
+                    )
+                    self.assertRed(diagnostic)
+
+    def test_a_candidate_sample_missing_a_container_stays_red(self):
+        for service in ("app", "postgres", "clickhouse"):
+            with self.subTest(service=service):
+                diagnostic = refusal()
+                del candidate_samples(diagnostic)[2]["containers"][service]
+                self.assertRed(diagnostic)
+
+    def test_an_unfinished_restore_stays_red(self):
+        for key, value in (
+            ("phase", "restoring"),
+            ("direction", "forward_pending"),
+            ("sealed", False),
+            ("pending_operation", "volume_restore"),
+        ):
+            with self.subTest(key=key):
+                diagnostic = refusal()
+                product(diagnostic)["backup_checkpoint"][key] = value
+                self.assertRed(diagnostic)
+
+    def test_a_source_not_back_healthy_stays_red(self):
+        for service in ("app", "postgres", "clickhouse"):
+            for change in (
+                lambda row: row.update(HealthStatus="starting"),
+                lambda row: row.update(RestartCount=1),
+                lambda row: row["State"].update(Status="exited"),
+            ):
+                with self.subTest(service=service):
+                    diagnostic = refusal()
+                    change(product(diagnostic)["stack_inspect"][service])
+                    self.assertRed(diagnostic)
+        diagnostic = refusal()
+        for row in product(diagnostic)["resources"][-1]["containers"].values():
+            row["health"] = "starting"
+        self.assertRed(diagnostic)
+
+    def test_samples_that_do_not_end_on_the_restored_containers_stay_red(self):
+        diagnostic = refusal()
+        restored = product(diagnostic)["resources"][-1]
+        product(diagnostic)["resources"].remove(restored)
+        self.assertRed(diagnostic)
+        diagnostic = refusal()
+        product(diagnostic)["stack_inspect"]["app"]["Id"] = "f" * 64
+        self.assertRed(diagnostic)
+
+    def test_without_a_separate_candidate_window_it_stays_red(self):
+        diagnostic = refusal()
+        resources = product(diagnostic)["resources"]
+        product(diagnostic)["resources"] = [
+            r for r in resources if r not in candidate_samples(diagnostic)
+        ]
+        self.assertRed(diagnostic)
+        # Candidate samples cut off by the 128-sample cap: no source group first.
+        diagnostic = refusal()
+        resources = product(diagnostic)["resources"]
+        first = {row["ID"] for row in resources[0]["stats"]}
+        product(diagnostic)["resources"] = [
+            r for r in resources if {row["ID"] for row in r["stats"]} != first
+        ]
+        self.assertRed(diagnostic)
+
+    def test_a_shape_it_cannot_read_stays_red(self):
+        for change in (
+            lambda d: d.clear(),
+            lambda d: d.pop("product"),
+            lambda d: product(d).pop("resources"),
+            lambda d: product(d).update(resources=[]),
+            lambda d: product(d)["resources"][3].pop("stats"),
+            lambda d: product(d)["resources"][3].update(stats=[]),
+            lambda d: product(d)["resources"][3].update(containers=[]),
+            lambda d: product(d).pop("stack_inspect"),
+            lambda d: product(d).pop("backup_checkpoint"),
+            lambda d: d["failure"].update(refusal_code=["readiness_failed"]),
+        ):
+            with self.subTest(change=change):
+                diagnostic = refusal()
+                change(diagnostic)
+                self.assertRed(diagnostic)
+        for value in (None, [], "readiness_failed", 7):
+            self.assertRed(value)
+
+    def test_a_candidate_that_left_ready_stays_red(self):
+        # A crash after "ready" shows as a later sample that no longer reads it.
+        for index in (-1, -5):
+            for change in (
+                lambda sample: sample["bootstrap"].update(phase="api"),
+                lambda sample: sample["bootstrap"].update(phase="retrying"),
+                lambda sample: sample["bootstrap"].update(phase="failed"),
+                lambda sample: sample.pop("bootstrap"),
+                lambda sample: sample.update(bootstrap=None),
+            ):
+                with self.subTest(index=index, change=change):
+                    diagnostic = refusal()
+                    change(candidate_samples(diagnostic)[index])
+                    self.assertRed(diagnostic)
+
+    def cut_candidate(self, keep):
+        """The refusal with only the first `keep` candidate samples."""
+        diagnostic = refusal()
+        dropped = candidate_samples(diagnostic)[keep:]
+        product(diagnostic)["resources"] = [
+            r for r in product(diagnostic)["resources"] if r not in dropped
+        ]
+        return diagnostic
+
+    def test_a_candidate_watched_for_less_than_the_readiness_wait_stays_red(self):
+        # The producer's readiness wait is 600 s (restore_policy); less two
+        # sample gaps of 45 s, the candidate's samples from the first
+        # post-migration one (api, 7462.2) must span 510 s. A leg cut short
+        # after one "ready" sample, or a crash between two samples, is red.
+        self.assertRed(self.cut_candidate(6))  # 7462.2..7504.6, one ready
+        self.assertRed(self.cut_candidate(17))  # 7462.2..7937.7, 475.5 s
+        self.assertTrue(acceptance.manual_by_design(self.cut_candidate(18)))  # 516.0 s
+
+    def test_the_span_follows_the_producers_readiness_wait(self):
+        from dataclasses import replace
+
+        from scripts import update_rehearsal_milestone as milestone
+
+        policy = milestone.restore_policy()
+        self.assertEqual(policy.wait_timeout_seconds, 600)
+        # The observed refusal spans 555 s: named under a 600 s wait, red
+        # under a 700 s one, and red when the wait cannot be read.
+        for wait, named in (
+            (600, True),
+            (645, True),  # exactly 555 s: the boundary is named
+            (650, False),
+            (700, False),
+        ):
+            with self.subTest(wait=wait), patch.object(
+                milestone,
+                "restore_policy",
+                return_value=replace(policy, wait_timeout_seconds=wait),
+            ):
+                self.assertIs(acceptance.manual_by_design(refusal()), named)
+        for broken in (
+            {"side_effect": ImportError("no producer")},
+            {"return_value": SimpleNamespace(wait_timeout_seconds=None)},
+            {"return_value": SimpleNamespace(wait_timeout_seconds=True)},
+            {"return_value": SimpleNamespace()},
+            # A wait no longer than two sample gaps would ask for no span.
+            {"return_value": replace(policy, wait_timeout_seconds=90)},
+            {"return_value": replace(policy, wait_timeout_seconds=60)},
+        ):
+            with self.subTest(broken=broken), patch.object(
+                milestone, "restore_policy", **broken
+            ):
+                self.assertRed(refusal())
+
+    def test_boot_phases_before_api_do_not_count_toward_the_wait(self):
+        # The readiness wait starts at api or ready (deploy/update/readiness.py);
+        # until then the candidate is still migrating. Long clickhouse,
+        # schedules or cdc phases then a crash soon after "ready" stay red.
+        for phase in ("clickhouse", "schedules", "cdc"):
+            with self.subTest(phase=phase):
+                diagnostic = refusal()
+                candidate = candidate_samples(diagnostic)
+                for sample in candidate[:16]:  # 7309.9..7898.1
+                    sample["bootstrap"]["phase"] = phase
+                candidate[16]["bootstrap"]["phase"] = "api"  # 7937.7
+                for sample in candidate[17:]:  # ready, to 8017.2: 79.5 s in all
+                    sample["bootstrap"]["phase"] = "ready"
+                self.assertRed(diagnostic)
+
+    def test_samples_out_of_time_order_stay_red(self):
+        for value in (
+            float("nan"),
+            float("inf"),
+            None,
+            True,
+            "7600.0",
+            7000.0,  # before the sample ahead of it
+        ):
+            with self.subTest(value=value):
+                diagnostic = refusal()
+                candidate_samples(diagnostic)[8]["monotonic"] = value
+                self.assertRed(diagnostic)
+        diagnostic = refusal()
+        product(diagnostic)["resources"][-1]["monotonic"] = 8000.0
+        self.assertRed(diagnostic)
+
+    def test_a_fourth_set_of_containers_stays_red(self):
+        # Another set of containers before the source or before the candidate.
+        for at, copied in ((0, 0), (5, 4)):
+            with self.subTest(at=at):
+                diagnostic = refusal()
+                resources = product(diagnostic)["resources"]
+                extra = copy.deepcopy(resources[copied])
+                for n, row in enumerate(extra["stats"]):
+                    row["ID"] = f"abc{n}" * 4
+                resources.insert(at, extra)
+                self.assertRed(diagnostic)
+
+    def test_restored_containers_must_be_three_distinct_ids(self):
+        # Two services naming one container, two short IDs that both prefix it.
+        diagnostic = refusal()
+        inspect = product(diagnostic)["stack_inspect"]
+        shared, old = inspect["app"]["Id"], inspect["postgres"]["Id"]
+        inspect["postgres"]["Id"] = shared
+        for row in product(diagnostic)["resources"][-1]["stats"]:
+            if old.startswith(row["ID"]):
+                row["ID"] = shared[:13]
+        self.assertRed(diagnostic)
+
+    def test_restored_counts_that_are_not_integers_stay_red(self):
+        for field, value in (
+            ("RestartCount", False),
+            ("RestartCount", 0.0),
+            ("ExitCode", False),
+            ("ExitCode", 0.0),
+        ):
+            with self.subTest(field=field, value=value):
+                diagnostic = refusal()
+                row = product(diagnostic)["stack_inspect"]["clickhouse"]
+                (row if field == "RestartCount" else row["State"])[field] = value
+                self.assertRed(diagnostic)
+
+    def test_a_failed_assertion_or_other_suite_states_stay_red(self):
+        for change in (
+            lambda f: f.update(failed_assertion="target_readiness"),
+            lambda f: f.update(failed_assertion=""),
+            lambda f: f.pop("failed_assertion"),
+            lambda f: f["suites"].update(source_snapshot="failed"),
+            lambda f: f["suites"].update(migration_forward="passed"),
+            lambda f: f["suites"].update(target_readiness="incomplete"),
+            lambda f: f["suites"].pop("backup_integrity"),
+            lambda f: f["suites"].update(extra_suite="unrun"),
+            lambda f: f.update(suites=None),
+            lambda f: f.pop("suites"),
+        ):
+            with self.subTest(change=change):
+                diagnostic = refusal()
+                change(diagnostic["failure"])
+                self.assertRed(diagnostic)
+
+
+SOURCE_SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+class ReleaseFileTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(dir=Path.home())
+        self.addCleanup(directory.cleanup)
+        self.driver = acceptance.NativeAcceptance(Path(directory.name))
+
+    def read(self, sha, **command):
+        with patch.object(self.driver, "command", **command) as git:
+            return self.driver.release_file(sha, acceptance.OBJECT_STORE_CONF), git
+
+    def test_a_release_file_is_read_from_its_commit(self):
+        text, git = self.read(SOURCE_SHA, return_value=MINIO_CONF.encode())
+        self.assertEqual(text, MINIO_CONF)
+        git.assert_called_once_with(
+            ["git", "show", SOURCE_SHA + ":deploy/standalone/supervisord.conf"]
+        )
+
+    def test_only_a_full_commit_id_reaches_git(self):
+        for sha in (None, "", "abc123", SOURCE_SHA.upper(), SOURCE_SHA + "0",
+                    "-" + SOURCE_SHA[1:], "HEAD", 7, [SOURCE_SHA]):
+            with self.subTest(sha=sha):
+                text, git = self.read(sha, return_value=b"x")
+                self.assertIsNone(text)
+                git.assert_not_called()
+
+    def test_a_file_git_cannot_give_is_none(self):
+        for command in (
+            {"side_effect": RuntimeError("git show failed")},
+            {"side_effect": subprocess.TimeoutExpired(["git"], 1)},
+            {"side_effect": FileNotFoundError("git")},
+            {"side_effect": OSError("io")},
+            {"return_value": b"\xff\xfe"},
+        ):
+            with self.subTest(command=command):
+                text, _ = self.read(SOURCE_SHA, **command)
+                self.assertIsNone(text)
+
+
+class CrossingWiringTests(unittest.TestCase):
+    """run_tests takes the switch from the source release and this checkout."""
+
+    def run_leg(self, mode, source_conf, root=None):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            driver = acceptance.NativeAcceptance(Path(temp))
+
+            def published(version, registry):
+                return {"version": version, "source_sha": SOURCE_SHA}, Path(temp)
+
+            mocks = {}
+            with ExitStack() as stack:
+                for target, name, value in (
+                    (acceptance, "get_json", {"return_value": {"tag_name": "v1.68.0"}}),
+                    (driver, "images_published", {"return_value": True}),
+                    (driver, "published", {"side_effect": published}),
+                    (driver, "build_pr", {"return_value": {"version": "v1.68.1"}}),
+                    (driver, "release_file", {"return_value": source_conf}),
+                    (
+                        acceptance.subprocess,
+                        "run",
+                        {"return_value": subprocess.CompletedProcess([], 1)},
+                    ),
+                    (acceptance, "report_qualification_refusal", {"return_value": 1}),
+                ):
+                    mocks[name] = stack.enter_context(patch.object(target, name, **value))
+                stack.enter_context(patch.dict(os.environ, {"GITHUB_RUN_ID": "123"}))
+                if root is not None:
+                    stack.enter_context(patch.object(acceptance, "ROOT", root))
+                self.assertEqual(driver.run_tests(mode, object()), 1)
+        report = mocks["report_qualification_refusal"]
+        report.assert_called_once()
+        return mocks["release_file"], report.call_args.kwargs["crossing"]
+
+    def test_an_upgrade_from_minio_to_this_checkout_holds_the_switch(self):
+        read, crossing = self.run_leg("upgrade", MINIO_CONF)
+        read.assert_called_once_with(SOURCE_SHA, "deploy/standalone/supervisord.conf")
+        self.assertIs(crossing, True)
+
+    def test_an_upgrade_from_a_source_without_minio_does_not(self):
+        for source in (LAUNCHER_CONF, None):
+            with self.subTest(source=source):
+                _, crossing = self.run_leg("upgrade", source)
+                self.assertIs(crossing, False)
+
+    def test_the_three_release_run_never_reads_a_release_file(self):
+        read, crossing = self.run_leg("a-b-c", MINIO_CONF)
+        read.assert_not_called()
+        self.assertIs(crossing, False)
+
+    def test_an_unreadable_candidate_file_leaves_the_switch_off(self):
+        for content in (None, b"[program:objects]\ncommand=\xff\n"):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as root:
+                if content is not None:
+                    conf = Path(root) / acceptance.OBJECT_STORE_CONF
+                    conf.parent.mkdir(parents=True)
+                    conf.write_bytes(content)
+                _, crossing = self.run_leg("upgrade", MINIO_CONF, root=Path(root))
+                self.assertIs(crossing, False)
+
+
+def write_refusal(out, diagnostic):
+    path = (
+        out
+        / "acceptance"
+        / "fagi-upd-e2e-real-publisher-0123"
+        / "v1.68.1"
+        / "qualification"
+        / "diagnostics.json"
+    )
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(diagnostic))
+
+
+class FlushedOutput(io.StringIO):
+    """stdout that records whether it was flushed after the last write."""
+
+    flushed = True
+
+    def write(self, text):
+        self.flushed = False
+        return super().write(text)
+
+    def flush(self):
+        self.flushed = True
+        super().flush()
+
+
+class RefusalOutcomeTests(unittest.TestCase):
+    def report(self, diagnostic, crossing, returncode=1, step_summary=None):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            write_refusal(out, diagnostic)
+            stdout, stderr = FlushedOutput(), io.StringIO()
+            environment = {} if step_summary is None else {
+                "GITHUB_STEP_SUMMARY": str(step_summary)
+            }
+            with redirect_stdout(stdout), redirect_stderr(stderr), patch.dict(
+                os.environ, environment
+            ):
+                if step_summary is None:
+                    os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                status = acceptance.report_qualification_refusal(
+                    out, returncode, crossing=crossing
+                )
+            self.assertTrue(stdout.flushed)
+            return (
+                status,
+                json.loads((out / "failure.json").read_text()),
+                stdout.getvalue(),
+                stderr.getvalue(),
+            )
+
+    def test_while_the_switch_holds_the_observed_refusal_is_named(self):
+        status, failure, stdout, stderr = self.report(refusal(), crossing=True)
+        # Red with the refusal's own code, never 0 and never the name itself.
+        self.assertEqual(status, 1)
+        self.assertIsInstance(status, acceptance.ManualByDesign)
+        self.assertEqual(failure["status"], "manual_by_design")
+        self.assertEqual(failure["reason"], "readiness_failed")
+        self.assertIs(failure["qualification_evidence"], False)
+        self.assertIs(failure["automatic_case_ran"], False)
+        self.assertEqual(failure["guide"], "INSTALLATION.md \u203a Upgrading")
+        self.assertEqual(
+            failure["hidden_probes"], ["api", "collector", "gateway", "ui"]
+        )
+        # A workflow command on stdout, flushed, titled as the driver's others are.
+        self.assertTrue(
+            stdout.startswith(
+                "::warning title=Manual by design (expected while the source "
+                "bundles MinIO)::"
+            )
+        )
+        self.assertEqual(stdout.count("\n"), 1)
+        self.assertIn("INSTALLATION.md \u203a Upgrading", stdout)
+        self.assertIn("api, collector, gateway, ui", stdout)
+        self.assertIn("did not run", stdout)
+        self.assertEqual(stderr, "")
+
+    def test_any_refusal_code_is_kept(self):
+        status, _, _, _ = self.report(refusal(), crossing=True, returncode=3)
+        self.assertEqual(status, 3)
+        self.assertIsInstance(status, acceptance.ManualByDesign)
+
+    def test_the_named_refusal_is_added_to_the_job_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "step-summary.md"
+            summary.write_text("earlier step\n")
+            self.report(refusal(), crossing=True, step_summary=summary)
+            text = summary.read_text()
+        self.assertTrue(text.startswith("earlier step\n"))
+        for words in (
+            "manual by design",
+            "expected while the source bundles MinIO",
+            "INSTALLATION.md \u203a Upgrading",
+            "api, collector, gateway, ui",
+            "did not run",
+        ):
+            self.assertIn(words, text)
+
+    def test_a_job_summary_it_cannot_write_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            status, failure, _, _ = self.report(
+                refusal(), crossing=True, step_summary=Path(directory)
+            )
+        self.assertEqual((status, failure["status"]), (1, "manual_by_design"))
+
+    def test_without_the_switch_the_same_refusal_stays_red(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "step-summary.md"
+            status, failure, stdout, stderr = self.report(
+                refusal(), crossing=False, step_summary=summary
+            )
+            self.assertFalse(summary.exists())
+        self.assertEqual(status, 1)
+        self.assertNotIsInstance(status, acceptance.ManualByDesign)
+        self.assertEqual(failure["status"], "failed")
+        self.assertNotIn("guide", failure)
+        self.assertIn("refused by qualification: readiness_failed", stderr)
+        self.assertNotIn("::warning", stdout + stderr)
+
+    def test_with_the_switch_any_other_refusal_stays_red(self):
+        diagnostic = refusal()
+        diagnostic["failure"]["refusal_code"] = "migration_stalled"
+        status, failure, stdout, stderr = self.report(
+            diagnostic, crossing=True, returncode=3
+        )
+        self.assertEqual(status, 3)
+        self.assertNotIsInstance(status, acceptance.ManualByDesign)
+        self.assertEqual(failure["status"], "failed")
+        self.assertIn("refused by qualification: migration_stalled", stderr)
+        self.assertNotIn("::warning", stdout + stderr)
+
+
+class ProofStepTests(unittest.TestCase):
+    """A red leg never records or retains a proof (green today; a pin)."""
+
+    def test_the_upgrade_legs_proof_steps_run_only_on_success(self):
+        text = (ROOT / ".github/workflows/update-ci.yml").read_text()
+        job = text.split("\n  automatic-upgrade:\n", 1)[1]
+        job = re.split(r"\n  [a-z][a-z0-9-]*:\n", job, maxsplit=1)[0]
+        self.assertNotIn("continue-on-error", job)
+        steps = {}
+        for step in job.split("\n      - ")[1:]:
+            name = re.match(r"name: (.+)", step)
+            if name:
+                steps[name[1].strip()] = step
+        acceptance_step = next(
+            name for name, step in steps.items()
+            if "deploy/tests/update_e2e/acceptance.py --mode upgrade" in step
+        )
+        names = list(steps)
+        for proof in ("Record the rehearsal this run proved", "Retain the proof marker"):
+            with self.subTest(proof=proof):
+                self.assertGreater(names.index(proof), names.index(acceptance_step))
+                conditions = re.findall(r"\n        if: (.+)", steps[proof])
+                self.assertEqual(conditions, ["success()"])
+
+
+class SummaryTests(unittest.TestCase):
+    def summary(self, status):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "out"
+            with ExitStack() as stack:
+                for target, name, value in (
+                    (acceptance, "native_ci", {"return_value": True}),
+                    (acceptance, "home_path", {"side_effect": Path}),
+                    (
+                        acceptance.NativeAcceptance,
+                        "command",
+                        {"return_value": b"x86_64\n"},
+                    ),
+                    (acceptance.NativeAcceptance, "cron_environment_probe", {}),
+                    (acceptance, "OCIRegistry", {}),
+                    (
+                        acceptance.NativeAcceptance,
+                        "run_tests",
+                        {"return_value": status},
+                    ),
+                ):
+                    stack.enter_context(patch.object(target, name, **value))
+                rc = acceptance.main(
+                    ["--mode", "upgrade", "--scenario", "forward", "--out", str(out)]
+                )
+            return rc, json.loads((out / "summary.json").read_text())
+
+    def named(self, returncode):
+        """What the leg's run_tests returns for the observed refusal."""
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            write_refusal(out, refusal())
+            with redirect_stdout(io.StringIO()), patch.dict(os.environ, {}):
+                os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                return acceptance.report_qualification_refusal(
+                    out, returncode, crossing=True
+                )
+
+    def test_manual_by_design_exits_with_the_refusals_code(self):
+        # Red, so the job's proof steps (if: success()) never run for it.
+        for returncode in (1, 3):
+            with self.subTest(returncode=returncode):
+                rc, summary = self.summary(self.named(returncode))
+                self.assertIs(type(rc), int)
+                self.assertEqual(rc, returncode)
+                self.assertEqual(summary["status"], "manual_by_design")
+                self.assertIs(summary["product_acceptance_passed"], False)
+
+    def test_manual_by_design_is_its_own_outcome_never_a_pass(self):
+        rc, summary = self.summary(self.named(1))
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(summary["status"], "manual_by_design")
+        self.assertIs(summary["product_acceptance_passed"], False)
+        self.assertEqual(summary["guide"], "INSTALLATION.md \u203a Upgrading")
+        self.assertIs(summary["automatic_case_ran"], False)
+        self.assertEqual(
+            summary["hidden_probes"], ["api", "collector", "gateway", "ui"]
+        )
+
+    def test_a_pass_and_a_failure_keep_their_summaries(self):
+        rc, summary = self.summary(0)
+        self.assertEqual(
+            (rc, summary["status"], summary["product_acceptance_passed"]),
+            (0, "passed", True),
+        )
+        self.assertNotIn("guide", summary)
+        rc, summary = self.summary(1)
+        self.assertEqual(
+            (rc, summary["status"], summary["product_acceptance_passed"]),
+            (1, "failed", False),
+        )
+        self.assertNotIn("guide", summary)
 
 
 if __name__ == '__main__':

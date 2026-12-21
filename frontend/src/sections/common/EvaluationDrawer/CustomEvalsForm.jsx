@@ -397,7 +397,7 @@ const CustomEvalsFormChild = ({
                 borderColor: "action.hover",
               }}
               startIcon={
-                <Iconify width={16}
+                <Iconify width={14}
                   icon="solar:alt-arrow-left-linear"
                   sx={{ marginRight: "-4px",
                     // background:'red',
@@ -882,7 +882,8 @@ const CustomEvalsFormChild = ({
                       },
                       inputProps: {
                         style: {
-                          minHeight: "100%",
+                          // Fill the box minus the textarea's own top and bottom padding, so it never scrolls.
+                          minHeight: "calc(100% - 12px)",
                         },
                       },
                       endAdornment: (
@@ -898,8 +899,8 @@ const CustomEvalsFormChild = ({
                           <Iconify
                             icon={"solar:full-screen-linear"}
                             sx={{
-                              width: "16px",
-                              height: "16px",
+                              width: "14px",
+                              height: "14px",
                             }}
                           />
                         </IconButton>
@@ -1095,7 +1096,7 @@ const CustomEvalsFormChild = ({
                     }}
                     startIcon={
                       <SvgColor
-                        width={20}
+                        width={18}
                         src="/assets/icons/action_buttons/ic_add.svg"
                         sx={{
                           color: "primary.main",
@@ -1273,8 +1274,8 @@ const CustomEvalsFormChild = ({
                         <SvgColor
                           src="/assets/icons/ic_delete.svg"
                           sx={{
-                            height: 20,
-                            width: 20,
+                            height: 18,
+                            width: 18,
                             color: isDisabled
                               ? "text.disabled"
                               : "text.primary",
@@ -1362,7 +1363,7 @@ const CustomEvalsFormChild = ({
                       }}
                       startIcon={
                         <SvgColor
-                          width={16}
+                          width={14}
                           src={`/assets/icons/evals_use_case/${button.icon}.svg`}
                           sx={{
                             color: iconColor(isSelected),

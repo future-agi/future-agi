@@ -6,7 +6,11 @@ x-error-feed-env: &error-feed-env
   DJANGO_SETTINGS_MODULE: tfc.settings.settings
   EE_LICENSE_KEY: ${EE_LICENSE_KEY:?Generate a local test license first}
   EE_LICENSE_PUBLIC_KEY: ${EE_LICENSE_PUBLIC_KEY:?Generate a local test key first}
+  FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED: "true"
+  FUTURE_AGI_LICENSE_URL: http://127.0.0.1:9
   FUTURE_AGI_TELEMETRY_DISABLED: "true"
+  # An opted-out install sends nothing; the loopback URL keeps any send local anyway.
+  FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   SENTRY_ENABLED: "false"
   EMAIL_BACKEND: error_feed_mail.EmailBackend
   DEFAULT_FROM_EMAIL: noreply@local.futureagi.test
@@ -15,6 +19,11 @@ x-error-feed-env: &error-feed-env
   ERROR_FEED_ESCALATION_MODE: disabled
   ERROR_FEED_GROUPING_ENABLED: "false"
   OTEL_ENABLED: "false"
+  # No Error Feed case uses media attachments, and this profile runs the
+  # standard backend image, which has neither the attachment fixtures nor
+  # tfc.settings.e2e. So attachments stay off here and the E2E overlay's
+  # attachment byte store and its bootstrap are not started (bin/e2e).
+  FI_ATTACHMENTS_ENABLED: "false"
 services:
   error-feed-feature-bootstrap:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:-th8613-local}
@@ -56,6 +65,9 @@ services:
   postgres-schema-bootstrap:
     environment:
       <<: *error-feed-env
+    # Attachments are off in this profile (see FI_ATTACHMENTS_ENABLED above).
+    depends_on:
+      attachments-storage-bootstrap: !reset null
   clickhouse-native-bootstrap:
     environment:
       <<: *error-feed-env
@@ -78,6 +90,7 @@ services:
     depends_on:
       error-feed-feature-bootstrap:
         condition: service_completed_successfully
+      attachments-storage-bootstrap: !reset null
     volumes:
       - ./e2e/drivers/error_feed_driver.py:/opt/e2e/error_feed_driver.py:ro
       - ./e2e/drivers/error_feed_mail.py:/app/backend/error_feed_mail.py:ro
@@ -88,6 +101,9 @@ services:
       <<: *error-feed-env
     volumes:
       - ./e2e/drivers/error_feed_mail.py:/app/backend/error_feed_mail.py:ro
+    # Only worker has this edge (docker-compose.e2e.yml); a no-op on the aliases.
+    depends_on:
+      attachments-storage-bootstrap: !reset null
   # Both services keep their inherited queue selections. The standard image
   # ships tfc.settings.settings, not the generic test image's tfc.settings.e2e.
   worker-reading: *error-feed-worker
@@ -96,9 +112,3 @@ services:
     env_file: !reset []
     environment:
       <<: *error-feed-env
-  # Reuse installed local versions to avoid replacing working images during an
-  # overnight test run; their versions remain pinned in the profile receipt.
-  minio:
-    image: quay.io/minio/minio:RELEASE.2025-02-07T23-21-09Z
-  peerdb-minio:
-    image: quay.io/minio/minio:RELEASE.2025-02-07T23-21-09Z

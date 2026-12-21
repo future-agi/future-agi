@@ -13,6 +13,19 @@ type ProbeLease struct {
 	once       sync.Once
 	breaker    *CircuitBreaker
 	generation uint64
+	secondary  *ProbeLease
+}
+
+// JoinProbeLeases links a secondary lease so Complete and Abandon settle both.
+func JoinProbeLeases(primary, secondary *ProbeLease) *ProbeLease {
+	if primary == nil {
+		return secondary
+	}
+	if secondary == nil {
+		return primary
+	}
+	primary.secondary = secondary
+	return primary
 }
 
 func (cb *CircuitBreaker) Acquire() (*ProbeLease, bool) {
@@ -29,17 +42,27 @@ func (cb *CircuitBreaker) Acquire() (*ProbeLease, bool) {
 // Abandon releases capacity without recording recovery or changing failure time.
 func (l *ProbeLease) Abandon() {
 	if l != nil {
-		l.once.Do(func() { l.breaker.RecordFailure(l.generation, nil) })
+		l.once.Do(func() {
+			if l.breaker != nil {
+				l.breaker.RecordFailure(l.generation, nil)
+			}
+			if l.secondary != nil {
+				l.secondary.Abandon()
+			}
+		})
 	}
 }
 
 // Complete classifies the raw upstream outcome before cleanup cancellation or
 // conversion to a client-facing error. The context belongs to the call lifetime.
+// A gateway tool refusal made no upstream call, so it releases the lease
+// without recording an outcome, like a dispatch rejection.
 func (l *ProbeLease) Complete(ctx context.Context, err error) {
 	if l == nil {
 		return
 	}
-	if DispatchRejection(err) != nil || errors.Is(ctx.Err(), context.Canceled) || (ctx.Err() == nil && errors.Is(err, context.Canceled)) {
+	if DispatchRejection(err) != nil || IsGatewayToolRefusal(err) ||
+		errors.Is(ctx.Err(), context.Canceled) || (ctx.Err() == nil && errors.Is(err, context.Canceled)) {
 		l.Abandon()
 		return
 	}
@@ -47,10 +70,15 @@ func (l *ProbeLease) Complete(ctx context.Context, err error) {
 		err = ctx.Err()
 	}
 	l.once.Do(func() {
-		if err == nil {
-			l.breaker.RecordSuccess(l.generation)
-		} else {
-			l.breaker.RecordFailure(l.generation, err)
+		if l.breaker != nil {
+			if err == nil {
+				l.breaker.RecordSuccess(l.generation)
+			} else {
+				l.breaker.RecordFailure(l.generation, err)
+			}
+		}
+		if l.secondary != nil {
+			l.secondary.Complete(ctx, err)
 		}
 	})
 }

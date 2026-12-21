@@ -17,6 +17,7 @@ const plan = { inputFingerprint: 'reviewed-plan', providerDisclosure: { provider
 vi.mock('src/api/skills', () => ({
   useSkill: () => query(skill), useSkillDraft: () => query(initial),
   useSaveSkillDraft: () => mutation(api.save), useDiscardSkillDraft: () => mutation(),
+  useSkillsLimits: () => ({ data: undefined }),
   getSkillErrorCode: (error) => error.code,
 }));
 vi.mock('src/api/skills/testing', () => ({

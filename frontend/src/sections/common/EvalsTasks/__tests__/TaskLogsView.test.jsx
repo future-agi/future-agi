@@ -27,6 +27,7 @@ const summary = (overrides = {}) => ({
   error_groups_truncated: false,
   warning_groups_truncated: false,
   status: "completed",
+  failure_reason: null,
   run_type: "historical",
   row_type: "spans",
   start_time: null,
@@ -46,6 +47,10 @@ function renderView(taskStatus = "completed") {
   return { ...view, queryClient };
 }
 
+// Completed runs include valid false evaluator outcomes, so the empty state
+// only claims that runs finished without errors, never that they passed.
+const ALL_RUNS_COMPLETED = "All evaluation runs completed without errors";
+
 // StatCard renders the value and its label as siblings in one box.
 const statCardText = async (label) =>
   (await screen.findByText(label)).parentElement.textContent;
@@ -53,6 +58,62 @@ const statCardText = async (label) =>
 describe("TaskLogsView totals", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  const selectionReason =
+    "Evaluation task row selection exceeded its read budget. Narrow the time range and retry.";
+
+  it("shows the selection failure reason for an empty failed run", async () => {
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({
+        status: "failed",
+        failure_reason: selectionReason,
+        total_count: 0,
+        target_count: 0,
+        success_count: 0,
+      }),
+    );
+    renderView();
+    expect(await screen.findByRole("alert")).toHaveTextContent(selectionReason);
+    expect(screen.getByText("Failed")).toBeVisible();
+    expect(screen.queryByText("No data")).not.toBeInTheDocument();
+    expect(screen.queryByText(/reason is unavailable/)).not.toBeInTheDocument();
+  });
+
+  it("distinguishes a completed empty run from selection failure", async () => {
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({
+        status: "completed",
+        failure_reason: selectionReason,
+        total_count: 0,
+        target_count: 0,
+        success_count: 0,
+      }),
+    );
+    renderView("failed");
+    expect(
+      await screen.findByText("Completed — no evaluation runs in this log"),
+    ).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(selectionReason)).not.toBeInTheDocument();
+  });
+
+  it("keeps existing run diagnostics alongside a task failure reason", async () => {
+    const runError = "Unknown entry failure";
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({
+        status: "failed",
+        failure_reason: selectionReason,
+        success_count: 1,
+        errors_count: 1,
+        error_groups: [{ sample: runError, normalized: runError, count: 1 }],
+      }),
+    );
+    renderView();
+    expect(await screen.findByText("Error Log")).toBeVisible();
+    expect(await statCardText("Completed runs")).toBe("1Completed runs");
+    expect(screen.getByRole("alert")).toHaveTextContent(selectionReason);
+    expect(screen.getByText("Failed")).toBeVisible();
   });
 
   it.each(["failed", undefined])(
@@ -67,9 +128,7 @@ describe("TaskLogsView totals", () => {
           "This task failed. No evaluation runs are available in this log, and the failure reason is unavailable.",
         ),
       ).toBeVisible();
-      expect(
-        screen.queryByText("All evaluations completed successfully"),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText(ALL_RUNS_COMPLETED)).not.toBeInTheDocument();
     },
   );
 
@@ -87,10 +146,13 @@ describe("TaskLogsView totals", () => {
     },
   );
 
-  it("does not claim no evaluations ran when a failed task has executions", async () => {
+  it("explains a missing failure reason without discounting existing runs", async () => {
     mocks.readEvalTaskLogs.mockResolvedValue(summary({ status: "failed" }));
     renderView("failed");
-    await screen.findByText("Completed runs");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The reason for this failed run was not recorded.",
+    );
+    expect(await statCardText("Completed runs")).toBe("2Completed runs");
     expect(
       screen.queryByText(/No evaluation runs are available in this log/),
     ).not.toBeInTheDocument();
@@ -100,7 +162,7 @@ describe("TaskLogsView totals", () => {
     "round8 bounds failed-empty copy to visible logs (archived prior runs=%s)",
     async (archived) => {
       // fresh_run soft-deletes completed entries. The logs API aggregates only
-      // deleted=false; it exposes neither historical execution nor failure cause.
+      // deleted=false; empty counters alone don't establish history or cause.
       const history = archived ? [{ status: "completed", deleted: true }] : [];
       const visible = history.filter((entry) => !entry.deleted);
       mocks.readEvalTaskLogs.mockResolvedValue(
@@ -227,12 +289,14 @@ describe("TaskLogsView totals", () => {
         total_count: executions.length,
       }),
     );
-    renderView();
+    const { container } = renderView();
     expect(
       await screen.findByText("1 / 1 evaluation runs completed without errors"),
     ).toBeVisible();
     expect(await statCardText("Completed runs")).toBe("1Completed runs");
-    expect(screen.queryByText(/passed|Successful/)).not.toBeInTheDocument();
+    expect(screen.getByText(ALL_RUNS_COMPLETED)).toBeVisible();
+    expect(screen.queryByText(/pass|succe/i)).not.toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/pass|succe/i);
   });
 
   it("explains provider setup and fresh-run recovery for the missing-key constructor error", async () => {
@@ -307,6 +371,8 @@ describe("TaskLogsView totals", () => {
     expect(
       screen.getByText("2 / 2 evaluation runs completed without errors"),
     ).toBeInTheDocument();
+    expect(screen.getByText(ALL_RUNS_COMPLETED)).toBeInTheDocument();
+    expect(screen.queryByText("Skipped")).not.toBeInTheDocument();
   });
 
   it("counts calls for a voice-call task", async () => {
@@ -335,5 +401,68 @@ describe("TaskLogsView totals", () => {
 
     expect(await statCardText("Total Spans")).toBe("3Total Spans");
     expect(screen.queryByText("Eval Runs")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { success_count: 0, skipped_count: 373, total_count: 373 },
+    { success_count: 0, skipped_count: 33, total_count: 33 },
+    { success_count: 2, skipped_count: 1, total_count: 3 },
+  ])(
+    "shows skipped runs without claiming all $total_count succeeded",
+    async (counts) => {
+      mocks.readEvalTaskLogs.mockResolvedValue(summary(counts));
+
+      renderView();
+
+      expect(await statCardText("Skipped")).toBe(
+        `${counts.skipped_count}Skipped`,
+      );
+      expect(await statCardText("Completed runs")).toBe(
+        `${counts.success_count}Completed runs`,
+      );
+      // A 0% bar must name the skipped runs rather than read as errors.
+      expect(
+        screen.getByText(
+          `${counts.success_count} / ${counts.total_count} evaluation runs completed without errors · ${counts.skipped_count} skipped`,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Completed")).toBeInTheDocument();
+      expect(
+        screen.getByText("Evaluation processing completed"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(ALL_RUNS_COMPLETED)).not.toBeInTheDocument();
+    },
+  );
+
+  it("does not claim success for errors without a returned error group", async () => {
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({ success_count: 0, errors_count: 2 }),
+    );
+
+    renderView();
+
+    expect(await statCardText("Errors")).toBe("2Errors");
+    expect(
+      screen.getByText("Evaluation processing completed"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(ALL_RUNS_COMPLETED)).not.toBeInTheDocument();
+  });
+
+  it("keeps an empty task distinct from a completed evaluation run", async () => {
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({ success_count: 0, total_count: 0, target_count: 0 }),
+    );
+
+    renderView();
+
+    expect(
+      await screen.findByText("Completed — no evaluation runs in this log"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Completed")).not.toBeInTheDocument();
+    expect(screen.queryByText("Skipped")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Evaluation processing completed"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(ALL_RUNS_COMPLETED)).not.toBeInTheDocument();
   });
 });

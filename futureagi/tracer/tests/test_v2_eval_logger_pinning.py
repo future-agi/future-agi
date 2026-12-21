@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
+from tracer.services.clickhouse.v2.query_builders.eval_metrics import (
+    EvalMetricsQueryBuilderV2,
+)
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
@@ -242,3 +246,30 @@ def test_v2_filter_eval_probes_follow_eval_table_setting(
         assert "ORDER BY eval_scan._version DESC" in sql
         assert "latest_eval.is_deleted = 0" in sql
     assert not any(column in sql for column in ("config_hash", "attempts"))
+
+
+def test_v2_eval_metrics_pass_rate_uses_only_columns_the_table_has(
+    eval_table_shape,
+):
+    """The pass-rate predicate must not read ``status`` on schema-011 v2 tables."""
+
+    builder = EvalMetricsQueryBuilderV2(
+        project_id=PROJECT_ID,
+        custom_eval_config_id=EVAL_CONFIG_ID,
+        start_date=datetime(2026, 1, 1, tzinfo=UTC),
+        end_date=datetime(2026, 1, 2, tzinfo=UTC),
+        interval="hour",
+        eval_output_type="PASS_FAIL",
+    )
+    sql, _ = builder.build()
+
+    # Errored rows are excluded from the pass rate on both shapes.
+    assert "error = 0" in sql
+    assert "ifNull(output_str, '') != 'ERROR'" in sql
+    if eval_table_shape == "v2":
+        assert "tracer_eval_logger_v2" in sql
+        assert "status" not in _schema_011_columns()
+        assert "ifNull(status" not in sql
+        assert "status NOT IN" not in sql
+    else:
+        assert "ifNull(status, '') NOT IN" in sql

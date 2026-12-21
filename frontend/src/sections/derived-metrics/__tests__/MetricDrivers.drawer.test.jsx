@@ -55,7 +55,7 @@ vi.mock("src/sections/projects/TracesDrawer/Header", () => ({
     </>
   ),
 }));
-vi.mock("src/sections/projects/TracesDrawer/SessionHistory", () => ({
+vi.mock("src/sections/projects/TracesDrawer/SessionConversation", () => ({
   default: ({ activeSessionId }) => (
     <div data-testid="session-history">{activeSessionId}</div>
   ),

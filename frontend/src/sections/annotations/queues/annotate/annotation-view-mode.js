@@ -50,15 +50,32 @@ export function canDiscussQueueItem({
   return (canAnnotate || canReview) && !isBlockedAssignedToOther;
 }
 
-export function resolveAnnotationFooterProgress({ progress, isReviewMode }) {
+export function resolveAnnotationFooterProgress({
+  progress,
+  isReviewMode,
+  hasPrev = false,
+  hasNext = false,
+}) {
   const userProgress = progress?.user_progress;
   const userCurrentPosition =
     userProgress?.current_position ?? userProgress?.currentPosition;
+  const hasValidUserPosition =
+    userCurrentPosition !== null &&
+    userCurrentPosition !== undefined &&
+    userCurrentPosition !== "" &&
+    Number.isFinite(Number(userCurrentPosition)) &&
+    Number(userCurrentPosition) > 0;
+  const queueTotal = progress?.total ?? 0;
+  const navigatingBeyondSingleUserSlice =
+    (hasPrev || hasNext) &&
+    userProgress?.total <= 1 &&
+    queueTotal > (userProgress?.total ?? 0);
 
   if (
     !isReviewMode &&
     userProgress?.total > 0 &&
-    Number.isFinite(Number(userCurrentPosition))
+    hasValidUserPosition &&
+    !navigatingBeyondSingleUserSlice
   ) {
     return {
       currentPosition: Number(userCurrentPosition),
@@ -69,7 +86,7 @@ export function resolveAnnotationFooterProgress({ progress, isReviewMode }) {
   return {
     currentPosition:
       progress?.current_position ?? progress?.currentPosition ?? 0,
-    total: progress?.total ?? 0,
+    total: queueTotal,
   };
 }
 

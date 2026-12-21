@@ -4,11 +4,14 @@ import Iconify from "src/components/iconify";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import {
   isVersioningDisabled,
+  unsavedScenarioCount,
+  useDrafts,
   useEnvironmentVersions,
   useRefreshWhenChecked,
 } from "src/api/simulate-environments/versions";
 import { named } from "./agents/agentVersionStatus";
 import { WORKSPACE_COPY } from "./workspace.constants";
+import { isBenchmarkAwaitingAgent } from "../benchmarks/benchmarkCopy";
 
 // A version label; a long version name is cut off.
 const strongSx = {
@@ -85,12 +88,17 @@ export default function VersionBar({
   envState,
   onHistory,
   action = null,
+  building = false,
 }) {
-  const subject = env?.testSubject;
-  const enabled = Boolean(env?.versioning?.enabled);
+  const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
+  const unconnectedBenchmark = isBenchmarkAwaitingAgent(env);
+  const subject = unconnectedBenchmark ? null : env?.testSubject;
+  const enabled = !unconnectedBenchmark && Boolean(env?.versioning?.enabled);
   const { data, error } = useEnvironmentVersions(env?.id, {
     enabled,
   });
+  // Shares the draft bar's query, so it reads no more than the bar already does.
+  const { data: drafts } = useDrafts(env?.id, { enabled });
   // Always mounted, so a check that lands with the drawer closed still
   // refreshes what follows the default.
   useRefreshWhenChecked(env?.id, data?.agent);
@@ -106,12 +114,23 @@ export default function VersionBar({
   const agentV = data?.defaults?.agent;
   const suiteV = data?.defaults?.suite;
   const versioned = Boolean(envV || agentV || suiteV);
-  const envLabel = envV ? named(envV) : versionBar.beforeVersioning;
+  const envLabel = envV
+    ? named(envV)
+    : building
+      ? versionBar.beingBuilt
+      : versionBar.beforeVersioning;
   const agentLabel = agentV ? named(agentV) : versionBar.noAgent;
   const fromSuite = showPairing && suiteV?.scenarioCount != null;
+  // A design with no agent has no versions to state, and its count is on the
+  // Scenarios tab, so the bar says what's missing instead.
+  const untilAgent =
+    Boolean(env?.versioning?.untilAgent) && !subject && !building;
   const scenarioCount = fromSuite
     ? suiteV.scenarioCount
     : env?.counts?.scenarios ?? envState?.scenarios?.length ?? 0;
+  // The table already lists unsaved scenarios while the count is the saved
+  // version's, so say how many are still waiting to be saved.
+  const unsaved = unsavedScenarioCount(drafts, fromSuite ? scenarioCount : null);
 
   return (
     // No gap of its own: the dots between the parts carry the spacing.
@@ -163,7 +182,7 @@ export default function VersionBar({
             >
               <Iconify
                 icon="solar:box-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.subtitle", verticalAlign: "-2px", mr: 0.75 }}
               />
               <HistoryLink kind="agent" onHistory={agentV && onHistory}>
@@ -185,7 +204,7 @@ export default function VersionBar({
               <Dot />
               <Typography sx={{ typography: "s2", color: "text.secondary" }}>
                 <HistoryLink kind="suite" onHistory={onHistory}>
-                  {versionBar.suitePrefix}{" "}
+                  {benchmarkLocked ? "tasks" : versionBar.suitePrefix}{" "}
                   <OverflowTooltip title={named(suiteV)}>
                     <Box component="span" sx={strongSx}>
                       {named(suiteV)}
@@ -201,16 +220,27 @@ export default function VersionBar({
 
       {!showPairing && subject && (
         <>
-          <Tooltip arrow title={versionBar.subjectTooltip}>
+          {/* A long agent name ends in "…": the tooltip leads with it whole. */}
+          <Tooltip
+            arrow
+            title={
+              <>
+                <Box sx={{ fontWeight: "fontWeightSemiBold" }}>
+                  {subject.name || versionBar.unnamedAgent}
+                </Box>
+                {versionBar.subjectTooltip}
+              </>
+            }
+          >
             <Stack
               direction="row"
               alignItems="center"
               spacing={0.75}
-              sx={{ cursor: "default" }}
+              sx={{ cursor: "default", minWidth: 0 }}
             >
               <Iconify
                 icon="solar:cpu-bolt-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.subtitle" }}
               />
               <Typography
@@ -223,10 +253,12 @@ export default function VersionBar({
                 {versionBar.testSubject}
               </Typography>
               <Typography
+                noWrap
                 sx={{
                   typography: "s2",
                   color: "text.primary",
                   fontWeight: "fontWeightSemiBold",
+                  maxWidth: 240,
                 }}
               >
                 {subject.name || versionBar.unnamedAgent}
@@ -253,20 +285,64 @@ export default function VersionBar({
         </>
       )}
 
-      <Tooltip
-        arrow
-        title={
-          fromSuite
-            ? versionBar.defaultSuiteTooltip(named(suiteV))
-            : versionBar.scenariosTooltip
-        }
-      >
-        <Typography
-          sx={{ typography: "s3", color: "text.subtitle", cursor: "default" }}
+      {untilAgent ? (
+        <Stack direction="row" alignItems="center" sx={{ minWidth: 0 }}>
+          <Iconify
+            icon="solar:cpu-bolt-linear"
+            width={13}
+            sx={{ color: "text.subtitle", flexShrink: 0, mr: 0.75 }}
+          />
+          <Typography
+            noWrap
+            sx={{
+              typography: "s3",
+              color: "text.subtitle",
+              fontWeight: "fontWeightSemiBold",
+              mr: 0.75,
+            }}
+          >
+            {versionBar.testSubject}
+          </Typography>
+          <Typography
+            noWrap
+            sx={{
+              typography: "s2",
+              color: "text.secondary",
+              fontWeight: "fontWeightSemiBold",
+            }}
+          >
+            {versionBar.noSubject}
+          </Typography>
+          <Dot />
+          <Typography
+            noWrap
+            sx={{ typography: "s3", color: "text.subtitle", minWidth: 0 }}
+          >
+            {versionBar.untilAgent}
+          </Typography>
+        </Stack>
+      ) : (
+        <Tooltip
+          arrow
+          title={
+            benchmarkLocked
+              ? "Tasks belong to the locked benchmark release, so the same set runs against any agent version"
+              : fromSuite
+                ? versionBar.defaultSuiteTooltip(named(suiteV))
+                : versionBar.scenariosTooltip
+          }
         >
-          {versionBar.scenariosShared(scenarioCount)}
-        </Typography>
-      </Tooltip>
+          <Typography
+            sx={{ typography: "s3", color: "text.subtitle", cursor: "default" }}
+          >
+            {building && !fromSuite && scenarioCount > 0
+              ? `Building ${scenarioCount} ${benchmarkLocked ? "task" : "scenario"}${scenarioCount === 1 ? "" : "s"}`
+              : benchmarkLocked
+                ? `${scenarioCount} task${scenarioCount === 1 ? "" : "s"}`
+                : versionBar.scenariosShared(scenarioCount, unsaved)}
+          </Typography>
+        </Tooltip>
+      )}
       <Box flex={1} />
       {action}
     </Stack>
@@ -314,7 +390,7 @@ function DesignPairing({ env, action }) {
       >
         <Iconify
           icon="solar:box-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.subtitle", verticalAlign: "-2px", mr: 0.75 }}
         />
         {agent ? (
@@ -358,12 +434,17 @@ VersionBar.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
     designBuild: PropTypes.object,
-    versioning: PropTypes.shape({ enabled: PropTypes.bool }),
+    versioning: PropTypes.shape({
+      enabled: PropTypes.bool,
+      untilAgent: PropTypes.bool,
+    }),
     testSubject: PropTypes.shape({
       name: PropTypes.string,
       active_version: PropTypes.string,
     }),
     counts: PropTypes.shape({ scenarios: PropTypes.number }),
+    source: PropTypes.shape({ kind: PropTypes.string }),
+    benchmarkRelease: PropTypes.shape({ isLocked: PropTypes.bool }),
   }),
   // Opens the History tab on a kind; the versions stay plain text without it.
   onHistory: PropTypes.func,
@@ -372,4 +453,5 @@ VersionBar.propTypes = {
   }),
   // What sits at the bar's right: the unsaved edits.
   action: PropTypes.node,
+  building: PropTypes.bool,
 };

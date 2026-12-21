@@ -6,7 +6,7 @@ import { Turn } from "../ConsoleTurn";
 const builder = (steps) => ({ id: "t1", role: "builder", steps });
 
 describe("ConsoleTurn new step kinds", () => {
-  it("renders a running tool row with an ellipsis and a completed one with its result", () => {
+  it("shows a running step group with spinner and reveals running and completed tool rows when expanded", () => {
     render(
       <Turn
         turn={builder([
@@ -21,6 +21,14 @@ describe("ConsoleTurn new step kinds", () => {
         ])}
       />,
     );
+    const toggle = screen.getByTestId("step-group-toggle");
+    expect(toggle).toHaveTextContent("Running 2 steps · Read");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("step-group-spinner")).toBeInTheDocument();
+    expect(screen.queryByText("42 lines")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Read")).toBeInTheDocument();
     expect(screen.getByText("…")).toBeInTheDocument();
     expect(screen.getByText("42 lines")).toBeInTheDocument();
@@ -217,6 +225,35 @@ describe("ConsoleTurn new step kinds", () => {
     expect(screen.getByTestId("answer-not-taken")).toBeInTheDocument();
     expect(screen.queryByTestId("answer-taken")).toBeNull();
     expect(screen.getByText(reason)).toBeInTheDocument();
+  });
+
+  it("shows a question whose turn ended as closed, with no options to answer", () => {
+    const question = {
+      prompt: "Confirm this change",
+      options: [{ label: "Yes, make this change" }, { label: "No" }],
+      multiSelect: false,
+      step: 1,
+      total: 1,
+    };
+    const reason =
+      "Closed: the turn that asked this ended before it was answered. Send what you want as a new message.";
+    render(
+      <Turn
+        turn={builder([
+          {
+            id: "a1",
+            kind: "ask",
+            question,
+            resolved: false,
+            closed: { reason },
+          },
+        ])}
+      />,
+    );
+    expect(screen.getByTestId("question-closed")).toBeInTheDocument();
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText("Yes, make this change")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
   });
 
   it("shows an answer the server did not take as failed with its reason, never with the accepted check", () => {

@@ -1,0 +1,727 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.infobip.com/docs/api",
+    "sha256": "19e9156cf8244c143bf461b010e6bea7631619dba961bafb36b28b573ae4c43f"
+  },
+  "tools": [
+    {
+      "name": "list_ib_sms_bulks",
+      "title": "List Infobip ib sms bulks",
+      "description": "Retrieve a paginated list of ib sms bulks from Infobip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sms/2/text/advanced"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ib sms bulks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ib_sms_bulk",
+      "title": "Get Infobip ib sms bulk",
+      "description": "Fetch full details for one Infobip ib sms bulk by bulk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sms/2/text/advanced/{bulk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bulk_id": {
+            "type": "string",
+            "description": "Infobip ib sms bulk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "bulk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ib_sms_bulk",
+      "title": "Create Infobip ib sms bulk",
+      "description": "Create a new ib sms bulk record in Infobip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sms/2/text/advanced"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "description": "SMS destination and text objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ib_sms_bulk",
+      "title": "Update Infobip ib sms bulk",
+      "description": "Update fields on an existing Infobip ib sms bulk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sms/2/text/advanced/{bulk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bulk_id": {
+            "type": "string",
+            "description": "Infobip ib sms bulk identifier"
+          },
+          "messages": {
+            "type": "array",
+            "description": "SMS destination and text objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "bulk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ib_people",
+      "title": "List Infobip ib people",
+      "description": "Retrieve a paginated list of ib people from Infobip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/people/2/persons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ib people per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ib_person",
+      "title": "Get Infobip ib person",
+      "description": "Fetch full details for one Infobip ib person by person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/people/2/persons/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Infobip ib person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ib_person",
+      "title": "Create Infobip ib person",
+      "description": "Create a new ib person record in Infobip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/people/2/persons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "contact_information": {
+            "type": "object",
+            "description": "Phone and email arrays"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "first_name",
+          "contact_information"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ib_person",
+      "title": "Update Infobip ib person",
+      "description": "Update fields on an existing Infobip ib person.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/people/2/persons/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Infobip ib person identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "contact_information": {
+            "type": "object",
+            "description": "Phone and email arrays"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ib_person",
+      "title": "Delete Infobip ib person",
+      "description": "Permanently delete a ib person from Infobip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/people/2/persons/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Infobip ib person identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tfa_apps",
+      "title": "List Infobip tfa apps",
+      "description": "Retrieve a paginated list of tfa apps from Infobip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2fa/2/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tfa apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tfa_app",
+      "title": "Get Infobip tfa app",
+      "description": "Fetch full details for one Infobip tfa app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2fa/2/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Infobip tfa app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tfa_app",
+      "title": "Create Infobip tfa app",
+      "description": "Create a new tfa app record in Infobip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2fa/2/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "2FA verification app name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tfa_app",
+      "title": "Update Infobip tfa app",
+      "description": "Update fields on an existing Infobip tfa app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2fa/2/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Infobip tfa app identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "2FA verification app name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_voice_ivrs",
+      "title": "List Infobip voice ivrs",
+      "description": "Retrieve a paginated list of voice ivrs from Infobip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/voice/ivr/1/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum voice ivrs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_voice_ivr",
+      "title": "Get Infobip voice ivr",
+      "description": "Fetch full details for one Infobip voice ivr by scenario_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/voice/ivr/1/scenarios/{scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "description": "Infobip voice ivr identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_voice_ivr",
+      "title": "Create Infobip voice ivr",
+      "description": "Create a new voice ivr record in Infobip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/voice/ivr/1/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Interactive Voice Response flow"
+          },
+          "script": {
+            "type": "array",
+            "description": "IVR JSON script steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "name",
+          "script"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_voice_ivr",
+      "title": "Update Infobip voice ivr",
+      "description": "Update fields on an existing Infobip voice ivr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/voice/ivr/1/scenarios/{scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "description": "Infobip voice ivr identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Interactive Voice Response flow"
+          },
+          "script": {
+            "type": "array",
+            "description": "IVR JSON script steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_voice_ivr",
+      "title": "Delete Infobip voice ivr",
+      "description": "Permanently delete a voice ivr from Infobip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/voice/ivr/1/scenarios/{scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "description": "Infobip voice ivr identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_infobip_whatsapp_tpl",
+      "title": "Send Infobip WhatsApp template",
+      "description": "Deliver an approved WhatsApp Business template message via Infobip CPaaS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/whatsapp/1/message/template"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "description": "WhatsApp template message payloads",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_infobip_2fa_pin",
+      "title": "Verify Infobip 2FA PIN token",
+      "description": "Validate an SMS or voice PIN entered by a user against a PIN ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2fa/2/pin/{pin_id}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pin_id": {
+            "type": "string",
+            "description": "PIN request ID"
+          },
+          "pin": {
+            "type": "string",
+            "description": "User entered digits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infobip.com",
+        "required": [
+          "pin_id",
+          "pin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

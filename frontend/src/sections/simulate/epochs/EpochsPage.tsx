@@ -9,6 +9,7 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import ErrorState from "src/components/error-state";
 import ListToolbar from "src/components/list-toolbar";
 import PageHeader from "src/components/page-header";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
@@ -23,6 +24,8 @@ import {
   STATUS_OPTIONS,
 } from "src/sections/simulate/environments/workspace/improvements/fixRunView";
 
+import VerifyChangeDrawer from "src/sections/simulate/environments/workspace/improvements/VerifyChangeDrawer";
+
 import EpochsTable from "./EpochsTable";
 import NewEpochDrawer from "./NewEpochDrawer";
 import { type EpochGroup, groupByEnvironment } from "./epochGroups";
@@ -32,10 +35,11 @@ const EPOCHS_COPY = {
   subtitle: "Every epoch across your environments.",
   search: "Search by environment or agent",
   allEnvironments: "All environments",
+  verifyChange: "Verify a change",
   newEpoch: "New epoch",
   empty: "No epochs yet. Start one with New epoch.",
   emptyFiltered: "Nothing matches.",
-  failed: "Could not load the epochs. Reload the page to try again.",
+  failed: "We couldn't load the epochs. Try again in a moment.",
 };
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -106,6 +110,7 @@ export default function EpochsPage() {
     setTyped(urlSearch);
   }, [urlSearch]);
   const [creating, setCreating] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const search = useDebounce(typed, SEARCH_DEBOUNCE_MS).trim();
   const option =
     STATUS_OPTIONS.find((o) => o.value === status) ?? STATUS_OPTIONS[0];
@@ -121,6 +126,7 @@ export default function EpochsPage() {
     environments: listed,
     isLoading,
     error,
+    refetch,
   } = useWorkspaceFixRuns({
     envId,
     page,
@@ -198,7 +204,7 @@ export default function EpochsPage() {
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifer-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.subtitle" }}
                   />
                 </InputAdornment>
@@ -267,28 +273,43 @@ export default function EpochsPage() {
           <Box sx={{ flex: 1 }} />
           <Button
             size="small"
+            variant="outlined"
+            startIcon={<Iconify icon="solar:check-circle-linear" width={14} />}
+            onClick={() => setVerifying(true)}
+            data-testid="epochs-page-verify-change"
+          >
+            {EPOCHS_COPY.verifyChange}
+          </Button>
+          <Button
+            size="small"
             variant="contained"
             color="primary"
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             onClick={() => setCreating(true)}
           >
             {EPOCHS_COPY.newEpoch}
           </Button>
         </ListToolbar>
-        <EpochsTable
-          groups={groups}
-          grouped={grouped}
-          agentTypes={agentTypes}
-          backTo={backTo}
-          isLoading={isLoading}
-          emptyMessage={
-            error && !isNotFound(error)
-              ? EPOCHS_COPY.failed
-              : filtering
-                ? EPOCHS_COPY.emptyFiltered
-                : EPOCHS_COPY.empty
-          }
-        />
+        {error && !isNotFound(error) && fixes.length === 0 ? (
+          <ErrorState
+            role="alert"
+            title="Couldn't load epochs"
+            detail={EPOCHS_COPY.failed}
+            onRetry={() => refetch?.()}
+            sx={{ flex: 1 }}
+          />
+        ) : (
+          <EpochsTable
+            groups={groups}
+            grouped={grouped}
+            agentTypes={agentTypes}
+            backTo={backTo}
+            isLoading={isLoading}
+            emptyMessage={
+              filtering ? EPOCHS_COPY.emptyFiltered : EPOCHS_COPY.empty
+            }
+          />
+        )}
         {count > 0 && (
           <DataTablePagination
             page={page}
@@ -309,6 +330,14 @@ export default function EpochsPage() {
         <NewEpochDrawer
           open
           onClose={() => setCreating(false)}
+          backTo={backTo}
+        />
+      )}
+      {verifying && (
+        <VerifyChangeDrawer
+          open
+          onClose={() => setVerifying(false)}
+          initialEnvId={envId || undefined}
           backTo={backTo}
         />
       )}

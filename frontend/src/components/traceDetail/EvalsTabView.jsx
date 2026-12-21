@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Chip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import Iconify from "src/components/iconify";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { enqueueSnackbar } from "notistack";
@@ -10,6 +10,7 @@ import EvalErrorLocalization from "./EvalErrorLocalization";
 import EvalStatusIndicator from "src/components/eval/EvalStatusIndicator";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { EVAL_STATUS, getEvalNonScoreStatus } from "src/utils/evalStatus";
+import { evalVerdict } from "./evalVerdict";
 
 // Kept locally so callers that don't supply an onFixWithFalcon handler still
 // see the informational toast — preserves pre-integration behavior.
@@ -83,7 +84,8 @@ export function collectAllEvalsFromEntry(entry) {
 // to the textual label so we still hide Fix on those. Anything else (null
 // score, arbitrary label) is treated as not-passed and keeps the button.
 const isPassedEval = (ev) => {
-  if (ev?.score != null) return ev.score >= 50;
+  const verdict = evalVerdict(ev);
+  if (verdict !== null) return verdict;
   const rawLabel = (ev?.score_label || "").trim();
   const numericLabel = parseFloat(rawLabel.replace(/%$/, ""));
   if (Number.isFinite(numericLabel)) return numericLabel >= 50;
@@ -266,7 +268,7 @@ const EvalTableRow = ({
                   ? "solar:alt-arrow-down-linear"
                   : "solar:alt-arrow-right-linear"
               }
-              width={14}
+              width={13}
               color="text.disabled"
             />
           )}
@@ -286,7 +288,7 @@ const EvalTableRow = ({
           }}
         >
           <OverflowTooltip title={evalName}>
-            <Typography noWrap sx={{ fontSize: 12, fontWeight: 500 }}>
+            <Typography noWrap sx={{ fontSize: 11, fontWeight: 500 }}>
               {evalName}
             </Typography>
           </OverflowTooltip>
@@ -355,10 +357,17 @@ const EvalTableRow = ({
               variant="badge"
               dot={false}
             />
+          ) : typeof ev.passed === "boolean" ? (
+            <StatusBadge
+              role={ev.passed ? "success" : "danger"}
+              label={scoreLabel}
+              variant="badge"
+              dot={false}
+            />
           ) : (
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.primary",
                 fontVariantNumeric: "tabular-nums",
               }}
@@ -373,7 +382,7 @@ const EvalTableRow = ({
           <OverflowTooltip title={ev.spanName || ""}>
             <Typography
               noWrap
-              sx={{ ...layout.span, fontSize: 12, color: "text.secondary" }}
+              sx={{ ...layout.span, fontSize: 11, color: "text.secondary" }}
             >
               {ev.spanName || ""}
             </Typography>
@@ -395,7 +404,7 @@ const EvalTableRow = ({
               <Button
                 size="small"
                 variant="text"
-                startIcon={<Iconify icon="solar:eye-linear" width={12} />}
+                startIcon={<Iconify icon="solar:eye-linear" width={11} />}
                 onClick={(e) => {
                   e.stopPropagation();
                   onSelectSpan(ev.spanId);
@@ -427,7 +436,7 @@ const EvalTableRow = ({
           {explanation && (
             <Box
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.secondary",
                 lineHeight: 1.6,
                 "& p": { m: 0, mb: 0.5 },
@@ -438,7 +447,7 @@ const EvalTableRow = ({
                   bgcolor: (theme) => alpha(theme.palette.text.disabled, 0.15),
                   px: 0.5,
                   borderRadius: "4px",
-                  fontSize: 12,
+                  fontSize: 11,
                 },
               }}
             >
@@ -474,7 +483,7 @@ const EvalTableRow = ({
               size="small"
               variant="outlined"
               startIcon={
-                <Iconify icon="solar:stars-minimalistic-linear" width={14} />
+                <Iconify icon="solar:stars-minimalistic-linear" width={13} />
               }
               onClick={(e) => {
                 e.stopPropagation();
@@ -600,16 +609,17 @@ const EvalsTabView = ({
     />
   );
 
+  const counted = useMemo(() => list.filter((e) => !e.removed), [list]);
   const totalPass = useMemo(
-    () => list.filter((e) => e.score != null && e.score >= 50).length,
-    [list],
+    () => counted.filter((e) => evalVerdict(e) === true).length,
+    [counted],
   );
   const totalFail = useMemo(
-    () => list.filter((e) => e.score != null && e.score < 50).length,
-    [list],
+    () => counted.filter((e) => evalVerdict(e) === false).length,
+    [counted],
   );
   const passRate =
-    list.length > 0 ? Math.round((totalPass / list.length) * 100) : 0;
+    counted.length > 0 ? Math.round((totalPass / counted.length) * 100) : 0;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -627,10 +637,10 @@ const EvalsTabView = ({
       <Box sx={{ textAlign: "center", py: 4, px: 2, color: "text.secondary" }}>
         <Iconify
           icon="solar:chart-2-linear"
-          width={32}
+          width={29}
           sx={{ mb: 1, opacity: 0.4 }}
         />
-        <Typography variant="body2" fontSize={12}>
+        <Typography variant="body2" fontSize={11}>
           {emptyMessage || "No evaluations available"}
         </Typography>
       </Box>
@@ -659,13 +669,13 @@ const EvalsTabView = ({
                 mb: 0.5,
               }}
             >
-              <Typography sx={{ fontSize: 12, fontWeight: 600 }}>
-                {totalPass}/{list.length} passed
+              <Typography sx={{ fontSize: 11, fontWeight: 600 }}>
+                {totalPass}/{counted.length} passed
               </Typography>
               {totalFail > 0 && (
                 <Typography
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "error.main",
                     fontWeight: 500,
                     bgcolor: (theme) => alpha(theme.palette.error.main, 0.08),
@@ -714,7 +724,7 @@ const EvalsTabView = ({
             size="small"
             variant="outlined"
             startIcon={
-              <Iconify icon="solar:stars-minimalistic-linear" width={14} />
+              <Iconify icon="solar:stars-minimalistic-linear" width={13} />
             }
             onClick={() => {
               if (onFixWithFalcon) {
@@ -763,7 +773,7 @@ const EvalsTabView = ({
         >
           <Iconify
             icon="solar:magnifier-linear"
-            width={12}
+            width={11}
             color="text.disabled"
           />
           <Box
@@ -775,7 +785,7 @@ const EvalsTabView = ({
               border: "none",
               outline: "none",
               flex: 1,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               bgcolor: "transparent",
               py: 0.15,
@@ -801,11 +811,11 @@ const EvalsTabView = ({
           >
             <Iconify
               icon="solar:add-circle-linear"
-              width={14}
+              width={13}
               color="text.disabled"
             />
             <Typography
-              sx={{ fontSize: 12, fontWeight: 500, color: "text.disabled" }}
+              sx={{ fontSize: 11, fontWeight: 500, color: "text.disabled" }}
             >
               Add Evals
             </Typography>
@@ -816,7 +826,7 @@ const EvalsTabView = ({
                 borderRadius: "4px",
                 bgcolor: (theme) => alpha(theme.palette.success.main, 0.16),
                 color: "success.dark",
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 letterSpacing: 0.2,
                 lineHeight: 1.5,
@@ -855,7 +865,7 @@ const EvalsTabView = ({
             sx={{
               ...layout.name,
               position: "relative",
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.secondary",
               display: "flex",
@@ -867,7 +877,7 @@ const EvalsTabView = ({
               overflow: "hidden",
             }}
           >
-            <Iconify icon="solar:check-circle-linear" width={12} />
+            <Iconify icon="solar:check-circle-linear" width={11} />
             Evaluation metric
             {resizeHandle("name")}
           </Typography>
@@ -880,7 +890,7 @@ const EvalsTabView = ({
             sx={{
               ...layout.score,
               position: "relative",
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.secondary",
               pl: 0.5,
@@ -900,7 +910,7 @@ const EvalsTabView = ({
               sx={{
                 ...layout.span,
                 position: "relative",
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: "text.secondary",
                 pl: 0.5,

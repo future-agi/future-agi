@@ -188,6 +188,7 @@ export const REVIEW_REFUSALS = Object.freeze({
   change_not_found: { status: 404, details: ["id"] },
   decision_invalid: { status: 400 },
   draft_changed: { status: 409, details: ["piece"] },
+  draft_busy: { status: 409 },
   draft_stale: { status: 409, details: ["piece"] },
   review_stale: { status: 409, details: ["changes"] },
   review_undecided: { status: 409, details: ["changes"] },
@@ -197,4 +198,5 @@ export const REVIEW_REFUSALS = Object.freeze({
   rebuild_running: { status: 409, details: ["piece"] },
   draft_not_runnable: { status: 422, details: ["piece"] },
   authoring_incomplete: { status: 422 },
+  version_storage_unavailable: { status: 503 },
 });

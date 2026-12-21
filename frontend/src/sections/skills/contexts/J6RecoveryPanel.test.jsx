@@ -1,3 +1,5 @@
+let issueState = {};
+import { AUTH_REPLAY_MASK_CLASS, REPLAY_BLOCK_CLASS, maskReplayInput } from 'src/utils/sessionReplayPolicy';
 /* eslint-disable react/prop-types -- Test doubles mirror the real component props. */
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -51,10 +53,11 @@ vi.mock("src/api/skills/j6-recovery", () => ({
   DESCRIPTOR_PATH: ".futureagi/context.json",
   usePreviewRecoveryRelease: () => ({ mutate: previewMutate, ...previewState }),
   useSubmitRecoveryRequest: () => ({ mutate: submitMutate, ...submitState }),
-  useIssueRecoveryCredential: () => ({}),
+  useIssueRecoveryCredential: () => issueState,
 }));
 
 beforeEach(() => {
+  issueState = {};
   vi.useFakeTimers();
   refresh.mockClear();
   enqueueSnackbar.mockClear();
@@ -1116,4 +1119,21 @@ it('says a resumed approval that no longer applies has changed, instead of promi
   expect(screen.queryByText(/It shows the change for you to confirm/)).toBeNull();
   expect(screen.getByText(/it has changed since it was sent, or moving production needs someone else/)).toBeVisible();
   expect(screen.getByRole('link', { name: 'Open request' })).toBeVisible();
+});
+
+it('masks and blocks the issued one-time credential field from session replay', () => {
+  recovery = {
+    cohort: failedCohort,
+    releaseRevision: 8,
+    canIssueCredentials: true,
+    candidates: suggestedCandidates.map((row) => ({ ...row, isProduction: row.id === 'v1-id' })),
+  };
+  issueState = { isPending: false, data: { secret: 'ctx-once-credential-value' } };
+  render(<J6RecoveryPanel contextId="ctx" contextName="Support policy" />);
+  const input = screen.getByLabelText('New credential (shown once)');
+  expect(input).toHaveValue('ctx-once-credential-value');
+  expect(input).toHaveAttribute('readonly');
+  expect(input.closest(`.${AUTH_REPLAY_MASK_CLASS}`)).not.toBeNull();
+  expect(input.closest(`.${REPLAY_BLOCK_CLASS}`)).not.toBeNull();
+  expect(maskReplayInput(input.value, input)).toBe('*'.repeat('ctx-once-credential-value'.length));
 });

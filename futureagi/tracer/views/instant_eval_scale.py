@@ -3,7 +3,8 @@ Instant eval at any size: from a view of 100 rows to one of 100,000.
 
 POST /tracer/instant-eval/estimate/  how many rows a view holds and what reading
                                      a sample or all of them would cost
-POST /tracer/instant-eval/start/     start a run over a view (or rows handed over)
+POST /tracer/instant-eval/start/     start a run over a view (or rows handed over,
+                                     or a topic's units)
 GET  /tracer/instant-eval/summary/   everything the charts draw, as counts
 GET/POST /tracer/instant-eval/rows/   one page of rows, filtered like the charts
 GET/POST /tracer/instant-eval/export/ every row the filter selects, as CSV
@@ -24,6 +25,8 @@ import hashlib
 import json
 import math
 import time
+import uuid
+from typing import NamedTuple, TypedDict
 
 import structlog
 from django.conf import settings
@@ -31,7 +34,6 @@ from django.core.cache import cache
 from django.core.exceptions import TooManyFieldsSent
 from django.db import transaction
 from django.db.models import F
-from django.http import StreamingHttpResponse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.gzip import gzip_page
@@ -42,6 +44,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import workspace_read_only
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    stream_while_member,
+)
+from tfc.routers import force_primary
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -56,14 +63,17 @@ from tracer.models.eval_task import (
 from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger
 from tracer.models.project import Project
+from tracer.selectors.eval_tasks.scope import public_eval_config_scope
 from tracer.serializers.filters import SessionFilterListField
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_summary as summary_service
 from tracer.services import instant_eval_users as users_service
+from tracer.services import instant_eval_version_split as version_split
 from tracer.services.instant_eval_rows import is_instant_task as _is_instant_task
 from tracer.services.instant_eval_run import (
     ACTIVE,
     DEFAULT_SAMPLE,
+    FINISHED_SUMMARY_TTL,
     MAX_QUESTIONS,
     STALL_CHECK_TTL,
     STALLED,
@@ -82,10 +92,16 @@ from tracer.services.instant_eval_run import (
     _view,
     _workflow_gone,
     check_credits,
+    compute_split,
     compute_summary,
     credits_per_answer,
     max_rows,
+    summary_finished,
     with_primary_evals,
+)
+from tracer.services.instant_eval_topic_scope import (
+    TopicScopeError,
+    resolve_topic_scope,
 )
 from tracer.services.user_filter_capabilities import (
     validate_users_filter_capabilities,
@@ -111,6 +127,14 @@ MAX_COMPACT_PAGE = 1500
 
 def confirm_rows() -> int:
     return int(getattr(settings, "INSTANT_EVAL_CONFIRM_ROWS", 5_000))
+
+
+def row_count_allowed(rows: int) -> bool:
+    return 0 < rows <= max_rows()
+
+
+def row_count_needs_confirm(rows: int) -> bool:
+    return rows > confirm_rows()
 
 
 def max_active() -> int:
@@ -197,7 +221,31 @@ LIMIT_ERRORS = {
 }
 
 
+# The units a topic is asked about by: the ones Topics counts.
+TOPIC_UNITS = ("sessions", "traces")
+WINDOW_COLUMNS = ("created_at", "start_time")
+
+
+def _is_window_filter(item) -> bool:
+    """The view's date window: a created_at (or start_time) "between"."""
+    if not isinstance(item, dict):
+        return False
+    config = item.get("filter_config")
+    return (
+        item.get("column_id") in WINDOW_COLUMNS
+        and isinstance(config, dict)
+        and config.get("filter_op") == "between"
+    )
+
+
 # ─── Serializers ─────────────────────────────────────────────────────────────
+class InstantEvalTopicScopeSerializer(serializers.Serializer):
+    # A topic of the project's Topics, in its lens. A merged topic is read as
+    # the topic it went into.
+    lens = serializers.CharField(max_length=64)
+    topic_id = serializers.UUIDField()
+
+
 class InstantEvalScopeSerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     unit = serializers.ChoiceField(choices=UNITS)
@@ -230,9 +278,14 @@ class InstantEvalScopeSerializer(serializers.Serializer):
     # The Users view's search text: a user question reads only the users it
     # finds.
     search = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    # Every unit Topics put in this topic in the view's window, resolved here
+    # rather than handed over by id. Only the window applies to it.
+    topic = InstantEvalTopicScopeSerializer(required=False, allow_null=True)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        if attrs.get("topic"):
+            self._validate_topic(attrs)
         if attrs["unit"] != "users" and (attrs.get("search") or "").strip():
             raise serializers.ValidationError(
                 {"search": "Search text only narrows a question about users."}
@@ -248,6 +301,27 @@ class InstantEvalScopeSerializer(serializers.Serializer):
         if problem := rows_service.window_problem(attrs.get("filters") or []):
             raise serializers.ValidationError(problem)
         return attrs
+
+    @staticmethod
+    def _validate_topic(attrs) -> None:
+        """A topic is read whole in a date window: no rows handed over, no
+        search and no filter but the window, as Topics counts it."""
+        if attrs.get("ids"):
+            raise serializers.ValidationError(
+                {"ids": "Ask about a topic or about rows handed over, not both."}
+            )
+        if (attrs.get("search") or "").strip():
+            raise serializers.ValidationError(
+                {"search": "Search text doesn't narrow a topic."}
+            )
+        if attrs["unit"] not in TOPIC_UNITS:
+            raise serializers.ValidationError(
+                {"unit": "A topic is asked about by sessions or traces."}
+            )
+        if not all(_is_window_filter(item) for item in attrs.get("filters") or []):
+            raise serializers.ValidationError(
+                {"filters": "A topic's sessions are read by date only."}
+            )
 
 
 class InstantEvalEstimateRequestSerializer(InstantEvalScopeSerializer):
@@ -361,6 +435,19 @@ class InstantEvalRunQuerySerializer(serializers.Serializer):
     )
     # The viewer's IANA time zone: every time bucket is local to it.
     tz = serializers.CharField(max_length=64, required=False, default="UTC")
+
+
+class InstantEvalSummaryQuerySerializer(InstantEvalRunQuerySerializer):
+    # {"by": "model" | "prompt_version" | "window", "value"?, "at"?} as JSON:
+    # the run's answers split in two as well (a run seeded from a change
+    # explanation asks for it).
+    split = serializers.CharField(max_length=1000, required=False, allow_blank=True)
+
+    def validate_split(self, value):
+        try:
+            return summary_service.parse_split(value)
+        except summary_service.BadFilter as exc:
+            raise serializers.ValidationError(str(exc)) from None
 
 
 class InstantEvalGroupListField(serializers.ListField):
@@ -482,6 +569,9 @@ class InstantEvalSummarySerializer(serializers.Serializer):
     cross = serializers.JSONField()
     # A user question's sessions read, behind its users; null otherwise.
     sessions_read = serializers.IntegerField(allow_null=True, required=False)
+    # Only when asked for: {"by", "value", "at", "available", "with",
+    # "without"}, each side {"n", "answers"}; the sides add up to the run.
+    split = serializers.JSONField(required=False)
 
 
 class InstantEvalSummaryResponseSerializer(serializers.Serializer):
@@ -685,8 +775,8 @@ def _choice(
         "rows_to_read": rows,
         "credits_estimate": credits,
         "seconds_estimate": _seconds(rows, questions),
-        "needs_confirm": rows > confirm_rows(),
-        "allowed": 0 < rows <= max_rows() and not limited,
+        "needs_confirm": row_count_needs_confirm(rows),
+        "allowed": row_count_allowed(rows) and not limited,
         "credit_limited": limited,
     }
 
@@ -861,21 +951,53 @@ def _start_workflow_on_commit(task, *, replace: bool) -> None:
             start_eval_task_workflow_sync(task, replace_existing=replace)
         except Exception:
             logger.exception("instant_eval_workflow_start_failed", task_id=str(task.id))
-            EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.FAILED)
+            # A failed dispatch never reached selection: drop any older reason.
+            EvalTask.objects.filter(id=task.id).update(
+                status=EvalTaskStatus.FAILED, failure_reason=None
+            )
 
     transaction.on_commit(start)
 
 
+class ResolvedScope(NamedTuple):
+    population: rows_service.Population
+    # The rows read by id: handed over, or a topic's units.
+    ids: list[str] | None
+    # A topic's {lens, topic_id, name}, when the question is about one.
+    topic: dict[str, str] | None
+
+
 def _resolve_scope(
-    request, data, *, finish: bool = False
-) -> tuple[rows_service.Population, list[str] | None]:
-    """The view's population: the handed-over ids, or the grid's own count.
-    Users handed over keep the view's window: their sessions are read in it."""
+    request, data, project, *, finish: bool = False, topic_ids: bool = True
+) -> ResolvedScope:
+    """The view's population: the handed-over ids, a topic's units in the
+    view's window, or the grid's own count. Users handed over keep the view's
+    window: their sessions are read in it. ``topic_ids`` False counts a
+    topic's units without reading their ids."""
     from tracer.services.filter_principal_context import (
         bind_request_my_annotations_principal,
     )
 
     unit = data["unit"]
+    topic = data.get("topic")
+    if topic:
+        window, since, until = rows_service._frozen_filters(
+            list(data.get("filters") or []), rows_service.ROW_TYPE[unit]
+        )
+        scope = resolve_topic_scope(
+            request,
+            project,
+            unit,
+            lens=topic["lens"],
+            topic_id=str(topic["topic_id"]),
+            window=(since, until),
+            limit=max_rows() if topic_ids else 0,
+        )
+        return ResolvedScope(
+            rows_service.Population(scope.count, False, since, until, window),
+            scope.unit_ids,
+            scope.ref(),
+        )
     ids = data.get("ids")
     if ids:
         ids = list(dict.fromkeys(str(i) for i in ids if i))
@@ -885,7 +1007,9 @@ def _resolve_scope(
             pinned, start, end = rows_service._frozen_filters(
                 list(data.get("filters") or []), rows_service.ROW_TYPE[unit]
             )
-        return rows_service.Population(len(ids), False, start, end, pinned), ids
+        return ResolvedScope(
+            rows_service.Population(len(ids), False, start, end, pinned), ids, None
+        )
     filters = bind_request_my_annotations_principal(
         request, list(data.get("filters") or [])
     )
@@ -896,7 +1020,11 @@ def _resolve_scope(
         search=data.get("search"),
         finish=finish,
     )
-    return population, None
+    return ResolvedScope(population, None, None)
+
+
+def _topic_refusal(gm, refused: TopicScopeError):
+    return gm.custom_error_response(refused.status, str(refused), code=refused.code)
 
 
 def _window(population: rows_service.Population) -> dict:
@@ -926,7 +1054,12 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
             return self._gm.not_found("Project not found")
         unit = data["unit"]
         try:
-            population, ids = _resolve_scope(request, data)
+            # A topic is counted here; its ids are read when a run starts.
+            population, ids, topic = _resolve_scope(
+                request, data, project, topic_ids=False
+            )
+        except TopicScopeError as scope_error:
+            return _topic_refusal(self._gm, scope_error)
         except rows_service.PopulationUnavailable as exc:
             return self._gm.custom_error_response(
                 422, str(exc), code="population_unavailable"
@@ -936,6 +1069,8 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
             return self._gm.custom_error_response(
                 503, "The view can't be counted right now. Please retry."
             )
+        # Rows handed over are read whole; a topic, like a view, is sampled.
+        sampleable = not ids or topic is not None
         count, lower = population.count, population.lower_bound
         questions = data.get("questions") or 1
         size = data.get("sample_size")
@@ -957,8 +1092,8 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
         left = _credits_left(refused, ceiling)
         blocked = _blocked(refused, ceiling)
         fits = None if blocked else _fits(left, unit, questions, count, rate)
-        default = DEFAULT_SAMPLE if count > DEFAULT_SAMPLE and not ids else None
-        sizes = [s for s in SAMPLE_SIZES if s < count] if not ids else []
+        default = DEFAULT_SAMPLE if count > DEFAULT_SAMPLE and sampleable else None
+        sizes = [s for s in SAMPLE_SIZES if s < count] if sampleable else []
         choices = [
             _choice(unit, count, s, questions, rate, left, blocked) for s in sizes
         ] + [_choice(unit, count, None, questions, rate, left, blocked)]
@@ -998,7 +1133,7 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
                 "credit_max_sample": fits,
                 "window": _window(population),
                 "sample_error": (
-                    None if ids else _sample_error(unit, size, count, lower)
+                    _sample_error(unit, size, count, lower) if sampleable else None
                 ),
             }
         )
@@ -1029,7 +1164,12 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
         configs = {
             str(c.id): c
             for c in CustomEvalConfig.objects.using("default")
-            .filter(id__in=wanted, project=project, deleted=False)
+            .filter(
+                public_eval_config_scope(request),
+                id__in=wanted,
+                project=project,
+                deleted=False,
+            )
             .select_related("eval_template")
         }
         if len(configs) != len(set(wanted)) or not all(
@@ -1043,7 +1183,9 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             return _busy_response(self._gm, active)
         try:
             # Every user the view lists is counted before a run starts.
-            population, ids = _resolve_scope(request, data, finish=True)
+            population, ids, topic = _resolve_scope(request, data, project, finish=True)
+        except TopicScopeError as scope_error:
+            return _topic_refusal(self._gm, scope_error)
         except users_service.UsersCountIncomplete as exc:
             # What was counted is kept: starting again carries on from there.
             return self._gm.custom_error_response(
@@ -1059,7 +1201,10 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
                 503, "The view can't be read right now. Please retry."
             )
         count, lower = population.count, population.lower_bound
-        size = None if ids else data.get("sample_size")
+        # Rows handed over are read whole. A topic's units are read like a
+        # view's: a hash-ordered sample of them, or every one.
+        sampleable = not ids or topic is not None
+        size = data.get("sample_size") if sampleable else None
         requested = count if size is None else min(size, count)
         questions = len(wanted)
         rows = _rows_for(unit, requested)
@@ -1071,7 +1216,7 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             return self._gm.custom_error_response(
                 400, refused["message"], code=SAMPLE_TOO_LARGE.lower()
             )
-        if rows > max_rows():
+        if not row_count_allowed(rows):
             return self._gm.custom_error_response(
                 400,
                 f"A run reads at most {max_rows():,} rows and this one would read {rows:,}. "
@@ -1089,7 +1234,7 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
                 self._gm, refused, credits, unit, questions, count, rate
             )
         confirmed = data.get("confirmed_rows")
-        if rows > confirm_rows() and (
+        if row_count_needs_confirm(rows) and (
             not data.get("confirm") or (confirmed is not None and rows > confirmed)
         ):
             return _confirm_response(self._gm, f"Reading {rows:,} rows", rows, credits)
@@ -1101,14 +1246,21 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             # The questions in the order they were asked.
             "instant_config_ids": [str(c.id) for c in ordered],
         }
-        if ids:
-            filters["instant_ids"] = ids
+        if ids or topic is not None:
+            filters["instant_ids"] = ids or []
+        label = (data.get("label") or "").strip()
+        if topic is not None:
+            # The run reads the topic as it stands now; it is named for it.
+            filters["instant_topic"] = topic
+            label = topic["name"]
         with transaction.atomic():
             # Two starts at once both passed the check above. The organization's
             # row lock serializes them, and the count is taken again under it.
             from accounts.models.organization import Organization
 
-            Organization.objects.select_for_update().filter(id=org.id).first()
+            Organization.objects.select_for_update(no_key=True).filter(
+                id=org.id
+            ).first()
             active = _active_runs(org)
             if len(active) >= max_active():
                 return _busy_response(self._gm, active)
@@ -1135,7 +1287,7 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
                 date_from=population.date_from,
                 date_to=population.date_to,
                 date_preset=data.get("date_preset"),
-                label=(data.get("label") or "").strip() or None,
+                label=label[:300] or None,
                 search=(data.get("search") or "").strip(),
                 population=count,
                 population_is_lower_bound=lower,
@@ -1179,11 +1331,17 @@ def _load(request, params, gm):
     return task, None
 
 
-def ensure_rows(task, unit: str) -> None:
-    """A run started before rows were stored (or by the plain eval-task API)
-    gets them on its first read: the ids it named, or the rows it answered."""
-    if InstantEvalRow.objects.filter(task_id=task.id).exists():
-        return
+# The read options a first read repeats in its write: ``versions`` only where
+# Ask's split by version is on, else none.
+class _FirstReadOptions(TypedDict, total=False):
+    versions: bool
+
+
+def _first_read_rows(task, unit: str):
+    """Fetch legacy facets before taking the project's deletion lock: the
+    ranked rows, their facets and the read options the write must repeat."""
+    if InstantEvalRow.objects.using("default").filter(task_id=task.id).exists():
+        return None
     row_type = rows_service.ROW_TYPE.get(unit, "traces")
     ids = _task_ids(task, unit)
     if not ids:
@@ -1202,43 +1360,73 @@ def ensure_rows(task, unit: str) -> None:
             .distinct()[:MAX_ANSWER_ROWS]
         ]
     if not ids:
-        return
-    facets = rows_service.read_facets(str(task.project_id), row_type, ids)
-    rows_service.write_rows(
-        task.id, unit, [(rid, i) for i, rid in enumerate(ids)], facets
+        return None
+    # One decision for both the read and the write, as a run's own read makes.
+    read: _FirstReadOptions = (
+        {"versions": True}
+        if version_split.enabled_for_id(task.project.organization_id)
+        else {}
     )
+    facets = rows_service.read_facets(str(task.project_id), row_type, ids, **read)
+    return [(rid, i) for i, rid in enumerate(ids)], facets, read
 
 
 # A rate the caller hasn't read: read only if it's needed.
 _UNREAD = object()
 
 
-def _prepared_run(task, params, rate=_UNREAD) -> InstantEvalRun:
-    """The run record, its rows and their answers in place. A task asked
-    before runs were recorded (or through the plain eval-task API) gets them
-    on its first read, its credits priced at ``rate``."""
-    run = _run_of(task)
-    if run is None:
-        if rate is _UNREAD:
-            rate = shown_credits_per_answer()
-        unit = _unit_of(task, None, params)
-        ensure_rows(task, unit)
-        stored = InstantEvalRow.objects.filter(task_id=task.id).count()
-        run, _ = InstantEvalRun.objects.get_or_create(
-            eval_task=task,
-            defaults={
-                "project_id": task.project_id,
-                "organization_id": task.project.organization_id,
-                "unit": unit,
-                "row_type": rows_service.ROW_TYPE.get(unit, "traces"),
-                "population": stored,
-                "rows_requested": stored,
-                "questions": task.evals.count() or 1,
-                "credits_estimate": _credits(stored, task.evals.count() or 1, rate)
-                or 0,
-            },
+def _prepared_run(task, params, rate=_UNREAD) -> InstantEvalRun | None:
+    """Prepare a legacy task on its first read, unless it has been deleted."""
+    run: InstantEvalRun | None = _run_of(task)
+    if run is not None:
+        return run
+    if rate is _UNREAD:
+        rate = shown_credits_per_answer()
+    unit = _unit_of(task, None, params)
+    rows = _first_read_rows(task, unit)
+    with force_primary(), transaction.atomic():
+        project = (
+            Project._base_manager.select_for_update(no_key=True, of=("self",))
+            .filter(pk=task.project_id, deleted=False)
+            .first()
         )
-        run = _run_of(task)
+        if project is None:
+            return None
+        # A concurrent first read may have finished while we fetched facets.
+        # Lock run before task, as Cancel and retention do.
+        run = (
+            InstantEvalRun.objects.select_for_update()
+            .filter(eval_task_id=task.pk)
+            .first()
+        )
+        live = EvalTask._base_manager.filter(pk=task.pk, project=project, deleted=False)
+        if not live.select_for_update(no_key=True).exists():
+            return None
+        if run is not None:
+            return run
+        if rows is not None:
+            ranked, facets, read = rows
+            rows_service.write_rows(task.id, unit, ranked, facets, **read)
+            # Retention can retire the task if its source changed or expired.
+            if not live.exists():
+                return None
+        stored = InstantEvalRow.objects.filter(task_id=task.id).count()
+        questions = task.evals.count() or 1
+        run = InstantEvalRun.objects.create(
+            eval_task=task,
+            project=project,
+            organization_id=project.organization_id,
+            unit=unit,
+            row_type=rows_service.ROW_TYPE.get(unit, "traces"),
+            population=stored,
+            rows_requested=stored,
+            questions=questions,
+            credits_estimate=_credits(stored, questions, rate) or 0,
+        )
+    # After commit: syncing every answer and analyzing can take long on a big
+    # run, and must not hold the project or task row locks that deletion and
+    # the control actions wait on.
+    _ensure_answers(run)
     return run
 
 
@@ -1279,6 +1467,124 @@ def _rows_left(task, run) -> int:
     return _unanswered_rows(run)
 
 
+# The splits of one run kept at a time (per answers version); more are
+# counted but not kept.
+SPLITS_KEPT_MAX = 32
+# How long one split count may hold its run's count slot.
+SPLIT_COUNT_LOCK_S = 30
+# New split counts of one run a minute, of every kind together.
+SPLIT_COUNTS_PER_MINUTE = 12
+
+
+def _split_key(task, run, view, split, versions: bool) -> str:
+    at = split.at.isoformat() if split.at else ""
+    raw = (
+        f"{task.id}:{run.answers_version}:{view.unit}:{','.join(view.config_ids)}:"
+        f"{view.tz.key}:{split.by}:{split.value or ''}:{at}:{int(versions)}"
+    )
+    return "ie-split:v3:" + hashlib.sha1(raw.encode()).hexdigest()
+
+
+def _kept_split(run, key: str, *, fresh: bool) -> dict | None:
+    """The summary and split counted together and kept under ``key`` (with
+    ``fresh``, only while a live run's count is still fresh)."""
+    entry = cache.get(key)
+    if not isinstance(entry, dict) or "payload" not in entry:
+        return None
+    status = entry["payload"]["status"]
+    if fresh and not summary_finished(status):
+        age = time.time() - entry["at"]
+        limit = (
+            STALL_CHECK_TTL
+            if status == STALLED
+            else _live_summary_age(run.rows_requested)
+        )
+        if age >= limit:
+            return None
+    return {**entry["payload"], "split": entry["split"]}
+
+
+def _keep_split(task, run, key: str, entry: dict) -> None:
+    """Keep a split with the summary it was counted with, up to
+    ``SPLITS_KEPT_MAX`` of them per run; a split no longer kept frees its
+    place. Called while holding the run's count slot."""
+    index = f"ie-split-keys:{task.id}:{run.answers_version}"
+    keys = cache.get(index) or []
+    if key not in keys:
+        if len(keys) >= SPLITS_KEPT_MAX:
+            keys = [k for k in keys if cache.has_key(k)]
+        if len(keys) >= SPLITS_KEPT_MAX:
+            return
+        keys = [*keys, key]
+        cache.set(index, keys, FINISHED_SUMMARY_TTL)
+    finished = summary_finished(entry["payload"]["status"])
+    cache.set(key, entry, FINISHED_SUMMARY_TTL if finished else 60)
+
+
+def _split_count_allowed(task) -> bool:
+    """Whether the run may count one more new split this minute."""
+    budget = f"ie-split-budget:{task.id}"
+    cache.add(budget, 0, 60)
+    try:
+        return cache.incr(budget) <= SPLIT_COUNTS_PER_MINUTE
+    except ValueError:
+        # The minute ended in between.
+        return True
+
+
+def _split_payload(task, run, view, questions, price, split):
+    """The summary with the run's answers split by ``split``, both from one
+    count, or None when the split can't be counted now and none is kept to
+    show: one split of a run is counted at a time, and at most
+    ``SPLIT_COUNTS_PER_MINUTE`` a minute. Only a prompt version split asks
+    whether the split by version is on."""
+    versions = split.by == "prompt_version" and version_split.enabled_for_id(
+        run.organization_id, run.created_by_id or None
+    )
+    key = _split_key(task, run, view, split, versions)
+    kept = _kept_split(run, key, fresh=True)
+    if kept is not None:
+        return kept
+    lock = f"ie-split-lock:{task.id}"
+    token = uuid.uuid4().hex
+    if not cache.add(lock, token, SPLIT_COUNT_LOCK_S):
+        return _kept_split(run, key, fresh=False)
+    try:
+        if not _split_count_allowed(task):
+            return _kept_split(run, key, fresh=False)
+        payload, found, at = compute_split(
+            task, run, view, questions, price, split, versions=versions
+        )
+        # Kept under the answers version it was counted at: copying the
+        # answers over first moves it on.
+        key = _split_key(task, run, view, split, versions)
+        _keep_split(task, run, key, {"payload": payload, "split": found, "at": at})
+    finally:
+        # Only this count's own slot: past its time it may be another's.
+        if cache.get(lock) == token:
+            cache.delete(lock)
+    return {**payload, "split": found}
+
+
+def _can_read_workspace(user, project) -> bool:
+    """Whether ``user`` may read the project's workspace (else its
+    organization's default one); with neither, only a user who reads every
+    workspace of the organization may."""
+    from accounts.models.workspace import Workspace
+
+    workspace = project.workspace
+    if workspace is None:
+        workspace = Workspace.objects.filter(
+            organization_id=project.organization_id, is_default=True, is_active=True
+        ).first()
+    # Both checks return a bool (``accounts.models.user``); the locals say so.
+    if workspace is None:
+        global_access: bool = user.has_global_workspace_access(project.organization)
+        return global_access
+    can_access: bool = user.can_access_workspace(workspace)
+    return can_access
+
+
 # Hundreds of KB of counts every 2 s compress about tenfold.
 @method_decorator(gzip_page, name="dispatch")
 class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
@@ -1286,21 +1592,29 @@ class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
     _gm = GeneralMethods()
 
     @validated_request(
-        query_serializer=InstantEvalRunQuerySerializer,
+        query_serializer=InstantEvalSummaryQuerySerializer,
         responses={200: InstantEvalSummaryResponseSerializer, **ERRORS},
     )
     def get(self, request):
         """Everything the Ask page's charts draw for one run, as counts:
         progress, answer totals, a timeline in the viewer's time zone, and the
-        counts per day, hour, user, model, turns and error."""
+        counts per day, hour, user, model, turns and error. With ``split``,
+        also the answers of the run's rows of a model, a prompt version or a
+        window against the rest."""
         params = request.validated_query_data
         task, error = _load(request, params, self._gm)
         if error:
             return error
+        # The run is read only by someone who may read its project's
+        # workspace, before anything is prepared or read from the cache.
+        if not _can_read_workspace(request.user, task.project):
+            return self._gm.not_found("Project not found")
         # Read once per poll: the run's credits and what it has used so far.
         price = shown_credits_per_answer()
         try:
             run = _prepared_run(task, params, price)
+            if run is None:
+                return self._gm.not_found("Eval task not found")
             view, questions = _view(task, run, params)
         except summary_service.BadFilter as exc:
             return self._gm.bad_request(str(exc))
@@ -1315,6 +1629,9 @@ class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
             InstantEvalRun.objects.filter(id=run.id).update(last_tz=view.tz.key)
         status = _status(task, run)
         live = status in ACTIVE
+        split = params.get("split")
+        if split is not None:
+            return self._split(request, task, run, view, questions, price, split)
         # A finished run's summary never changes. A live run is counted again
         # at most every few seconds, shared by everyone watching it, so
         # polling costs one count per window, not one per poll.
@@ -1350,6 +1667,21 @@ class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
         finally:
             if counting:
                 cache.delete(lock)
+        return self._etagged(request, payload)
+
+    def _split(self, request, task, run, view, questions, price, split):
+        """The summary and its answers split in two, counted together."""
+        try:
+            payload = _split_payload(task, run, view, questions, price, split)
+        except summary_service.BadFilter as exc:
+            return self._gm.bad_request(str(exc))
+        except Exception:
+            logger.exception("instant_eval_split_failed", task_id=str(task.id))
+            payload = None
+        if payload is None:
+            return self._gm.custom_error_response(
+                503, "The run's answers can't be read right now. Please retry."
+            )
         return self._etagged(request, payload)
 
     def _etagged(self, request, payload):
@@ -1429,6 +1761,8 @@ class InstantEvalRowsView(_InstantEvalSelectionView):
             return error
         try:
             run = _prepared_run(task, params)
+            if run is None:
+                return self._gm.not_found("Eval task not found")
             _ensure_answers(run)
             view, _ = _view(task, run, params)
             limit = MAX_COMPACT_PAGE if params.get("compact") else MAX_PAGE_SIZE
@@ -1479,24 +1813,31 @@ class InstantEvalExportView(_InstantEvalSelectionView):
             return error
         try:
             run = _prepared_run(task, params)
+            if run is None:
+                return self._gm.not_found("Eval task not found")
             _ensure_answers(run)
             view, questions = _view(task, run, params)
             row_filter = _row_filter(params)
         except summary_service.BadFilter as exc:
             return self._gm.bad_request(str(exc))
         sessions = bool(params.get("sessions")) and view.by_user
-        response = StreamingHttpResponse(
-            summary_service.marked_export(
-                summary_service.iter_export(
-                    view,
-                    row_filter,
-                    questions,
-                    sessions=sessions,
-                    sort=params["sort"],
-                    sort_config=(
-                        str(params["config_id"]) if params.get("config_id") else None
-                    ),
-                )
+        lines = summary_service.marked_export(
+            summary_service.iter_export(
+                view,
+                row_filter,
+                questions,
+                sessions=sessions,
+                sort=params["sort"],
+                sort_config=(
+                    str(params["config_id"]) if params.get("config_id") else None
+                ),
+            )
+        )
+        response = IncrementalStreamingHttpResponse(
+            # Once the requester leaves the organization the export stops, on
+            # the line that says it is incomplete.
+            stream_while_member(
+                lines, request, _org(request), ended=summary_service.EXPORT_INCOMPLETE
             ),
             content_type="text/csv",
         )
@@ -1577,7 +1918,11 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
         them as it does starts."""
         from accounts.models.organization import Organization
 
-        Organization.objects.select_for_update().filter(id=_org(request).id).first()
+        # A legacy first read may hold the task lock while inserting a run
+        # that references this organization. Don't block its FK check.
+        Organization.objects.select_for_update(no_key=True).filter(
+            id=_org(request).id
+        ).first()
         return self._busy(request, task)
 
     def _pause(self, request, task, run, data):
@@ -1587,7 +1932,9 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
             return self._gm.bad_request(
                 f"The run is {task.status}; only a running run can be paused."
             )
-        EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.PAUSED)
+        EvalTask.objects.filter(id=task.id).update(
+            status=EvalTaskStatus.PAUSED, failure_reason=None
+        )
         if run is not None:
             InstantEvalRun.objects.filter(id=run.id).update(
                 answers_version=F("answers_version") + 1
@@ -1600,8 +1947,11 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
         return self._ok(task, "Paused. Answers already being read will still land.")
 
     def _restart(self, task):
-        EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.PENDING)
+        EvalTask.objects.filter(id=task.id).update(
+            status=EvalTaskStatus.PENDING, failure_reason=None
+        )
         task.status = EvalTaskStatus.PENDING
+        task.failure_reason = None
         _start_workflow_on_commit(task, replace=True)
 
     def _resume(self, request, task, run, data):
@@ -1660,7 +2010,9 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
             InstantEvalRun.objects.filter(id=run.id).update(
                 cancelled_at=timezone.now(), answers_version=F("answers_version") + 1
             )
-            EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.PAUSED)
+            EvalTask.objects.filter(id=task.id).update(
+                status=EvalTaskStatus.PAUSED, failure_reason=None
+            )
         try:
             signal_pause_eval_task_workflow(task.id)
         except Exception:
@@ -1670,6 +2022,17 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
         )
 
     def _retry_failed(self, request, task, run, data):
+        with force_primary():
+            while True:
+                response = self._try_retry_failed(request, task, run)
+                if response is not None:
+                    return response
+                # A run appeared. Repeat preflight (credits and rows left)
+                # after releasing the task lock, never lock task -> run.
+                task.refresh_from_db(using="default")
+                run = _run_of(task)
+
+    def _try_retry_failed(self, request, task, run):
         if run is not None and run.cancelled_at:
             return self._cancelled()
         # Primary for every use: the check, the credits, the ids whose answers
@@ -1703,6 +2066,26 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
         with transaction.atomic():
             if not running and (busy := self._busy_locked(request, task)):
                 return busy
+            runs = InstantEvalRun.objects.filter(eval_task_id=task.pk)
+            if run is not None:
+                run = runs.select_for_update().first()
+                if run is None:
+                    return self._gm.not_found("Run not found")
+                if run.cancelled_at:
+                    return self._cancelled()
+            live = EvalTask._base_manager.filter(pk=task.pk, deleted=False)
+            if not live.select_for_update(no_key=True).exists():
+                return self._gm.not_found("Eval task not found")
+            if run is None:
+                # First-read creation also locks the task. If it won, don't
+                # touch entries on the strength of the preflight miss.
+                appeared = runs.first()
+                if appeared is not None:
+                    if appeared.cancelled_at:
+                        return self._cancelled()
+                    # Release the task lock even if this block is a savepoint.
+                    transaction.set_rollback(True)
+                    return None
             ids = list(failed.values_list("id", flat=True))
             retried = failed.update(
                 status=EvalEntryStatus.PENDING,

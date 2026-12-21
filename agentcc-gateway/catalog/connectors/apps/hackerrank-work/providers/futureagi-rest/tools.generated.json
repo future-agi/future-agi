@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.hackerrank.com/work/apidocs",
+    "sha256": "4b4d0dec7c3b6c98ff2a91c3cce0d457390fa8125a7575aa658fe5202fd3b952"
+  },
+  "tools": [
+    {
+      "name": "list_hr_tests",
+      "title": "List HackerRank for Work hr tests",
+      "description": "Retrieve a paginated list of hr tests from HackerRank for Work.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/x/api/v3/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hr tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hr_test",
+      "title": "Get HackerRank for Work hr test",
+      "description": "Fetch full details for one HackerRank for Work hr test by hr_test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/x/api/v3/tests/{hr_test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hr_test_id": {
+            "type": "string",
+            "description": "HackerRank for Work hr test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "hr_test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hr_test",
+      "title": "Create HackerRank for Work hr test",
+      "description": "Create a new hr test record in HackerRank for Work.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/x/api/v3/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Assessment test name"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Test duration minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "name",
+          "duration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hr_test",
+      "title": "Update HackerRank for Work hr test",
+      "description": "Update fields on an existing HackerRank for Work hr test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/x/api/v3/tests/{hr_test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hr_test_id": {
+            "type": "string",
+            "description": "HackerRank for Work hr test identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Assessment test name"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Test duration minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "hr_test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hr_candidates",
+      "title": "List HackerRank for Work hr candidates",
+      "description": "Retrieve a paginated list of hr candidates from HackerRank for Work.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/x/api/v3/tests/{test_id}/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Test ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hr candidates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hr_candidate",
+      "title": "Get HackerRank for Work hr candidate",
+      "description": "Fetch full details for one HackerRank for Work hr candidate by hr_candidate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/x/api/v3/tests/{test_id}/candidates/{hr_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Test ID"
+          },
+          "hr_candidate_id": {
+            "type": "string",
+            "description": "HackerRank for Work hr candidate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "test_id",
+          "hr_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hr_candidate",
+      "title": "Create HackerRank for Work hr candidate",
+      "description": "Create a new hr candidate record in HackerRank for Work.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/x/api/v3/tests/{test_id}/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Test ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Candidate full name"
+          },
+          "send_email": {
+            "type": "boolean",
+            "description": "Send invite email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "test_id",
+          "email",
+          "full_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hr_candidate",
+      "title": "Update HackerRank for Work hr candidate",
+      "description": "Update fields on an existing HackerRank for Work hr candidate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/x/api/v3/tests/{test_id}/candidates/{hr_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Test ID"
+          },
+          "hr_candidate_id": {
+            "type": "string",
+            "description": "HackerRank for Work hr candidate identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Candidate full name"
+          },
+          "send_email": {
+            "type": "boolean",
+            "description": "Send invite email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "test_id",
+          "hr_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hr_candidate",
+      "title": "Delete HackerRank for Work hr candidate",
+      "description": "Permanently delete a hr candidate from HackerRank for Work.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/x/api/v3/tests/{test_id}/candidates/{hr_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Test ID"
+          },
+          "hr_candidate_id": {
+            "type": "string",
+            "description": "HackerRank for Work hr candidate identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "test_id",
+          "hr_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hr_interviews",
+      "title": "List HackerRank for Work hr interviews",
+      "description": "Retrieve a paginated list of hr interviews from HackerRank for Work.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/x/api/v3/interviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hr interviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hr_interview",
+      "title": "Get HackerRank for Work hr interview",
+      "description": "Fetch full details for one HackerRank for Work hr interview by hr_interview_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/x/api/v3/interviews/{hr_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hr_interview_id": {
+            "type": "string",
+            "description": "HackerRank for Work hr interview identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "hr_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hr_interview",
+      "title": "Create HackerRank for Work hr interview",
+      "description": "Create a new hr interview record in HackerRank for Work.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/x/api/v3/interviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Interview title"
+          },
+          "candidate_email": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "from_time": {
+            "type": "string",
+            "description": "Start ISO time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "title",
+          "candidate_email",
+          "from_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hr_interview",
+      "title": "Update HackerRank for Work hr interview",
+      "description": "Update fields on an existing HackerRank for Work hr interview.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/x/api/v3/interviews/{hr_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hr_interview_id": {
+            "type": "string",
+            "description": "HackerRank for Work hr interview identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Interview title"
+          },
+          "candidate_email": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "from_time": {
+            "type": "string",
+            "description": "Start ISO time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "hr_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hr_questions",
+      "title": "List HackerRank for Work hr questions",
+      "description": "Retrieve a paginated list of hr questions from HackerRank for Work.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/x/api/v3/questions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "code, mcq, or sql"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hr questions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hr_question",
+      "title": "Get HackerRank for Work hr question",
+      "description": "Fetch full details for one HackerRank for Work hr question by hr_question_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/x/api/v3/questions/{hr_question_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "code, mcq, or sql"
+          },
+          "hr_question_id": {
+            "type": "string",
+            "description": "HackerRank for Work hr question identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "hr_question_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hr_questions",
+      "title": "Search HackerRank for Work hr questions",
+      "description": "Search and filter HackerRank for Work hr questions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/x/api/v3/questions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "code, mcq, or sql"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for hr questions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "extend_hr_test_time",
+      "title": "Extend HackerRank test deadline",
+      "description": "Grant extra minutes or extend invitation expiry for a candidate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/x/api/v3/tests/{test_id}/candidates/{candidate_id}/extend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Test ID"
+          },
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "extra_minutes": {
+            "type": "integer",
+            "description": "Additional minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "test_id",
+          "candidate_id",
+          "extra_minutes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_hr_plagiarism_report",
+      "title": "Fetch HackerRank integrity check",
+      "description": "Retrieve proctoring flags and code similarity scores for a submission.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/x/api/v3/tests/{test_id}/candidates/{candidate_id}/integrity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Test ID"
+          },
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.hackerrank.com",
+        "required": [
+          "test_id",
+          "candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

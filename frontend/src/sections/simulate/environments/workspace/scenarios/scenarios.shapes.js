@@ -35,6 +35,7 @@ export const SCENARIO_SHAPE = PropTypes.shape({
   turns: PropTypes.number,
   critical: PropTypes.bool,
   persona: PERSONA_SHAPE,
+  surfaceTask: PropTypes.object,
   subTasks: PropTypes.arrayOf(SUB_TASK_SHAPE),
   callActors: PropTypes.arrayOf(
     PropTypes.shape({
@@ -84,6 +85,18 @@ export const GROUP_SHAPE = PropTypes.shape({
   rows: PropTypes.arrayOf(SCENARIO_SHAPE),
 });
 
+export const BATCH_SHAPE = PropTypes.shape({
+  version: PropTypes.shape({
+    id: PropTypes.string,
+    label: PropTypes.string,
+    origin: PropTypes.string,
+    createdAt: PropTypes.string,
+    createdBy: PropTypes.string,
+  }).isRequired,
+  latest: PropTypes.bool,
+  only: PropTypes.bool,
+});
+
 export const ENV_SHAPE = PropTypes.shape({
   id: PropTypes.string,
   name: PropTypes.string,
@@ -91,6 +104,7 @@ export const ENV_SHAPE = PropTypes.shape({
     PropTypes.shape({ name: PropTypes.string, desc: PropTypes.string }),
   ),
   rules: PropTypes.arrayOf(PropTypes.string),
+  worldSurface: PropTypes.object,
 });
 
 // Only the slice this tab reads. The full workspace env-state shape lands with

@@ -15,6 +15,21 @@ CREATE TABLE accounts_workspace (
 CREATE UNIQUE INDEX unique_default_workspace_per_org
     ON accounts_workspace (organization_id) WHERE is_default AND NOT deleted;
 
+CREATE TABLE accounts_user (
+    id uuid PRIMARY KEY,
+    organization_id uuid,
+    is_active boolean NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE accounts_organization_membership (
+    id uuid PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES accounts_user (id),
+    organization_id uuid NOT NULL,
+    is_active boolean NOT NULL,
+    deleted boolean NOT NULL
+);
+
 CREATE TABLE accounts_orgapikey (
     id uuid PRIMARY KEY,
     api_key varchar(255) NOT NULL UNIQUE,
@@ -37,6 +52,8 @@ CREATE TABLE tracer_project (
     model_type varchar(50) NOT NULL,
     source varchar(20) NOT NULL,
     tags jsonb NOT NULL,
+    -- Nullable as in the platform; the project lookup reads its PII setting.
+    metadata jsonb,
     deleted boolean NOT NULL,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL
@@ -55,6 +72,17 @@ CREATE TABLE usage_organizationsubscription (
 
 INSERT INTO accounts_workspace (id, organization_id, is_default, is_active, deleted)
 VALUES ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', true, true, false);
+
+INSERT INTO accounts_user (id, organization_id, is_active)
+VALUES ('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000001', true);
+
+INSERT INTO accounts_organization_membership (id, user_id, organization_id, is_active, deleted)
+VALUES (
+    '00000000-0000-4000-8000-000000000006',
+    '00000000-0000-4000-8000-000000000003',
+    '00000000-0000-4000-8000-000000000001',
+    true, false
+);
 
 -- Public local-test credentials only; never use these for a hosted deployment.
 INSERT INTO accounts_orgapikey (id, api_key, secret_key, organization_id, workspace_id, user_id, type, enabled, deleted)

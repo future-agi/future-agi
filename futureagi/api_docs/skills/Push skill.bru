@@ -19,3 +19,7 @@ headers {
 body:json {
   {"files":[{"path":"SKILL.md","content":"---\nname: help-desk\ndescription: Use when a support request needs a clear and verifiable next step.\n---\n\nRead the request and explain the next safe step.\n"}],"note":"Reviewed support instructions","labels":[],"tags":["support"],"acknowledge_warnings":false}
 }
+
+docs {
+  Files are stored exactly as sent. Optional head compare-and-swap: send expected_head_version and expected_head_digest from your last pull (null means the skill has no published version yet). Send both: version numbers restart when a name is archived and reused, and the digest binds the content you pulled. If the head moved, the response is 409 stale_base with detail.latest_version, detail.latest_digest and detail.candidate_digest, and nothing is written. Equal latest_digest and candidate_digest mean the requested files are already at head; they do not prove that this request's labels, tags or evidence were applied, so check those separately before reporting success. A 409 release_conflict also carries these head fields when a head precondition was sent. Omit both head fields to publish without the check. Set "dry_run": true for a write-free run (see "Dry-run skill push"); body fields sent in the query string are rejected with 400.
+}

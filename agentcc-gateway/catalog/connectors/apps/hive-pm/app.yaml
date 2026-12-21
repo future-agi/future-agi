@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "hive-pm"
+version: "1.0.1"
+name: "Hive"
+description: "Flexible project management platform unifying action cards, Gantt timelines, and notes."
+vendor:
+  name: "Hive"
+  domains:
+    - "hive.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "project-management"
+  - "collaboration"
+  - "workspace"
+tags:
+  - "hive"
+  - "actions"
+  - "projects"
+  - "gantt"
+docsUrl: "https://developers.hive.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.hive.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

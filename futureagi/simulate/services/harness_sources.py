@@ -6,11 +6,12 @@ import hashlib
 import io
 import json
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import PurePath
 from typing import Any
 from uuid import uuid4
 
+from django.utils import timezone
 from minio.error import S3Error
 from temporalio.common import WorkflowIDConflictPolicy
 
@@ -133,6 +134,15 @@ def _get_private(key: str) -> bytes:
 
 
 def _schedule_staging_expiry(key: str) -> None:
+    _start_staging_expiry(key, key, IMPORT_REF_MAX_AGE_SECONDS + 60)
+
+
+def _schedule_staging_expiry_at(key: str, when: datetime) -> None:
+    wait = max((when - timezone.now()).total_seconds(), 0)
+    _start_staging_expiry(key, f"{key}:{when.isoformat()}", wait + 60)
+
+
+def _start_staging_expiry(key: str, identity: str, delay: float) -> None:
     from simulate.tasks.environment_source_imports import (
         expire_environment_source_import,
     )
@@ -141,10 +151,10 @@ def _schedule_staging_expiry(key: str) -> None:
         args=[key],
         task_id=(
             "environment-source-import-expiry-"
-            + hashlib.sha256(key.encode()).hexdigest()
+            + hashlib.sha256(identity.encode()).hexdigest()
         ),
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-        start_delay=timedelta(seconds=IMPORT_REF_MAX_AGE_SECONDS + 60),
+        start_delay=timedelta(seconds=delay),
         dispatch_timeout_seconds=30,
     )
 
@@ -236,11 +246,23 @@ def _alk_result(response: dict) -> dict:
         "source_relationship_invalid": 422,
         "source_audience_invalid": 422,
     }.get(code, 422)
+    diagnostics = safe_diagnostics(error.get("diagnostics") or [])
+    if not diagnostics:
+        diagnostics = safe_diagnostics(
+            [
+                {
+                    "code": code,
+                    "severity": "blocking",
+                    "message": str(error.get("message") or ""),
+                    "span": {},
+                }
+            ]
+        )
     raise HostedHarnessError(
         code,
         "The source processor could not use these inputs or decisions.",
         status_code=status_code,
-        details={"diagnostics": safe_diagnostics(error.get("diagnostics") or [])},
+        details={"diagnostics": diagnostics},
     )
 
 
@@ -300,7 +322,10 @@ def capture_kb(request, selection: dict) -> tuple[CapturedKnowledgeBaseSource, .
         )
     except KnowledgeBaseSnapshotError as exc:
         raise HostedHarnessError(
-            exc.code, str(exc), status_code=exc.status_code
+            exc.code,
+            str(exc),
+            status_code=exc.status_code,
+            details={"details": exc.details} if exc.details else None,
         ) from exc
 
 
@@ -415,7 +440,13 @@ def capture_documents(
     )
     purposes = purposes or {}
     captured = []
+    unreadable: list[tuple[str, str, int, str]] = []
     for document in staged:
+        # Audio is not parsed here: it is handed to the sandbox as uploaded.
+        if document.content_type.startswith("audio/"):
+            continue
+        source_id = f"src_{document.id.hex}"
+        file_name = str(getattr(document, "name", "") or "").strip()
         try:
             original = raw = read_private(document.object_key)
             if (
@@ -455,7 +486,7 @@ def capture_documents(
             parsed = capture_uploads(normalized, purposes.get(str(document.id)))[0]
             captured.append(
                 CapturedKnowledgeBaseSource(
-                    source_id=f"src_{document.id.hex}",
+                    source_id=source_id,
                     filename=parsed.filename,
                     media_type=parsed.media_type,
                     role=parsed.role,
@@ -463,7 +494,7 @@ def capture_documents(
                     original_content=original,
                     origin={
                         **parsed.origin,
-                        "source_id": f"src_{document.id.hex}",
+                        "source_id": source_id,
                         "document_id": str(document.id),
                         "original_name": name,
                         "original_sha256": f"sha256:{document.sha256}",
@@ -478,17 +509,56 @@ def capture_documents(
                     status_code=503,
                     retryable=True,
                 ) from None
-            raise HostedHarnessError(
-                "source_content_unavailable",
-                "The uploaded file is unavailable.",
-                status_code=409,
-            ) from None
+            unreadable.append(
+                (source_id, file_name, 409, "The uploaded file is unavailable.")
+            )
         except (DocumentTextError, UnicodeDecodeError, ValueError):
-            raise HostedHarnessError(
-                "source_content_unavailable",
-                "An uploaded document could not be prepared.",
-                status_code=422,
-            ) from None
+            unreadable.append(
+                (
+                    source_id,
+                    file_name,
+                    422,
+                    "An uploaded document could not be prepared.",
+                )
+            )
+    if unreadable:
+        first_source_id, first_file_name, first_status, first_diag = unreadable[0]
+        named_files = [fname for _, fname, _, _ in unreadable if fname]
+        if len(named_files) == 1:
+            message = (
+                f"We couldn't read {named_files[0]}. Remove it or upload it again."
+            )
+        elif len(named_files) > 1:
+            joined = ", ".join(named_files)
+            message = f"We couldn't read {joined}. Remove them or upload them again."
+        else:
+            message = first_diag
+        raise HostedHarnessError(
+            "source_content_unavailable",
+            message,
+            status_code=first_status,
+            details={
+                "details": {
+                    "source_id": first_source_id,
+                    "file_name": first_file_name,
+                    "unreadable_files": [
+                        {"source_id": sid, "file_name": fname}
+                        for sid, fname, _, _ in unreadable
+                    ],
+                },
+                "diagnostics": safe_diagnostics(
+                    [
+                        {
+                            "code": "source_content_unavailable",
+                            "severity": "blocking",
+                            "message": diag_msg,
+                            "span": {"source_id": sid},
+                        }
+                        for sid, _, _, diag_msg in unreadable
+                    ]
+                ),
+            },
+        )
     return tuple(captured)
 
 

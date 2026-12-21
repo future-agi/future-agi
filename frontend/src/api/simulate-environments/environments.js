@@ -15,20 +15,34 @@ import {
   listHarnessEnvironments,
   deleteHarnessEnvironment,
   renameHarnessEnvironment,
+  addSuggestedEvaluation,
   deleteAppliedEvaluation,
+  setEvaluationRequirement,
   updateAppliedEvaluation,
   addRunEvaluation,
 } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
+import { refreshGradedRun } from "src/api/simulate-environments/runEvals";
 import { harnessEnvToRow } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import {
+  AWAITING_APPROVAL_STAGE,
+  AWAITING_USER_INPUT_STAGE,
+  SOURCE_READ_FAILED_STAGE,
+  SOURCE_NEEDS_REPAIR_STAGE,
+  ENV_STATUS,
   LIVE_ENV_STATUSES,
   NOT_PROVIDED,
+  PARKED_REFETCH_MS,
 } from "src/sections/simulate/environments/myEnvironments.constants";
 import {
   EMPTY_ENV_FILTERS,
   buildEnvironmentListParams,
 } from "src/api/simulate-environments/environmentListParams";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  ENVIRONMENTS_TABLE_STALE_TIME_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 export const SIMULATE_ENVIRONMENTS_KEY = ["simulate-environments"];
 // The prefix every page of the list shares — invalidating it refetches whatever
@@ -61,7 +75,31 @@ const toPage = (data) => ({
       : NOT_PROVIDED,
 });
 
-const LIST_REFETCH_MS = 3000;
+// A build takes minutes, so a calmer poll still flips a row soon after it finishes
+// without re-reading the whole page every few seconds.
+const LIST_REFETCH_MS = 10000;
+
+const isParkedRow = (row) =>
+  row?.stage === AWAITING_USER_INPUT_STAGE ||
+  row?.stage === SOURCE_READ_FAILED_STAGE ||
+  row?.stage === SOURCE_NEEDS_REPAIR_STAGE ||
+  row?.status === ENV_STATUS.NEEDS_INPUT ||
+  row?.status === ENV_STATUS.SOURCE_FAILED ||
+  row?.status === ENV_STATUS.NEEDS_REVIEW ||
+  (row?.stage === AWAITING_APPROVAL_STAGE && row?.source_kind !== "design");
+
+export const listRefetchInterval = (data) => {
+  const live = (data?.results ?? []).filter((row) =>
+    LIVE_ENV_STATUSES.has(row?.status),
+  );
+  if (live.some((row) => !isParkedRow(row))) return LIST_REFETCH_MS;
+  return live.length ? PARKED_REFETCH_MS : false;
+};
+
+const listStatusSignature = (data) =>
+  (data?.results ?? [])
+    .map((row) => `${row?.id ?? ""}:${row?.status ?? ""}:${row?.stage ?? ""}`)
+    .join("|");
 
 // Server-paginated: `page` is the table's 0-indexed page, the endpoint is
 // 1-indexed. keepPreviousData holds the current page on screen while the next
@@ -71,6 +109,17 @@ export function useMyEnvironments({
   pageSize = 25,
   filters = EMPTY_ENV_FILTERS,
 } = {}) {
+  const queryClient = useQueryClient();
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.BENCHMARK_IMPORT ||
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.SOURCE_REVIEW,
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+    },
+  });
+
   return useQuery({
     queryKey: myEnvironmentsQueryKey(page, pageSize, filters),
     queryFn: () =>
@@ -79,16 +128,17 @@ export function useMyEnvironments({
       ),
     select: toPage,
     placeholderData: keepPreviousData,
-    // Poll while a row on this page is still building or running, so it flips
-    // to its final state without a reload. `select` never touches the cache, so
-    // `query.state.data` is the raw payload with the backend's `status`; an
-    // unknown status stops the poll rather than polling forever.
-    refetchInterval: (query) =>
-      (query.state.data?.results ?? []).some((row) =>
-        LIVE_ENV_STATUSES.has(row?.status),
-      )
-        ? LIST_REFETCH_MS
-        : false,
+    staleTime: ENVIRONMENTS_TABLE_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) => {
+      const baseMs = listRefetchInterval(query.state.data);
+      return fallbackRefetchInterval(query, {
+        active: baseMs !== false,
+        baseMs: baseMs || LIST_REFETCH_MS,
+        signature: listStatusSignature(query.state.data),
+      });
+    },
   });
 }
 
@@ -101,6 +151,32 @@ export function useDeleteEnvironment() {
     // Refetch the visible page (its rows shift up from later pages), rather than
     // filtering one page in place — which server pagination can't do correctly.
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+    },
+  });
+}
+
+export function useDeleteEnvironments() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (environments) => {
+      const results = await Promise.allSettled(
+        environments.map((env) => deleteHarnessEnvironment(env.id)),
+      );
+      const deleted = [];
+      const failed = [];
+      results.forEach((result, index) => {
+        const env = environments[index];
+        if (result.status === "fulfilled") {
+          deleted.push(env);
+        } else {
+          failed.push({ env, error: result.reason });
+        }
+      });
+      return { deleted, failed };
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
     },
   });
@@ -244,10 +320,13 @@ export function useAddRunTestEval() {
 // on the mutation (`mutation.data`) for the caller to render; they are a
 // receipt for one click, not cached state.
 export function useAddRunEvaluation() {
+  const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: ({ id, executionId, name }) =>
       addRunEvaluation(id, executionId, name),
+    onSuccess: (_data, { executionId }) =>
+      refreshGradedRun(queryClient, executionId),
   });
 }
 
@@ -283,6 +362,12 @@ export function useBuildEnvironment() {
       }
       if (credentialValues && Object.keys(credentialValues).length) {
         built.payload.credential_values = credentialValues;
+      }
+      if (draft.requiredEnvNames?.length) {
+        built.payload.required_env_names = draft.requiredEnvNames;
+      }
+      if (draft.requiredEnvChoices?.length) {
+        built.payload.required_env_choices = draft.requiredEnvChoices;
       }
       if (draft.testFocus) built.payload.test_focus = draft.testFocus;
       if (sourceSelection) built.payload.source_selection = sourceSelection;
@@ -345,5 +430,34 @@ export function useRunSimulation() {
       envId,
       runId: `run-${Date.now().toString(36)}`,
     }),
+  });
+}
+
+export function useAddSuggestedEvaluation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: ({ id, ...body }) => addSuggestedEvaluation(id, body),
+    onSuccess: (detail, { id }) => {
+      if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
+    },
+    onSettled: (_data, _error, { id }) => {
+      queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
+      queryClient.invalidateQueries({
+        queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
+      });
+    },
+  });
+}
+
+export function useSetEvaluationRequirement() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: ({ id, evalConfigId, ...body }) =>
+      setEvaluationRequirement(id, evalConfigId, body),
+    onSuccess: (detail, { id }) => {
+      if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
+    },
   });
 }

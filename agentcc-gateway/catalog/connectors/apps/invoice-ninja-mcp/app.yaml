@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "invoice-ninja-mcp"
+version: "1.0.0"
+name: "Invoice Ninja MCP"
+description: "Local stdio MCP server managing clients, invoices, and expenses in Invoice Ninja."
+vendor:
+  name: "Invoice Ninja"
+  domains:
+    - "invoiceninja.com"
+    - "invoicing.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "invoicing"
+  - "accounting"
+  - "open-source"
+tags:
+  - "invoice-ninja"
+  - "quotes"
+  - "clients"
+  - "expenses"
+docsUrl: "https://api-docs.invoicing.co/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.invoicing.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

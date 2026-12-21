@@ -16,6 +16,7 @@ import CreateKnowledgeBaseDrawer from "../CreateKnowledgeBase/CreateKnowledgeBas
 import EditKnowledgeBaseNameDialog from "./edit-knowledge-base-name-dialog";
 import UseInEnvironmentDialog from "../UseInEnvironmentDialog";
 import SyntheticDataDrawer from "src/sections/develop/AddRowDrawer/CreateSyntheticData";
+import PdfPreviewDrawer from "src/components/PdfPreviewDrawer";
 
 const tabOptions = [
   {
@@ -220,7 +221,7 @@ export default function KnowledgeBaseSheetView() {
           </Tabs>
         </Box>
         {/* status */}
-        {(status?.status === "Processing" || status?.status === "Deleting") && (
+        {["Processing", "Deleting", "Failed"].includes(status?.status) && (
           <Status status={status} />
         )}
 
@@ -278,6 +279,7 @@ export default function KnowledgeBaseSheetView() {
         datasetId={null}
         refreshGrid={refreshGrid}
       />
+      <PdfPreviewDrawer />
     </>
   );
 }

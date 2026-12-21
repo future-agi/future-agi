@@ -116,7 +116,7 @@ function ScenarioList({
           >
             <Iconify
               icon="solar:magnifer-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.disabled" }}
             />
             <InputBase
@@ -225,6 +225,12 @@ export default function ScenarioPicker({
   const protectable = options.scenarios.filter(
     (s) => s.passed === true && s.split !== "test" && !targets.includes(s.key),
   );
+  const passedInTestSplitOnly =
+    !protectable.length &&
+    options.scenarios.some(
+      (s) =>
+        s.passed === true && s.split === "test" && !targets.includes(s.key),
+    );
   const onLockedVersion = options.held_back_from === "locked_version";
   return (
     <Stack spacing={2} sx={{ mt: 1.25 }}>
@@ -247,10 +253,10 @@ export default function ScenarioPicker({
       />
       <ScenarioList
         testId="cases-protect"
-        title="Cases to protect"
+        title="Cases to keep passing (must-pass)"
         note={
           onLockedVersion
-            ? "Cases this epoch must not break. Suggested: every train-split case that passed in this run. Test-split cases can't be protected."
+            ? "Cases this epoch must not break. Suggested: every train-split case that passed in this run. Test-split cases can't be must-pass."
             : "Cases this epoch must not break. Suggested: every case that passed in this run."
         }
         items={protectable}
@@ -259,7 +265,11 @@ export default function ScenarioPicker({
           (k) => !targets.includes(k),
         )}
         onChange={onProtected}
-        emptyText="No case passed in this run, so there's nothing to protect."
+        emptyText={
+          passedInTestSplitOnly
+            ? "Every passing case is in the test split, so none can be must-pass."
+            : "No case passed in this run, so there are no must-pass cases to pick."
+        }
       />
     </Stack>
   );

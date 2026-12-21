@@ -1,18 +1,26 @@
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 from uuid import UUID
 
 from django.db import transaction
 from django.utils import timezone
 from temporalio import activity
 
-from simulate.models import HarnessSourceReview
+from simulate.models import HarnessSourceReview, HostedHarnessJob
 from simulate.services.harness_storage import remove_private
 from tfc.temporal.drop_in import temporal_activity
 
 _STAGING_KEY = re.compile(
     r"environment-source-imports/(?P<org>[^/]+)/(?P<owner>[^/]+)/(?P<digest>[0-9a-f]{64})\.json\Z"
+)
+_LIVE = frozenset(
+    {
+        HarnessSourceReview.State.READING,
+        HarnessSourceReview.State.NEEDS_REPAIR,
+        HarnessSourceReview.State.READY,
+    }
 )
 
 
@@ -21,19 +29,38 @@ def expire_environment_source_import(object_key: str) -> dict[str, bool]:
     match = _STAGING_KEY.fullmatch(object_key)
     if not match:
         raise ValueError("invalid environment source import key")
+    owner_id = UUID(match["owner"])
     reviews = HarnessSourceReview.objects.filter(
         organization_id=match["org"],
-        owner_id=UUID(match["owner"]),
+        owner_id=owner_id,
         staged_digest=match["digest"],
     )
     with transaction.atomic():
+        list(
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .filter(pk=owner_id)
+            .only("id")
+        )
         rows = list(reviews.select_for_update())
-        if any(row.expires_at > timezone.now() for row in rows):
-            return {"expired": False}
+        now = timezone.now()
+        later = max(
+            (row.expires_at for row in rows if row.expires_at > now), default=None
+        )
         from simulate.services.harness_source_reviews import _expire
+        from simulate.services.harness_sources import (
+            IMPORT_REF_MAX_AGE_SECONDS,
+            _schedule_staging_expiry_at,
+        )
 
-        for row in rows:
-            _expire(row)
+        if later is not None:
+            _schedule_staging_expiry_at(object_key, later)
+            return {"expired": False}
+        expired = [_expire(row) for row in rows]
+        if any(row.state in _LIVE for row in expired):
+            _schedule_staging_expiry_at(
+                object_key, now + timedelta(seconds=IMPORT_REF_MAX_AGE_SECONDS)
+            )
+            return {"expired": False}
     remove_private(object_key)
     return {"expired": True}
 

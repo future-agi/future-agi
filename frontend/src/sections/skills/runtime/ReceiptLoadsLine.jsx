@@ -4,7 +4,7 @@ import { Link, Typography } from '@mui/material';
 import { useContextComparison, useSkillComparison } from 'src/api/skills/runtime';
 import { runtimeTabUrl } from 'src/sections/skills/utils/traces';
 import { moveTiming } from './MoveStateChip';
-import { VERDICT_TEXT, hoursLeft, receiptLoads } from './runtimeCopy';
+import { VERDICT_TEXT, hoursLeft, receiptLoads, verdictText } from './runtimeCopy';
 
 /** Agents seen on the new version after the move (adoption rows with loads on it). */
 export function agentsSinceMove(data) {
@@ -14,7 +14,7 @@ export function agentsSinceMove(data) {
 
 function verdictPhrase(data) {
   if (data.verdict === 'watching') return `${VERDICT_TEXT.watching}, ${hoursLeft(moveTiming(data).hoursRemaining)}`;
-  return VERDICT_TEXT[data.verdict] || null;
+  return verdictText(data.verdict, data);
 }
 
 /**

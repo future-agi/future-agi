@@ -1,3 +1,4 @@
+import { localProviderLogo } from "src/utils/localProviderLogo";
 import {
   Box,
   Button,
@@ -223,7 +224,7 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
             }}
             icon={
               <SvgColor
-                sx={{ width: 16 }}
+                sx={{ width: 14 }}
                 src="/assets/icons/navbar/ic_optimize.svg"
               />
             }
@@ -232,7 +233,9 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
 
           <Chip
             sx={{
-              backgroundColor: modelDeprecated ? "warning.lighter" : "status.info.bg",
+              backgroundColor: modelDeprecated
+                ? "warning.lighter"
+                : "status.info.bg",
               color: modelDeprecated ? "warning.dark" : "status.info.fg",
               ":hover": {
                 backgroundColor: modelDeprecated
@@ -245,11 +248,11 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
             }}
             icon={
               modelDeprecated ? (
-                <SvgColor width={16} src="/assets/icons/ic_warning.svg" />
+                <SvgColor width={14} src="/assets/icons/ic_warning.svg" />
               ) : providerLogo ? (
                 <Image
                   ratio="1/1"
-                  src={providerLogo}
+                  src={localProviderLogo(optimization)}
                   alt={model}
                   style={{ width: "16px", height: "16px" }}
                 />
@@ -268,7 +271,7 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
               size="small"
               startIcon={
                 <SvgColor
-                  width={16}
+                  width={14}
                   src="/assets/prompt/slider-options.svg"
                   sx={{ color: "text.primary" }}
                 />
@@ -351,10 +354,10 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
               target="_blank"
               rel="noopener noreferrer"
               fontWeight="fontWeightMedium"
-              fontSize="12px"
+              fontSize="11px"
               sx={{
                 textDecoration: "underline",
-                fontSize: "12px",
+                fontSize: "11px",
                 alignSelf: "center",
                 marginBottom: 1,
               }}
@@ -397,8 +400,8 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
                       >
                         <SvgColor
                           sx={{
-                            width: "12px",
-                            height: "12px",
+                            width: "11px",
+                            height: "11px",
                             marginTop: "4px",
                           }}
                           src="/assets/icons/ic_info.svg"

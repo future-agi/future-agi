@@ -189,7 +189,9 @@ func randValue(r *rand.Rand, v pcommon.Value, depth int) {
 }
 
 func randAttrs(r *rand.Rand, m pcommon.Map) {
-	keys := []string{"input.value", "output.value", "user.id", "session.id", "user.metadata", "service.name", "fi.project_id"}
+	keys := []string{"input.value", "output.value", "span.input", "gen_ai.prompt", "gen_ai.input.messages",
+		"span.output", "gen_ai.completion", "gen_ai.output.messages",
+		"user.id", "session.id", "user.metadata", "service.name", "fi.project_id"}
 	for n := r.Intn(6); n > 0; n-- {
 		k := randString(r)
 		if r.Intn(3) == 0 {
@@ -356,18 +358,38 @@ func derivedMetadataJSON(keyLen int, value string) string {
 	return b.String()
 }
 
-// worstDerivedFloat is a float64 literal that encoding/json writes in
-// derivedValueJSON bytes, the most a derived value takes: a negative value
-// between 1e-6 and 1e-5 whose shortest form has 17 significant digits.
-func worstDerivedFloat() string {
+// worstJSONFloat is a float64 that encoding/json writes in the most bytes: a
+// negative value between 1e-6 and 1e-5 whose shortest form has 17 significant
+// digits, in 'f' format. It looks for that length, not for numberJSON, so a
+// bound one byte short cannot pick a shorter value.
+func worstJSONFloat() float64 {
+	want := len("-0.0000012345678901234567")
 	f := -1.2345678901234567e-06
 	for i := 0; i < 1000; i++ {
-		if b, _ := json.Marshal(f); len(b) == derivedValueJSON {
-			return strconv.FormatFloat(f, 'g', -1, 64)
+		if b, _ := json.Marshal(f); len(b) == want {
+			return f
 		}
 		f = math.Nextafter(f, 0)
 	}
-	panic("no float64 near -1.2345678901234567e-06 is written in derivedValueJSON bytes")
+	panic("no float64 near -1.2345678901234567e-06 is written in 25 bytes")
+}
+
+// worstDerivedFloat is worstJSONFloat as a literal in a "metadata" string.
+func worstDerivedFloat() string {
+	return strconv.FormatFloat(worstJSONFloat(), 'g', -1, 64)
+}
+
+// TestNumberJSONCoversWorstFloat pins numberJSON and derivedValueJSON at the
+// longest JSON encoding/json writes for a float64.
+func TestNumberJSONCoversWorstFloat(t *testing.T) {
+	b, err := json.Marshal(worstJSONFloat())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > numberJSON || len(b) > derivedValueJSON {
+		t.Errorf("%s is %d JSON bytes, over numberJSON %d or derivedValueJSON %d",
+			b, len(b), numberJSON, derivedValueJSON)
+	}
 }
 
 // derivedMetadataEntries counts the metadata.* entries of a converted row's

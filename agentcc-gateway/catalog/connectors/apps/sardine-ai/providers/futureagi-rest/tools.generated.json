@@ -1,0 +1,700 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.sardine.ai/",
+    "sha256": "1751640309fa661a11d0c99e08bdfe086c32a7149aa7e4705825f1a60a3e6ea6"
+  },
+  "tools": [
+    {
+      "name": "list_sardine_customers",
+      "title": "List Sardine sardine customers",
+      "description": "Retrieve a paginated list of sardine customers from Sardine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "low/medium/high/very_high"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sardine customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sardine_customer",
+      "title": "Get Sardine sardine customer",
+      "description": "Fetch full details for one Sardine sardine customer by sardine_customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{sardine_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "low/medium/high/very_high"
+          },
+          "sardine_customer_id": {
+            "type": "string",
+            "description": "Sardine sardine customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "sardine_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sardine_customer",
+      "title": "Create Sardine sardine customer",
+      "description": "Create a new sardine customer record in Sardine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "low/medium/high/very_high"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "External user ID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Customer first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Customer last name"
+          },
+          "session_key": {
+            "type": "string",
+            "description": "Device fingerprint session"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "customer_id",
+          "first_name",
+          "last_name",
+          "session_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sardine_customer",
+      "title": "Update Sardine sardine customer",
+      "description": "Update fields on an existing Sardine sardine customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{sardine_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "low/medium/high/very_high"
+          },
+          "sardine_customer_id": {
+            "type": "string",
+            "description": "Sardine sardine customer identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "External user ID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Customer first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Customer last name"
+          },
+          "session_key": {
+            "type": "string",
+            "description": "Device fingerprint session"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "sardine_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sardine_cases",
+      "title": "List Sardine sardine cases",
+      "description": "Retrieve a paginated list of sardine cases from Sardine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/approved/declined"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sardine cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sardine_case",
+      "title": "Get Sardine sardine case",
+      "description": "Fetch full details for one Sardine sardine case by sardine_case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases/{sardine_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/approved/declined"
+          },
+          "sardine_case_id": {
+            "type": "string",
+            "description": "Sardine sardine case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "sardine_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sardine_case",
+      "title": "Create Sardine sardine case",
+      "description": "Create a new sardine case record in Sardine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/approved/declined"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "queue_name": {
+            "type": "string",
+            "description": "AML or Fraud review queue"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "customer_id",
+          "queue_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sardine_case",
+      "title": "Update Sardine sardine case",
+      "description": "Update fields on an existing Sardine sardine case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cases/{sardine_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/approved/declined"
+          },
+          "sardine_case_id": {
+            "type": "string",
+            "description": "Sardine sardine case identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "queue_name": {
+            "type": "string",
+            "description": "AML or Fraud review queue"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "sardine_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sardine_rules",
+      "title": "List Sardine sardine rules",
+      "description": "Retrieve a paginated list of sardine rules from Sardine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sardine rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sardine_rule",
+      "title": "Get Sardine sardine rule",
+      "description": "Fetch full details for one Sardine sardine rule by sardine_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rules/{sardine_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "sardine_rule_id": {
+            "type": "string",
+            "description": "Sardine sardine rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "sardine_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sardine_rule",
+      "title": "Create Sardine sardine rule",
+      "description": "Create a new sardine rule record in Sardine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "name": {
+            "type": "string",
+            "description": "AML/fraud velocity rule"
+          },
+          "condition": {
+            "type": "string",
+            "description": "Rule expression"
+          },
+          "action": {
+            "type": "string",
+            "description": "block/review/allow"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "name",
+          "condition",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sardine_rule",
+      "title": "Delete Sardine sardine rule",
+      "description": "Permanently delete a sardine rule from Sardine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/rules/{sardine_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "sardine_rule_id": {
+            "type": "string",
+            "description": "Sardine sardine rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "sardine_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sardine_sanctions",
+      "title": "List Sardine sardine sanctions",
+      "description": "Retrieve a paginated list of sardine sanctions from Sardine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sanctions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match_status": {
+            "type": "string",
+            "description": "clear/hit/false_positive"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sardine sanctions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sardine_sanction",
+      "title": "Get Sardine sardine sanction",
+      "description": "Fetch full details for one Sardine sardine sanction by sardine_sanction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sanctions/{sardine_sanction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match_status": {
+            "type": "string",
+            "description": "clear/hit/false_positive"
+          },
+          "sardine_sanction_id": {
+            "type": "string",
+            "description": "Sardine sardine sanction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "sardine_sanction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sardine_sanctions",
+      "title": "Search Sardine sardine sanctions",
+      "description": "Search and filter Sardine sardine sanctions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sanctions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match_status": {
+            "type": "string",
+            "description": "clear/hit/false_positive"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sardine sanctions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "evaluate_sardine_risk",
+      "title": "Evaluate Sardine KYC/AML Risk",
+      "description": "Run real-time device, behavior, sanctions, and payment risk scoring.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers/risk"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "flow": {
+            "type": "string",
+            "description": "onboarding/ach_deposit/card_purchase"
+          },
+          "session_key": {
+            "type": "string",
+            "description": "Device session key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "customer_id",
+          "flow",
+          "session_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_sardine_feedback",
+      "title": "Submit Sardine Case Disposition",
+      "description": "Send confirmed fraud or SAR filing feedback to retrain Sardine models.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/feedbacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "approved/declined/fraud"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Analyst reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sardine.ai",
+        "required": [
+          "customer_id",
+          "status",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

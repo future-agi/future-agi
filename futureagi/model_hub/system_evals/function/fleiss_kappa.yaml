@@ -1,5 +1,6 @@
 eval_id: 199
 name: fleiss_kappa
+display_name: "Fleiss Kappa"
 description: "Computes Fleiss' Kappa for multi-rater agreement. Extends Cohen's Kappa to N raters. Input: matrix where rows=subjects, columns=categories, values=rater counts."
 eval_tags:
 - NLP Metrics
@@ -20,8 +21,8 @@ config:
         raw = kwargs.get("output", output)
         try:
             matrix = json.loads(str(raw)) if isinstance(raw, str) else raw
-        except Exception:
-            return {"score": 0.0, "reason": "Cannot parse matrix"}
+        except Exception as e:
+            raise ValueError(f"Cannot parse matrix: {e}") from e
         if not isinstance(matrix, list) or not matrix:
             return {"score": 0.0, "reason": "Invalid matrix"}
         if not all(isinstance(row, list) for row in matrix):

@@ -52,6 +52,7 @@ export default function SourcesTable({ envId, sources, generation }) {
               <TableRow key={row.source_id}>
                 <TableCell>
                   <Button
+                    variant="outlined"
                     color="inherit"
                     onClick={() => openSource(row.source_id)}
                   >

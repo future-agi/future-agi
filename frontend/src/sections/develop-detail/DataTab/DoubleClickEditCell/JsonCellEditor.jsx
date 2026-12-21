@@ -7,72 +7,57 @@ import React, {
   useRef,
 } from "react";
 import PropTypes from "prop-types";
-import { defineDataType, JsonViewer } from "@textea/json-viewer";
+import * as TexteaJsonViewer from "@textea/json-viewer";
 import { Box, Button, Stack, TextField, useTheme } from "@mui/material";
 import { Icon } from "@iconify/react";
+import { JSON_MEDIA_VALUE_TYPES } from "src/components/custom-json-viewer/jsonMediaValueTypes";
+import EditJson from "./EditJson";
 
-const MiniImageRender = ({ value }) => (
-  <img
-    width={150}
-    src={value}
-    alt="Base64 Preview"
-    style={{ display: "inline-block" }}
-  />
-);
+const optionalExport = (mod, key) =>
+  Object.keys(mod).includes(key) ? mod[key] : undefined;
 
-MiniImageRender.propTypes = {
-  value: PropTypes.string,
-};
+const { JsonViewer } = TexteaJsonViewer;
+const defineDataType = optionalExport(TexteaJsonViewer, "defineDataType");
+const stringType = optionalExport(TexteaJsonViewer, "stringType");
 
-const imageType = defineDataType({
-  is: (value) => {
-    return typeof value === "string" && value.startsWith("data:image");
-  },
-  Component: MiniImageRender,
-});
+const EDITABLE_JSON_MEDIA_VALUE_TYPES =
+  typeof defineDataType === "function"
+    ? JSON_MEDIA_VALUE_TYPES.map((type) =>
+        defineDataType({
+          ...(stringType || {}),
+          is: type.is,
+          Component: type.Component,
+        }),
+      )
+    : JSON_MEDIA_VALUE_TYPES;
 
 const JsonCellEditor = forwardRef((props, ref) => {
   const theme = useTheme();
+  // The editor holds the cell's own value. Plain values, text and arrays are
+  // never wrapped, so both commit paths save the shape the cell already had.
   const initialValue = useMemo(() => {
-    // Helper to check if result needs root wrapper
-    const wrapIfNeeded = (parsed) => {
-      if (parsed === null) {
-        return { root: null };
-      }
-      if (typeof parsed !== "object") {
-        // Primitive values (numbers, strings, booleans) - wrap in root
-        return { root: parsed };
-      }
-      if (Array.isArray(parsed)) {
-        return parsed.length === 0 ? { root: [] } : parsed;
-      }
-      // It's an object
-      return Object.keys(parsed).length === 0 ? { root: {} } : parsed;
-    };
-
     // Handle empty/null/undefined values
     if (
       props.value === undefined ||
       props.value === null ||
       props.value === ""
     ) {
-      return { root: {} };
+      return {};
     }
 
     // If already an object, use directly
     if (typeof props.value === "object" && props.value !== null) {
-      return wrapIfNeeded(props.value);
+      return props.value;
     }
 
     const strValue = String(props.value);
 
     // Try JSON parse
     try {
-      const parsed = JSON.parse(strValue);
-      return wrapIfNeeded(parsed);
+      return JSON.parse(strValue);
     } catch {
-      // JSON parse failed, wrap the raw value as a string
-      return { root: strValue };
+      // Not JSON: edit the raw text as a string
+      return strValue;
     }
   }, [props.value]);
 
@@ -81,11 +66,23 @@ const JsonCellEditor = forwardRef((props, ref) => {
   const [addPath, setAddPath] = useState([]);
   const [newKey, setNewKey] = useState("");
   const [newValue, setNewValue] = useState("");
+  const [rawMode, setRawMode] = useState(false);
+  const rawEditorRef = useRef(null);
   const originalValueRef = useRef(JSON.stringify(initialValue));
   const [keyExistsError, setKeyExistsError] = useState(false);
 
-  const triggerValueChange = () => {
-    const jsonString = JSON.stringify(value);
+  // Keep the empty-object editing affordance out of both commit paths.
+  const hasDisplayRoot =
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 0;
+  const displayValue = hasDisplayRoot ? { root: value } : value;
+  const toValuePath = (path) =>
+    hasDisplayRoot && path[0] === "root" ? path.slice(1) : path;
+
+  const triggerValueChange = (nextValue = value) => {
+    const jsonString = JSON.stringify(nextValue);
 
     if (
       jsonString !== originalValueRef.current &&
@@ -116,7 +113,13 @@ const JsonCellEditor = forwardRef((props, ref) => {
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (rawMode) {
+        return;
+      }
+
+      // Enter belongs to the Add form while it is open; closing here would
+      // drop the field being added.
+      if (e.key === "Enter" && !e.shiftKey && !showAddField) {
         props.api.stopEditing();
       }
 
@@ -129,7 +132,24 @@ const JsonCellEditor = forwardRef((props, ref) => {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [props?.api, showAddField]); // Add showAddField to dependencies
+  }, [props?.api, showAddField, rawMode]);
+
+  // Stop Enter keydowns bubbling from the raw JSON editor before they reach
+  // AG Grid's native PopupEditorWrapper listener, which otherwise closes the
+  // popup and discards unsaved raw edits. Bubble phase lets the editor handle
+  // Enter normally to insert a newline.
+  useEffect(() => {
+    if (!rawMode) return undefined;
+    const node = rawEditorRef.current;
+    if (!node) return undefined;
+    const stopEnterPropagation = (e) => {
+      if (e.key === "Enter") {
+        e.stopPropagation();
+      }
+    };
+    node.addEventListener("keydown", stopEnterPropagation);
+    return () => node.removeEventListener("keydown", stopEnterPropagation);
+  }, [rawMode]);
 
   useImperativeHandle(ref, () => ({
     getValue: () => {
@@ -141,21 +161,27 @@ const JsonCellEditor = forwardRef((props, ref) => {
   }));
 
   const handleValueChange = (path, oldValue, newValue) => {
+    const valuePath = toValuePath(path);
+    if (valuePath.length === 0) {
+      setValue(newValue);
+      return;
+    }
+
     setValue((prev) => {
-      const newObj = { ...prev };
+      const newObj = Array.isArray(prev) ? [...prev] : { ...prev };
       let current = newObj;
 
-      for (let i = 0; i < path.length - 1; i++) {
-        current = current[path[i]];
+      for (let i = 0; i < valuePath.length - 1; i++) {
+        current = current[valuePath[i]];
       }
 
-      current[path[path.length - 1]] = newValue;
+      current[valuePath[valuePath.length - 1]] = newValue;
       return newObj;
     });
   };
 
   const handleInlineAdd = (path) => {
-    setAddPath(path);
+    setAddPath(toValuePath(path));
     setShowAddField(true);
   };
 
@@ -203,16 +229,29 @@ const JsonCellEditor = forwardRef((props, ref) => {
     setKeyExistsError(false);
   };
 
+  // Enter in the Key or Value field adds the field. Handle it while the event
+  // travels down, because the grid's popup editor ends editing on Enter
+  // before React's bubbling handlers run.
+  const handleAddFieldKeyDown = (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    e.stopPropagation();
+    handleAddFieldSubmit();
+  };
+
   const handleRemoveElement = (path) => {
+    const valuePath = toValuePath(path);
+    if (valuePath.length === 0) return;
+
     setValue((prev) => {
       const newObj = JSON.parse(JSON.stringify(prev));
       let current = newObj;
 
-      for (let i = 0; i < path.length - 1; i++) {
-        current = current[path[i]];
+      for (let i = 0; i < valuePath.length - 1; i++) {
+        current = current[valuePath[i]];
       }
 
-      const keyToDelete = path[path.length - 1];
+      const keyToDelete = valuePath[valuePath.length - 1];
 
       if (Array.isArray(current)) {
         current.splice(keyToDelete, 1);
@@ -222,6 +261,11 @@ const JsonCellEditor = forwardRef((props, ref) => {
 
       return newObj;
     });
+  };
+
+  const handleRawJsonSave = ({ newValue: nextValue }) => {
+    setValue(nextValue);
+    triggerValueChange(nextValue);
   };
 
   return (
@@ -259,6 +303,7 @@ const JsonCellEditor = forwardRef((props, ref) => {
                 setNewKey(e.target.value);
                 setKeyExistsError(false); // Clear error on typing
               }}
+              onKeyDownCapture={handleAddFieldKeyDown}
               error={keyExistsError}
               helperText={keyExistsError ? "Key already exists" : ""}
             />
@@ -269,6 +314,7 @@ const JsonCellEditor = forwardRef((props, ref) => {
               size="small"
               value={newValue}
               onChange={(e) => setNewValue(e.target.value)}
+              onKeyDownCapture={handleAddFieldKeyDown}
             />
           </div>
           <div
@@ -295,46 +341,56 @@ const JsonCellEditor = forwardRef((props, ref) => {
         </div>
       )}
 
-      <Box
-        sx={{
-          resize: "both",
-          overflow: "auto",
-          minHeight: "180px",
-          maxHeight: "500px",
-          width: "412px",
-          scrollbarWidth: "none",
-          msOverflowStyle: "none",
-          "&::-webkit-scrollbar": {
-            display: "none",
-          },
-        }}
-      >
-        <JsonViewer
-          value={value}
-          theme={theme.palette.mode}
-          displayDataTypes={false}
-          displaySize={false}
-          indentWidth={2}
-          rootName={false}
-          editable={true}
-          enableAdd={(path, currentValue) =>
-            typeof currentValue === "object" && currentValue !== null
-          }
-          enableDelete={() => true}
-          onDelete={handleRemoveElement}
-          onAdd={handleInlineAdd}
-          onChange={handleValueChange}
-          valueTypes={[imageType]}
+      {rawMode ? (
+        <div ref={rawEditorRef} data-raw-json-editor="true">
+          <EditJson
+            params={{ ...props, value: JSON.stringify(value, null, 2) }}
+            onClose={() => setRawMode(false)}
+            onCellValueChanged={handleRawJsonSave}
+          />
+        </div>
+      ) : (
+        <Box
           sx={{
-            fontSize: "12px",
-            "& .jv-edit-input": {
-              border: "1px solid var(--border-default)",
-              borderRadius: "4px",
-              padding: "2px 4px",
+            resize: "both",
+            overflow: "auto",
+            minHeight: "180px",
+            maxHeight: "500px",
+            width: "412px",
+            scrollbarWidth: "none",
+            msOverflowStyle: "none",
+            "&::-webkit-scrollbar": {
+              display: "none",
             },
           }}
-        />
-      </Box>
+        >
+          <JsonViewer
+            value={displayValue}
+            theme={theme.palette.mode}
+            displayDataTypes={false}
+            displaySize={false}
+            indentWidth={2}
+            rootName={false}
+            editable={true}
+            enableAdd={(path, currentValue) =>
+              typeof currentValue === "object" && currentValue !== null
+            }
+            enableDelete={() => true}
+            onDelete={handleRemoveElement}
+            onAdd={handleInlineAdd}
+            onChange={handleValueChange}
+            valueTypes={EDITABLE_JSON_MEDIA_VALUE_TYPES}
+            sx={{
+              fontSize: "11px",
+              "& .jv-edit-input": {
+                border: "1px solid var(--border-default)",
+                borderRadius: "4px",
+                padding: "2px 4px",
+              },
+            }}
+          />
+        </Box>
+      )}
 
       <div style={{ marginTop: "12px", textAlign: "right" }}>
         <Stack
@@ -343,27 +399,51 @@ const JsonCellEditor = forwardRef((props, ref) => {
           justifyContent="flex-start"
           sx={{ mt: 1.5 }}
         >
+          {!rawMode && (
+            <Button
+              variant="outlined"
+              size="small"
+              color="primary"
+              startIcon={
+                <Icon
+                  icon="solar:check-linear"
+                  style={{
+                    width: 14,
+                    height: 14,
+                    color: "inherit",
+                  }}
+                />
+              }
+              onClick={() => triggerValueChange()}
+              sx={{
+                p: theme.spacing(2),
+                whiteSpace: "nowrap",
+              }}
+            >
+              Apply Changes
+            </Button>
+          )}
           <Button
             variant="outlined"
             size="small"
             color="primary"
             startIcon={
               <Icon
-                icon="solar:check-linear"
+                icon={rawMode ? "solar:checklist-linear" : "solar:code-linear"}
                 style={{
-                  width: 16,
-                  height: 16,
+                  width: 14,
+                  height: 14,
                   color: "inherit",
                 }}
               />
             }
-            onClick={triggerValueChange}
+            onClick={() => setRawMode((current) => !current)}
             sx={{
               p: theme.spacing(2),
               whiteSpace: "nowrap",
             }}
           >
-            Apply Changes
+            {rawMode ? "View JSON Tree" : "Edit Raw JSON"}
           </Button>
         </Stack>
       </div>

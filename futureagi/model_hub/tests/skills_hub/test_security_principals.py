@@ -165,6 +165,11 @@ def test_system_keys_keep_public_consumption_and_push_without_private_identity(
     skill = private_draft.skill
     url = BASE + str(skill.pk) + "/"
     library = result(client.get(BASE))
+    denied = client.get(BASE, {"latest_test_failed": "true"})
+    assert (
+        denied.status_code == 403 and denied.data["code"] == "principal_not_supported"
+    )
+    assert result(client.get(BASE, {"content_search": PRIVATE_TEXT[:32]}))["count"] == 0
     assert library["stats"]["my_drafts"] == 0
     assert not library["results"][0]["has_draft"]
     detail = result(client.get(url))
@@ -234,7 +239,7 @@ def test_user_bound_principals_keep_private_authoring(
     assert not HubSkillDraft.objects.filter(
         skill_id=private_draft.skill_id, user=user
     ).exists()
-    result(
+    restarted = result(
         client.put(
             url + "draft/",
             {
@@ -245,7 +250,12 @@ def test_user_bound_principals_keep_private_authoring(
             format="json",
         )
     )
-    assert client.delete(url + "draft/", {}, format="json").status_code == 204
+    assert (
+        client.delete(
+            f"{url}draft/?revision={restarted['revision']}", {}, format="json"
+        ).status_code
+        == 204
+    )
     assert not HubSkillDraft.objects.filter(
         skill_id=private_draft.skill_id, user=user
     ).exists()

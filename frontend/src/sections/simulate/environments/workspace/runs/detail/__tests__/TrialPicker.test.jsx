@@ -24,6 +24,26 @@ describe("trialsOf", () => {
     ]);
   });
 
+  it("names a trial the usage limit refused Not started, as its row does", () => {
+    const refused = {
+      ...row("c1", 1, "error"),
+      failureCode: "usage_exhausted",
+    };
+    render(
+      <TrialPicker
+        trials={trialsOf([refused, row("c2", 2, "failed")], refused)}
+        currentId="c1"
+        onPick={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Trial 1, Not started" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Trial 2, Failed" }),
+    ).toBeInTheDocument();
+  });
+
   it("is empty with no open call", () => {
     expect(trialsOf([row("c1", 1, "passed")], null)).toEqual([]);
   });

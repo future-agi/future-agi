@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from django.db import connection
-from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models import Count, OuterRef, Q, Subquery, Value
 
 from simulate.models import CallExecution
 from simulate.services.run_results_v3_expressions import project_annotation
@@ -68,6 +68,8 @@ def _queryset(config_count=1, *, scalar_only=False):
     }
     return project_annotation(
         CallExecution.objects.filter(test_execution_id=execution_id)
+        # The in-memory recordset has no hosted registrations or allocations.
+        .alias(result_environment_error=Value(False))
         .annotate(result_outcome=projection.expression, **fields)
         .order_by(),
         "result_outcome",
@@ -155,7 +157,8 @@ def _execute_on_rows(queryset, rows, *, explain=False):
         f"{table}(id uuid, test_execution_id uuid, deleted boolean, "
         "status text, call_metadata jsonb, eval_outputs jsonb, "
         "duration_seconds double precision, avg_agent_latency_ms double precision, "
-        "conversation_metrics_data jsonb, customer_cost_cents double precision) "
+        "conversation_metrics_data jsonb, customer_cost_cents double precision, "
+        "ended_reason text, error_message text) "
     )
     insert_at = before.count("%s")
     prefix = "EXPLAIN (ANALYZE, FORMAT JSON) " if explain else ""

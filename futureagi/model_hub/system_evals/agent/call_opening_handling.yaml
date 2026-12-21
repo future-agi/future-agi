@@ -1,5 +1,6 @@
 eval_id: 216
 name: call_opening_handling
+display_name: "Call Opening Handling"
 description: 'Evaluates the first moments of a call: whether the agent handles varied greetings (''who is this?'', silence,
   wrong person), confirms the right party before anything person-specific, and introduces itself clearly. Stating the reason
   for the call may wait until the right party is confirmed, and must on sensitive calls.'

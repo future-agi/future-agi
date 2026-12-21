@@ -1,6 +1,7 @@
 """Compare two runs scenario by scenario, on pass rates over trials.
 
-A trial passes when every sub-goal check in its receipt held. The verdict on a
+A trial passes when every sub-goal check in its receipt held, and fails when the
+run results fail it on a required eval, as they do the call. The verdict on a
 scenario comes from the difference in pass rates and its Newcombe 95% interval
 against a ±10-point margin; eval scores ride along as context only.
 """
@@ -23,7 +24,10 @@ from simulate.services.run_reliability_v3 import wilson
 from simulate.services.run_results_v3_scoring import (
     HARNESS_ERROR,
     HARNESS_FAILED,
+    HARNESS_INCONCLUSIVE,
+    HARNESS_NO_SCORE,
     HARNESS_PASSED,
+    required_eval_rule_on,
 )
 from simulate.types import is_worker_subject
 
@@ -51,6 +55,11 @@ NOT_APPLICABLE = "not_applicable"
 
 # A call that never ran to an end says nothing about the agent.
 _UNRUN_OUTCOMES = ("queued", "in_progress", "error")
+_FAILED_ONLY_BY_REQUIRED_EVAL = (
+    *HARNESS_PASSED,
+    *HARNESS_NO_SCORE,
+    *HARNESS_INCONCLUSIVE,
+)
 
 
 def wilson_interval(passed: int, trials: int) -> tuple[float, float]:
@@ -118,12 +127,60 @@ def verdict(
     return INCONCLUSIVE, (low, high)
 
 
+def _required_eval_matches(
+    harness_status: Any,
+    call_outcome: Any,
+    *,
+    outcome: str,
+    harness_statuses: Collection[str],
+    judged: bool = True,
+) -> bool:
+    return (
+        judged
+        and required_eval_rule_on()
+        and call_outcome == outcome
+        and str(harness_status or "").lower() in harness_statuses
+    )
+
+
+def failed_by_required_eval(
+    harness_status: Any, call_outcome: Any, judged: bool = True
+) -> bool:
+    return _required_eval_matches(
+        harness_status,
+        call_outcome,
+        outcome="failed",
+        harness_statuses=_FAILED_ONLY_BY_REQUIRED_EVAL,
+        judged=judged,
+    )
+
+
+def inconclusive_by_required_eval(
+    harness_status: Any, call_outcome: Any, judged: bool = True
+) -> bool:
+    return _required_eval_matches(
+        harness_status,
+        call_outcome,
+        outcome="inconclusive",
+        harness_statuses=HARNESS_PASSED,
+        judged=judged,
+    )
+
+
 def trial_passed(
-    sub_goals: Any, harness_status: Any, failure: Any = None
+    sub_goals: Any,
+    harness_status: Any,
+    failure: Any = None,
+    *,
+    required_eval_failed: bool = False,
+    required_eval_inconclusive: bool = False,
 ) -> bool | None:
     """Whether a trial passed: every sub-goal held. A failed check, or a trial graded failed with none (the world
     committed a write twice), fails it; else a check undecided or never verified leaves it undecided. Not applicable
-    and inconclusive sub-goals are left out; no sub-goals reads the status."""
+    and inconclusive sub-goals are left out; no sub-goals reads the status. A failed required eval fails the trial
+    whatever its sub-goals say; an unmeasured required eval on a passing harness call leaves it undecided."""
+    if required_eval_failed:
+        return False
     goals = [one for one in sub_goals or [] if isinstance(one, Mapping)]
     # A worker's own check sits beside the task's verdict, never in it.
     checks = [one for one in goals if not is_worker_subject(one.get("subject"))]
@@ -138,6 +195,8 @@ def trial_passed(
         )
     if "fail" in results or status in HARNESS_FAILED:
         return False
+    if required_eval_inconclusive:
+        return None
     if goals and not checks:
         # Only worker checks: nothing measured the task itself.
         return None
@@ -148,6 +207,29 @@ def trial_passed(
         held = [SUB_GOAL_PASSED[one] for one in results if one in SUB_GOAL_PASSED]
         return all(held) if held else None
     return True if status in HARNESS_PASSED else None
+
+
+def trial_verdict(
+    sub_goals: Any,
+    receipt_status: Any,
+    failure: Any = None,
+    *,
+    harness_status: Any,
+    call_outcome: Any,
+    judged: bool = True,
+) -> bool | None:
+    """Judge one trial from its sub-goals, receipt, and governing required evals."""
+    return trial_passed(
+        sub_goals,
+        receipt_status,
+        failure,
+        required_eval_failed=failed_by_required_eval(
+            harness_status, call_outcome, judged
+        ),
+        required_eval_inconclusive=inconclusive_by_required_eval(
+            harness_status, call_outcome, judged
+        ),
+    )
 
 
 @dataclass
@@ -168,6 +250,8 @@ class ScenarioTrials:
         call_outcome: Any,
         eval_outcome: Any,
         failure: Any = None,
+        *,
+        judged: bool = True,
     ) -> None:
         for one in sub_goals or []:
             if isinstance(one, Mapping) and one.get("name"):
@@ -178,7 +262,18 @@ class ScenarioTrials:
         unrun = call_outcome in _UNRUN_OUTCOMES and not (
             call_outcome == "error" and sealed
         )
-        outcome = None if unrun else trial_passed(sub_goals, harness_status, failure)
+        outcome = (
+            None
+            if unrun
+            else trial_verdict(
+                sub_goals,
+                harness_status,
+                failure,
+                harness_status=harness_status,
+                call_outcome=call_outcome,
+                judged=judged,
+            )
+        )
         if outcome is not None:
             self.decided += 1
             self.passed += int(outcome)

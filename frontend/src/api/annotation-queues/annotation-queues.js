@@ -88,6 +88,11 @@ export const annotationQueueEndpoints = {
   exportToDataset: (id) =>
     apiPath("/model-hub/annotation-queues/{id}/export-to-dataset/", { id }),
   export: (id) => apiPath("/model-hub/annotation-queues/{id}/export/", { id }),
+  exportJob: (id, jobId) =>
+    apiPath("/model-hub/annotation-queues/{id}/export-jobs/{job_id}/", {
+      id,
+      job_id: jobId,
+    }),
   progress: (id) =>
     apiPath("/model-hub/annotation-queues/{id}/progress/", { id }),
   automationRules: (queueId) =>
@@ -157,6 +162,13 @@ export const annotationQueueEndpoints = {
         id,
       },
     ),
+  // Pairwise actions are mounted by the same DRF item router. Build from its
+  // contracted, parameter-encoded base until the schema snapshot is refreshed.
+  addPairs: (queueId) => `${annotationQueueEndpoints.items(queueId)}add-pairs/`,
+  submitPairwise: (queueId, id) =>
+    `${annotationQueueEndpoints.itemDetail(queueId, id)}pairwise/submit/`,
+  pairwiseResults: (queueId) =>
+    `${annotationQueueEndpoints.items(queueId)}pairwise-results/`,
   completeItem: (queueId, id) =>
     apiPath("/model-hub/annotation-queues/{queue_id}/items/{id}/complete/", {
       queue_id: queueId,
@@ -227,6 +239,7 @@ export const annotationQueueKeys = {
   progress: (queueId) => ["annotation-queues", "progress", queueId],
   analytics: (queueId) => ["annotation-queues", "analytics", queueId],
   agreement: (queueId) => ["annotation-queues", "agreement", queueId],
+  pairwiseResults: (queueId) => ["annotation-queues", "pairwise-results", queueId],
 };
 
 // ---------------------------------------------------------------------------
@@ -338,6 +351,7 @@ export const useHardDeleteAnnotationQueue = () => {
 export const useRestoreAnnotationQueue = () => {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: (id) => axios.post(annotationQueueEndpoints.restore(id), {}),
     onSuccess: () => {
       enqueueSnackbar("Queue restored. Rule cadence reset.", {
@@ -345,8 +359,11 @@ export const useRestoreAnnotationQueue = () => {
       });
       queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
     },
-    onError: () => {
-      enqueueSnackbar("Failed to restore queue", { variant: "error" });
+    onError: (error) => {
+      enqueueSnackbar(
+        getSafeActionErrorMessage(error, "Failed to restore queue"),
+        { variant: "error" },
+      );
     },
   });
 };
@@ -481,8 +498,16 @@ const mergeAddResult = (aggregate, response) => {
     index += 1
   ) {
     const error = pageErrors[index];
-    if (typeof error === "string") {
-      errorSamples.push(error.slice(0, MAX_ADD_QUEUE_ERROR_SAMPLE_CHARS));
+    // add-items reports each skip as {error, source_type, source_id?, code};
+    // older backends sent plain strings.
+    const text =
+      typeof error === "string"
+        ? error
+        : typeof error?.error === "string"
+          ? error.error
+          : null;
+    if (text) {
+      errorSamples.push(text.slice(0, MAX_ADD_QUEUE_ERROR_SAMPLE_CHARS));
     }
   }
   return {
@@ -563,8 +588,44 @@ export const postAddQueueItems = async ({
   items,
   selection,
   project_id,
+  maxItems,
 }) => {
   const endpoint = annotationQueueEndpoints.addItems(queueId);
+  // Observe deliberately submits a single bounded page, not the general
+  // queue flow's automatic continuation through the whole matching set.
+  if (maxItems !== undefined) {
+    if (!Number.isInteger(maxItems) || maxItems < 1 || maxItems > 1000) {
+      throw new Error("Choose a queue selection limit between 1 and 1000.");
+    }
+    if (selection) {
+      const response = await postFilterAddPage(
+        endpoint,
+        { ...selection, max_items: maxItems },
+        ADD_QUEUE_ITEMS_TIMEOUT_MS,
+      );
+      const result = responseAddResult(response);
+      // On the first page total_matching counts resolved IDs before queue
+      // skips (plus any lookahead match). A cursor alone only proves that
+      // there is more to scan, not that we found maxItems matches.
+      const matched =
+        result.total_matching ?? (result.added ?? 0) + (result.duplicates ?? 0);
+      const limited = result.has_more === true && matched >= maxItems;
+      return {
+        ...response,
+        data: {
+          ...response.data,
+          result: {
+            ...result,
+            limited,
+            incompleteScan: result.has_more === true && !limited,
+          },
+        },
+      };
+    }
+    if (items?.length > maxItems) {
+      throw new Error(`Select no more than ${maxItems.toLocaleString()} items.`);
+    }
+  }
   const payload = selection
     ? { selection }
     : { items, ...(project_id ? { project_id } : {}) };
@@ -1158,6 +1219,58 @@ export const useSubmitAnnotations = () => {
   });
 };
 
+export const useAddQueuePairs = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ queueId, pairs }) =>
+      axios.post(annotationQueueEndpoints.addPairs(queueId), { pairs }),
+    onSuccess: (_, { queueId }) => {
+      queryClient.invalidateQueries({ queryKey: queueItemKeys.all(queueId) });
+      queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
+      queryClient.invalidateQueries({ queryKey: annotateKeys.nextItem(queueId) });
+    },
+  });
+};
+
+export const usePairwiseResults = (queueId, options = {}) =>
+  useQuery({
+    queryKey: annotationQueueKeys.pairwiseResults(queueId),
+    queryFn: () => axios.get(annotationQueueEndpoints.pairwiseResults(queueId)),
+    select: (d) => extractData(d),
+    enabled: !!queueId,
+    staleTime: 0,
+    ...options,
+  });
+
+export const useSubmitPairwise = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ queueId, itemId, choice, comment }) =>
+      axios.post(annotationQueueEndpoints.submitPairwise(queueId, itemId), {
+        choice,
+        comment,
+      }),
+    onSuccess: (_, variables) => {
+      invalidateAnnotateItem(queryClient, variables.queueId, variables.itemId);
+      queryClient.invalidateQueries({
+        queryKey: queueItemKeys.all(variables.queueId),
+      });
+      // Includes progress, detail and pairwise results, since submit also
+      // completes the item (or moves it into review) on the server.
+      queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
+      queryClient.invalidateQueries({
+        queryKey: annotateKeys.nextItem(variables.queueId),
+      });
+    },
+    onError: (error) => {
+      enqueueSnackbar(
+        extractErrorMessage(error, "Failed to submit pairwise vote"),
+        { variant: "error" },
+      );
+    },
+  });
+};
+
 export const useCompleteItem = () => {
   const queryClient = useQueryClient();
   return useMutation({
@@ -1645,6 +1758,43 @@ export const useDeleteAutomationRule = () => {
   });
 };
 
+// Shared by the project and queue-tab Run paths: refresh whatever a
+// successful inline run wrote to (Develop dataset rows/summaries, or the
+// destination queue).
+export function invalidateAutomationRuleDestination(client, rule) {
+  if (!rule) return;
+  if (rule.destination === "dataset" && rule.dataset) {
+    // Develop reuses inactive cached pages unless explicitly invalidated. Match
+    // prefixes so every page/filter and summary scope refreshes on return.
+    const keys = [
+      ...[
+        "dataset-detail",
+        "dataset-detail-average",
+        "get-dataset-detail",
+        "evals-summary",
+        "annotation-summary",
+        "prompt-summary",
+      ].map((key) => [key, rule.dataset]),
+      ["datasets", "list"],
+      ["datasets", "query"],
+      ["develop", "dataset-list"],
+      ["develop", "dataset-name-list"],
+    ];
+    keys.forEach((queryKey) => client.invalidateQueries({ queryKey }));
+    client.invalidateQueries({
+      queryKey: ["datasets", "details"],
+      predicate: ({ queryKey }) => queryKey[4] === rule.dataset,
+    });
+  } else if (rule.destination !== "dataset" && rule.queue) {
+    [
+      annotationQueueKeys.all,
+      queueItemKeys.all(rule.queue),
+      automationRuleKeys.all(rule.queue),
+      annotateKeys.nextItem(rule.queue),
+    ].forEach((queryKey) => client.invalidateQueries({ queryKey }));
+  }
+}
+
 export const useEvaluateRule = () => {
   const queryClient = useQueryClient();
   return useMutation({
@@ -1675,6 +1825,7 @@ export const useEvaluateRule = () => {
             `Rule evaluated: ${result?.added || 0} items added, ${result?.duplicates || 0} duplicates skipped`,
             { variant: "success" },
           );
+          invalidateAutomationRuleDestination(queryClient, variables.rule);
         }
       }
       queryClient.invalidateQueries({
@@ -1729,27 +1880,131 @@ export const useExportToDataset = () => {
   });
 };
 
+// A queue over the sync cap answers 202 with a job id instead of the file: the
+// export is built on a worker. Both download paths below poll that job and then
+// hand the user the stored file.
+const EXPORT_POLL_INTERVAL_MS = 2000;
+
+export const isScheduledExport = (response) =>
+  response?.status === 202 || !!extractData(response, {})?.job_id;
+
+const sleep = (ms) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+export const waitForExportJob = async (
+  axiosInstance,
+  queueId,
+  jobId,
+  { signal } = {},
+) => {
+  // Poll until the job reaches a terminal state, the way the repo's other
+  // long-running polls do — no client-side deadline. A client cap would give
+  // up on an export the worker is still finishing (its `job_id` discarded, so
+  // the user can't resume) on exactly the large queues this path exists for.
+  // The backend `time_limit` bounds the job: a stuck export reaches terminal
+  // `failed` and throws below, so this can't hang forever.
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    if (signal?.aborted) throw new Error("Export cancelled");
+
+    // eslint-disable-next-line no-await-in-loop
+    const response = await axiosInstance.get(
+      annotationQueueEndpoints.exportJob(queueId, jobId),
+    );
+    const job = extractData(response, {});
+
+    if (job?.status === "succeeded" && job?.file_url) return job;
+    // The job carries the real reason, so the user sees that instead of a
+    // generic download failure.
+    if (job?.status === "failed") {
+      throw new Error(job?.error || "Export failed");
+    }
+
+    // eslint-disable-next-line no-await-in-loop
+    await sleep(EXPORT_POLL_INTERVAL_MS);
+  }
+};
+
+export const triggerBrowserDownload = (href, filename, { newTab } = {}) => {
+  const link = document.createElement("a");
+  link.href = href;
+  if (filename) link.download = filename;
+  // Only for the stored file, which lives on another origin where `download`
+  // may be ignored — opening a tab keeps it reachable. A local blob URL must
+  // NOT get this, or the browser shows the file instead of saving it.
+  if (newTab) {
+    link.target = "_blank";
+    link.rel = "noopener";
+  }
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+};
+
+export const downloadStoredExport = async (
+  axiosInstance,
+  job,
+  fallbackName,
+) => {
+  // Use the authenticated client, including the active org/workspace headers.
+  // Never forward credentials to a storage origin supplied in a response.
+  if (!job.file_url?.startsWith("/model-hub/annotation-queues/")) {
+    throw new Error("Invalid export download URL");
+  }
+  const response = await axiosInstance.get(job.file_url, {
+    responseType: "blob",
+  });
+  const url = URL.createObjectURL(response.data);
+  try {
+    triggerBrowserDownload(url, job.file_name || fallbackName);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+};
+
 export const useDownloadAnnotationQueueExport = () => {
   return useMutation({
-    mutationFn: ({ queueId, status }) =>
-      axios.get(annotationQueueEndpoints.export(queueId), {
-        params: {
-          export_format: "json",
-          ...(status ? { status } : {}),
+    mutationFn: async ({ queueId, status }) => {
+      const response = await axios.get(
+        annotationQueueEndpoints.export(queueId),
+        {
+          params: {
+            export_format: "json",
+            ...(status ? { status } : {}),
+          },
         },
-      }),
-    onSuccess: (response, variables) => {
-      const payload = extractData(response, []);
-      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      );
+
+      if (isScheduledExport(response)) {
+        const { job_id: jobId } = extractData(response, {});
+        enqueueSnackbar(
+          "This queue is large, so we're preparing the file. The download starts when it's ready.",
+          { variant: "info" },
+        );
+        const job = await waitForExportJob(axios, queueId, jobId);
+        await downloadStoredExport(
+          axios,
+          job,
+          `annotation-queue-${queueId}.json`,
+        );
+        return { stored: job };
+      }
+
+      return { payload: extractData(response, []) };
+    },
+    onSuccess: (result, variables) => {
+      if (result.stored) {
+        enqueueSnackbar("Annotation export ready", { variant: "success" });
+        return;
+      }
+
+      const blob = new Blob([JSON.stringify(result.payload, null, 2)], {
         type: "application/json",
       });
       const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `annotation-queue-${variables.queueId}.json`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      triggerBrowserDownload(url, `annotation-queue-${variables.queueId}.json`);
       URL.revokeObjectURL(url);
       enqueueSnackbar("Annotation export downloaded", { variant: "success" });
     },

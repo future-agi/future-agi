@@ -3,17 +3,20 @@
 Registration is anonymous by design (RFC 7591), so it is limited per source
 address and in total per window. The source is the address the API's usual
 client-address resolution gives (``accounts.authentication.get_client_ip``).
-Its short hash is recorded with each client the request registers; the first
-account that exchanges a code for the client is recorded as its owner
+Its short keyed digest is recorded with each client the request registers; the
+first account that exchanges a code for the client is recorded as its owner
 (``mcp_server.oauth_provider``).
 """
 
 import hashlib
+import hmac
 import json
 from types import SimpleNamespace
+from typing import cast
 
 import structlog
 from asgiref.sync import sync_to_async
+from django.conf import settings
 from django.core.cache import cache
 
 from mcp_server.oauth_provider import registration_source
@@ -26,6 +29,16 @@ logger = structlog.get_logger(__name__)
 
 _SOURCE_KEY = "mcp_oauth_register_source:"
 _TOTAL_KEY = "mcp_oauth_register_total"
+_TAKE_MAX_ATTEMPTS = 3
+
+
+def _keyed_digest(purpose: str, value: str) -> str:
+    """Return a 16-character domain-separated HMAC-SHA256 digest."""
+    # SECRET_KEY may be str or bytes; django-stubs types it as str.
+    secret = cast("str | bytes", settings.SECRET_KEY)
+    key = secret if isinstance(secret, bytes) else secret.encode()
+    message = f"{purpose}:{value}".encode()
+    return hmac.digest(key, message, hashlib.sha256).hex()[:16]
 
 
 def _source_hash(scope) -> str:
@@ -40,20 +53,25 @@ def _source_hash(scope) -> str:
     if "x-forwarded-for" in headers:
         meta["HTTP_X_FORWARDED_FOR"] = headers["x-forwarded-for"]
     address, _ = get_client_ip(SimpleNamespace(META=meta))
-    return hashlib.sha256(str(address).encode()).hexdigest()[:16]
+    return _keyed_digest("mcp_oauth_register_source", str(address))
 
 
 def _take(key: str, limit: int) -> bool:
-    if cache.add(key, 1, WINDOW_SECONDS):
-        count = 1
-    else:
+    for _ in range(_TAKE_MAX_ATTEMPTS):
+        if cache.add(key, 1, WINDOW_SECONDS):
+            return 1 <= limit
         try:
             count = cache.incr(key)
         except ValueError:
-            # The window ended between add and incr: this is its first request.
-            cache.add(key, 1, WINDOW_SECONDS)
-            count = 1
-    return count <= limit
+            # The window expired between add and incr; retry so only the
+            # caller that creates the replacement counter claims count one.
+            continue
+        return count <= limit
+    logger.warning(
+        "mcp_oauth_registration_counter_unavailable",
+        bucket="total" if key == _TOTAL_KEY else "source",
+    )
+    return False
 
 
 def admit(source: str) -> bool:

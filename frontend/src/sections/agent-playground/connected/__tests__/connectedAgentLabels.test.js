@@ -1,15 +1,19 @@
 import { describe, it, expect } from "vitest";
 import {
+  CONNECTED_AGENT_FILTER_FIELDS,
   agentNames,
   deleteBlockedReason,
   deleteConfirmText,
   deleteResultMessage,
   filtersToRows,
+  isPlatformSource,
+  isProviderSource,
   modalityIcon,
   humanize,
   modalityLabel,
   rowsToFilters,
   sourceLabel,
+  tracingProjectLabel,
   usedInLabel,
   versionsParts,
 } from "../connectedAgentLabels";
@@ -68,6 +72,25 @@ describe("modalityIcon", () => {
   });
 });
 
+describe("isPlatformSource", () => {
+  it("covers agents whose setup the platform reads or keeps", () => {
+    ["vapi", "retell", "phone", "livekit", "livekit_bridge"].forEach((source) =>
+      expect(isPlatformSource(source)).toBe(true),
+    );
+  });
+
+  it("leaves code agents and unknown sources out", () => {
+    ["github", "archive", "bland", null, undefined].forEach((source) =>
+      expect(isPlatformSource(source)).toBe(false),
+    );
+  });
+
+  it("keeps Sync's provider wording to Vapi and Retell", () => {
+    expect(isProviderSource("phone")).toBe(false);
+    expect(isProviderSource("livekit")).toBe(false);
+  });
+});
+
 describe("sourceLabel", () => {
   it("spells known providers and code sources properly", () => {
     expect(sourceLabel("github")).toBe("GitHub");
@@ -75,6 +98,10 @@ describe("sourceLabel", () => {
     expect(sourceLabel("livekit")).toBe("LiveKit");
     expect(sourceLabel("vapi")).toBe("Vapi");
     expect(sourceLabel("retell")).toBe("Retell");
+  });
+
+  it("names a LiveKit bridge agent LiveKit", () => {
+    expect(sourceLabel("livekit_bridge")).toBe("LiveKit");
   });
 
   it("humanises a source it has never seen", () => {
@@ -254,5 +281,50 @@ describe("filter panel rows", () => {
       },
     ]);
     expect(filtersToRows(null)).toEqual([]);
+  });
+});
+
+describe("tracingProjectLabel", () => {
+  it("shows a phone agent no tracing project, linked or not", () => {
+    const none = { text: "—", id: null, empty: true };
+    expect(
+      tracingProjectLabel({ source: "phone", observeProject: null }),
+    ).toEqual(none);
+    expect(
+      tracingProjectLabel({
+        source: "phone",
+        observeProject: { id: "proj-1", name: "billing-prod" },
+      }),
+    ).toEqual(none);
+  });
+
+  it("shows the linked project name and id when linked", () => {
+    expect(
+      tracingProjectLabel({
+        observeProject: { id: "proj-1", name: "billing-prod" },
+      }),
+    ).toEqual({ text: "billing-prod", id: "proj-1", empty: false });
+  });
+
+  it("shows Not linked for legacy agents with no tracing project or missing id", () => {
+    expect(tracingProjectLabel({ observeProject: null })).toEqual({
+      text: "Not linked",
+      id: null,
+      empty: true,
+    });
+    expect(
+      tracingProjectLabel({ observeProject: { id: null, name: "orphan" } }),
+    ).toEqual({
+      text: "Not linked",
+      id: null,
+      empty: true,
+    });
+  });
+
+  it("labels the observe filter field as Tracing project", () => {
+    const observeField = CONNECTED_AGENT_FILTER_FIELDS.find(
+      (f) => f.id === "observe",
+    );
+    expect(observeField?.label).toBe("Tracing project");
   });
 });

@@ -50,7 +50,7 @@ def _insert(client, table, rows):
 
 
 @pytest.fixture
-def copies(db, organization, workspace, ch_seed):
+def copies(db, organization, workspace, ch_seed, ch_eval_logger_table):
     """One trace (root + child) written into projects A and B for one end user.
 
     Each project has its own eval config with a score on its copy of the child

@@ -11,8 +11,11 @@
 # digests into one multi-arch tag. Tags are immutable: publishing a version that
 # already exists fails in preflight instead of overwriting it.
 #
-# Dispatch from the branch whose Dockerfile.base / requirements you want baked in
-# — the ref picker in the "Run workflow" dropdown controls what gets checked out.
+# The optional "ref" input controls which branch/SHA gets checked out and baked
+# in; it defaults to the ref you dispatched from. GitHub validates workflow
+# files at the dispatching ref, so dispatching FROM a branch only works if that
+# branch carries this file — the ref input is how you build a branch that
+# doesn't (e.g. a PR branch that only changes requirements.txt).
 #
 # release-images.yml also calls it, with if-missing, for the code-executor base
 # that futureagi/code-executor/Dockerfile pins: a release publishes that tag
@@ -45,6 +48,11 @@ on:
       version:
         description: "New version tag (e.g. v1.1.0) — existing tags are never overwritten"
         required: true
+        type: string
+      ref:
+        description: "Branch/SHA to build from (defaults to the ref you dispatch on)"
+        required: false
+        default: ""
         type: string
   workflow_call:
     inputs:
@@ -93,6 +101,7 @@ jobs:
       context: ${{ steps.map.outputs.context }}
       skip: ${{ steps.probe.outputs.skip }}
       created: ${{ steps.created.outputs.created }}
+      sha: ${{ steps.sha.outputs.sha }}
     steps:
       - name: Build time (one for both architectures' labels)
         id: created
@@ -144,6 +153,27 @@ jobs:
             echo "dockerfile=${dockerfile}"
             echo "context=${context}"
           } >> "$GITHUB_OUTPUT"
+      # Resolve the requested ref to one commit here, once. Each build leg
+      # checks out this SHA, so a push to a branch-name ref between the amd64
+      # and arm64 legs cannot produce one multi-arch tag built from two commits.
+      - uses: actions/checkout@v4
+        with:
+          # An empty ref means checkout's default: the dispatching ref.
+          ref: ${{ inputs.ref }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Resolve ref to a commit SHA
+        id: sha
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unexpected revision '$sha'"
+            exit 1
+          fi
+          echo "::notice::building ${sha}"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
       # Authenticated before the probe: an anonymous read burns the shared
       # Docker Hub rate limit, and a 429 is exactly the failure the guard
       # below must not misread as "tag is free".
@@ -217,6 +247,9 @@ jobs:
           docker-images: false
           swap-storage: false
       - uses: actions/checkout@v4
+        with:
+          # The commit resolved once in the resolve job, identical for every leg.
+          ref: ${{ needs.resolve.outputs.sha }}
       - name: Source revision (image labels)
         id: source
         shell: bash

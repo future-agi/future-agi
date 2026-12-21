@@ -1,5 +1,9 @@
 import { AGENT_TYPES } from "src/sections/agents/constants";
-import { SCORING_STATUS, STATUS_META } from "../../runs.constants";
+import {
+  SCENARIO_RESULT_META,
+  SCORING_STATUS,
+  STATUS_META,
+} from "../../runs.constants";
 
 // Trace-table vocabulary and grouping logic, ported from the designer's
 // TraceTable. Kept colour-free (colours are theme tokens named by status role,
@@ -13,12 +17,15 @@ import { SCORING_STATUS, STATUS_META } from "../../runs.constants";
   evaluations aren't listed here: they come from the calls API, and the picker
   offers each one on its own.
 */
+export const CHECKBOX_COL_WIDTH = 44;
+export const CALL_DETAILS_COL_WIDTH = 360;
+
 export const TRACE_COLUMNS = [
   {
     key: "callDetails",
     label: "Run details",
     defaultOn: true,
-    width: 200,
+    width: CALL_DETAILS_COL_WIDTH,
     group: "Run details",
   },
   {
@@ -61,6 +68,13 @@ export const TRACE_COLUMNS = [
     label: "Conversation branch",
     defaultOn: false,
     width: 320,
+    group: "Scenario details",
+  },
+  {
+    key: "backgroundNoise",
+    label: "Background noise",
+    defaultOn: true,
+    width: 170,
     group: "Scenario details",
   },
   {
@@ -113,8 +127,12 @@ export const TRACE_COLUMNS = [
   },
 ];
 
-// Columns a chat run has no data for: interruptions only happen on a voice call.
-export const VOICE_ONLY_COLUMNS = new Set(["aiInterruptions", "stopLatency"]);
+// Columns a chat run has no data for: interruptions and background noise only happen on a voice call.
+export const VOICE_ONLY_COLUMNS = new Set([
+  "aiInterruptions",
+  "stopLatency",
+  "backgroundNoise",
+]);
 
 // A chat run has no voice metrics. Without the run's agent type, its calls
 // decide.
@@ -162,7 +180,10 @@ export const METRIC_THRESHOLDS = {
   tokens: { direction: "highIsBad", bad: 6000 },
 };
 
-export const isBad = (metric, value) => {
+export const isBad = (metric, value, options = {}) => {
+  if (metric === "latency" && (options?.chatRun || options?.isBenchmark)) {
+    return false;
+  }
   const spec = METRIC_THRESHOLDS[metric];
   if (!spec || value == null || Number.isNaN(value)) return false;
   return spec.direction === "lowIsBad" ? value <= spec.bad : value >= spec.bad;
@@ -183,6 +204,13 @@ export const GROUPINGS = [
   { id: "", label: "No grouping", icon: "solar:list-linear" },
 ];
 
+// Only on runs whose calls have planned actors, as the Actor filter is.
+export const ACTOR_GROUPING = {
+  id: "actor",
+  label: "Actor",
+  icon: "solar:users-group-rounded-linear",
+};
+
 export const STATUS_CHIPS = [
   { id: "all", label: "All", role: null },
   { id: "queued", label: "Queued", role: null },
@@ -194,6 +222,16 @@ export const STATUS_CHIPS = [
   { id: "inconclusive", label: "Inconclusive", role: null },
   { id: "no_score", label: STATUS_META.no_score.label, role: null },
   { id: "passed", label: "Passed", role: "success" },
+];
+
+// The quick filter once the server counts scenarios: each chip counts
+// scenarios with that result across their trials.
+export const SCENARIO_CHIPS = [
+  { id: "all", label: "All", role: null },
+  ...["running", "failed", "flaky", "passed", "not_scored"].map((id) => {
+    const { role, label } = SCENARIO_RESULT_META[id];
+    return { id, label, role: role === "neutral" ? null : role };
+  }),
 ];
 
 export const neutralCheckboxSx = {
@@ -226,6 +264,19 @@ export const pinnedLeftSx = {
   position: "sticky",
   left: 0,
   bgcolor: "background.paper",
+};
+
+// Right hairline on the last sticky-left column, drawn as a shadow so it
+// overlaps the next column's left divider rather than doubling it.
+export const pinnedEdgeSx = {
+  boxShadow: (theme) => `1px 0 0 ${theme.palette.divider}`,
+};
+
+// Fixed width for the Run details column across band, header, group and call rows.
+export const callDetailsWidthSx = {
+  width: CALL_DETAILS_COL_WIDTH,
+  minWidth: CALL_DETAILS_COL_WIDTH,
+  maxWidth: CALL_DETAILS_COL_WIDTH,
 };
 
 export const bandCellSx = {
@@ -299,19 +350,98 @@ export function runOutcome(status) {
   };
 }
 
+// Calls refused by the per-run or workspace usage gate never started and are
+// not charged; render them as "Not started" rather than as an error or unmeasured.
+export const isCallNotStarted = (task) =>
+  task?.failureCode === "usage_exhausted";
+
+export function callRowOutcome(task) {
+  if (isCallNotStarted(task)) {
+    return {
+      status: "not_started",
+      label: STATUS_META.not_started.label,
+      role: STATUS_META.not_started.role,
+      color: `status.${STATUS_META.not_started.role}.fg`,
+    };
+  }
+  const outcome = runOutcome(task?.status);
+  return { ...outcome, status: task?.status };
+}
+
+export const REQUIRED_EVAL_COPY = {
+  flag: (names) =>
+    names.length === 1
+      ? `Required eval failed: ${names[0]}`
+      : `${names.length} required evals failed`,
+  tip: "A failing required eval fails the call, even when its sub-goals pass.",
+  label: "Required eval failed",
+  required: "Required",
+};
+
+export const CHECK_LINE_COPY = {
+  from: "From",
+  heading: { subGoals: "Sub-goals", evals: "Required evals" },
+  failedOf: (failed, total, someApply) =>
+    `${failed} of ${total}${someApply ? " that apply" : ""} failed`,
+  flakyOf: (failed, flaky, total, someApply) =>
+    `${failed ? `${failed} failed · ` : ""}${flaky} flaky of ${total}${someApply ? " that apply" : ""}`,
+  // The row's trial chips: every trial pooled, or one trial's own sub-goals.
+  allTrials: "All",
+  allTrialsTip: "All trials",
+  trialTip: (n, outcome) => `Trial ${n}, ${outcome}`,
+  trialsLine: ({ met, failed, total, failedIn = [] }) => {
+    const graded = met + failed;
+    const parts = [`Met in ${met} of ${graded} trials`];
+    if (failedIn.length)
+      parts.push(
+        `failed in trial${failedIn.length > 1 ? "s" : ""} ${failedIn.join(", ")}`,
+      );
+    if (total > graded)
+      parts.push(
+        `${total - graded} trial${total - graded > 1 ? "s" : ""} not graded`,
+      );
+    return parts.join(" · ");
+  },
+  passedOf: (kind, passed, total, someApply) =>
+    `${passed} of ${total}${someApply ? " that apply" : ""} ${kind === "subGoals" ? "met" : "passed"}`,
+  allPassed: (kind, total, someApply) =>
+    `all ${total}${someApply ? " that apply" : ""} ${kind === "subGoals" ? "met" : "passed"}`,
+  noneApply: (total) =>
+    total === 1 ? "does not apply" : `none of ${total} apply`,
+  notEvaluated: "not evaluated",
+  notScored: (n) => `${n} couldn't score`,
+  notMeasured: (n) => `${n} not measured`,
+  waitingAll: (total) => `${total} waiting`,
+  showMore: "Show all",
+  showLess: "Hide",
+  noSubGoals: "No sub-goals",
+  critical: "critical",
+  state: {
+    failed: "Failed",
+    flaky: "Flaky",
+    passed: "Passed",
+    inconclusive: "Inconclusive",
+    unmeasured: "Unmeasured",
+    not_applicable: "Not applicable",
+    not_scored: "Couldn't score",
+    waiting: "Waiting",
+  },
+};
+
 // The free-text columns stay narrow so a collapsed table (one count per group)
 // doesn't stretch; long text is cut at four lines — the drawer has the rest.
 export const TEXT_COL_WIDTH = { long: 260, short: 200 };
 
 // The head width of each fixed column.
 export const TRACE_HEAD_WIDTH = {
-  callDetails: 200,
+  callDetails: CALL_DETAILS_COL_WIDTH,
   persona: 200,
   scenario: TEXT_COL_WIDTH.long,
   situation: TEXT_COL_WIDTH.long,
   subGoals: TEXT_COL_WIDTH.long,
   idealOutcome: TEXT_COL_WIDTH.long,
   conversationBranch: TEXT_COL_WIDTH.short,
+  backgroundNoise: 170,
   csat: 84,
   turns: 92,
   latency: 96,
@@ -350,3 +480,45 @@ export const subGoalOutcome = (goal) =>
 
 /** A sub-goal as the server names it, with its worker's name when it is one worker's own check. */
 export const subGoalLabel = (goal) => goal.display_name;
+
+/**
+ * Summarizes a call's background noise setting from the v3 call payload.
+ * Returns null when the call has no background noise metadata (e.g. text calls
+ * or older runs without the field).
+ * @param {?Object} task
+ * @returns {?{ used: boolean, label: string, headline: string }}
+ */
+export const formatBackgroundNoise = (task) => {
+  if (!task) return null;
+  const on = task.backgroundNoiseOn;
+  const label = (
+    task.backgroundNoiseLabel ||
+    task.backgroundNoise ||
+    ""
+  ).trim();
+  if (on === true) {
+    const display = label || "On";
+    return {
+      used: true,
+      label: display,
+      headline: label ? `Background noise: ${label}` : "Background noise: On",
+    };
+  }
+  if (on === false) {
+    const display = label || "Quiet line";
+    return {
+      used: false,
+      label: display,
+      headline: `Background noise: ${display}`,
+    };
+  }
+  if (label) {
+    const isQuiet = label.toLowerCase() === "quiet line";
+    return {
+      used: !isQuiet,
+      label,
+      headline: `Background noise: ${label}`,
+    };
+  }
+  return null;
+};

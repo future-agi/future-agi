@@ -162,13 +162,44 @@ const (
 	keyHotOutput
 	keyCurated
 	keyMetadata
+	keyAltInput
+	keyAltOutput
 )
 
+// The converter's content keys, split into the one copied verbatim to a column
+// of its own (hot) and the alternates.
+const (
+	scanHotInputKey  = "input.value"
+	scanHotOutputKey = "output.value"
+)
+
+var (
+	scanAltInputKeys  = [...]string{"span.input", "gen_ai.prompt", "gen_ai.input.messages"}
+	scanAltOutputKeys = [...]string{"span.output", "gen_ai.completion", "gen_ai.output.messages"}
+)
+
+// classifyKey mirrors the converter's inputContentKeys and outputContentKeys
+// (converter.go): the column takes the first non-empty of input.value,
+// span.input, gen_ai.prompt and gen_ai.input.messages, and of output.value,
+// span.output, gen_ai.completion and gen_ai.output.messages. The alternates
+// are bounded by the largest one (spanAccum.altInput, altOutput), since the
+// converter picks only one. A test holds the hot key plus the alternates equal
+// to clickhouse25exporter.InputContentKeys and OutputContentKeys.
 func classifyKey(k []byte) keyClass {
+	for _, alt := range scanAltInputKeys {
+		if string(k) == alt {
+			return keyAltInput
+		}
+	}
+	for _, alt := range scanAltOutputKeys {
+		if string(k) == alt {
+			return keyAltOutput
+		}
+	}
 	switch string(k) {
-	case "input.value":
+	case scanHotInputKey:
 		return keyHotInput
-	case "output.value":
+	case scanHotOutputKey:
 		return keyHotOutput
 	case "user.id", "user.id.type", "user.id.hash", "user.metadata", "session.id":
 		return keyCurated
@@ -191,12 +222,9 @@ const (
 	derivedMetadataMaxKeyLen = 128 // adapter maxMetadataKeyLength
 	derivedMetadataPrefixLen = 9   // len("metadata."), adapter metadataDerivedPrefix
 	// derivedValueJSON is the most bytes a derived value writes. A number is
-	// a float64, which encoding/json writes in 'f' format from 1e-6 up to
-	// 1e21 and in 'e' format outside it, with up to 17 significant digits:
-	// "-0.0000012345678901234567" is 25 bytes ('e' format is at most 24,
-	// "-1.2345678901234567e-308"; numberJSON's 24 is one short of this 'f'
-	// case). A boolean is stored as a uint8, 0 or 1.
-	derivedValueJSON = 25
+	// a float64 and a boolean is stored as a uint8, 0 or 1, so it is at most
+	// numberJSON, the same bound as an explicit number.
+	derivedValueJSON = numberJSON
 	// derivedMemberJSON is a derived entry's JSON beyond its key, as a
 	// member of attrs_number or attrs_bool: "metadata.<key>":<value>, is
 	// 2 quotes, the prefix, a colon, the value and a comma (kvInfo.json's 4).
@@ -351,9 +379,14 @@ func runeEscapedLen(r rune, size int) int64 {
 // and the column is a string, so the whole is escaped again.
 func spanEventJSON(nameLen int64) int64 { return 8*nameLen + 128 }
 
-// Number of JSON bytes for a number, bool or null value: float64 formatting
-// is at most 24 bytes.
-const numberJSON = 24
+// Number of JSON bytes for a number, bool or null value. A number is written
+// as a float64 (attrs_number) or an int64. encoding/json writes a float64 in
+// 'f' format from 1e-6 up to 1e21 and in 'e' format outside it, with up to 17
+// significant digits. The worst case is 'f' format for a negative value in
+// [1e-6, 1e-5): "-0.0000012345678901234567" is a sign, "0.", five zeros and
+// 17 digits, 25 bytes. 'e' format is at most 24 ("-1.2345678901234567e-308"),
+// an int64 at most 20, a bool or null at most 5.
+const numberJSON = 25
 
 // rsAccum gathers one ResourceSpans. Its resource attributes are written into
 // every one of its spans' rows, and they may come before or after the spans.
@@ -387,6 +420,10 @@ type spanAccum struct {
 	nameJSON  int64
 	hotInput  int64
 	hotOutput int64
+	// altInput and altOutput are the largest column copy among the alternate
+	// content keys; endSpan folds them into hotInput and hotOutput.
+	altInput  int64
+	altOutput int64
 	curated   int64 // curated attribute values
 	root      bool
 	promoted  [11]int64 // last string for each alias, as adapter.Split keeps it
@@ -402,6 +439,10 @@ func firstPromotedJSON(lengths []int64) int64 {
 }
 
 func (s *otlpShape) endSpan(rs *rsAccum, sp *spanAccum) {
+	// The column holds one candidate, so the larger bound covers whichever
+	// key the converter picks.
+	sp.hotInput = max(sp.hotInput, sp.altInput)
+	sp.hotOutput = max(sp.hotOutput, sp.altOutput)
 	sp.json += sp.hotInput + sp.hotOutput
 	// model, provider, raw gen_ai_system and raw gen_ai_operation. These
 	// share string backing with attrs_string but each is encoded on the wire.
@@ -473,6 +514,16 @@ func (s *otlpShape) addKV(ctx kvContext, kv kvInfo, rs *rsAccum, sp *spanAccum) 
 			}
 		case keyHotOutput:
 			sp.hotOutput += kv.val.hotCopy()
+			if !kv.val.isString {
+				s.hotCopyBytes += kv.val.hotCopy()
+			}
+		case keyAltInput:
+			sp.altInput = max(sp.altInput, kv.val.hotCopy())
+			if !kv.val.isString {
+				s.hotCopyBytes += kv.val.hotCopy()
+			}
+		case keyAltOutput:
+			sp.altOutput = max(sp.altOutput, kv.val.hotCopy())
 			if !kv.val.isString {
 				s.hotCopyBytes += kv.val.hotCopy()
 			}

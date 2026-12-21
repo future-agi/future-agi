@@ -1,0 +1,48 @@
+# Supermemory's hosted MCP server with MCP OAuth. An unauthenticated request
+# answers 401 with a resource_metadata pointer to the protected-resource
+# metadata, which names the authorization server
+# https://api.supermemory.ai/api/auth. That server advertises a
+# registration_endpoint (dynamic client registration), so clients register
+# dynamically (DCR) with no pre-registered client, and PKCE S256 only
+# (code_challenge_methods_supported). Scopes offered: openid, profile, email,
+# offline_access. Token endpoint auth methods: none, client_secret_basic,
+# client_secret_post, private_key_jwt.
+# Doc evidence (https://supermemory.ai/docs/supermemory-mcp/mcp, fetched 2026-11-21; page sha256
+# 4434ddd4650d9408957171091929ed41c44cbbc72542d71ca669823e0a199ff1):
+# "Supermemory uses OAuth, so no API key is required."
+# Authorization-server metadata response body sha256
+# fd8dbba9b328b1fc90bd32d4558709208698c9d354850e510d16ca28c385484e.
+schema: "connector-manifest/v1#provider"
+app: supermemory
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.supermemory.ai/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://supermemory.ai/docs/supermemory-mcp/mcp
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.supermemory.ai/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://supermemory.ai/docs/supermemory-mcp/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://api.supermemory.ai/api/auth/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

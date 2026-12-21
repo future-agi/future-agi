@@ -1,5 +1,6 @@
 eval_id: 32
 name: length_between
+display_name: "Length Between"
 description: Checks if the text length is between specified min and max values
 eval_tags:
 - Output Validation

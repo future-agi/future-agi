@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "src/utils/test-utils";
@@ -52,8 +52,8 @@ const DEFAULTS = {
     { id: "prompt", label: "Instructions", allowed: true, reason: null },
     { id: "code", label: "Code", allowed: false, reason: "Not in the repo" },
   ],
-  budget_credits: 1500,
-  budget_credits_max: 50000,
+  budget_credits: 15,
+  budget_credits_max: 500,
   max_minutes_max: 1440,
   reply_latency_margin_pct: 25,
   cost_margin_pct: 25,
@@ -408,17 +408,16 @@ describe("RunEpochDrawer: the plan", () => {
     ).toBe(false);
   });
 
-  it("lists an environment still building, so the plan can say what to do once it's picked", async () => {
-    // The server's answers for an only environment still building, with no agent
-    // version yet: pickable, and a plan with none picked asks to pick one.
+  it("keeps non-ready environments visible and labels them Not ready", async () => {
     const reads = answer;
     api.get.mockImplementation((url, config) =>
       url === "/simulate/api/harness-environments/"
         ? Promise.resolve({
             data: {
               results: [
+                envRow(ENV, "Ready line", "github"),
                 {
-                  ...envRow(ENV, "Support line", "github"),
+                  ...envRow(VOICE_ENV, "Building line", "github"),
                   status: "building",
                 },
               ],
@@ -428,7 +427,100 @@ describe("RunEpochDrawer: the plan", () => {
     );
     renderDrawer();
     const list = await screen.findByTestId("epoch-environments");
-    expect(within(list).getByText("Support line")).toBeInTheDocument();
+    expect(within(list).getByText("Ready line")).toBeInTheDocument();
+    expect(within(list).getByText("Building line")).toBeInTheDocument();
+    expect(within(list).getByTestId("environment-not-ready")).toHaveTextContent(
+      "Not ready",
+    );
+  });
+
+  it("paginates past the first 100 environments when page 1 has no pickable rows", async () => {
+    const reads = answer;
+    api.get.mockImplementation((url, config) => {
+      if (url === "/simulate/api/harness-environments/") {
+        const page = config?.params?.page ?? 1;
+        if (page === 1) {
+          return Promise.resolve({
+            data: {
+              count: 101,
+              next: "/simulate/api/harness-environments/?page=2",
+              results: [
+                {
+                  ...envRow(VOICE_ENV, "Non-pickable page 1", "github"),
+                  epoch_pickable: false,
+                },
+              ],
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            count: 101,
+            next: null,
+            results: [envRow(ENV, "Page two environment", "github")],
+          },
+        });
+      }
+      return reads(url, config);
+    });
+    renderDrawer();
+    const list = await screen.findByTestId("epoch-environments");
+    expect(within(list).getByText("Page two environment")).toBeInTheDocument();
+  });
+
+  it("shows a retryable error instead of empty state when a later environment page fails", async () => {
+    const reads = answer;
+    api.get.mockImplementation((url, config) => {
+      if (url === "/simulate/api/harness-environments/") {
+        const page = config?.params?.page ?? 1;
+        if (page === 1) {
+          return Promise.resolve({
+            data: {
+              count: 101,
+              next: "/simulate/api/harness-environments/?page=2",
+              results: [],
+            },
+          });
+        }
+        return Promise.reject(new Error("page 2 failed"));
+      }
+      return reads(url, config);
+    });
+    renderDrawer();
+    expect(
+      await screen.findByText("Could not load your environments."),
+    ).toBeInTheDocument();
+  });
+
+  it("stores return context in sessionStorage when Build an environment is clicked", async () => {
+    window.sessionStorage.clear();
+    plans.none = {
+      ...plan(null),
+      blocked: { code: "environment_none", message: "No environment yet." },
+    };
+    const user = userEvent.setup();
+    renderDrawer();
+    await user.click(await screen.findByTestId("epoch-build-environment"));
+    const stored = JSON.parse(
+      window.sessionStorage.getItem("fagi:epoch:returnToIssue") || "null",
+    );
+    expect(stored).toEqual({
+      clusterId: CLUSTER,
+      projectId: PROJECT,
+      title: "Quotes a fare",
+    });
+    window.sessionStorage.clear();
+  });
+
+  it("shows drafts-from-picked-of-total failing traces summary on the plan", async () => {
+    plans.none = {
+      ...plans[ENV],
+      sample: { ...plans[ENV].sample, total: 14 },
+    };
+    renderDrawer();
+    expect(
+      await screen.findByText("2 drafts from 2 of 14 failing traces"),
+    ).toBeInTheDocument();
   });
 
   it("lists only the environments the server says Run Epoch can pick", async () => {
@@ -670,7 +762,13 @@ describe("RunEpochDrawer: the review", () => {
       name: "Keep this scenario",
     });
     expect(boxes).toHaveLength(2);
+    expect(screen.getByTestId("epoch-run")).toHaveTextContent(
+      "Use 2 and run Epoch",
+    );
     await user.click(boxes[1]);
+    expect(screen.getByTestId("epoch-run")).toHaveTextContent(
+      "Use 1 and run Epoch",
+    );
     expect(screen.getByTestId("epoch-launch-form")).toHaveTextContent(
       "Locked to the models the current version calls",
     );
@@ -682,9 +780,10 @@ describe("RunEpochDrawer: the review", () => {
       case_ids: [CASE_A],
       surfaces: ["prompt"],
       locked_paths: [],
-      budget_credits: 1500,
+      budget_credits: 15,
       reply_latency_margin_pct: 25,
       cost_margin_pct: 25,
+      notify_me: true,
     });
     expect(() => SimulateApiAgentFixIssuesRunBody.parse(body)).not.toThrow();
   });
@@ -753,4 +852,194 @@ describe("RunEpochDrawer: the review", () => {
       );
     },
   );
+});
+
+describe("RunEpochDrawer: T24 linked agent, diagnosis override, fit warnings, and hosted agents", () => {
+  it("shows linked agent chip, stored diagnosis, fit warnings, and submits diagnosis_override when edited", async () => {
+    const user = userEvent.setup();
+    plans.none = {
+      ...plan({ id: ENV, name: "Support line" }),
+      project_linked: true,
+      linked_agent: {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        name: "Airline Rebooking Assistant",
+        source_kind: "github",
+        editable: true,
+      },
+      agent_editable: true,
+      diagnosis: {
+        description: "Reuses stale tool result after caller changes request.",
+        fix_hypothesis: "Call get_booking again after request changes.",
+        falsifier: "Old quotes still appear after calling get_booking again.",
+      },
+      fit_warnings: [
+        {
+          code: "missing_tools",
+          message:
+            "This issue references tool(s) not declared in this environment: get_booking.",
+        },
+      ],
+    };
+    api.post.mockResolvedValue({ data: { ...reviewJob, phase: "drafting" } });
+
+    renderDrawer();
+
+    expect(await screen.findByTestId("epoch-linked-agent")).toHaveTextContent(
+      "Airline Rebooking Assistant",
+    );
+    expect(screen.getByTestId("epoch-plan-diagnosis")).toHaveTextContent(
+      "Reuses stale tool result after caller changes request.",
+    );
+    expect(screen.getByTestId("epoch-fit-warnings")).toHaveTextContent(
+      "get_booking",
+    );
+
+    await user.click(screen.getByTestId("epoch-edit-plan"));
+    await user.type(
+      screen.getByLabelText("Diagnosis override"),
+      "Force fresh get_booking call on rebook.",
+    );
+    await user.click(screen.getByTestId("epoch-draft-scenarios"));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    const [, body] = api.post.mock.calls[0];
+    expect(body.diagnosis_override).toBe(
+      "Force fresh get_booking call on rebook.",
+    );
+    expect(SimulateApiAgentFixIssuesCreateBody.parse(body)).toBeTruthy();
+  });
+
+  it("explains why Epoch cannot edit hosted Vapi/Retell agents and hides budget controls", async () => {
+    plans.none = {
+      ...plan({ id: VOICE_ENV, name: "Customer Support Line" }),
+      project_linked: true,
+      linked_agent: {
+        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        name: "Voice Support Bot",
+        source_kind: "vapi",
+        editable: false,
+      },
+      agent_editable: false,
+      blocked: {
+        code: "fix_agent_not_editable",
+        message: "Hosted agents cannot be edited.",
+      },
+    };
+
+    renderDrawer();
+
+    const alert = await screen.findByTestId("epoch-agent-not-editable");
+    expect(alert).toHaveTextContent("Voice Support Bot");
+    expect(alert).toHaveTextContent("Vapi");
+    expect(alert).toHaveTextContent("Verify a change");
+    expect(screen.queryByTestId("epoch-plan-budget")).toBeNull();
+    expect(screen.getByTestId("epoch-draft-scenarios")).toBeDisabled();
+  });
+
+  it("shows Link agent banner in picker when project is unlinked", async () => {
+    plans.none = {
+      ...plan(null),
+      project_linked: false,
+      linked_agent: null,
+      agent_editable: true,
+    };
+
+    renderDrawer();
+
+    expect(
+      await screen.findByTestId("epoch-link-agent-banner"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("epoch-picker-link-agent")).toHaveTextContent(
+      "Link agent",
+    );
+  });
+
+  it("starts the suggested change from the root-cause fix, editable, and falls back to the grouping suggestion without one", async () => {
+    const user = userEvent.setup();
+    const grouping = {
+      description: "Reuses stale tool result after caller changes request.",
+      fix_hypothesis: "Call get_booking again after request changes.",
+      falsifier: null,
+    };
+    const rcaFix = "Re-read the booking before quoting a fare.";
+    plans.none = {
+      ...plan({ id: ENV, name: "Support line" }),
+      diagnosis: grouping,
+      rca_fix: rcaFix,
+    };
+    api.post.mockResolvedValue({ data: { ...reviewJob, phase: "drafting" } });
+    renderDrawer();
+
+    // Open without "Edit plan", holding the root-cause fix instead of the
+    // grouping suggestion.
+    const field = await screen.findByLabelText("Suggested change");
+    expect(field).toHaveValue(rcaFix);
+    expect(screen.getByTestId("epoch-plan-diagnosis")).not.toHaveTextContent(
+      grouping.fix_hypothesis,
+    );
+    await user.type(field, " Then quote once.");
+    await user.click(screen.getByTestId("epoch-draft-scenarios"));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    const [, body] = api.post.mock.calls[0];
+    expect(body.diagnosis_override).toBe(`${rcaFix} Then quote once.`);
+    expect(SimulateApiAgentFixIssuesCreateBody.parse(body)).toBeTruthy();
+
+    // Without one: today's read-only grouping suggestion, and no override sent.
+    cleanup();
+    api.post.mockClear();
+    plans.none = {
+      ...plan({ id: ENV, name: "Support line" }),
+      diagnosis: grouping,
+      rca_fix: null,
+    };
+    const again = userEvent.setup();
+    renderDrawer();
+    expect(await screen.findByTestId("epoch-plan-diagnosis")).toHaveTextContent(
+      `Suggested change: ${grouping.fix_hypothesis}`,
+    );
+    expect(screen.queryByLabelText("Suggested change")).toBeNull();
+    expect(screen.queryByLabelText("Diagnosis override")).toBeNull();
+    await again.click(screen.getByTestId("epoch-draft-scenarios"));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    expect(api.post.mock.calls[0][1].diagnosis_override).toBeUndefined();
+  });
+
+  it("clears diagnosis_override when hidden in PlanForm", async () => {
+    const user = userEvent.setup();
+    plans.none = plan({ id: ENV, name: "Refund desk" });
+    api.post.mockResolvedValue({ data: { ...reviewJob, phase: "drafting" } });
+
+    renderDrawer();
+    await user.click(await screen.findByTestId("epoch-edit-plan"));
+    await user.type(
+      screen.getByLabelText("Diagnosis override"),
+      "Temporary note",
+    );
+    // Hide diagnosis clears the override so it is not submitted silently.
+    await user.click(screen.getByTestId("epoch-edit-plan"));
+    await user.click(screen.getByTestId("epoch-draft-scenarios"));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    expect(api.post.mock.calls[0][1].diagnosis_override).toBeUndefined();
+  });
+
+  it("shows Step-1 diagnosis_override in ReviewStep and sends blank when cleared", async () => {
+    const user = userEvent.setup();
+    api.post.mockResolvedValue({
+      data: { ...reviewJob, phase: "measuring", diagnosis_override: null },
+    });
+    const prevJob = reviewJob.diagnosis_override;
+    reviewJob.diagnosis_override = "Step 1 diagnosis hint";
+    jobs = listed(reviewJob);
+    try {
+      renderDrawer();
+      const field = await screen.findByLabelText("Diagnosis override");
+      expect(field).toHaveValue("Step 1 diagnosis hint");
+      await user.click(screen.getByTestId("epoch-review-edit-diagnosis"));
+      await user.click(screen.getByTestId("epoch-run"));
+      await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+      expect(api.post.mock.calls[0][1].diagnosis_override).toBe("");
+    } finally {
+      reviewJob.diagnosis_override = prevJob;
+    }
+  });
 });

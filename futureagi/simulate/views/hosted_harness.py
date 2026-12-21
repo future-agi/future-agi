@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 
+from django.db import OperationalError
 from django.utils import timezone
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -22,7 +23,6 @@ from simulate.serializers.hosted_harness import (
     HarnessArtifactUploadResponseSerializer,
     HarnessEventBatchResponseSerializer,
     HarnessEventBatchSerializer,
-    HarnessIngressProxyRequestSerializer,
     HarnessIngressRequestSerializer,
     HarnessIngressResponseSerializer,
     HarnessManifestSerializer,
@@ -41,6 +41,8 @@ from simulate.services.hosted_harness_ingestion import (
     ingest_event_batch,
     ingest_manifest,
     ingest_result_receipt,
+    ingestion_busy_error,
+    is_ingestion_lock_timeout_error,
 )
 from simulate.services.hosted_harness_ingress import (
     create_ingress_proxy_url,
@@ -50,8 +52,9 @@ from tfc.utils.api_contracts import validated_request
 
 logger = logging.getLogger(__name__)
 _INGRESS_REQUEST_SCHEMA = openapi.Schema(
-    type=openapi.TYPE_OBJECT,
-    additional_properties=True,
+    type=openapi.TYPE_STRING,
+    format=openapi.FORMAT_BINARY,
+    description="Original callback bytes, forwarded with the incoming Content-Type.",
 )
 _INGRESS_RESPONSE = openapi.Response(
     description="Raw response returned by the sandbox callback service.",
@@ -65,7 +68,14 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):
-            return Response(exc.as_dict(), status=exc.status_code)
+            return Response(
+                exc.as_dict(), status=exc.status_code, headers=exc.headers()
+            )
+        if isinstance(exc, OperationalError) and is_ingestion_lock_timeout_error(exc):
+            busy = ingestion_busy_error()
+            return Response(
+                busy.as_dict(), status=busy.status_code, headers=busy.headers()
+            )
         if isinstance(exc, ValidationError):
             return Response(
                 {
@@ -118,6 +128,7 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
             self._attempt,
             request.validated_data,
             digest_body=request.data,
+            repair_existing=False,
         )
         return Response({"accepted": True, "duplicate": not created})
 
@@ -148,6 +159,18 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
         receive that bearer and therefore cannot expose arbitrary sandbox ports themselves.
         """
 
+        # Refused before anything else: a provider without public ingress never has one.
+        from simulate.services.hosted_sandbox import (
+            sandbox_provider_name,
+            sandbox_supports_public_ingress,
+        )
+
+        if not sandbox_supports_public_ingress():
+            raise HostedHarnessError(
+                "ingress_unsupported",
+                f"public callbacks are not supported on {sandbox_provider_name()} sandboxes",
+                status_code=501,
+            )
         attempt = self._attempt
         if not attempt.provider_ref:
             raise HostedHarnessError(
@@ -261,6 +284,8 @@ class HostedHarnessIngressProxyView(APIView):
 
     authentication_classes = []
     permission_classes = [AllowAny]
+    # Reading request.data would consume the original callback bytes before authorization.
+    parser_classes = []
     http_method_names = ["get", "post", "put", "patch", "delete", "head", "options"]
 
     def handle_exception(self, exc):
@@ -273,22 +298,28 @@ class HostedHarnessIngressProxyView(APIView):
 
     get = _proxy
 
-    @validated_request(
-        request_serializer=HarnessIngressProxyRequestSerializer,
+    @swagger_auto_schema(
+        request_body=_INGRESS_REQUEST_SCHEMA,
+        consumes=["*/*"],
+        runtime_request_validation=True,
         responses={200: _INGRESS_RESPONSE, 201: _INGRESS_RESPONSE},
     )
     def post(self, request, token, target_path=""):
         return self._proxy(request, token, target_path)
 
-    @validated_request(
-        request_serializer=HarnessIngressProxyRequestSerializer,
+    @swagger_auto_schema(
+        request_body=_INGRESS_REQUEST_SCHEMA,
+        consumes=["*/*"],
+        runtime_request_validation=True,
         responses={200: _INGRESS_RESPONSE, 201: _INGRESS_RESPONSE},
     )
     def put(self, request, token, target_path=""):
         return self._proxy(request, token, target_path)
 
-    @validated_request(
-        request_serializer=HarnessIngressProxyRequestSerializer,
+    @swagger_auto_schema(
+        request_body=_INGRESS_REQUEST_SCHEMA,
+        consumes=["*/*"],
+        runtime_request_validation=True,
         responses={200: _INGRESS_RESPONSE, 201: _INGRESS_RESPONSE},
     )
     def patch(self, request, token, target_path=""):

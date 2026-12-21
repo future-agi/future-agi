@@ -1,6 +1,8 @@
 import PropTypes from "prop-types";
 import { useRef, useState } from "react";
-import { Alert, Box, Button, Collapse, Stack, Typography } from "@mui/material";
+import { useQuery } from "@tanstack/react-query";
+import { harnessEnvironmentQuery } from "src/api/simulate-environments/environment";
+import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import {
   useActors,
@@ -19,10 +21,15 @@ import ActorLimits from "./ActorLimits";
 import ActorRelations from "./ActorRelations";
 import ActorRow from "./ActorRow";
 import ActorsSkeleton from "./ActorsSkeleton";
+import InScenarios from "./InScenarios";
+import CustomTooltip from "src/components/tooltip";
 import { ACTORS_COPY } from "./actors.constants";
 import { groupsByRole } from "./actorUtils";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../workspace.constants";
 
 const C = ACTORS_COPY.worldActors;
+const CALLER_ID = "caller";
 const OUTLINED = {
   color: "text.primary",
   borderColor: "divider",
@@ -30,8 +37,17 @@ const OUTLINED = {
 };
 
 // Edits go to the draft; a version changes only when the draft is saved.
-export default function WorldActorsPanel({ envId, locked = false }) {
+export default function WorldActorsPanel({
+  envId,
+  locked = false,
+  lockReason = null,
+}) {
+  const { canEdit } = useSimulationAccess();
+  const reason = lockReason || (canEdit ? null : WORKSPACE_COPY.viewer.actors);
+  const held = Boolean(reason);
   const { data, isPending, isError, refetch } = useActors(envId);
+  const { data: detail } = useQuery(harnessEnvironmentQuery(envId));
+  const personas = detail?.overview?.personas_count;
   const edit = useEditActor(envId);
   const limits = useSetActorLimits(envId);
   const accept = useAcceptUnresolved(envId);
@@ -47,7 +63,6 @@ export default function WorldActorsPanel({ envId, locked = false }) {
       },
     });
   };
-  const [settings, setSettings] = useState(false);
   const upload = useUploadEnvironmentFile(envId);
   const [inUse, setInUse] = useState(null);
   // Pins the revision when the form opens so a refresh cannot move it under the open form.
@@ -62,16 +77,21 @@ export default function WorldActorsPanel({ envId, locked = false }) {
   // A new actor starts as the cast's `new_actor`; how it takes part is picked in the form.
   const addNew = () => openForm(data.new_actor);
   const addButton = (variant) => (
-    <Button
-      size="small"
-      variant={variant}
-      disabled={edit.isPending}
-      onClick={addNew}
-      startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
-      sx={variant === "outlined" ? OUTLINED : { flexShrink: 0 }}
-    >
-      {C.add}
-    </Button>
+    <CustomTooltip show arrow size="small" title={reason || ""}>
+      <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
+        <Button
+          size="small"
+          variant={variant}
+          color={variant === "contained" ? "primary" : undefined}
+          disabled={edit.isPending || held}
+          onClick={addNew}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+          sx={variant === "outlined" ? OUTLINED : { flexShrink: 0 }}
+        >
+          {C.add}
+        </Button>
+      </Box>
+    </CustomTooltip>
   );
   const cast = data?.actors || [];
   const revision = data?.revision;
@@ -122,7 +142,7 @@ export default function WorldActorsPanel({ envId, locked = false }) {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const remove = (actor) => {
     if (!actor.removable) {
-      setInUse(actor.removal_blocked_by.join(" "));
+      setInUse(actor);
       return;
     }
     setInUse(null);
@@ -137,6 +157,8 @@ export default function WorldActorsPanel({ envId, locked = false }) {
     edit.isPending && edit.variables?.op === "delete"
       ? edit.variables.actorId
       : null;
+  const callerLine =
+    personas != null ? C.callerTask(personas) : C.callerTaskOnly;
   const rows = (group, byName = false) =>
     group.map((actor) => (
       <ActorRow
@@ -144,12 +166,14 @@ export default function WorldActorsPanel({ envId, locked = false }) {
         byName={byName}
         envId={envId}
         actor={actor}
+        callerLine={actor.id === CALLER_ID ? callerLine : null}
         locked={locked}
         onEdit={() => openForm(actor)}
         onRemove={() => remove(actor)}
         loudChannels={loudChannels}
         deleting={actor.id === deletingId}
-        busy={edit.isPending}
+        busy={edit.isPending || held}
+        busyReason={reason}
       />
     ));
 
@@ -187,12 +211,34 @@ export default function WorldActorsPanel({ envId, locked = false }) {
         )}
         {inUse && (
           <Alert severity="warning" onClose={() => setInUse(null)}>
-            {inUse}
+            {inUse.scenario_names?.length > 0 && (
+              <InScenarios
+                name={inUse.name}
+                names={inUse.scenario_names}
+                then="remove"
+              />
+            )}
+            {/* The backend puts its own in-use sentence first; the line above says it with the names. */}
+            {inUse.removal_blocked_by
+              .slice(inUse.scenario_names?.length > 0 ? 1 : 0)
+              .map((reason) => ` ${reason}`)}
           </Alert>
         )}
         {edit.error && !editing && (
           <Alert severity="error" onClose={() => edit.reset()}>
-            {refusalText(edit.error, C.saveFailed)}
+            {edit.error.scenario_names?.length > 0 &&
+            edit.variables?.op === "delete" ? (
+              <InScenarios
+                name={
+                  cast.find((one) => one.id === edit.variables.actorId)?.name ||
+                  edit.variables.actorId
+                }
+                names={edit.error.scenario_names}
+                then="remove"
+              />
+            ) : (
+              refusalText(edit.error, C.saveFailed)
+            )}
           </Alert>
         )}
       </Stack>
@@ -221,7 +267,7 @@ export default function WorldActorsPanel({ envId, locked = false }) {
                           size="small"
                           variant="outlined"
                           sx={OUTLINED}
-                          disabled={accept.isPending}
+                          disabled={accept.isPending || held}
                           onClick={() =>
                             once(accept, { policy: point.policy, revision })
                           }
@@ -233,6 +279,7 @@ export default function WorldActorsPanel({ envId, locked = false }) {
                             size="small"
                             variant="outlined"
                             sx={OUTLINED}
+                            disabled={held}
                             onClick={() => openForm(about)}
                           >
                             {C.unresolved.edit}
@@ -258,7 +305,7 @@ export default function WorldActorsPanel({ envId, locked = false }) {
         envId={envId}
         sources={data.knowledge_sources}
         revision={revision}
-        locked={locked}
+        locked={locked || Boolean(lockReason)}
       />
       <SectionCard
         title={C.groupTitle(C.title, cast.length)}
@@ -315,29 +362,20 @@ export default function WorldActorsPanel({ envId, locked = false }) {
           <ActorRelations cast={cast} />
         </Box>
       )}
-      <Button
-        size="small"
-        sx={{ mt: 2 }}
-        onClick={() => setSettings((open) => !open)}
-      >
-        {settings ? ACTORS_COPY.hideSettings : ACTORS_COPY.showSettings}
-      </Button>
-      <Collapse in={settings} unmountOnExit>
-        <Stack spacing={2} sx={{ mt: 1 }}>
-          {/* Not keyed on the revision, so typed limits survive a cast refresh. */}
-          <ActorLimits
-            limits={data.limits}
-            fields={data.limit_fields}
-            models={data.actor_models}
-            locked={locked}
-            busy={limits.isPending}
-            error={limits.error}
-            onSave={(next, done) =>
-              once(limits, { limits: next, revision }, { onSuccess: done })
-            }
-          />
-        </Stack>
-      </Collapse>
+      <Box sx={{ mt: 2 }}>
+        {/* Not keyed on the revision, so typed limits survive a cast refresh. */}
+        <ActorLimits
+          limits={data.limits}
+          fields={data.limit_fields}
+          models={data.actor_models}
+          locked={locked || !canEdit}
+          busy={limits.isPending || held}
+          error={limits.error}
+          onSave={(next, done) =>
+            once(limits, { limits: next, revision }, { onSuccess: done })
+          }
+        />
+      </Box>
       <ActorForm
         key={form ? form.actor.id || "new" : "closed"}
         envId={envId}
@@ -392,4 +430,5 @@ export default function WorldActorsPanel({ envId, locked = false }) {
 WorldActorsPanel.propTypes = {
   envId: PropTypes.string.isRequired,
   locked: PropTypes.bool,
+  lockReason: PropTypes.string,
 };

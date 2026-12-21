@@ -44,7 +44,6 @@ vi.mock("src/auth/hooks", () => ({
 vi.mock("src/hooks/useDeploymentMode", () => ({
   useDeploymentMode: () => ({ isOSS: false, isSuccess: true }),
 }));
-vi.mock("../RightSectionAuth", () => ({ default: () => null }));
 
 const listedRole = "Backend / Platform Engineer / DevOps";
 const typedRole = "SYNTHETIC_ROLE_TEXT_3c9d";

@@ -68,11 +68,9 @@ jobs:
           VITE_GENERATE_LINK=${{ secrets.EU_VITE_GENERATE_LINK }}
           VITE_HELP_LINK=${{ secrets.PROD_VITE_HELP_LINK }}
           VITE_GOOGLE_SITE_KEY=${{ secrets.PROD_VITE_GOOGLE_SITE_KEY }}
-          VITE_MIXPANEL_TOKEN=${{ secrets.PROD_VITE_MIXPANEL_TOKEN }}
           VITE_STRIPE_PUBLIC_KEY=${{ secrets.PROD_VITE_STRIPE_PUBLIC_KEY }}
           VITE_AG_GRID_LICENSE_KEY=${{ secrets.PROD_VITE_AG_GRID_LICENSE_KEY }}
           VITE_SENTRY_DSN=${{ secrets.PROD_VITE_SENTRY_DSN }}
-          VITE_MIXPANEL_HOST=${{ secrets.EU_VITE_MIXPANEL_HOST }}
           VITE_POSTHOG_KEY=${{ secrets.PROD_VITE_POSTHOG_KEY }}
           VITE_POSTHOG_HOST=${{ secrets.PROD_VITE_POSTHOG_HOST }}
           EOF

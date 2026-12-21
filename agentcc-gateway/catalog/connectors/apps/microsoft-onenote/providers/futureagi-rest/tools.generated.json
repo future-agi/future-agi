@@ -1,0 +1,170 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview",
+    "sha256": "ff00eb6f832f947dc7c5ab53a08ca846e51767cc4bfbb208293d91e5eb3d2c4c"
+  },
+  "tools": [
+    {
+      "name": "list_notebooks",
+      "title": "List Microsoft OneNote notebooks",
+      "description": "List OneNote notebooks owned by the authenticated user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "Notes.ReadWrite"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/me/onenote/notebooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sections",
+      "title": "List OneNote sections",
+      "description": "List OneNote sections across notebooks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "Notes.ReadWrite"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/me/onenote/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pages",
+      "title": "List OneNote pages",
+      "description": "List OneNote pages with titles and timestamps.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "Notes.ReadWrite"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/me/onenote/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_page_content",
+      "title": "Get OneNote page HTML",
+      "description": "Retrieve the HTML content of a OneNote page.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "Notes.ReadWrite"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/me/onenote/pages/{pageId}/content"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pageId": {
+            "type": "string",
+            "description": "OneNote page ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "pageId"
+        ],
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_page",
+      "title": "Create OneNote page",
+      "description": "Create a new OneNote page inside a section.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "Notes.ReadWrite"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/me/onenote/sections/{sectionId}/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sectionId": {
+            "type": "string",
+            "description": "Section ID"
+          },
+          "html": {
+            "type": "string",
+            "description": "HTML content of the new page"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "sectionId",
+          "html"
+        ],
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

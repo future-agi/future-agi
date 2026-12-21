@@ -46,7 +46,7 @@ const DeleteEvalConfirm = ({
             justifyContent: "space-between",
           }}
         >
-          <Typography fontSize={16} fontWeight={600} color={"text.primary"}>
+          <Typography fontSize={14} fontWeight={600} color={"text.primary"}>
             Are you sure you want delete this evaluation
           </Typography>
           <IconButton onClick={onClose} sx={{ p: 0, color: "text.primary" }}>

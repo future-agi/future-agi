@@ -19,6 +19,13 @@ vi.mock("src/components/data-table", () => {
     if (!data.length) return <p>{emptyMessage}</p>;
     return (
       <table>
+        <thead>
+          <tr>
+            {columns.map((c) => (
+              <th key={c.id}>{c.header}</th>
+            ))}
+          </tr>
+        </thead>
         <tbody>
           {data.map((row) => (
             <tr
@@ -51,8 +58,49 @@ vi.mock("src/components/data-table", () => {
 let allFixes;
 let loading = false;
 let failing = null;
+let launchOptions = null;
+let runsLoading = false;
+let baselineRuns = [{ id: "run-5" }];
+const askedLaunchRuns = [];
 const asked = [];
-vi.mock("src/api/simulate-environments/fixRuns", () => ({
+vi.mock(
+  "src/api/simulate-environments/verifyChange",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useVerifyOptions: () =>
+      runsLoading
+        ? { data: undefined, isLoading: true, isError: false }
+        : {
+            data: { baseline_runs: baselineRuns },
+            isLoading: false,
+            isError: false,
+          },
+  }),
+);
+vi.mock("../LaunchFixDialog", async (importOriginal) => {
+  function LaunchFixSetup({ sourceRunId, lead }) {
+    return (
+      <div>
+        {lead}
+        <p data-testid="launch-setup-source">{`Launch setup (${sourceRunId})`}</p>
+      </div>
+    );
+  }
+  LaunchFixSetup.propTypes = {
+    sourceRunId: PropTypes.string,
+    lead: PropTypes.node,
+  };
+  return {
+    ...(await importOriginal()),
+    LaunchFixSetup,
+  };
+});
+vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFixLaunchOptions: (runId) => {
+    if (runId) askedLaunchRuns.push(runId);
+    return { options: launchOptions, error: null };
+  },
   FIX_RUNS_PAGE_SIZE: 25,
   FIX_LIVE_STATES: new Set(["queued", "running", "stopping"]),
   isNotFound: (error) => error?.statusCode === 404,
@@ -91,6 +139,10 @@ describe("ImprovementsPanel", () => {
     asked.length = 0;
     loading = false;
     failing = null;
+    launchOptions = null;
+    runsLoading = false;
+    baselineRuns = [{ id: "run-5" }];
+    askedLaunchRuns.length = 0;
     allFixes = FIX_RUN_FIXTURES.map((f) => ({ ...f, environment_id: "env-1" }));
   });
 
@@ -211,16 +263,23 @@ describe("ImprovementsPanel", () => {
     expect(screen.queryByText(/has the status/)).toBeNull();
   });
 
-  it("shows a fix's name, agent, state, held-back result and cost", () => {
+  it("shows a fix's name, origin, state, version, held-back result, and Pull request header", () => {
     render(<ImprovementsPanel env={env} />);
+    expect(
+      screen.getByRole("columnheader", { name: "Version" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Pull request" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Hand-off" })).toBeNull();
     const row = within(screen.getByTestId("row-fix-ready-archive"));
     expect(row.getByText("Epoch 10")).toBeInTheDocument();
-    expect(row.getByText("Pickup dispatch agent · v8")).toBeInTheDocument();
+    expect(row.getByText("From run: Run 1")).toBeInTheDocument();
+    expect(row.getByText("v8")).toBeInTheDocument();
     expect(row.getByText("Ready for review")).toBeInTheDocument();
-    expect(row.getByText("Held back 17% → 83%")).toBeInTheDocument();
+    expect(row.getByText("Tests it never saw 17% → 83%")).toBeInTheDocument();
     // It counts must-pass regressions, so it says so.
     expect(row.getByText("broke 1 must-pass")).toBeInTheDocument();
-    expect(row.getByText("412 credits")).toBeInTheDocument();
   });
 
   it("shows the hand-off: default when shipped, a pull request link when opened", () => {
@@ -279,5 +338,101 @@ describe("ImprovementsPanel", () => {
     await user.click(screen.getByRole("button", { name: "Next page" }));
     expect(screen.getByText("11–15 of 15")).toBeInTheDocument();
     expect(screen.getAllByTestId(/^row-/)).toHaveLength(5);
+  });
+
+  it("renders Run Epoch and Verify a change toolbar actions", () => {
+    render(<ImprovementsPanel env={env} />);
+    expect(screen.getByTestId("epochs-tab-run-epoch")).toHaveTextContent(
+      "Run Epoch",
+    );
+    expect(screen.getByTestId("epochs-tab-verify-change")).toHaveTextContent(
+      "Verify a change",
+    );
+  });
+
+  it("keeps one Run Epoch drawer open while the newest run's setup loads", async () => {
+    const user = userEvent.setup();
+    runsLoading = true;
+    const { rerender } = render(<ImprovementsPanel env={env} />);
+    await user.click(screen.getByTestId("epochs-tab-run-epoch"));
+    const drawer = document.querySelector(".MuiDrawer-paper");
+    const sameDrawer = () => {
+      expect(document.querySelectorAll(".MuiDrawer-paper")).toHaveLength(1);
+      expect(document.querySelector(".MuiDrawer-paper")).toBe(drawer);
+    };
+
+    runsLoading = false;
+    rerender(<ImprovementsPanel env={env} />);
+    sameDrawer();
+    expect(drawer).toHaveTextContent(
+      "Starts from this environment's newest finished run.",
+    );
+
+    launchOptions = {};
+    rerender(<ImprovementsPanel env={env} />);
+    sameDrawer();
+    expect(drawer).toHaveTextContent("Launch setup");
+  });
+
+  it("lets the user pick an earlier finished run in Run Epoch and passes its id as sourceRunId", async () => {
+    const user = userEvent.setup();
+    baselineRuns = [
+      {
+        id: "run-5",
+        number: 5,
+        agent_version_label: "v3",
+        finished_at: "2026-12-05T14:30:00Z",
+        failed_count: 2,
+      },
+      {
+        id: "run-3",
+        number: 3,
+        agent_version_label: "v2",
+        finished_at: "2026-12-03T09:15:00Z",
+        failed_count: 7,
+      },
+    ];
+    launchOptions = {};
+    render(<ImprovementsPanel env={env} />);
+
+    await user.click(screen.getByTestId("epochs-tab-run-epoch"));
+    expect(screen.getByTestId("launch-setup-source")).toHaveTextContent(
+      "Launch setup (run-5)",
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Source run" }));
+    const run5Option = await screen.findByRole("option", {
+      name: /Run 5 · v3 · .* · 2 failed/,
+    });
+    expect(run5Option).toBeInTheDocument();
+    const run3Option = screen.getByRole("option", {
+      name: /Run 3 · v2 · .* · 7 failed/,
+    });
+    await user.click(run3Option);
+
+    expect(screen.getByTestId("launch-setup-source")).toHaveTextContent(
+      "Launch setup (run-3)",
+    );
+    expect(askedLaunchRuns).toContain("run-3");
+  });
+
+  it("shows queue rank next to Queued in EpochStatusCell", () => {
+    allFixes = allFixes.map((f) =>
+      f.id === "fix-queued"
+        ? {
+            ...f,
+            queue: {
+              position: 3,
+              ahead: 2,
+              reason: "platform_capacity",
+              estimated_wait_seconds: 300,
+            },
+          }
+        : f,
+    );
+    render(<ImprovementsPanel env={env} />);
+    expect(
+      screen.getByTestId("epoch-queue-position-fix-queued"),
+    ).toHaveTextContent("· #3");
   });
 });

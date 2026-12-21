@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "atlassian-remote-mcp"
+version: "1.0.0"
+name: "Atlassian Remote MCP"
+description: "Official Atlassian remote MCP server for Jira engineering tickets, sprints, and tech specs."
+vendor:
+  name: "Atlassian"
+  domains:
+    - "atlassian.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "issue-tracking"
+  - "engineering"
+  - "mcp"
+tags:
+  - "atlassian"
+  - "jira"
+  - "confluence"
+  - "mcp"
+docsUrl: "https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

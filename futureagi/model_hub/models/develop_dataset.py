@@ -11,8 +11,6 @@ from django.db.models import Q
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
-
-logger = structlog.get_logger(__name__)
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -23,6 +21,8 @@ from model_hub.models.choices import (
     StatusType,
 )
 from tfc.utils.base_model import BaseModel
+
+logger = structlog.get_logger(__name__)
 
 
 # Pydantic schema for eval reasons
@@ -98,6 +98,18 @@ class Dataset(BaseModel):
         default=DatasetSourceChoices.BUILD.value,
     )
     name = models.CharField(max_length=2000)
+    description = models.TextField(
+        max_length=500, blank=True, default="", db_default=""
+    )
+    tags = models.JSONField(blank=True, default=list, db_default=[])
+    metadata = models.JSONField(default=dict, db_default={}, blank=True)
+    folder = models.ForeignKey(
+        "model_hub.DatasetFolder",
+        on_delete=models.SET_NULL,
+        related_name="datasets",
+        null=True,
+        blank=True,
+    )
     column_order = ArrayField(
         models.CharField(max_length=100),  # Specify the max length for each tag
         blank=True,  # Allows an empty list as a default
@@ -132,6 +144,13 @@ class Dataset(BaseModel):
         choices=EvalExplanationSummaryStatus.choices,
         default=EvalExplanationSummaryStatus.PENDING,
     )
+    status = models.CharField(
+        max_length=50,
+        choices=StatusType.get_choices(),
+        default=StatusType.COMPLETED.value,
+        db_default=StatusType.COMPLETED.value,
+    )
+    failure_reason = models.TextField(blank=True, null=True)
 
     user = models.ForeignKey(
         User,

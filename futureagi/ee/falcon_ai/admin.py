@@ -1,4 +1,9 @@
-from django.contrib import admin
+import hashlib
+import json
+
+from django import forms
+from django.contrib import admin, messages
+from django.http import HttpResponseRedirect
 
 from ee.falcon_ai.models import (
     Conversation,
@@ -9,6 +14,7 @@ from ee.falcon_ai.models import (
     Message,
     Skill,
 )
+from ee.falcon_ai.snapshot_results import scrub_message_tool_calls
 
 
 @admin.register(Conversation)
@@ -31,7 +37,33 @@ class MessageAdmin(admin.ModelAdmin):
     )
     list_filter = ("role", "feedback", "created_at")
     search_fields = ("content",)
-    readonly_fields = ("id", "created_at", "updated_at")
+    # Never bind the stored result JSON to a form, including on submitted POSTs.
+    fields = (
+        "deleted",
+        "deleted_at",
+        "conversation",
+        "role",
+        "content",
+        "thoughts",
+        "display_tool_calls",
+        "completion_card",
+        "files",
+        "feedback",
+        "token_count",
+        "input_tokens",
+        "output_tokens",
+        "model_used",
+        "latency_ms",
+        "id",
+        "created_at",
+        "updated_at",
+    )
+    readonly_fields = ("id", "created_at", "updated_at", "display_tool_calls")
+
+    @admin.display(description=Message._meta.get_field("tool_calls").verbose_name)
+    def display_tool_calls(self, obj):
+        # Return ordinary text: Django escapes it at the read-only HTML boundary.
+        return json.dumps(scrub_message_tool_calls(obj.tool_calls if obj else []))
 
 
 @admin.register(FalconUsage)
@@ -96,8 +128,59 @@ class FalconFileAdmin(admin.ModelAdmin):
     readonly_fields = ("id", "created_at")
 
 
+CONNECTOR_PAGE_STALE = (
+    "This connector changed after the page was loaded. Reload and try again."
+)
+PAGE_VERSION_FIELD = "page_version"
+
+
+def connector_page_version(connector) -> str:
+    """A short digest of the connector as stored: when it was last saved and
+    the server it points at. Any save through the API or the sign-in and
+    discovery flows moves ``updated_at``, so the digest changes with it."""
+    updated_at = connector.updated_at.isoformat() if connector.updated_at else ""
+    joined = "\n".join([updated_at, connector.server_url, connector.transport])
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:16]
+
+
+class MCPConnectorAdminForm(forms.ModelForm):
+    """Carries the version of the connector the page was loaded with, so a
+    page loaded before another edit cannot save over that edit."""
+
+    page_version = forms.CharField(widget=forms.HiddenInput, required=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._adding = self.instance._state.adding
+        # On a change this is the row as read for this request: the page is
+        # rendered from it on GET, and on POST it is the row as stored now.
+        self._stored_version = (
+            None if self._adding else connector_page_version(self.instance)
+        )
+        if not self._adding:
+            self.fields[PAGE_VERSION_FIELD].required = True
+            self.fields[PAGE_VERSION_FIELD].initial = self._stored_version
+
+    def clean(self):
+        super().clean()
+        if self._adding:
+            return self.cleaned_data
+        if self.cleaned_data.get(PAGE_VERSION_FIELD) != self._stored_version:
+            raise forms.ValidationError(CONNECTOR_PAGE_STALE)
+        return self.cleaned_data
+
+
 @admin.register(MCPConnector)
 class MCPConnectorAdmin(admin.ModelAdmin):
+    form = MCPConnectorAdminForm
+    exclude = (
+        "auth_header_value",
+        "oauth_client_secret",
+        "oauth_access_token",
+        "oauth_refresh_token",
+        "oauth_code_verifier",
+        "oauth_state",
+    )
     list_display = (
         "id",
         "name",
@@ -111,4 +194,85 @@ class MCPConnectorAdmin(admin.ModelAdmin):
     )
     list_filter = ("transport", "auth_type", "is_active", "is_verified", "created_at")
     search_fields = ("name", "server_url")
-    readonly_fields = ("id", "created_at", "updated_at")
+    readonly_fields = (
+        "id",
+        "created_at",
+        "updated_at",
+        "credential_generation",
+        "auth_type",
+        "auth_header_name",
+        "auth_header_value",
+        "oauth_client_id",
+        "oauth_client_secret",
+        "oauth_server_metadata",
+        "oauth_access_token",
+        "oauth_refresh_token",
+        "oauth_token_expires_at",
+        "oauth_code_verifier",
+        "oauth_state",
+        "is_verified",
+        "discovered_tools",
+        "enabled_tool_names",
+        "last_discovery_at",
+    )
+    # Readonly credential columns are NOT rendered either (including ciphertext).
+    # The page version is a hidden field: the page must post it back.
+    fields = (
+        "id",
+        "name",
+        "is_active",
+        "server_url",
+        "transport",
+        "is_verified",
+        "created_at",
+        "updated_at",
+        PAGE_VERSION_FIELD,
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        from django.core.exceptions import PermissionDenied
+
+        from ee.falcon_ai.oauth_registration import save_connector
+
+        if not change:
+            raise PermissionDenied("Connector creation requires the connector API")
+        cleaned = getattr(form, "cleaned_data", None)
+        page_version = (
+            cleaned.get(PAGE_VERSION_FIELD) if isinstance(cleaned, dict) else None
+        )
+        changed = {
+            name: getattr(obj, name)
+            for name in ("name", "is_active", "server_url", "transport")
+            if name in (form.changed_data or ())
+        }
+        if not changed:
+            return
+        saved = save_connector(
+            obj,
+            changed,
+            fresh_metadata=True,
+            expected_page_version=page_version,
+            page_version_fn=connector_page_version,
+        )
+        if not saved:
+            obj._page_stale = True
+            self.message_user(request, CONNECTOR_PAGE_STALE, level=messages.ERROR)
+
+    def log_change(self, request, obj, message):
+        if getattr(obj, "_page_stale", False):
+            return None
+        return super().log_change(request, obj, message)
+
+    def response_change(self, request, obj):
+        if getattr(obj, "_page_stale", False):
+            return HttpResponseRedirect(request.path)
+        return super().response_change(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        from ee.falcon_ai.disconnect import disconnect_mcp
+
+        for connector in queryset.iterator():
+            disconnect_mcp(connector)

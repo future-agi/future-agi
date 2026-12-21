@@ -36,6 +36,7 @@ export const useSkillVersion = () => ({ data: { files: draft.files } });
 export const useSkillFile = (_id, _number, file) => ({ data: { text: draft.files.find((item) => item.path === file).content } });
 export const useSaveSkillDraft = () => ({ mutateAsync: save });
 export const useDiscardSkillDraft = () => ({ mutateAsync: async () => undefined, isPending: false });
+export const useSkillsLimits = () => ({ data: undefined });
 export const useRunSkillChecks = () => ({ mutateAsync: runChecks });
 const refetchComparison = async () => ({ data: { files: draft.files.map((file) => ({ path: file.path, status: 'modified', fromText: 'Earlier instructions', toText: file.content })) }, isError: false });
 export const useSkillCompare = () => ({ refetch: refetchComparison });

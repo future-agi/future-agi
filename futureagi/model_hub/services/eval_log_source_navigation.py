@@ -18,6 +18,10 @@ from tracer.services.trace_source_navigation import (
     classify_trace_source,
     is_span_id,
 )
+from tracer.utils.request_authority import (
+    project_queryset_for_request as current_project_queryset,
+)
+from tracer.utils.workspace_scope import project_queryset_for_request
 
 logger = structlog.get_logger(__name__)
 
@@ -103,15 +107,16 @@ MAX_SOURCE_PROJECTS = 4096
 
 
 def readable_source_projects(request, workspace_id=None):
-    """Projects the caller may read in a workspace.
+    """Projects of the request's organization and workspace.
 
     Usage lists a log that recorded its project only while that project is
-    one of these; the eval config's current project never decides it.
+    one of these; the eval config's current project never decides it. The
+    set comes from the organization and workspace the request carries, so
+    the exact-aggregation worker, which has no signed-in user, reads the
+    same projects as the HTTP read that scheduled it. The HTTP view decides
+    first whether the caller may read that scope at all.
     """
-    # Import lazily: the shared scope helper belongs to the tracer view module.
-    from tracer.views.trace import _project_queryset_for_request
-
-    scope = _project_queryset_for_request(request)
+    scope = project_queryset_for_request(request)
     if workspace_id:
         scope = scope.filter(
             Q(workspace_id=workspace_id) | Q(workspace_id__isnull=True)
@@ -131,13 +136,12 @@ def readable_source_project_ids(request, workspace_id=None) -> list[str] | None:
 
 
 def _recorded_project_scope(request, log_row, candidate) -> SourceNavigation | str:
-    """Return the recorded project's id when the caller may read it, else a state."""
-    # Import lazily: the shared scope helper belongs to the tracer view module.
-    from tracer.views.trace import _project_queryset_for_request
+    """Return the recorded project's id when the caller may read it, else a state.
 
-    project = (
-        _project_queryset_for_request(request).filter(id=candidate.project_id).first()
-    )
+    The project is looked up as the trace view that navigation opens looks it
+    up: in the request's workspace, with the caller's current access to it.
+    """
+    project = current_project_queryset(request).filter(id=candidate.project_id).first()
     if project is None:
         return SourceNavigation("unavailable")
     if (

@@ -254,10 +254,8 @@ class UsageReferenceTests(unittest.TestCase):
     def test_pinned_source_schema_choices_bootstrap_and_billing_selectors(self):
         def cls(tree,name): return next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name==name)
         labels={name:'accounts.'+name for name in ('Organization','Workspace','User')}; labels['APICallType']='usage.APICallType'
-        for revision in REVISIONS:
-            raw=source(revision,'ee/usage/models/usage.py')
-            self.assertEqual(raw,(ROOT/'futureagi/ee/usage/models/usage.py').read_text())
-            base=cls(ast.parse(source(revision,'tfc/utils/base_model.py')),'BaseModel')
+        def check_usage_models(raw, base_raw):
+            base=cls(ast.parse(base_raw),'BaseModel')
             tree=ast.parse(raw)
             for name in ('APICallLog','APICallType'):
                 actual={'id':('BigAutoField',False,None,None)}; unique=set()
@@ -274,6 +272,17 @@ class UsageReferenceTests(unittest.TestCase):
                     if kind=='DecimalField': self.assertEqual((options['max_digits'],options['decimal_places']),(16,8))
                 self.assertEqual(actual,u.SOURCE_FIELDS[name])
                 self.assertEqual(unique,{'log_id'} if name=='APICallLog' else {'name'})
+        from deploy.tests.reference_inventory_sources import (
+            read_source,
+            source_revisions,
+        )
+        # The seed runs on each seedable release and on dev: one reviewed shape each.
+        for revision in [*source_revisions(), None]:
+            with self.subTest(revision=revision or 'dev'):
+                check_usage_models(read_source(revision,'futureagi/ee/usage/models/usage.py'),
+                    read_source(revision,'futureagi/tfc/utils/base_model.py'))
+        # The billing contract (not a field list) stays on the two reviewed commits.
+        for revision in REVISIONS:
             constants=ast.parse(source(revision,'tfc/constants/api_calls.py'))
             choices={n.value.elts[0].value for n in cls(constants,'APICallTypeChoices').body if isinstance(n,ast.Assign)}
             self.assertTrue(set(u.CALL_TYPES)<=choices); self.assertNotIn('jev_evaluator',choices)

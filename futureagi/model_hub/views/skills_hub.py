@@ -6,7 +6,7 @@ import math
 from inspect import signature
 
 from django.core.files.uploadedfile import UploadedFile
-from django.db.models import F
+from django.db.models import OuterRef, Subquery
 from django.http import HttpResponse
 from django.utils.http import parse_etags
 from drf_yasg import openapi
@@ -20,10 +20,12 @@ from model_hub.models.skills_hub import HubSkillVersion
 from model_hub.selectors import skills_hub as selectors
 from model_hub.selectors.skills_hub_v12 import get_resource
 from model_hub.serializers import skills_hub as s
+from model_hub.serializers.skills_schema import UnionVariantsInspector
 from model_hub.services.skills_hub import (
     checks,
     compare,
     drafts,
+    file_refs,
     labels,
     limits,
     packages,
@@ -122,6 +124,7 @@ def contract(output=None, *, body=None, query=None, status=200, many=False, **kw
                 "plan_id",
                 "capture_id",
                 "source_id",
+                "endpoint_id",
             }:
                 parameters.append(
                     openapi.Parameter(
@@ -247,37 +250,60 @@ def zip_response(request, bundles, *, skipped=None):
     )
     response = HttpResponse(content, content_type="application/zip")
     response["Content-Disposition"] = 'attachment; filename="futureagi-skills.zip"'
+    response["X-Content-Type-Options"] = "nosniff"
     return response
 
 
+def invalid_library_query(errors):
+    return GeneralMethods().custom_error_response(400, errors, code="invalid_selector")
+
+
 class SkillListView(SkillsView):
-    @contract(s.SkillPage, query=s.LibraryQuery)
+    @contract(
+        s.SkillPage,
+        query=s.SkillLibraryQuery,
+        responses={503: s.SkillsError},
+        validation_error_response=invalid_library_query,
+    )
     def get(self, request):
         query = request.validated_query_data
         filters = {k: v for k, v in query.items() if k not in {"page", "page_size"}}
-        result = page(
-            selectors.list_skills(request.organization, request.workspace, **filters),
-            query,
+        evidence = selectors.LibraryEvidence(request.skill_principal)
+        # Read the head's identity and metadata in the same statement that
+        # rechecks content eligibility. A later publish cannot retarget the row.
+        head = HubSkillVersion.objects.filter(
+            skill_id=OuterRef("pk"), number=OuterRef("latest_version_number")
         )
+        skills = selectors.list_skills(
+            request.organization, request.workspace, evidence=evidence, **filters
+        ).annotate(
+            library_version_id=Subquery(head.values("id")[:1]),
+            library_file_count=Subquery(head.values("file_count")[:1]),
+        )
+        result = page(skills, query)
         ids = [skill.pk for skill in result["results"]]
-        latest = (
-            HubSkillVersion.objects.filter(
-                skill_id__in=ids, number=F("skill__latest_version_number")
-            )
-            .select_related("created_by")
-            .prefetch_related("labels")
-        )
         result["stats"] = selectors.workspace_stats(
             request.organization,
             request.workspace,
             None if request.skill_principal.kind == "system_key" else request.user,
         )
+        from simulate.services.agent_skills import skills_used_by_counts
+
+        if filters.get("content_search"):
+            result["content_search_incomplete"] = evidence.content_skipped > 0
+            result["content_search_withheld"] = evidence.content_skipped
+            for row in result["results"]:
+                row.content_matches = [evidence.hits[row.pk, row.library_version_id]]
         return self.output(
             request,
             s.SkillPage,
             result,
             fetch_counts=usage.fetches_7d_map(ids),
-            latest_versions={v.skill_id: v for v in latest},
+            used_by_counts=skills_used_by_counts(
+                ids,
+                organization_id=request.organization.pk,
+                workspace_id=request.workspace.pk,
+            ),
         )
 
     @contract(s.SkillDetail, body=s.CreateSkillRequest, status=201)
@@ -299,6 +325,13 @@ class SkillTemplatesView(SkillsView):
         )
 
 
+class SkillLimitsView(SkillsView):
+    @contract(s.Limits)
+    def get(self, request):
+        # The module holds the bounds loaded from the SKILLS_MAX_* settings.
+        return self.output(request, s.Limits, limits)
+
+
 class SkillChecksView(SkillsView):
     @contract(s.ChecksResult, body=s.ChecksRequest)
     def post(self, request):
@@ -311,13 +344,42 @@ class SkillChecksView(SkillsView):
 
 
 class SkillPushView(SkillsView):
-    @contract(s.PushResult, body=s.PushRequest, status=201)
+    @contract(
+        s.PushResult,
+        body=s.PushRequest,
+        status=201,
+        responses={
+            200: s.envelope(s.PushOutcome),
+            422: s.SkillsUnprocessableError,
+        },
+        # Registers the PushPreview definition that only the 200 x-anyOf names.
+        field_inspectors=[UnionVariantsInspector],
+        operation_description="Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. A file may be sent as {path, sha256} instead of {path, content} when an earlier published version of this skill holds those bytes; send exactly one of content and sha256, and always send SKILL.md as content. Hashes that cannot be resolved return 422 file_refs_unresolved listing the items to resend with content, and nothing is written. Body fields are rejected in the query string.",
+    )
     def post(self, request):
+        # Body-only fields in the query string would otherwise be ignored, and a
+        # misplaced dry_run or head precondition must never become a real write.
+        misplaced = sorted(set(request.query_params) & set(s.PushRequest().fields))
+        if misplaced:
+            return GeneralMethods().custom_error_response(
+                400,
+                {field: ["Send this field in the JSON body."] for field in misplaced},
+                code="invalid_selector",
+            )
+        data = dict(request.validated_data)
+        if data.pop("dry_run", False):
+            preview = versions.preview_publish_by_name(
+                organization=request.organization,
+                workspace=request.workspace,
+                actor=self.actor(request),
+                **data,
+            )
+            return self.output(request, s.PushPreview, preview)
         result = versions.publish_by_name(
             organization=request.organization,
             workspace=request.workspace,
             actor=self.actor(request),
-            **request.validated_data,
+            **data,
         )
         return self.output(
             request,
@@ -419,7 +481,9 @@ class SkillDownloadView(SkillsView):
             )
         if len(names) > limits.MAX_DOWNLOAD_SKILLS:
             raise SkillsHubError(
-                "payload_too_large", "Download up to 50 skills at a time.", status=413
+                "payload_too_large",
+                f"Download up to {limits.MAX_DOWNLOAD_SKILLS} skills at a time.",
+                status=413,
             )
         bundles, skipped, fetched = [], [], []
         for name in names:
@@ -522,6 +586,28 @@ class SkillFileView(SkillsView):
         return self.output(request, s.FileChunk, chunk)
 
 
+class SkillFilesByHashView(SkillsView):
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # Before any query validation: with references off the route is absent.
+        if not file_refs.file_refs_enabled():
+            raise SkillsHubError("not_found", "Not found.", status=404)
+
+    @contract(
+        s.FilesByHashResult,
+        query=s.FilesByHashQuery,
+        operation_description="Fetch several files of one published version by content hash in one request. Send up to 25 comma-separated hashes, as listed in the manifest. Each present hash returns its content once with every path of this version that holds it; a hash that this version does not hold is listed in missing, and no other version or skill is searched. A quarantined version is refused as a file read is.",
+    )
+    def get(self, request, skill_id, number):
+        version = selectors.version_for_skill(self.skill(request, skill_id), number)
+        result = resolve.read_files_by_hash(
+            version, request.validated_query_data["hashes"]
+        )
+        if result["files"]:
+            fetch(request, version)
+        return self.output(request, s.FilesByHashResult, result)
+
+
 class SkillVersionDownloadView(SkillsView):
     renderer_classes = [JSONRenderer, ZipRenderer]
 
@@ -577,6 +663,19 @@ class SkillLabelsView(SkillsView):
             .order_by("name")
         )
         return self.output(request, s.LabelOut, rows, many=True)
+
+
+class SkillVersionLabelsView(SkillsView):
+    @contract(s.VersionLabelSetResult, body=s.SetVersionLabelsRequest)
+    def put(self, request, skill_id, number):
+        """Make the labels on one version exactly the supplied list, atomically."""
+        result = labels.replace_version_labels(
+            skill=self.skill(request, skill_id),
+            actor=self.actor(request),
+            version_number=number,
+            **request.validated_data,
+        )
+        return self.output(request, s.VersionLabelSetResult, result)
 
 
 class SkillLabelView(SkillsView):
@@ -648,9 +747,13 @@ class SkillDraftView(SkillsView):
         )
         return self.output(request, s.DraftOut, result)
 
-    @contract(body=s.EmptyRequest, status=204)
+    @contract(body=s.EmptyRequest, query=s.DiscardDraftQuery, status=204)
     def delete(self, request, skill_id):
-        drafts.discard_draft(skill=self.skill(request, skill_id), user=request.user)
+        drafts.discard_draft(
+            skill=self.skill(request, skill_id),
+            user=request.user,
+            **request.validated_query_data,
+        )
         return Response(status=204)
 
 
@@ -838,7 +941,8 @@ class SkillImportView(SkillsView):
                     files=item["files"],
                     note="",
                     labels=data["labels"],
-                    tags=existing.tags if existing else [],
+                    # Tags omitted: an existing skill keeps its tags under the
+                    # row lock, and a new skill starts untagged.
                     acknowledge_warnings=data["acknowledge_warnings"],
                     expected_release_revision=data["expected_release_revisions"].get(
                         key, MISSING

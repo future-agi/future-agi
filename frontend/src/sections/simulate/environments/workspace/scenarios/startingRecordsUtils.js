@@ -23,6 +23,32 @@ export const seededValueText = (value) =>
     ? JSON.stringify(value)
     : String(value);
 
+// Joins path segments or falls back to string path / label for file records.
+export const formatFilePath = (record) => {
+  if (Array.isArray(record?.path) && record.path.length) {
+    return record.path.join("/");
+  }
+  if (typeof record?.path === "string" && record.path.trim()) {
+    return record.path.trim();
+  }
+  return record?.label || "";
+};
+
+// Formats a file byte count as a compact human-readable size (e.g. "512 B", "1.5 KB").
+export const formatFileBytes = (bytes) => {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) {
+    return null;
+  }
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1).replace(/\.0$/, "")} KB`;
+  }
+  if (bytes < 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`;
+  }
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1).replace(/\.0$/, "")} GB`;
+};
+
 // The latest rework request in one sentence; a refusal carries the server's reason.
 export const reworkLine = (rework) => {
   const record = `${rework.table} ${rework.key_field} ${rework.key}`;

@@ -10,10 +10,16 @@ export default function BuildEnvironmentButton({
   primary = false,
 }) {
   const [open, setOpen] = useState(false);
+  const readingReason =
+    agent?.initialCheckStep === "reading"
+      ? "This agent is still being read. Wait for reading to finish before building an environment."
+      : agent?.initialCheckStep
+        ? "This agent is still being checked. Wait for the check to finish before building an environment."
+        : "";
   const reason =
     agent && !canEdit
       ? "You don't have permission to build an environment."
-      : "";
+      : readingReason;
   const button = (
     <Button
       size="small"

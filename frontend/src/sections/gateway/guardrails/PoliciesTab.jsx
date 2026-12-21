@@ -119,8 +119,9 @@ export default function PoliciesTab({ gatewayId }) {
         {visible.length > 0 && (
           <Button
             variant="contained"
+            color="primary"
             size="small"
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             onClick={() => setCreating(true)}
           >
             New policy
@@ -140,6 +141,7 @@ export default function PoliciesTab({ gatewayId }) {
           action={
             <Button
               variant="contained"
+              color="primary"
               size="small"
               onClick={() => setCreating(true)}
             >
@@ -172,11 +174,22 @@ export default function PoliciesTab({ gatewayId }) {
                 </TableCell>
                 <TableCell>{policy.applied_keys?.length || 0}</TableCell>
                 <TableCell>
-                  <StatusBadge
-                    status={policy.mode}
-                    label={policy.mode === "monitor" ? "Monitor" : "Enforce"}
-                    role={policy.mode === "monitor" ? "info" : "warning"}
-                  />
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    <StatusBadge
+                      status={policy.mode}
+                      label={policy.mode === "monitor" ? "Monitor" : "Enforce"}
+                      role={policy.mode === "monitor" ? "info" : "warning"}
+                    />
+                    {policy.mode === "enforce" && (
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        data-testid={`guardrail-policy-route-scope-${policy.id}`}
+                      >
+                        Not enforceable on pass-through routes
+                      </Typography>
+                    )}
+                  </Stack>
                 </TableCell>
                 <TableCell>
                   <Stack direction="row" alignItems="center" spacing={1}>
@@ -210,7 +223,7 @@ export default function PoliciesTab({ gatewayId }) {
                       setMenu({ anchor: event.currentTarget, policy })
                     }
                   >
-                    <Iconify icon="solar:menu-dots-bold" width={16} />
+                    <Iconify icon="solar:menu-dots-bold" width={14} />
                   </IconButton>
                 </TableCell>
               </TableRow>
@@ -230,7 +243,7 @@ export default function PoliciesTab({ gatewayId }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={16} />
+            <Iconify icon="solar:pen-linear" width={14} />
           </ListItemIcon>
           Edit
         </MenuItem>
@@ -241,7 +254,7 @@ export default function PoliciesTab({ gatewayId }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
           </ListItemIcon>
           Delete
         </MenuItem>

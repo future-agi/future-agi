@@ -1,3 +1,4 @@
+import { localProviderLogo } from "src/utils/localProviderLogo";
 import {
   Box,
   Button,
@@ -12,6 +13,7 @@ import {
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ConnectedModelsPickerSection from "src/sections/gateway/providers/ConnectedModelsPickerSection";
 import Image from "src/components/image";
 import { useScrollEnd } from "src/hooks/use-scroll-end";
 import { LOGO_WITH_BLACK_BACKGROUND } from "src/components/custom-model-dropdown/common";
@@ -133,7 +135,7 @@ const PopoverOptions = ({
                 />
               )}
               <Image
-                src={logoUrl}
+                src={localProviderLogo(providers)}
                 alt=""
                 width={theme.spacing(2)}
                 disableThemeFilter={
@@ -216,6 +218,7 @@ const CustomModelSelectionPopover = ({
   multiSelect = false,
   fields,
   valueIsObject = false,
+  onTestConnectedModel,
 }) => {
   const [selectedModels, setSelectedModels] = useState([]);
 
@@ -272,6 +275,16 @@ const CustomModelSelectionPopover = ({
         sx={{ marginTop: (theme) => theme.spacing(0.5) }}
         onChange={(e) => setSearch(e.target.value)}
       />
+      <ConnectedModelsPickerSection
+        enabled={Boolean(isOpen && onTestConnectedModel)}
+        search={search}
+        onManage={handleClose}
+        onTest={(model, models) => {
+          handleClose?.();
+          onTestConnectedModel?.(model, models);
+        }}
+        sx={{ flexShrink: 0, maxHeight: 140, overflowY: "auto" }}
+      />
       <PopoverOptions
         options={options}
         isLoadingModelList={isLoadingModelList}
@@ -327,6 +340,7 @@ CustomModelSelectionPopover.propTypes = {
   onConfigOpen: PropTypes.func,
   setIsOpen: PropTypes.func,
   search: PropTypes.string,
+  onTestConnectedModel: PropTypes.func,
   setSearch: PropTypes.func,
   isLoadingModelList: PropTypes.bool,
   isFetchingNextPage: PropTypes.bool,

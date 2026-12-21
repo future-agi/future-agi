@@ -1169,6 +1169,27 @@ class TestGuards:
         assert _run(environment).state == "stopped"
         assert fix_check.tick() == 0
 
+    def test_fix_check_tick_breaks_on_first_schedule_failure(
+        self,
+        user,
+        workspace,
+        storage,
+        tasks,
+        monkeypatch,
+    ):
+        _dispatched(user, workspace, storage, "fd-tick-fail-1")
+        _dispatched(user, workspace, storage, "fd-tick-fail-2")
+        attempts: list[object] = []
+
+        def _fail_fix_check(environment_id):
+            attempts.append(environment_id)
+            raise TimeoutError("temporal frontend unavailable")
+
+        monkeypatch.setattr(nudge_tasks, "schedule_fix_check", _fail_fix_check)
+
+        assert fix_check.tick() == 2
+        assert len(attempts) == 1
+
     def test_switching_fix_off_ends_its_run_and_nothing_resumes_when_it_is_back(
         self,
         user,
@@ -1316,7 +1337,7 @@ class TestAnswers:
         assert run.commands[0]["outcome"]["turn"] == "success"
         assert _lines(run) == [("state", "fixing")]
         reply.refresh_from_db()
-        assert reply.state == "delivered"
+        assert reply.state == "completed"
 
     def test_a_failed_turn_that_took_an_answer_fails_the_command(
         self, user, workspace, storage, tasks, django_capture_on_commit_callbacks
@@ -2193,7 +2214,7 @@ class TestProducerEvents:
         )
         fix_check.check(environment.id)
         reply.refresh_from_db()
-        assert reply.state == "completed"
+        assert reply.state == "failed"
         return _run(environment)
 
     def test_an_answer_the_chat_ignores_does_not_hold_the_command(
@@ -2401,7 +2422,7 @@ class TestProducerEvents:
         _publish(conversation, sequence)
 
         reply.refresh_from_db()
-        assert reply.state == "completed"
+        assert reply.state == "failed"
         run.refresh_from_db()
         assert run.commands[0]["state"] == "settled"
         assert run.commands[0]["outcome"]["turn"] == "success"
@@ -2578,7 +2599,7 @@ class TestAbandonedQuestion:
         assert _lines(run) == [("state", "fixing")]
         with pytest.raises(HostedHarnessError) as late:
             _answer(environment, question)
-        assert late.value.code == "conversation_reply_target_invalid"
+        assert late.value.code == "conversation_question_closed"
 
         with django_capture_on_commit_callbacks(execute=True):
             _publish(conversation, sequence)

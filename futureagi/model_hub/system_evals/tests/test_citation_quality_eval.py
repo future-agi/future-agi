@@ -220,7 +220,11 @@ def citation_judge(citation_template, monkeypatch):
     from evaluations.engine import instance
     from evaluations.engine.registry import get_eval_class
 
-    monkeypatch.setattr(instance, "_get_api_key", lambda *args: "local-test-only")
+    monkeypatch.setattr(
+        instance,
+        "_get_credentials_and_model",
+        lambda model, *args, **kwargs: ("local-test-only", "openai", model),
+    )
     monkeypatch.setattr(
         "model_hub.utils.llm_providers.get_provider_for_model", lambda *args: "openai"
     )

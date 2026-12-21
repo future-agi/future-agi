@@ -13,7 +13,6 @@ import React, { useState } from "react";
 import SvgColor from "src/components/svg-color";
 import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
-import CellMarkdown from "src/sections/common/CellMarkdown";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation } from "@tanstack/react-query";
@@ -27,8 +26,8 @@ const allMenuItems = [
     id: 1,
     title: "Disable Key",
     icon: "solar:forbidden-circle-linear",
-    iconColor: "status.danger.fg",
-    titleColor: "status.danger.fg",
+    iconColor: "action.active",
+    titleColor: "text.primary",
     iconType: "iconify",
     actionType: "disable",
   },
@@ -45,8 +44,8 @@ const allMenuItems = [
     id: 3,
     title: "Delete Key",
     icon: "/assets/icons/ic_delete.svg",
-    iconColor: "status.danger.fg",
-    titleColor: "status.danger.fg",
+    iconColor: "action.active",
+    titleColor: "text.primary",
     iconType: "svg",
     actionType: "delete",
   },
@@ -123,7 +122,7 @@ const ActionMenu = ({ data, onRefresh }) => {
           onClick={handleClick}
           startIcon={
             <SvgColor
-              width={16}
+              width={14}
               sx={{ color: "text.disabled" }}
               src="/assets/icons/action_buttons/ic_configure.svg"
             />
@@ -131,8 +130,8 @@ const ActionMenu = ({ data, onRefresh }) => {
           endIcon={
             <Iconify
               icon={`fluent:chevron-${open ? "up" : "down"}-16-filled`}
-              width="18px"
-              height="18px"
+              width="16px"
+              height="16px"
               color="text.disabled"
             />
           }
@@ -196,14 +195,14 @@ const ActionMenu = ({ data, onRefresh }) => {
                   {item.iconType === "svg" && (
                     <SvgColor
                       src={item.icon}
-                      sx={{ width: 16, height: 16, color: item.iconColor }}
+                      sx={{ width: 14, height: 14, color: item.iconColor }}
                     />
                   )}
                   {item.iconType === "iconify" && (
                     <Iconify
                       icon={item.icon}
-                      width="20px"
-                      height="20px"
+                      width="18px"
+                      height="18px"
                       color={item.iconColor}
                     />
                   )}
@@ -225,9 +224,7 @@ const ActionMenu = ({ data, onRefresh }) => {
         content={
           <Box>
             <Typography typography="s1" fontWeight="fontWeightRegular">
-              <CellMarkdown
-                text={`Are you sure you want to delete **${data.key_name}**? `}
-              />
+              Are you sure you want to delete <strong>{data.key_name}</strong>?
             </Typography>
             <Typography typography="s1" fontWeight="fontWeightRegular">
               Both the API key and secret Key will be permanently deleted and
@@ -270,9 +267,7 @@ const ActionMenu = ({ data, onRefresh }) => {
         content={
           <Box>
             <Typography typography="s1" fontWeight="fontWeightRegular">
-              <CellMarkdown
-                text={`Are you sure you want to disable **${data.key_name}**?`}
-              />
+              Are you sure you want to disable <strong>{data.key_name}</strong>?
             </Typography>
             <Typography typography="s1" fontWeight="fontWeightRegular">
               Both the API key and Secret Key will be disabled
@@ -304,9 +299,8 @@ const ActionMenu = ({ data, onRefresh }) => {
         content={
           <Box>
             <Typography typography="s1" fontWeight="fontWeightRegular">
-              <CellMarkdown
-                text={`Are you sure you want to re-enable **${data.key_name}**?`}
-              />
+              Are you sure you want to re-enable{" "}
+              <strong>{data.key_name}</strong>?
             </Typography>
             <Typography typography="s1" fontWeight="fontWeightRegular">
               Both the API key and Secret Key will be re-enabled again

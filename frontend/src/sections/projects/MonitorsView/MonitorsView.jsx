@@ -405,7 +405,7 @@ const MonitorsView = () => {
                     <Iconify
                       icon="solar:add-linear"
                       color="background.paper"
-                      width="20px"
+                      width="18px"
                     />
                   }
                 >

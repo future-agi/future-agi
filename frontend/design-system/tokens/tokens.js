@@ -19,6 +19,7 @@ window.DS = {
     "400": "#A1A1AA",
     "450": "#8B8B94",
     "500": "#71717A",
+    "550": "#6D6D76",
     "600": "#52525B",
     "700": "#3F3F46",
     "750": "#303036",
@@ -203,9 +204,9 @@ window.DS = {
      "use": "Supporting text, cell values, descriptions in body."
     },
     "tertiary": {
-     "light": "{gray.500}",
+     "light": "{gray.550}",
      "dark": "{gray.450}",
-     "use": "Meta, timestamps, column headers, helper text. AA on surface."
+     "use": "Meta, timestamps, column headers, helper text. AA on surface and muted surfaces."
     },
     "disabled": {
      "light": "{gray.400}",
@@ -225,7 +226,7 @@ window.DS = {
    },
    "icon": {
     "default": {
-     "light": "{gray.500}",
+     "light": "{gray.550}",
      "dark": "{gray.450}",
      "use": "Icons next to text."
     },
@@ -593,110 +594,110 @@ window.DS = {
    },
    "role": {
     "display": {
-     "size": 32,
-     "line": 40,
+     "size": 29,
+     "line": 36,
      "weight": 600,
      "tracking": "-0.02em",
      "use": "Rare: onboarding and empty-product heroes."
     },
     "title-lg": {
-     "size": 24,
-     "line": 32,
+     "size": 22,
+     "line": 29,
      "weight": 600,
      "tracking": "-0.01em",
      "use": "Rare: large headings on onboarding and empty-product pages."
     },
     "title-md": {
-     "size": 20,
-     "line": 28,
+     "size": 18,
+     "line": 25,
      "weight": 600,
      "tracking": "-0.01em",
      "use": "Rare: hero numbers and wide-dialog titles. Not page titles."
     },
     "title-sm": {
-     "size": 15,
-     "line": 22,
+     "size": 14,
+     "line": 20,
      "weight": 600,
      "tracking": "0",
      "use": "Page title, object header, dialog and drawer title."
     },
     "title-xs": {
-     "size": 12,
-     "line": 18,
+     "size": 11,
+     "line": 16,
      "weight": 500,
      "tracking": "0",
      "use": "Section title, panel title, group heading."
     },
     "body-md": {
-     "size": 12,
-     "line": 18,
+     "size": 11,
+     "line": 16,
      "weight": 400,
      "tracking": "0",
      "use": "Paragraphs, input values, long text."
     },
     "body-sm": {
-     "size": 12,
-     "line": 18,
+     "size": 11,
+     "line": 16,
      "weight": 400,
      "tracking": "0",
      "use": "UI default: table cells, nav, menus, lists."
     },
     "label-md": {
-     "size": 12,
-     "line": 18,
+     "size": 11,
+     "line": 16,
      "weight": 500,
      "tracking": "0",
      "use": "Buttons, row names, field labels, tabs."
     },
     "label-sm": {
-     "size": 11,
-     "line": 16,
+     "size": 10,
+     "line": 14,
      "weight": 500,
      "tracking": "0",
      "use": "Badges, tags, small buttons."
     },
     "caption": {
-     "size": 11,
-     "line": 16,
+     "size": 10,
+     "line": 14,
      "weight": 400,
      "tracking": "0",
      "use": "Descriptions under names, helper text, column headers."
     },
     "overline": {
-     "size": 11,
-     "line": 16,
+     "size": 10,
+     "line": 14,
      "weight": 500,
      "tracking": "0.04em",
      "case": "uppercase",
      "use": "Section labels only. Never sentences."
     },
     "code-sm": {
-     "size": 11,
-     "line": 16,
+     "size": 10,
+     "line": 14,
      "weight": 400,
      "tracking": "0",
      "family": "mono",
      "use": "Inline code, IDs, hashes, JSON."
     },
     "code-md": {
-     "size": 12,
-     "line": 18,
+     "size": 11,
+     "line": 16,
      "weight": 400,
      "tracking": "0",
      "family": "mono",
      "use": "Code blocks."
     },
     "metric-lg": {
-     "size": 24,
-     "line": 32,
+     "size": 22,
+     "line": 29,
      "weight": 600,
      "tracking": "-0.01em",
      "numeric": "tabular",
      "use": "Headline numbers in metric strips."
     },
     "metric-md": {
-     "size": 15,
-     "line": 22,
+     "size": 14,
+     "line": 20,
      "weight": 600,
      "tracking": "0",
      "numeric": "tabular",
@@ -761,40 +762,40 @@ window.DS = {
   },
   "size": {
    "control": {
-    "xs": 24,
-    "sm": 28,
-    "md": 32,
-    "lg": 36
+    "xs": 22,
+    "sm": 26,
+    "md": 28,
+    "lg": 32
    },
    "controlPaddingX": {
-    "xs": 8,
-    "sm": 10,
-    "md": 12,
-    "lg": 14
+    "xs": 6,
+    "sm": 8,
+    "md": 10,
+    "lg": 12
    },
    "icon": {
-    "xs": 12,
-    "sm": 14,
-    "md": 16,
-    "lg": 20
+    "xs": 11,
+    "sm": 13,
+    "md": 14,
+    "lg": 18
    },
    "row": {
-    "compact": 28,
-    "default": 36,
-    "twoLine": 48
+    "compact": 26,
+    "default": 32,
+    "twoLine": 44
    },
    "tableHeader": {
-    "compact": 28,
-    "default": 32
+    "compact": 26,
+    "default": 28
    },
    "badge": {
-    "sm": 18,
-    "md": 20
+    "sm": 16,
+    "md": 18
    },
    "avatar": {
-    "sm": 20,
-    "md": 24,
-    "lg": 32
+    "sm": 18,
+    "md": 22,
+    "lg": 28
    },
    "drawer": {
     "sm": 480,
@@ -855,11 +856,11 @@ window.DS = {
   "border.selected": "#7857FC",
   "fg.default": "#18181B",
   "fg.secondary": "#52525B",
-  "fg.tertiary": "#71717A",
+  "fg.tertiary": "#6D6D76",
   "fg.disabled": "#A1A1AA",
   "fg.inverse": "#FAFAFA",
   "fg.link": "#573FCC",
-  "icon.default": "#71717A",
+  "icon.default": "#6D6D76",
   "icon.strong": "#3F3F46",
   "icon.muted": "#A1A1AA",
   "accent.solid": "#7857FC",
@@ -1063,7 +1064,7 @@ window.DS = {
    "bg": "bg.surface",
    "min": 4.5,
    "what": "Meta text on panels",
-   "light": 4.83,
+   "light": 5.12,
    "dark": 5.86
   },
   {
@@ -1071,7 +1072,7 @@ window.DS = {
    "bg": "bg.canvas",
    "min": 4.5,
    "what": "Meta text on the frame",
-   "light": 4.63,
+   "light": 4.91,
    "dark": 5.86
   },
   {
@@ -1079,8 +1080,24 @@ window.DS = {
    "bg": "bg.subtle",
    "min": 4.5,
    "what": "Column headers",
-   "light": 4.63,
+   "light": 4.91,
    "dark": 5.59
+  },
+  {
+   "fg": "fg.tertiary",
+   "bg": "bg.muted",
+   "min": 4.5,
+   "what": "Meta text on muted fills",
+   "light": 4.66,
+   "dark": 5.19
+  },
+  {
+   "fg": "fg.tertiary",
+   "bg": "bg.selected",
+   "min": 4.5,
+   "what": "Meta text on selected rows",
+   "light": 4.54,
+   "dark": 4.93
   },
   {
    "fg": "fg.link",
@@ -1143,7 +1160,7 @@ window.DS = {
    "bg": "bg.surface",
    "min": 3.0,
    "what": "Icons (non-text, 3:1)",
-   "light": 4.83,
+   "light": 5.12,
    "dark": 5.86
   },
   {

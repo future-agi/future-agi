@@ -1,5 +1,6 @@
 eval_id: 127
 name: ndcg_at_k
+display_name: "NDCG@K"
 description: 'NDCG@K (Normalized Discounted Cumulative Gain): Measures ranking quality at top K, giving more credit to relevant
   chunks that appear earlier.'
 criteria: NDCG@K emphasizes placing relevant chunks earlier in rank.

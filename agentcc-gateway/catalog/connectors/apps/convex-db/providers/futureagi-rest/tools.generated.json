@@ -1,0 +1,681 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.convex.dev/management-api",
+    "sha256": "01b5c8e823794cb30302ca3b462bbb33898cfb957d8401ab669b06d5330b7c69"
+  },
+  "tools": [
+    {
+      "name": "list_convex_projects",
+      "title": "List Convex convex projects",
+      "description": "Retrieve a paginated list of convex projects from Convex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/teams/{team_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Convex team ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum convex projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_convex_project",
+      "title": "Get Convex convex project",
+      "description": "Fetch full details for one Convex convex project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/teams/{team_id}/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Convex team ID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Convex convex project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "team_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_convex_project",
+      "title": "Create Convex convex project",
+      "description": "Create a new convex project record in Convex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/teams/{team_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Convex team ID"
+          },
+          "projectName": {
+            "type": "string",
+            "description": "Convex project name"
+          },
+          "deploymentType": {
+            "type": "string",
+            "description": "dev or prod"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "team_id",
+          "projectName",
+          "deploymentType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_convex_project",
+      "title": "Delete Convex convex project",
+      "description": "Permanently delete a convex project from Convex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/teams/{team_id}/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Convex team ID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Convex convex project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "team_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_convex_deployments",
+      "title": "List Convex convex deployments",
+      "description": "Retrieve a paginated list of convex deployments from Convex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum convex deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_convex_deployment",
+      "title": "Get Convex convex deployment",
+      "description": "Fetch full details for one Convex convex deployment by deployment_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/deployments/{deployment_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "deployment_name": {
+            "type": "string",
+            "description": "Convex convex deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "project_id",
+          "deployment_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_convex_deployment",
+      "title": "Create Convex convex deployment",
+      "description": "Create a new convex deployment record in Convex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "deploymentType": {
+            "type": "string",
+            "description": "prod, dev, or preview"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "project_id",
+          "deploymentType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_convex_deployment",
+      "title": "Delete Convex convex deployment",
+      "description": "Permanently delete a convex deployment from Convex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/deployments/{deployment_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "deployment_name": {
+            "type": "string",
+            "description": "Convex convex deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "project_id",
+          "deployment_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_convex_deploy_keys",
+      "title": "List Convex convex deploy keys",
+      "description": "Retrieve a paginated list of convex deploy keys from Convex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{deployment_name}/deploy_keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_name": {
+            "type": "string",
+            "description": "Deployment slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum convex deploy keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "deployment_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_convex_deploy_key",
+      "title": "Create Convex convex deploy key",
+      "description": "Create a new convex deploy key record in Convex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments/{deployment_name}/deploy_keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_name": {
+            "type": "string",
+            "description": "Deployment slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deploy key label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "deployment_name",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_convex_deploy_key",
+      "title": "Delete Convex convex deploy key",
+      "description": "Permanently delete a convex deploy key from Convex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/deployments/{deployment_name}/deploy_keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_name": {
+            "type": "string",
+            "description": "Deployment slug"
+          },
+          "key_id": {
+            "type": "string",
+            "description": "Convex convex deploy key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "deployment_name",
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_convex_env_vars",
+      "title": "List Convex convex env vars",
+      "description": "Retrieve a paginated list of convex env vars from Convex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{deployment_name}/environment_variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_name": {
+            "type": "string",
+            "description": "Deployment slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum convex env vars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "deployment_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_convex_env_var",
+      "title": "Create Convex convex env var",
+      "description": "Create a new convex env var record in Convex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments/{deployment_name}/environment_variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_name": {
+            "type": "string",
+            "description": "Deployment slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Env var name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Env var value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "deployment_name",
+          "name",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_convex_env_var",
+      "title": "Update Convex convex env var",
+      "description": "Update fields on an existing Convex convex env var.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/deployments/{deployment_name}/environment_variables/{var_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_name": {
+            "type": "string",
+            "description": "Deployment slug"
+          },
+          "var_name": {
+            "type": "string",
+            "description": "Convex convex env var identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Env var name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Env var value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "deployment_name",
+          "var_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_convex_env_var",
+      "title": "Delete Convex convex env var",
+      "description": "Permanently delete a convex env var from Convex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/deployments/{deployment_name}/environment_variables/{var_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_name": {
+            "type": "string",
+            "description": "Deployment slug"
+          },
+          "var_name": {
+            "type": "string",
+            "description": "Convex convex env var identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "deployment_name",
+          "var_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_convex_query",
+      "title": "Run Convex query function",
+      "description": "Invoke a read-only Convex TypeScript query function over HTTP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments/{deployment_name}/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_name": {
+            "type": "string",
+            "description": "Deployment slug"
+          },
+          "path": {
+            "type": "string",
+            "description": "Module:function path"
+          },
+          "args": {
+            "type": "object",
+            "description": "JSON function arguments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "deployment_name",
+          "path",
+          "args"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_convex_snapshot",
+      "title": "Export Convex database snapshot",
+      "description": "Generate a downloadable ZIP snapshot of all Convex tables and file storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments/{deployment_name}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_name": {
+            "type": "string",
+            "description": "Deployment slug"
+          },
+          "includeStorage": {
+            "type": "boolean",
+            "description": "Include uploaded files"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.convex.dev",
+        "required": [
+          "deployment_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

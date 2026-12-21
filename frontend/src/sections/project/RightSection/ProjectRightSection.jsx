@@ -20,6 +20,7 @@ const ProjectRightSection = ({ isObserve }) => {
       sx={{
         display: "flex",
         alignItems: "center",
+        flexWrap: "wrap",
         gap: 1.5,
       }}
     >
@@ -59,7 +60,7 @@ const ProjectRightSection = ({ isObserve }) => {
               // @ts-ignore
               icon="solar:add-linear"
               color="background.paper"
-              width="20px"
+              width="18px"
             />
           }
           onClick={() => {

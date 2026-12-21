@@ -33,7 +33,7 @@ const StatusChip = ({ status }) => {
       size="small"
       color={cfg.color}
       variant="outlined"
-      icon={<Iconify icon={cfg.icon} width={14} />}
+      icon={<Iconify icon={cfg.icon} width={13} />}
       sx={{
         "& .MuiChip-icon": { ml: 0.5 },
       }}
@@ -106,14 +106,21 @@ const TaskHeader = ({
         backgroundColor: "background.paper",
       }}
     >
+      {/* On a phone the name, project and status take a full-width row of
+          their own and wrap inside it, so the actions sit below them. */}
       <Box
-        sx={{
+        sx={(theme) => ({
           display: "flex",
           alignItems: "center",
           gap: 1.5,
           minWidth: 0,
           flex: 1,
-        }}
+          [theme.breakpoints.down("md")]: {
+            flexWrap: "wrap",
+            flexBasis: "100%",
+            rowGap: 1,
+          },
+        })}
       >
         {backTo && (
           <Tooltip title="Back">
@@ -122,15 +129,21 @@ const TaskHeader = ({
               onClick={() => navigate(backTo)}
               sx={{ p: 0.25, color: "text.secondary" }}
             >
-              <Iconify icon="solar:arrow-left-linear" width={20} />
+              <Iconify icon="solar:arrow-left-linear" width={18} />
             </IconButton>
           </Tooltip>
         )}
-        <Breadcrumbs separator="/" sx={{ fontSize: "12px" }}>
+        <Breadcrumbs
+          separator="/"
+          sx={(theme) => ({
+            fontSize: "11px",
+            [theme.breakpoints.down("md")]: { flexBasis: "100%", minWidth: 0 },
+          })}
+        >
           <Link
             underline="hover"
             color="text.secondary"
-            sx={{ cursor: "pointer", fontSize: "12px" }}
+            sx={{ cursor: "pointer", fontSize: "11px" }}
             onClick={() => navigate("/dashboard/tasks")}
           >
             Tasks
@@ -152,7 +165,7 @@ const TaskHeader = ({
               variant="standard"
               sx={{
                 "& .MuiInputBase-input": {
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontWeight: 600,
                   py: 0.25,
                 },
@@ -165,11 +178,14 @@ const TaskHeader = ({
                 fontWeight={600}
                 component="h1"
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
+                  // Breaks between words; a word is split only if it alone
+                  // is wider than the line. Unlike break-word, it also lets
+                  // a long name with no spaces shrink to the line on a phone.
                   overflowWrap: "anywhere",
                 }}
               >
-                {mode === "create" ? "Create Task" : name || "Untitled Task"}
+                {mode === "create" ? "Create task" : name || "Untitled task"}
               </Typography>
               {mode === "edit" && nameEditable && (
                 <Tooltip title="Rename">
@@ -179,7 +195,7 @@ const TaskHeader = ({
                     disabled={!canEditTask}
                     sx={{ p: 0.25, color: "text.secondary" }}
                   >
-                    <Iconify icon="solar:pen-2-linear" width={14} />
+                    <Iconify icon="solar:pen-2-linear" width={13} />
                   </IconButton>
                 </Tooltip>
               )}
@@ -192,7 +208,7 @@ const TaskHeader = ({
             label={projectName}
             size="small"
             variant="outlined"
-            icon={<Iconify icon="solar:folder-linear" width={14} />}
+            icon={<Iconify icon="solar:folder-linear" width={13} />}
             sx={{
               borderColor: "divider",
               "& .MuiChip-icon": { ml: 0.5 },

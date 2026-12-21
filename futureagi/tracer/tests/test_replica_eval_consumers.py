@@ -154,6 +154,9 @@ def test_c36_monitor_accepts_just_created_config_and_keeps_project_check(
     project,
     eval_template,
 ):
+    # Alerts refuse an eval whose template has no supported output.
+    eval_template.config = {**eval_template.config, "output": "score"}
+    eval_template.save(update_fields=["config"])
     lagging_replica.freeze()
     config_id = _create_config(auth_client, observe_project, eval_template)
     assert not CustomEvalConfig.objects.filter(pk=config_id).exists()
@@ -635,6 +638,11 @@ class _Spans:
         self.asked.append((project_id, filters))
         return self.spans
 
+    def ids_by_project(self, project_id, **filters):
+        # The id-only read run_evaluation makes: same filters, ids only.
+        self.asked.append((project_id, filters))
+        return [str(span.id) for span in self.spans]
+
 
 def test_r4_1_rerun_right_after_create_saves_the_result(
     lagging_replica,  # noqa: F811
@@ -651,6 +659,7 @@ def test_r4_1_rerun_right_after_create_saves_the_result(
     model call, the cost log and the ClickHouse span listing are stubbed."""
     import tracer.services.clickhouse.v2 as ch_v2
     import tracer.utils.eval as eval_module
+    import tracer.views.custom_eval_config as custom_eval_config_view
 
     settings.EVAL_SPAN_READ_SOURCE = "postgres"
     version = ProjectVersion.objects.create(project=project, name="A", version="A")
@@ -684,11 +693,13 @@ def test_r4_1_rerun_right_after_create_saves_the_result(
 
     reader = _Spans([SimpleNamespace(id=span.id)])
     monkeypatch.setattr(ch_v2, "get_reader", reader)
-    # The worker runs the dispatched evaluation in place.
+    # The worker runs the dispatched evaluation in place. run_evaluation
+    # dispatches through ``apply_async`` (it sets a start deadline).
+    run_in_place = eval_module.evaluate_observation_span._original_func
     monkeypatch.setattr(
         eval_module.evaluate_observation_span,
-        "delay",
-        eval_module.evaluate_observation_span._original_func,
+        "apply_async",
+        lambda args=(), kwargs=None, **_options: run_in_place(*args, **(kwargs or {})),
     )
 
     response = auth_client.post(
@@ -700,7 +711,12 @@ def test_r4_1_rerun_right_after_create_saves_the_result(
     assert reader.asked == [
         (
             str(project.pk),
-            {"project_version_id": str(version.pk), "observation_type": "llm"},
+            {
+                "project_version_id": str(version.pk),
+                "observation_type": "llm",
+                # One past the cap: the view refuses an oversized version.
+                "limit": custom_eval_config_view._run_evaluation_limits()[0] + 1,
+            },
         )
     ]
     assert len(stub_run_eval.requests) == 1

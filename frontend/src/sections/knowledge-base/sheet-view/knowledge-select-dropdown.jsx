@@ -8,7 +8,7 @@ import {
 } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
-import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
+import { useKnowledgeBaseDropdownList } from "src/api/knowledge-base/files";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useDebounce } from "src/hooks/use-debounce";
 
@@ -18,7 +18,7 @@ const KnowledgeSelectDropDown = React.forwardRef(
     const debouncedSearchText = useDebounce(searchText.trim(), 500);
 
     const { data: knowledgeBaseList, isLoading: isKnowledgeLoading } =
-      useKnowledgeBaseList(debouncedSearchText);
+      useKnowledgeBaseDropdownList(debouncedSearchText);
 
     const knowledgeBaseOptions = useMemo(
       () =>
@@ -65,7 +65,7 @@ const KnowledgeSelectDropDown = React.forwardRef(
             sx={{ paddingX: 1, paddingTop: 1, paddingBottom: "6px" }}
             color="text.disabled"
             fontWeight={600}
-            fontSize={12}
+            fontSize={11}
           >
             All Knowledge base
           </Typography>
