@@ -1350,8 +1350,12 @@ class _FakeWorkflowRuntime:
         async def wait_condition(fn, **kwargs):
             return None
 
+        class _ContinueAsNew(wf.ContinueAsNewError):
+            # The SDK refuses to build its own class outside a workflow.
+            pass
+
         def continue_as_new(*args, **kwargs):
-            raise wf.ContinueAsNewError()
+            raise _ContinueAsNew()
 
         info = SimpleNamespace(
             is_continue_as_new_suggested=lambda: self.continue_as_new_suggested
