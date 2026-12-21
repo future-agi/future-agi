@@ -24,7 +24,7 @@ from agent_playground.services.engine.output_sink import (
 )
 from agent_playground.services.engine.runners.http_request import HttpRequestRunner
 from agent_playground.services.engine.runners.llm_prompt import LLMPromptRunner
-from tfc.temporal.agent_playground.activities import _execute_node_sync
+from tfc.temporal.agent_playground.activities import _execute_node_sync, _take_row
 from tfc.temporal.agent_playground.tests.test_node_activity_run_twice import (
     SINKS,
     _node_execution,
@@ -89,11 +89,14 @@ def _attempt(version, execution, topology_data, attempt, sinks=SINKS):
     )
 
 
-def test_attempt_two_on_a_running_post_node_does_not_send_it_again(graph_builder):
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+def test_attempt_two_on_a_running_post_or_patch_node_does_not_send_it_again(
+    graph_builder, method
+):
     runner = _calls_counted(HttpRequestRunner())
     register_runner("http_template", runner)
     version, execution, topology_data, _ = _running_node(
-        graph_builder, "http_template", {"method": "POST", "url": "https://x.test"}
+        graph_builder, "http_template", {"method": method, "url": "https://x.test"}
     )
 
     result = _attempt(version, execution, topology_data, attempt=2)
@@ -206,6 +209,26 @@ def test_a_sink_with_a_database_error_does_not_stop_the_status_write(graph_build
     assert _node_execution(execution, version, "A").status == (
         NodeExecutionStatus.SUCCESS
     )
+
+
+def test_of_two_retries_that_saw_the_same_running_row_only_one_takes_it(
+    graph_builder,
+):
+    version, execution, topology_data, started = _running_node(
+        graph_builder, "repeatable_template"
+    )
+    seen_by_both = _node_execution(execution, version, "A")
+    seen_by_other = _node_execution(execution, version, "A")
+
+    first = _take_row(seen_by_both)
+    second = _take_row(seen_by_other)
+
+    # The second retry read the row before the first changed it: it loses at
+    # the claim itself, not only at its final write.
+    assert first is not None
+    assert first.started_at > started
+    assert second is None
+    assert _node_execution(execution, version, "A").started_at == first.started_at
 
 
 def test_a_runner_that_does_not_answer_is_not_repeated(graph_builder):

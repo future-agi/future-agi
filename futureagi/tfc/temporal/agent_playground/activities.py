@@ -477,13 +477,28 @@ def _claim_node_execution(graph_execution_id: str, node_id: str, attempt: int):
             },
         )
 
-    taken = rows.filter(pk=row.pk, status=row.status, started_at=row.started_at).update(
-        status=NodeExecutionStatus.RUNNING, started_at=timezone.now()
-    )
-    if taken == 0:
+    claimed = _take_row(row)
+    if claimed is None:
         return None, False, _superseded_result(node_id)
-    row.refresh_from_db()
-    return row, was_running, None
+    return claimed, was_running, None
+
+
+def _take_row(seen):
+    """Claim the row `seen` with one conditional update; None if it changed.
+
+    The update matches only while the row still has the status and `started_at`
+    the attempt saw, so of two attempts that saw the same row only one takes it.
+    """
+    from agent_playground.models import NodeExecution
+    from agent_playground.models.choices import NodeExecutionStatus
+
+    taken = NodeExecution.no_workspace_objects.filter(
+        pk=seen.pk, status=seen.status, started_at=seen.started_at
+    ).update(status=NodeExecutionStatus.RUNNING, started_at=timezone.now())
+    if taken == 0:
+        return None
+    seen.refresh_from_db()
+    return seen
 
 
 @contextmanager
