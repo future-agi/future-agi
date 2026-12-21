@@ -94,7 +94,7 @@ def draft_payload():
         "prompt_config": [_prompt_config()],
         "variable_names": {"name": ["Ada"]},
         "evaluation_configs": deepcopy(SAVED_EVAL_CONFIGS),
-        "placeholders": {"context": [{"role": "user", "content": "Saved context"}]},
+        "placeholders": {"context": [{"type": "text", "message": "Saved context"}]},
     }
 
 
