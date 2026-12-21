@@ -2139,13 +2139,20 @@ def _store_required_names(
     from simulate.services.harness_agent_versions import (
         NoAnswer,
         merge_required_names,
+        merged_choices,
         reading_required_names,
+        replaces_parent_required_names,
     )
 
     # Storing the document may have saved the payload (the prompt's own mark comes off),
     # so it is read again under the lock already held.
     locked.refresh_from_db(
-        fields=["agent_payload", "required_variable_names", "preflight_status"]
+        fields=[
+            "agent_payload",
+            "required_variable_names",
+            "required_variable_choices",
+            "preflight_status",
+        ]
     )
     names = reading_required_names(contract, locked.agent_payload or {})
     if isinstance(names, NoAnswer):
@@ -2156,11 +2163,17 @@ def _store_required_names(
             agent_version_id=str(locked.agent_version_id),
         )
         return
+    pending = locked.preflight_status == Status.PENDING
+    replacing_parent = replaces_parent_required_names(
+        locked.required_variable_names,
+        locked.agent_payload,
+        pending=pending,
+    )
     required, own_payload = merge_required_names(
         locked.required_variable_names,
         locked.agent_payload,
         names,
-        pending=locked.preflight_status == Status.PENDING,
+        pending=pending,
     )
     changes: dict[str, Any] = {
         "required_variable_names": required,
@@ -2168,6 +2181,9 @@ def _store_required_names(
     }
     if own_payload is not None:
         changes["agent_payload"] = own_payload
+    choices = merged_choices(locked, (), required, replace=replacing_parent)
+    if replacing_parent or choices != list(locked.required_variable_choices or ()):
+        changes["required_variable_choices"] = choices
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=locked.id).update(
         **changes
     )

@@ -1034,3 +1034,105 @@ def test_preflight_pass_replaces_inherited_parent_choices(agent):
     runtime.refresh_from_db()
     assert runtime.required_variable_names == ["EXTRA_VAR", "NEW_VAR"]
     assert runtime.required_variable_choices == [["GEMINI_API_KEY", "VERTEX_API_KEY"]]
+
+
+@pytest.mark.usefixtures("storage")
+def test_a_child_clears_inherited_parent_choices_at_its_own_reading(agent):
+    parent, child = _child_with_parents_names(agent, parent_names=("PARENT_ONLY",))
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        id__in=[_runtime(parent).id, _runtime(child).id]
+    ).update(required_variable_choices=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]])
+
+    _store(child, agent, _contract("CHILD_ONLY"))
+
+    assert _names(child) == ["CHILD_ONLY"]
+    assert _runtime(child).required_variable_choices == []
+    assert _payload(child)[REQUIRED_NAMES_FROM_PARENT] is False
+    assert _runtime(parent).required_variable_choices == [
+        ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
+    ]
+
+    # Once the version owns its names, a later reading keeps its own choices.
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        id=_runtime(child).id
+    ).update(required_variable_choices=[["GEMINI_API_KEY", "VERTEX_API_KEY"]])
+    _store(child, agent, _contract("EXTRA_ONLY"))
+
+    assert _names(child) == ["CHILD_ONLY", "EXTRA_ONLY"]
+    assert _runtime(child).required_variable_choices == [
+        ["GEMINI_API_KEY", "VERTEX_API_KEY"]
+    ]
+
+
+@pytest.mark.usefixtures("storage")
+def test_ensure_environment_agent_replaces_inherited_parent_choices(
+    agent, user, workspace, monkeypatch
+):
+    _, child_clear = _child_with_parents_names(agent, parent_names=("PARENT_ONLY",))
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        id=_runtime(child_clear).id
+    ).update(required_variable_choices=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]])
+    monkeypatch.setattr(
+        service, "create_agent_version", lambda *_args, **_kwargs: child_clear
+    )
+
+    _create_environment(
+        user,
+        workspace,
+        CreationCheck(
+            report={},
+            required_variable_names=["CHECK_ONLY"],
+            required_variable_choices=None,
+        ),
+        "check-clears-inherited-choices",
+    )
+
+    assert _names(child_clear) == ["CHECK_ONLY"]
+    assert _runtime(child_clear).required_variable_choices == []
+    assert _payload(child_clear)[REQUIRED_NAMES_FROM_PARENT] is False
+
+    _, child_replace = _child_with_parents_names(agent, parent_names=("PARENT_ONLY",))
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        id=_runtime(child_replace).id
+    ).update(required_variable_choices=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]])
+    monkeypatch.setattr(
+        service, "create_agent_version", lambda *_args, **_kwargs: child_replace
+    )
+
+    _create_environment(
+        user,
+        workspace,
+        CreationCheck(
+            report={},
+            required_variable_names=["CHECK_ONLY"],
+            required_variable_choices=[["GEMINI_API_KEY", "VERTEX_API_KEY"]],
+        ),
+        "check-replaces-inherited-choices",
+    )
+
+    assert _names(child_replace) == ["CHECK_ONLY"]
+    assert _runtime(child_replace).required_variable_choices == [
+        ["GEMINI_API_KEY", "VERTEX_API_KEY"]
+    ]
+    assert _payload(child_replace)[REQUIRED_NAMES_FROM_PARENT] is False
+
+
+@pytest.mark.usefixtures("storage")
+def test_pass_from_creation_clears_inherited_choices_when_check_choices_is_none(agent):
+    _, child = _child_with_parents_names(agent, parent_names=("PARENT_ONLY",))
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        id=_runtime(child).id
+    ).update(required_variable_choices=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]])
+
+    service._pass_from_creation(
+        child,
+        CreationCheck(
+            report={"ok": True},
+            required_variable_names=["CHECK_ONLY"],
+            required_variable_choices=None,
+        ),
+    )
+
+    assert _names(child) == ["CHECK_ONLY"]
+    assert _runtime(child).required_variable_choices == []
+    assert _payload(child)[REQUIRED_NAMES_FROM_PARENT] is False
