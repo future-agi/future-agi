@@ -9022,6 +9022,25 @@ class SandboxHarnessProvider:
             )
         return {key: value for key, value in flat.items() if value is not None}
 
+    @staticmethod
+    def _resolve_github_commit_sha(
+        data: dict[str, Any],
+        *,
+        organization_id: Any,
+        workspace_id: Any,
+    ) -> dict[str, Any]:
+        """Resolve a GitHub source's ref to a full commit SHA before forwarding to
+        the sandbox server, which requires ``github_commit_sha`` at intake."""
+        source = data.get("source")
+        if not isinstance(source, dict) or source.get("kind") != "github":
+            return data
+        if str(source.get("commit_sha") or "").strip():
+            return data
+        from simulate.services.agent_versions import branch_head_of
+
+        resolved_sha = branch_head_of(organization_id, workspace_id, source)
+        return {**data, "source": {**source, "commit_sha": resolved_sha}}
+
     def create(self, request) -> Response:
         from simulate.services.harness_credentials import (
             request_scope,
@@ -9031,6 +9050,7 @@ class SandboxHarnessProvider:
             HarnessSandboxRejected,
             HarnessSandboxUnavailable,
         )
+        from simulate.services.hosted_harness import HostedHarnessError
 
         organization, workspace = request_scope(request)
         if organization is None:
@@ -9041,9 +9061,17 @@ class SandboxHarnessProvider:
         refused = _refuse_browser_on_sandbox(request.validated_data)
         if refused is not None:
             return refused
-        environment_values = self._extract_environment_values(request.validated_data)
+        try:
+            payload_data = self._resolve_github_commit_sha(
+                request.validated_data,
+                organization_id=organization.id,
+                workspace_id=getattr(workspace, "id", None),
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        environment_values = self._extract_environment_values(payload_data)
         if environment_values:
-            agent = request.validated_data.get("agent")
+            agent = payload_data.get("agent")
             if isinstance(agent, dict) and agent.get("secret_refs"):
                 agent["secret_refs"] = {
                     alias: ref
@@ -9052,7 +9080,7 @@ class SandboxHarnessProvider:
                 }
         try:
             payload = self._flatten_source(
-                request.validated_data, environment_values=environment_values
+                payload_data, environment_values=environment_values
             )
             result = self._client().submit(payload)
             job_id = self._job_id(result)
@@ -9112,25 +9140,42 @@ class SandboxHarnessProvider:
         return Response([job for job in jobs or [] if self._job_id(job) in owned])
 
     def preflight(self, request) -> Response:
+        from simulate.services.harness_credentials import request_scope
         from simulate.services.harness_sandbox import (
             HarnessSandboxRejected,
             HarnessSandboxUnavailable,
         )
+        from simulate.services.hosted_harness import HostedHarnessError
 
         # The check reads the submitted values through refs the sandbox server can
         # resolve; they are for this check only, so the rows go once it answers.
         minted: list = []
         refused = _refuse_browser_on_sandbox(request.validated_data)
-        if refused is None:
-            try:
-                refused = _mint_sandbox_values(request, minted)
-            except Exception:
-                _remove_minted_values(minted)
-                raise
         if refused is not None:
             return refused
+        organization, workspace = request_scope(request)
         try:
-            payload = self._flatten_source(request.validated_data)
+            resolved_data = self._resolve_github_commit_sha(
+                request.validated_data,
+                organization_id=getattr(organization, "id", None),
+                workspace_id=getattr(workspace, "id", None),
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        try:
+            refused = _mint_sandbox_values(request, minted)
+        except Exception:
+            _remove_minted_values(minted)
+            raise
+        if refused is not None:
+            return refused
+        payload_data = (
+            {**request.validated_data, "source": resolved_data["source"]}
+            if "source" in resolved_data
+            else request.validated_data
+        )
+        try:
+            payload = self._flatten_source(payload_data)
             report = self._client().preflight(payload)
         except _SandboxMappingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -9142,7 +9187,7 @@ class SandboxHarnessProvider:
             )
         finally:
             _remove_minted_values(minted)
-        return Response(_sandbox_preflight_body(request.validated_data, report))
+        return Response(_sandbox_preflight_body(payload_data, report))
 
     def retrieve(self, request, pk) -> Response:
         if (getattr(request, "validated_query_data", None) or {}).get(

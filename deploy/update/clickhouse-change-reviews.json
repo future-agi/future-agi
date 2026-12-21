@@ -579,7 +579,8 @@
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
-          "clickhouse_change"
+          "clickhouse_change",
+          "clickhouse_mutation"
         ],
         "tables": [
           "clickhouse:metric_field_values",
@@ -779,7 +780,8 @@
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
-          "clickhouse_change"
+          "clickhouse_change",
+          "clickhouse_mutation"
         ],
         "tables": [
           "clickhouse:cluster_centroids"
@@ -821,7 +823,8 @@
         "tables": [
           "clickhouse:spans",
           "clickhouse:simulate_call_execution",
-          "clickhouse:tracer_eval_logger"
+          "clickhouse:tracer_eval_logger",
+          "clickhouse:schema_versions"
         ],
         "mitigation": "Inspection metadata update only: _SPAN_COLUMNS registers the 039 DEFAULT multiIf expressions for the environment and release LowCardinality(String) columns, which supersede the 028 constant defaults, so bootstrap inspection matches the packaged schema; a retained native spans table still on the exact 028 constant defaults is also accepted (readers fall back to the OTEL attributes for those values), so upgrades of installs bootstrapped before 039 pass. No ALTER, mutation, data backfill, or table rewrite is issued; rollback reverts code with no stored state changes.",
         "review": "https://github.com/future-agi/future-agi/pull/9917#discussion_r4906542917",
@@ -935,7 +938,18 @@
           "clickhouse:tracer_enduser",
           "clickhouse:tracer_observation_span",
           "clickhouse:tracer_trace",
-          "clickhouse:usage_apicalllog"
+          "clickhouse:usage_apicalllog",
+          "clickhouse:dataset_cells",
+          "clickhouse:eval_metrics_hourly",
+          "clickhouse:eval_metrics_hourly_mv",
+          "clickhouse:falcon_analysis_log",
+          "clickhouse:prompt_label_lookup",
+          "clickhouse:prompt_lookup",
+          "clickhouse:simulate_calls",
+          "clickhouse:span_metrics_hourly",
+          "clickhouse:span_metrics_hourly_mv",
+          "clickhouse:spans",
+          "clickhouse:spans_mv"
         ],
         "mitigation": "Release-span row, v1.68.0 blob to dev head, for the dev -> main release, whose pull request compares with main and reads no review history. Reviewed the whole v1.68.0-to-head diff (7 added lines): the fresh-install CREATE TABLE IF NOT EXISTS for CDC model_hub_score gains value_updated_at Nullable(DateTime64(6)), and the one for CDC model_hub_dataset gains description, metadata, tags String, folder_id Nullable(UUID), status String and failure_reason Nullable(String): the columns cdc_006 and cdc_007 add, so fresh installs match retained installs upgraded by those operator files. IF NOT EXISTS leaves existing tables and rows untouched; no other statement in the file changes.",
         "reviewer": "nik13",
@@ -1132,7 +1146,8 @@
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
-          "clickhouse_change"
+          "clickhouse_change",
+          "clickhouse_mutation"
         ],
         "tables": [
           "clickhouse:feedbacks",
@@ -1152,7 +1167,8 @@
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
-          "clickhouse_change"
+          "clickhouse_change",
+          "clickhouse_mutation"
         ],
         "tables": [
           "clickhouse:syn"
@@ -1320,7 +1336,8 @@
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
-          "clickhouse_change"
+          "clickhouse_change",
+          "clickhouse_mutation"
         ],
         "tables": [
           "clickhouse:spans",
@@ -1386,7 +1403,8 @@
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
-          "clickhouse_change"
+          "clickhouse_change",
+          "clickhouse_mutation"
         ],
         "tables": [
           "clickhouse:events"
