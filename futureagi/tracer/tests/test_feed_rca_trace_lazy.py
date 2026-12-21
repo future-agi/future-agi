@@ -5,7 +5,7 @@ from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
 from tracer.models.trace_error_analysis import TraceErrorGroup
-from tracer.models.trace_grouping import TraceGroupingIssueState
+from tracer.models.trace_grouping import TraceGroupingIssueState, TraceGroupingScope
 from tracer.queries.feed import get_cluster_detail, get_cluster_rca_trace
 from tracer.tests.test_feed_recording_gate import (  # noqa: F401
     error_feed_licensed,
@@ -73,7 +73,7 @@ def test_core_detail_defers_rca_trace_and_omits_it_from_payload(
     cluster_selects = [
         q["sql"]
         for q in queries
-        if "tracer_traceerrorgroup" in q["sql"].lower()
+        if TraceErrorGroup._meta.db_table in q["sql"].lower()
         and q["sql"].lstrip().upper().startswith("SELECT")
     ]
     assert cluster_selects
@@ -118,8 +118,15 @@ def test_lazy_rca_trace_endpoint_returns_strict_trail_and_enforces_scope(
     )
 
     # Retired cluster is hidden.
-    TraceGroupingIssueState.objects.update_or_create(
-        group=cluster, defaults={"retired": True}
+    scope, _ = TraceGroupingScope.no_workspace_objects.get_or_create(
+        project=cluster.project,
+        defaults={
+            "organization_id": cluster.project.organization_id,
+            "workspace_id": cluster.project.workspace_id,
+        },
+    )
+    TraceGroupingIssueState.no_workspace_objects.update_or_create(
+        cluster=cluster, defaults={"scope": scope, "retired": True}
     )
     retired = auth_client.get(f"/tracer/feed/issues/{cluster.cluster_id}/rca-trace/")
     assert retired.status_code == status.HTTP_404_NOT_FOUND
