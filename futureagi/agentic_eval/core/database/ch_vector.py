@@ -957,7 +957,9 @@ class ClickHouseVectorDB:
     def get_num_vectors(self, doc_ids, table_name):
         ids_sql = ", ".join(f"'{u}'" for u in doc_ids)
 
-        query = f"SELECT COUNT(*) FROM {table_name} WHERE id IN ({ids_sql}) AND deleted = 0"
+        query = (
+            f"SELECT COUNT(*) FROM {table_name} WHERE id IN ({ids_sql}) AND deleted = 0"
+        )
         return self.execute_read(query)
 
     def get_random_examples(

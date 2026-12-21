@@ -1467,7 +1467,8 @@ class EmbeddingManager:
         ][0]
         if not table_exists:
             logger.warning(
-                f"Table {table_name} does not exist. Skipping soft delete operation."
+                "kb_soft_delete_table_missing",
+                table_name=table_name,
             )
             return
 
@@ -1475,7 +1476,10 @@ class EmbeddingManager:
             table_name, kb_id, file_id, organization_id
         )
         logger.info(
-            f"Soft-deleted chunks with eval_id {kb_id} and file_id {file_id} from table {table_name}"
+            "kb_file_chunks_soft_deleted",
+            eval_id=kb_id,
+            file_id=file_id,
+            table_name=table_name,
         )
 
     def delete_kb_chunks(
