@@ -17,6 +17,13 @@ vi.mock("notistack", () => ({ enqueueSnackbar: state.toast }));
 vi.mock("src/contexts/OrganizationContext", () => ({ useOrganization: () => ({ orgLevel: state.level }) }));
 vi.mock("../context/useGatewayContext", () => ({ useGatewayContext: () => ({ gatewayId: "default", isLoading: false }) }));
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useTestAlertChannel: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateAlertChannel: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
   useGatewayConfig: () => ({ data: state.config, isLoading: false, refetch: state.refetch }),
   useUpdateConfig: () => ({ mutate: state.mutate, mutateAsync: state.mutateAsync, isPending: false }),
 }));

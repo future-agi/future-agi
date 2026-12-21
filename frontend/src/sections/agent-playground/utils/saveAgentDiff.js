@@ -600,6 +600,7 @@ export function classifySaveChanges({
     lineOwners(currentDoc),
   );
   const perNode = entries.map((entry) => ({
+    id: entry.id,
     name: entry.name,
     status: entry.status,
     ...(nodeLines.get(entry.name) || { added: 0, removed: 0 }),

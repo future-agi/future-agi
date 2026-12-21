@@ -10,6 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 class SelfHostComposeAndSetupTests(unittest.TestCase):
     def test_standalone_compose_pins_release_version_instead_of_latest(self):
         manifest = json.loads((ROOT / ".release-please-manifest.json").read_text())
@@ -78,6 +83,7 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
                 str(chart),
                 "-f",
                 str(chart / "examples/bundled.yaml"),
+                *RENDER_ONLY_PEPPER,
             ],
             check=True,
             capture_output=True,
@@ -100,6 +106,7 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
                 str(chart),
                 "-f",
                 str(chart / "examples/bundled.yaml"),
+                *RENDER_ONLY_PEPPER,
                 "--set",
                 f"agentccGateway.hostedMcpQualification={mcp_digest}",
                 "--set",
@@ -210,6 +217,44 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
             self.assertEqual(explicit, "explicit-operator-key")
             self.assertEqual(key_file.read_text().strip(), first)
 
+
+    def test_distributed_peerdb_minio_uses_env_credentials_not_hardcoded_defaults(self):
+        distributed = (ROOT / "docker-compose.distributed.yml").read_text()
+        self.assertIn(
+            "PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_ACCESS_KEY_ID: "
+            "${PEERDB_MINIO_ROOT_USER:-_peerdb_minioadmin}",
+            distributed,
+        )
+        self.assertIn(
+            "PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_SECRET_ACCESS_KEY: "
+            "${PEERDB_MINIO_ROOT_PASSWORD:-_peerdb_minioadmin}",
+            distributed,
+        )
+        match = re.search(
+            r"^  peerdb-minio:\n(?P<body>(?:    .*\n|\n)+?)(?=^  \S|\Z)",
+            distributed,
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(match)
+        block = match.group("body")
+        self.assertIn(
+            "MINIO_ROOT_USER: ${PEERDB_MINIO_ROOT_USER:-_peerdb_minioadmin}",
+            block,
+        )
+        self.assertIn(
+            "MINIO_ROOT_PASSWORD: ${PEERDB_MINIO_ROOT_PASSWORD:-_peerdb_minioadmin}",
+            block,
+        )
+        self.assertIn(
+            'mc alias set myminiopeerdb http://localhost:9000 '
+            '"$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"',
+            block,
+        )
+        self.assertNotIn(
+            "mc alias set myminiopeerdb http://localhost:9000 "
+            "_peerdb_minioadmin _peerdb_minioadmin",
+            block,
+        )
 
 if __name__ == "__main__":
     unittest.main()

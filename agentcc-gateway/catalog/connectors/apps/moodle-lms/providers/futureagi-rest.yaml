@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "moodle-lms"
 id: "futureagi-rest"
-version: "2.0.2"
+version: "2.0.4"
 kind: "rest"
 hostKind: "self_hosted"
 publisher: "futureagi"
@@ -55,7 +55,7 @@ quality:
   owner: "connectors"
 lifecycle:
   status: "sunset"
-  sunsetAt: "2026-12-17"
+  sunsetAt: "2026-12-20"
 sources:
   - fact: "upstream.spec"
     url: "https://docs.moodle.org/dev/Web_services"

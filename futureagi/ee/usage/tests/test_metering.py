@@ -61,7 +61,7 @@ class TestCheckUsageUnit:
         """check_usage always returns a CheckResult."""
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
-            patch("ee.usage.services.metering._get_cached_plan", return_value="payg"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="payg"),
         ):
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
@@ -76,7 +76,7 @@ class TestCheckUsageUnit:
         """PAYG+ plans always pass (soft cap)."""
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
-            patch("ee.usage.services.metering._get_cached_plan", return_value="boost"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="boost"),
         ):
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
@@ -91,7 +91,7 @@ class TestCheckUsageUnit:
         """Free plan under the limit → allowed."""
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
-            patch("ee.usage.services.metering._get_cached_plan", return_value="free"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="free"),
             patch("ee.usage.services.metering._get_lua_sha", return_value="fake_sha"),
         ):
             mock_r = MagicMock()
@@ -108,7 +108,7 @@ class TestCheckUsageUnit:
         """Free plan over limit → denied with FREE_TIER_LIMIT."""
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
-            patch("ee.usage.services.metering._get_cached_plan", return_value="free"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="free"),
             patch("ee.usage.services.metering._get_lua_sha", return_value="fake_sha"),
         ):
             mock_r = MagicMock()
@@ -128,7 +128,7 @@ class TestCheckUsageUnit:
         """Redis quota denial on a legacy free plan offers Pay-as-you-go (OME-2292)."""
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
-            patch("ee.usage.services.metering._get_cached_plan", return_value="free"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="free"),
             patch("ee.usage.services.metering._get_lua_sha", return_value="fake_sha"),
             patch(
                 "ee.usage.services.balance_cache.admission_refusal", return_value=None
@@ -159,7 +159,7 @@ class TestCheckUsageUnit:
         """Denied result includes the dimension that was checked."""
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
-            patch("ee.usage.services.metering._get_cached_plan", return_value="free"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="free"),
             patch("ee.usage.services.metering._get_lua_sha", return_value="fake_sha"),
         ):
             mock_r = MagicMock()
@@ -178,7 +178,7 @@ class TestCheckUsageUnit:
         """Budget pause flag → BUDGET_PAUSED."""
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
-            patch("ee.usage.services.metering._get_cached_plan", return_value="payg"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="payg"),
         ):
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
@@ -197,7 +197,7 @@ class TestCheckUsageUnit:
         """Pause on ai_credits doesn't block gateway_requests."""
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
-            patch("ee.usage.services.metering._get_cached_plan", return_value="payg"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="payg"),
         ):
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
@@ -220,7 +220,7 @@ class TestCheckUsageUnit:
         total_spend (which no event is ever metered under)."""
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
-            patch("ee.usage.services.metering._get_cached_plan", return_value="payg"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="payg"),
         ):
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
@@ -238,7 +238,7 @@ class TestCheckUsageUnit:
         """Event type resolution from billing.yaml."""
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
-            patch("ee.usage.services.metering._get_cached_plan", return_value="payg"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="payg"),
         ):
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
@@ -252,7 +252,7 @@ class TestCheckUsageUnit:
     def test_resolves_observe_add_to_storage(self):
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
-            patch("ee.usage.services.metering._get_cached_plan", return_value="payg"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="payg"),
         ):
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
@@ -267,7 +267,7 @@ class TestCheckUsageUnit:
         """Unknown event types are allowed (logged for investigation)."""
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
-            patch("ee.usage.services.metering._get_cached_plan", return_value="payg"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="payg"),
         ):
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
@@ -306,7 +306,7 @@ class TestBillingStatusGate:
                 "ee.usage.services.metering._get_cached_billing_status",
                 return_value="past_due",
             ),
-            patch("ee.usage.services.metering._get_cached_plan", return_value="payg"),
+            patch("ee.usage.services.metering.get_cached_plan", return_value="payg"),
         ):
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
@@ -333,7 +333,7 @@ def test_v2_denied_has_upgrade_cta(monkeypatch):
 
     with (
         patch("ee.usage.services.metering.get_redis") as mock_redis,
-        patch("ee.usage.services.metering._get_cached_plan", return_value="free"),
+        patch("ee.usage.services.metering.get_cached_plan", return_value="free"),
         patch("ee.usage.services.balance_cache.admission_refusal", return_value=None),
         patch("accounts.models.organization.Organization.objects.filter") as lookup,
     ):

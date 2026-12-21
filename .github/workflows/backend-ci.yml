@@ -98,6 +98,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}
 
 env:
+  # The release certification run: release-images.yml calls this workflow with
+  # scope full at the vX.Y.Z tag it publishes (github.workflow names the caller
+  # in a called workflow). The release pointer guard keeps that run's existing
+  # pairing; a direct or manual run on a release-named tag is still refused
+  # (.github/actions/release-pointer/release-pointer.py).
+  RELEASE_GATE: ${{ github.workflow == 'release-images' && inputs.scope == 'full' && startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
   # Shard counts. "pytest shard N" runs everything but the Metrics suite on
   # every selected backend change; "metrics shard N" runs its complementary
   # suite on the same candidates and full controls, except a pull request
@@ -120,7 +126,7 @@ env:
   AGENTIC_EVAL_SPLITS: "2"
   # pytest.ini's addopts -m, which a command-line -m replaces. Each shard
   # adds its suite's term (futureagi/.ci/test_backend_ci_output.py pins this).
-  PYTEST_MARKERS: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker and not attachment_load"
+  PYTEST_MARKERS: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker and not attachment_load and not chat_load"
 
 jobs:
   queue-pool:
@@ -209,6 +215,12 @@ jobs:
         run: python3 -I .github/scripts/check_public_cache_inputs.py
       - name: Queue runner pool fork check on a fake API
         run: python3 -I .github/scripts/test_merge_group_forks.py
+      - name: Release pointer derivation and pairing guards
+        run: python3 -I .github/scripts/test_release_pointer.py
+      - name: SDK live-suite ref resolution on a fake remote
+        run: python3 -I .github/scripts/test_resolve_sdk_test_ref.py
+      - name: Skills journeys runner gating on merge groups
+        run: python3 -I .github/scripts/test_skills_journey_runner.py
       - name: GCE shard routing and watchdog on constructed API payloads
         run: python3 -I .github/scripts/test_gce_route.py
       - name: E2E image handoff on a fake docker and gh
@@ -246,6 +258,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           sparse-checkout: |
+            .github/actions/release-pointer
             .github/scripts
             .github/workflows
       - id: queue
@@ -377,6 +390,88 @@ jobs:
             echo "executor_base=$pin"
             echo "scope=$(jq -cn --arg sha "$GITHUB_SHA" --arg base "$policy" '{version:0,mode:"full",reason:"legacy policy base",tested_commit:$sha,policy_base:$base}')"
           } >> "$GITHUB_OUTPUT"
+      - name: Released migrations stay in the tree
+        # A database updated from a release keeps every migration that release
+        # shipped; a tree that lacks one cannot be updated to. Compares the
+        # migration file names at the newest release tag with this tree
+        # (futureagi/.ci/released_migrations.py; names only, no network, tags
+        # and trees come from this full-depth checkout). A pull request and a
+        # merge group into dev fail only for a name they remove; the release
+        # gate, a change into main and every other event fail for any name
+        # missing. Pushes to dev run strict in released-migrations-dev below so
+        # a hotfix migration on main raises a loud alarm on dev without
+        # skipping downstream test shards until main is merged back.
+        # Run the policy commit's copy, never the candidate's, so a change
+        # cannot switch the guard off. The policy commit of a pull request is
+        # the first parent of its test merge; of a merge group, its merge base
+        # with the landed branch, never the group's own base sha, which can be
+        # an earlier entry's unlanded head (a deletion there would pass as
+        # debt, and its guard would run). The change that adds the file has no
+        # policy copy and runs its own.
+        if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/dev' }}
+        env:
+          BASE_REF: ${{ github.base_ref || steps.queue.outputs.target }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          args=(--event "$GITHUB_EVENT_NAME" --target "${BASE_REF:-}" --ref "${GITHUB_REF:-}")
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              read -r first second extra <<< "$(git show -s --format=%P HEAD)"
+              [[ -z ${extra:-} && ${second:-} == "$PR_HEAD" ]]
+              policy=$first
+              args+=(--head-sha "$PR_HEAD") ;;
+            merge_group)
+              [[ -n ${BASE_REF:-} ]]
+              policy=$(git merge-base HEAD "refs/remotes/origin/$BASE_REF")
+              args+=(--merge-group-base "$policy") ;;
+            *) policy=$GITHUB_SHA ;;
+          esac
+          [[ $policy =~ ^[0-9a-f]{40}$ && ! $policy =~ ^0+$ ]]
+          file=futureagi/.ci/released_migrations.py
+          copy=$RUNNER_TEMP/released_migrations.py
+          # Check presence separately: an unreadable policy commit is not a
+          # base that predates the guard, and must never run the candidate's.
+          entry=$(git ls-tree "$policy" -- "$file")
+          if [[ -n $entry ]]; then
+            git show "$policy:$file" > "$copy"
+          else
+            echo "::notice title=Released migrations::The base commit has no copy of the guard; running this commit's own."
+            git show "$GITHUB_SHA:$file" > "$copy"
+          fi
+          python3 -I "$copy" "${args[@]}"
+      - name: Refuse release-line pairing by name
+        # Hold release/vX.Y, release-named tag, and commit-alias refusals even
+        # when the planner selects zero backend test suites.
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref || steps.queue.outputs.target }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          QUEUE_TARGET: ${{ steps.queue.outputs.target }}
+        run: |
+          set -euo pipefail
+          policy=$GITHUB_SHA
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              read -r first second extra <<< "$(git show -s --format=%P HEAD)"
+              [[ -z ${extra:-} && ${second:-} == "$PR_HEAD_SHA" ]]
+              policy=$first ;;
+            merge_group)
+              [[ -n ${QUEUE_TARGET:-} ]]
+              policy=$(git merge-base HEAD "refs/remotes/origin/$QUEUE_TARGET") ;;
+          esac
+          script=.github/actions/release-pointer/release-pointer.py
+          copy=$RUNNER_TEMP/changes-release-pointer.py
+          if git ls-tree "$policy" -- "$script" | grep -q .; then
+            git show "$policy:$script" > "$copy"
+          elif git ls-tree "$policy" -- .github/scripts/release-pointer.py | grep -q .; then
+            git show "$policy:.github/scripts/release-pointer.py" > "$copy"
+          else
+            git show "$GITHUB_SHA:$script" > "$copy"
+          fi
+          GITHUB_OUTPUT="$RUNNER_TEMP/changes-release-pointer.out" python3 -I "$copy"
       - id: overlay
         env:
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -493,6 +588,7 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           base=$(bash ../scripts/update-safety-base.sh)
           git rev-parse --verify "${base}^{commit}"
@@ -932,6 +1028,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package (internal runs only)
@@ -1546,6 +1643,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package (internal runs only)
@@ -1691,6 +1789,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Check out the extended overlay
@@ -2077,6 +2176,102 @@ jobs:
           ATT_SCHEMA_REVIEW_ISOLATED: "1"
           PG_TEST_DB_PREFIX: test_att_import_binding_
         run: uv run --no-sync pytest -c /dev/null --noconftest -p no:django tracer/tests/test_attachment_completed_import_binding_postgres.py -q
+
+  owned-session:
+    # Five ClickHouse session parity suites create and drop their own
+    # databases (tracer/tests/owned_session_db.py), so every other run leaves
+    # them uncollected (root conftest). This job runs exactly those modules on
+    # a disposable hosted runner with only loopback-published test services: no
+    # EE checkout, environment secrets or connection to an external database.
+    name: Owned CH25 session suites
+    # plan: this run's verified lock wheels (en-core-web-sm, hdbscan).
+    needs: [changes, plan, queue-pool]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: futureagi
+    env:
+      FI_TEST_COMPOSE_PROJECT: owned-session-ci
+      COMPOSE_PROJECT_NAME: owned-session-ci
+      COMPOSE_FILE: docker-compose.test.yml:docker-compose.test.own-stack.yml:.ci/owned-session-images.yml
+      FI_TEST_PG_PORT: "15432"
+      FI_TEST_REDIS_PORT: "16379"
+      FI_TEST_CH_NATIVE_PORT: "19000"
+      FI_TEST_CH_HTTP_PORT: "18123"
+      FI_TEST_MINIO_PORT: "19005"
+      FI_TEST_MINIO_CONSOLE_PORT: "19006"
+      FI_CH_TEST_SIDECAR_NATIVE_PORT: "19000"
+      FI_CH_TEST_SIDECAR_HTTP_PORT: "18123"
+      FI_OWNED_SESSION_TESTS: "1"
+      LITELLM_MODE: PRODUCTION
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      PYTHONHASHSEED: "0"
+      UV_PYTHON: "3.12.3"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
+          prune-cache: false
+          cache-suffix: no-torch-v2
+          cache-dependency-glob: futureagi/uv.lock
+
+      - uses: ./.github/actions/backend-test-packages
+        with:
+          cache-key-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
+
+      - name: Check session runner refusals and JUnit acceptance without services
+        run: |
+          bash .ci/test-owned-session-runner.sh
+          # Not -I: the test imports check_owned_sessions from its own directory.
+          python3 .ci/test_owned_sessions.py
+
+      - name: Start pinned session test services
+        # Overlap service image pull/startup with frozen dependency sync.
+        # Only the pull retries; a failed `up` is a real service failure.
+        run: |
+          (
+            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Session service image pull" docker compose pull --quiet test-db test-redis test-clickhouse &&
+            docker compose up -d --pull never --wait --wait-timeout 180 test-db test-redis test-clickhouse
+          ) > "$RUNNER_TEMP/session-services.log" 2>&1 &
+          service_pid=$!
+          torch_pkgs=$(python3 -I .ci/lock_wheels.py skip-torch-cuda uv.lock)
+          torch_skip_flags=()
+          while IFS= read -r pkg; do
+            [[ -n $pkg ]] && torch_skip_flags+=(--no-install-package "$pkg")
+          done <<< "$torch_pkgs"
+          sync_status=0
+          uv sync --frozen --all-extras --no-install-package en-core-web-sm --no-install-package hdbscan --no-compile-bytecode --link-mode hardlink ${torch_skip_flags[@]+"${torch_skip_flags[@]}"} || sync_status=$?
+          service_status=0
+          wait "$service_pid" || service_status=$?
+          cat "$RUNNER_TEMP/session-services.log"
+          if (( sync_status || service_status )); then
+            printf 'dependency sync=%d service health=%d\n' "$sync_status" "$service_status" >&2
+            exit 1
+          fi
+
+      - uses: ./.github/actions/backend-test-packages/lock-wheels
+        with:
+          built: "true"
+
+      - name: Run every owned session module without skips
+        run: |
+          mapfile -t modules < .ci/owned-session-modules.txt
+          [[ ${#modules[@]} == 5 ]] || { printf '%s\n' 'Expected five owned session modules' >&2; exit 1; }
+          bin/test --no-services --create-db -q -ra -m "" --junitxml="$RUNNER_TEMP/sessions.xml" "${modules[@]}"
+          python3 -I .ci/check_owned_sessions.py "$RUNNER_TEMP/sessions.xml"
+
+      - name: Dump session service logs on failure
+        if: failure()
+        run: docker compose logs --tail 100
 
   gce:
     # Routed merge groups only: a read-only watchdog over the "Backend GCE
@@ -2788,6 +2983,31 @@ jobs:
           path: ${{ runner.temp }}/ci-candidate/receipt.json
           if-no-files-found: error
 
+  released-migrations-dev:
+    # Strict check on pushes to dev, split out of `changes` so a hotfix
+    # migration on main raises a loud failure on dev without skipping every
+    # downstream test shard until main is merged back. Not a dependency of
+    # "Backend Tests Pass", and listed in devflow_tick.NOT_BASE_SIGNALS so
+    # it does not trip the base-health breaker while delta mode keeps dev
+    # merges tested.
+    name: Released migrations (dev push)
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            futureagi/.ci
+      - name: Released migrations stay in the tree
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          python3 -I futureagi/.ci/released_migrations.py --event push --ref "${GITHUB_REF:-}"
+
   backend-tests:
     name: Backend Tests Pass # the ONLY required status check
     needs:
@@ -2803,6 +3023,7 @@ jobs:
         gce-rerun,
         collection,
         terminal-parity,
+        owned-session,
         saml-multiworker,
         migrated-database,
         agentic-eval,
@@ -2903,7 +3124,7 @@ jobs:
             ($m == ($p.shards | fromjson | .include | any(.suite == "metrics"))) and
             .["update-safety"].result == (($b or $u)|status) and
             .["code-executor-base-pin"].result == ($x|status) and
-            ([.plan, {result: shards($b)}, .["attachment-schema-isolated"], .collection, .["terminal-parity"], .["saml-multiworker"], .["migrated-database"],
+            ([.plan, {result: shards($b)}, .["attachment-schema-isolated"], .collection, .["terminal-parity"], .["owned-session"], .["saml-multiworker"], .["migrated-database"],
               .["agentic-eval"], .["slim-smoke"]] | all(.result == ($b|status)))
           ' <<<"$NEEDS"
       - name: Fail while the pull request is a draft

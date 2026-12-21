@@ -27,7 +27,14 @@ import {
 } from "src/utils/postLoginTarget";
 import { useSnackbar } from "src/components/snackbar";
 import { claimPendingAwsMarketplaceLink } from "../aws-marketplace-link";
-import { redeemSsoHandoff } from "../saml-bootstrap";
+import { redeemSsoHandoff, replaceLocationWithout } from "../saml-bootstrap";
+import {
+  gatedHomePath,
+  isGatedAllowedPath,
+  isOrgSetupPending,
+  isWaitlistGated,
+  orgSetupPath,
+} from "src/auth/waitlist";
 
 // ----------------------------------------------------------------------
 
@@ -44,34 +51,6 @@ const SSO_URL_PARAMS = ["sso_code", "sso_token", "is_new_user"];
 
 function readHandoffParam(hashParams, queryParams, name) {
   return hashParams.get(name) ?? queryParams.get(name);
-}
-
-function stripSsoParamsFromUrl(queryParams, hashParams) {
-  const hasQueryParam = SSO_URL_PARAMS.some((name) => queryParams.has(name));
-  const hasHashParam = SSO_URL_PARAMS.some((name) => hashParams.has(name));
-  if (!hasQueryParam && !hasHashParam) return;
-
-  let nextSearch = window.location.search || "";
-  if (hasQueryParam) {
-    const cleanQuery = new URLSearchParams(queryParams);
-    SSO_URL_PARAMS.forEach((name) => cleanQuery.delete(name));
-    const serialized = cleanQuery.toString();
-    nextSearch = serialized ? `?${serialized}` : "";
-  }
-
-  let nextHash = window.location.hash || "";
-  if (hasHashParam) {
-    const cleanHash = new URLSearchParams(hashParams);
-    SSO_URL_PARAMS.forEach((name) => cleanHash.delete(name));
-    const serialized = cleanHash.toString();
-    nextHash = serialized ? `#${serialized}` : "";
-  }
-
-  window.history.replaceState(
-    null,
-    "",
-    `${window.location.pathname}${nextSearch}${nextHash}`,
-  );
 }
 
 // ----------------------------------------------------------------------
@@ -96,7 +75,23 @@ function Container({ children }) {
   const postLoginPath = usePostLoginPath();
   const { enqueueSnackbar } = useSnackbar();
 
-  const [checked, setChecked] = useState(false);
+  // Skip the splash frame only on the org-setup page, where every branch of
+  // check() ends in setChecked(true) (gated and org-setup-pending users are
+  // both allowed there). Elsewhere the splash holds until check() has run, so
+  // gate redirects happen first and pages mount after the org and workspace
+  // providers have set their request headers.
+  const [checked, setChecked] = useState(() => {
+    if (!authenticated) return false;
+    if (window.location.pathname !== paths.auth?.jwt?.setup_org) return false;
+    try {
+      return (
+        sessionStorage.getItem("fai_saml_next") === null &&
+        sessionStorage.getItem("fai_oauth_handoff") === null
+      );
+    } catch {
+      return false;
+    }
+  });
   const hydrateAttempted = useRef(false);
   const handoffAttempted = useRef(false);
 
@@ -105,6 +100,13 @@ function Container({ children }) {
     currentOrganizationDisplayName,
     isReady: isOrgReady,
   } = useOrganization();
+
+  // Re-runs check() on gate changes only; "" for users neither gated nor pending.
+  const gateKey = isWaitlistGated(user)
+    ? `${user.waitlist_status}:${user.profiling_step}`
+    : isOrgSetupPending(user)
+      ? "org"
+      : "";
 
   const check = useCallback(() => {
     const hashParams = new URLSearchParams(
@@ -125,7 +127,7 @@ function Container({ children }) {
       if (ssoCode) {
         if (handoffAttempted.current) return;
         handoffAttempted.current = true;
-        stripSsoParamsFromUrl(queryParams, hashParams);
+        replaceLocationWithout(SSO_URL_PARAMS);
         redeemSsoHandoff(ssoCode, handoffKind)
           .then(() => {
             if (isNewOAuthUser) {
@@ -190,7 +192,26 @@ function Container({ children }) {
 
       router.replace(href);
     } else {
-      stripSsoParamsFromUrl(queryParams, hashParams);
+      replaceLocationWithout(SSO_URL_PARAMS);
+      const pathname = window.location.pathname;
+      if (isWaitlistGated(user)) {
+        if (!isGatedAllowedPath(pathname)) {
+          // Splash stays up; fai_saml_next and redirectUrl stay for after grant.
+          router.replace(gatedHomePath(user));
+          return;
+        }
+        setChecked(true);
+        return;
+      }
+      if (isOrgSetupPending(user) && !pathname.startsWith("/mcp/")) {
+        // Granted (or gate off) but org setup not submitted yet.
+        if (pathname !== paths.auth.jwt.setup_org) {
+          router.replace(orgSetupPath());
+          return;
+        }
+        setChecked(true);
+        return;
+      }
       const storedSamlNext = sessionStorage.getItem("fai_saml_next");
       if (storedSamlNext !== null) {
         sessionStorage.removeItem("fai_saml_next");
@@ -212,7 +233,9 @@ function Container({ children }) {
       }
       setChecked(true);
     }
-  }, [authenticated, method, router, initialize, isOSS]);
+    // `user` is read only through gateKey, so ungated profile changes never re-run this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authenticated, method, router, initialize, isOSS, gateKey]);
 
   useEffect(() => {
     check();
@@ -222,7 +245,7 @@ function Container({ children }) {
   // before signing in. The server accepts the code once, and only from an
   // Owner of the organization.
   useEffect(() => {
-    if (!authenticated || !user) return;
+    if (!authenticated || !user || isWaitlistGated(user)) return;
     claimPendingAwsMarketplaceLink().then((outcome) => {
       if (outcome === "linked") {
         enqueueSnackbar("AWS Marketplace subscription linked.", {
@@ -247,11 +270,15 @@ function Container({ children }) {
     const setupOrgPath = paths.auth?.jwt?.setup_org || "/auth/jwt/setup-org";
     if (
       window.location.pathname.startsWith("/mcp/") ||
+      window.location.pathname === "/gateway/mcp/authorize" ||
       window.location.pathname === setupOrgPath
     ) {
       return;
     }
     if (!user) return;
+    // check() owns routing for gated and org-setup-pending users; keep
+    // initial-render and redirectUrl for after the grant.
+    if (isWaitlistGated(user) || isOrgSetupPending(user)) return;
     const isNewOAuthSignup = localStorage.getItem("isNewOAuthSignup") === "1";
     if (isNewOAuthSignup) {
       // Disabled ad-platform signup conversions:
@@ -346,6 +373,7 @@ function Container({ children }) {
   useEffect(() => {
     // Skip redirect logic for standalone pages (e.g. MCP OAuth consent)
     if (window.location.pathname.startsWith("/mcp/")) return;
+    if (window.location.pathname === "/gateway/mcp/authorize") return;
     if (!user || !isOrgReady) return;
     if (user?.requires_org_setup) return;
     // Once onboarding is complete, users with an organization_role are fully

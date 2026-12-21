@@ -481,6 +481,11 @@ class EvalLogger(BaseModel):
                 condition=models.Q(eval_task_id__isnull=False, deleted=False),
             ),
             models.Index(
+                fields=["eval_task_id", "updated_at"],
+                name="eval_logger_task_updated_idx",
+                condition=models.Q(eval_task_id__isnull=False, deleted=False),
+            ),
+            models.Index(
                 fields=[
                     "eval_task_id",
                     "custom_eval_config",

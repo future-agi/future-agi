@@ -36,6 +36,7 @@ from django.db.models import (
     QuerySet,
     Subquery,
     TextField,
+    UUIDField,
     Value,
     When,
     prefetch_related_objects,
@@ -329,6 +330,7 @@ def filter_for_list(
     queryset: QuerySet[HostedHarnessJob],
     *,
     search: str | None = None,
+    search_agent_name: bool = True,
     status: str | None = None,
     agent_type: str | None = None,
     predicates: EnvironmentStatusPredicates | None = None,
@@ -336,6 +338,9 @@ def filter_for_list(
     term = (search or "").strip()
     if term:
         matches = Q(list_name__icontains=term) | Q(list_repository__icontains=term)
+        if search_agent_name:
+            queryset = _with_list_agent_name(queryset)
+            matches |= Q(list_agent_name__icontains=term)
         try:
             matches |= Q(pk=uuid.UUID(term))
         except ValueError:
@@ -1414,7 +1419,7 @@ def environment_run_counts(
     return counts
 
 
-_RAW_SIMULATION_SLUG_RE = re.compile(r"^simulation-[0-9a-f]{6,}$", re.IGNORECASE)
+_RAW_SIMULATION_SLUG_RE = re.compile(r"^\s*simulation-[0-9a-f]{6,}\s*$", re.IGNORECASE)
 
 
 def _display_agent_name(
@@ -1442,23 +1447,112 @@ def _parse_uuid(value: Any) -> uuid.UUID | None:
         return None
 
 
+_AGENT_VERSION_PATHS = (
+    "build_agent_version_id",
+    "agent_version_id",
+    "admitted_agent_version_id",
+    "design_review__agent_version_id",
+    "adaptation__agent_version_id",
+)
+
+
 def _metadata_agent_version_id(job: HostedHarnessJob) -> uuid.UUID | None:
     metadata = (job.payload or {}).get("metadata") or {}
-    if not isinstance(metadata, dict):
-        return None
-    review = metadata.get("design_review")
-    adaptation = metadata.get("adaptation")
-    for raw in (
-        metadata.get("build_agent_version_id"),
-        metadata.get("agent_version_id"),
-        metadata.get("admitted_agent_version_id"),
-        review.get("agent_version_id") if isinstance(review, dict) else None,
-        adaptation.get("agent_version_id") if isinstance(adaptation, dict) else None,
-    ):
+    for path in _AGENT_VERSION_PATHS:
+        raw = metadata
+        for key in path.split("__"):
+            raw = raw.get(key) if isinstance(raw, dict) else None
         parsed = _parse_uuid(raw)
         if parsed is not None:
             return parsed
     return None
+
+
+def _metadata_uuid(path: str) -> Cast:
+    # PostgreSQL substring returns NULL on a miss. Never cast unchecked JSON
+    # or cast the indexed UUID on the other side of the lookup to text.
+    return Cast(
+        Func(
+            KT(f"payload__metadata__{path}"),
+            Value(
+                r"^(?:urn:uuid:)?[{]?([0-9a-fA-F]{8}(?:-?[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12})[}]?$"
+            ),
+            function="SUBSTRING",
+            output_field=TextField(),
+        ),
+        UUIDField(),
+    )
+
+
+def _with_list_agent_name(
+    queryset: QuerySet[HostedHarnessJob],
+) -> QuerySet[HostedHarnessJob]:
+    """Mirror _row_agent before pagination, including legacy, tenant-scoped pins."""
+    from simulate.models import AgentDefinition
+
+    def workspace_id(field: Any) -> Coalesce:
+        # A workspace-less job may only resolve a workspace-less definition.
+        return Coalesce(Cast(field, TextField()), Value(""), output_field=TextField())
+
+    versions = AgentVersion._base_manager.alias(
+        scope=workspace_id("agent_definition__workspace_id"),
+    ).filter(
+        pk=OuterRef("list_version_id"),
+        agent_definition__deleted=False,
+        agent_definition__organization_id=OuterRef("organization_id"),
+        scope=workspace_id(OuterRef("workspace_id")),
+    )
+    definitions = AgentDefinition.no_workspace_objects.alias(
+        scope=workspace_id("workspace_id"),
+    ).filter(
+        pk=OuterRef("list_definition_id"),
+        deleted=False,
+        organization_id=OuterRef("organization_id"),
+        scope=workspace_id(OuterRef("workspace_id")),
+    )
+    # Only run-test agents substitute a human label for a generated slug.
+    slug = _RAW_SIMULATION_SLUG_RE.pattern
+    run_name = Case(
+        When(
+            (Q(raw_name="") | Q(raw_name__iregex=slug))
+            & Q(meta_name__isnull=False)
+            & ~Q(meta_name__regex=r"^\s*$")
+            & ~Q(meta_name__iregex=slug),
+            then=F("meta_name"),
+        ),
+        default=F("raw_name"),
+        output_field=TextField(),
+    )
+    return queryset.alias(
+        raw_name=F("run_test__agent_definition__agent_name"),
+        meta_name=KT("payload__metadata__agent_name"),
+        list_version_id=Coalesce(
+            "agent_version_id", *(_metadata_uuid(path) for path in _AGENT_VERSION_PATHS)
+        ),
+        list_definition_id=_metadata_uuid("agent_definition_id"),
+    ).alias(
+        list_agent_name=Case(
+            When(
+                run_test__isnull=True,
+                then=Coalesce(
+                    Subquery(versions.values("agent_definition__agent_name")),
+                    Subquery(definitions.values("agent_name")),
+                ),
+            ),
+            When(
+                Q(run_test__agent_definition__workspace_id=F("workspace_id"))
+                | Q(
+                    workspace_id__isnull=True,
+                    run_test__agent_definition__workspace_id__isnull=True,
+                ),
+                run_test__agent_definition__organization_id=F("organization_id"),
+                run_test__deleted=False,
+                run_test__agent_definition__deleted=False,
+                then=run_name,
+            ),
+            output_field=TextField(),
+        )
+    )
 
 
 def _metadata_agent_definition_id(job: HostedHarnessJob) -> uuid.UUID | None:
@@ -1471,9 +1565,8 @@ def _metadata_agent_definition_id(job: HostedHarnessJob) -> uuid.UUID | None:
 def _agents_by_run_test(
     jobs: Sequence[HostedHarnessJob],
 ) -> dict[Any, dict[str, Any]]:
-    jobs_by_run_test = {job.run_test_id: job for job in jobs if job.run_test_id}
     run_tests = RunTest.no_workspace_objects.filter(
-        id__in=list(jobs_by_run_test),
+        id__in={job.run_test_id for job in jobs if job.run_test_id},
         deleted=False,
         agent_definition__isnull=False,
         agent_definition__deleted=False,
@@ -1484,9 +1577,7 @@ def _agents_by_run_test(
         if agent is not None:
             agents[run_test.id] = {
                 "id": str(agent.id),
-                "name": _display_agent_name(
-                    agent.agent_name or None, jobs_by_run_test.get(run_test.id)
-                ),
+                "name": agent.agent_name or None,
             }
     return agents
 
@@ -1571,7 +1662,11 @@ def _row_agent(
     metadata_agents: Mapping[tuple[Any, Any, uuid.UUID], dict[str, Any]],
 ) -> dict[str, Any] | None:
     if job.run_test_id:
-        return agents.get(job.run_test_id)
+        agent = agents.get(job.run_test_id)
+        if agent is None:
+            return None
+        # A generated slug can have a different label on each environment.
+        return {**agent, "name": _display_agent_name(agent["name"], job)}
     if job.agent_version_id and job.agent_version_id in build_agents:
         return build_agents[job.agent_version_id]
     meta_version_id = _metadata_agent_version_id(job)
@@ -2530,8 +2625,25 @@ def _receipts(job: HostedHarnessJob) -> dict[str, HostedHarnessReceipt]:
         str(receipt.scenario_id): receipt
         for receipt in HostedHarnessReceipt.no_workspace_objects.filter(
             job=job, deleted=False
-        ).select_related("scenario")
+        ).select_related(
+            "scenario",
+            "execution",
+            "execution__call_execution",
+            "scenario__call_execution",
+        )
     }
+
+
+def _receipt_call_metadata(receipt: HostedHarnessReceipt, reg: Any = None) -> Any:
+    execution = getattr(receipt, "execution", None)
+    if execution is not None:
+        call_exec = getattr(execution, "call_execution", None)
+        return getattr(call_exec, "call_metadata", None)
+    scenario = getattr(receipt, "scenario", None) or reg
+    call_exec = (
+        getattr(scenario, "call_execution", None) if scenario is not None else None
+    )
+    return getattr(call_exec, "call_metadata", None)
 
 
 def _persona_rows(registrations: list) -> dict[str, dict[str, str]]:
@@ -2679,9 +2791,19 @@ def environment_has_tools(run_test_id, *, test_execution_id=None) -> bool:
 
 
 def _status_of(reg, receipt: HostedHarnessReceipt | None) -> str:
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.utils.processing_outcomes import is_harness_verdict_withheld
+
     if not reg.call_execution_id:
         return "registered"
-    return receipt.status if receipt is not None else "running"
+    if receipt is None:
+        return "running"
+    if (
+        is_harness_verdict_withheld(_receipt_call_metadata(receipt, reg))
+        and str(receipt.status or "").strip().lower() in HARNESS_PASSED
+    ):
+        return "inconclusive"
+    return receipt.status
 
 
 def _scenarios(
@@ -2815,7 +2937,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
     job's artifact level keeps none, since it has nothing to grade there; the
     row is still listed, never dropped, so it can be seen and removed.
     """
-    from simulate.services.eval_config_edit import has_own_mapping
+    from simulate.services.eval_config_edit import is_harness_managed
     from simulate.services.harness_eval_suggestions import eval_requirement
     from simulate.services.harness_evals import (
         _required_keys,
@@ -2867,13 +2989,13 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
             key for key in _required_keys(template) if key in (config.mapping or {})
         ]
         # `editable` follows the one rule the run test's eval list applies:
-        # only a harness-filled row is locked, and none reaches this list.
+        # only a harness-managed row is locked, and none reaches this list.
         rows.append(
             {
                 **entry,
                 "id": str(config.id),
                 "runnable": keeps_recordings or not reads_recording(config.mapping),
-                "editable": has_own_mapping(config),
+                "editable": not is_harness_managed(config),
                 **eval_requirement(config),
             }
         )
@@ -2921,18 +3043,32 @@ def _results(receipts: dict[str, HostedHarnessReceipt]) -> list[dict[str, Any]]:
     from simulate.services.hosted_harness_ingestion import (
         _receipt_evaluation_coverage,
         _receipt_evaluations,
+        withheld_receipt,
     )
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.utils.processing_outcomes import is_harness_verdict_withheld
 
-    results = [
-        {
-            "scenario_key": receipt.scenario.scenario_key,
-            "status": receipt.status,
-            "attempt_number": receipt.attempt_number,
-            "evaluations": _receipt_evaluations(receipt.body or {}),
-            "coverage": _receipt_evaluation_coverage(receipt.body or {}),
-        }
-        for receipt in receipts.values()
-    ]
+    results = []
+    for receipt in receipts.values():
+        body = receipt.body if isinstance(receipt.body, dict) else {}
+        withheld = is_harness_verdict_withheld(_receipt_call_metadata(receipt))
+        graded = (
+            withheld_receipt({**body, "status": receipt.status}) if withheld else body
+        )
+        status = (
+            "inconclusive"
+            if withheld and str(receipt.status or "").strip().lower() in HARNESS_PASSED
+            else receipt.status
+        )
+        results.append(
+            {
+                "scenario_key": receipt.scenario.scenario_key,
+                "status": status,
+                "attempt_number": receipt.attempt_number,
+                "evaluations": _receipt_evaluations(graded),
+                "coverage": _receipt_evaluation_coverage(graded),
+            }
+        )
     return sorted(results, key=lambda item: item["scenario_key"])
 
 

@@ -32,6 +32,7 @@ from tracer.selectors.eval_tasks.row_resolver import (
 )
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
+from tracer.services.eval_tasks.selection_failure import SelectionFailure
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -50,10 +51,6 @@ _TARGET_TYPE = {
 
 _MATERIALIZE_BATCH = 5_000
 _FK_CHUNK = 1000
-_SAFE_AMBIGUOUS_SPAN_MESSAGE = (
-    "Evaluation task row selection could not safely distinguish one or more "
-    "spans. Narrow the filters and retry."
-)
 
 # Set to the materialized entry's id while the engine runs one entry; the eval
 # core's result write then lands on that entry instead of creating a new row.
@@ -593,14 +590,15 @@ def mark_terminal(
     error: bool | None = None,
     error_message: str | None = None,
     skipped_reason: str | None = None,
+    output_metadata: dict[str, Any] | None = None,
     epoch: datetime | None = None,
 ) -> bool:
     """Record an entry's terminal state (status + the hash that produced it).
 
     No-op (returns False) if the entry was soft-deleted mid-run — a Delete &
-    rerun landing while it ran. error / error_message / skipped_reason are set
-    only when passed, so a result already written by the evaluator isn't
-    clobbered.
+    rerun landing while it ran. error / error_message / skipped_reason /
+    output_metadata are set only when passed, so a result already written by
+    the evaluator isn't clobbered.
 
     ``epoch`` is the claim the caller owns; it defaults to the running-entry
     epoch in scope (``running_entry_epoch``). A caller outside that scope that
@@ -617,6 +615,8 @@ def mark_terminal(
         fields["error_message"] = error_message
     if skipped_reason is not None:
         fields["skipped_reason"] = skipped_reason
+    if output_metadata is not None:
+        fields["output_metadata"] = output_metadata
     # Fence on RUNNING *and* on the claim: after the reaper requeued the entry
     # and another worker re-claimed it the row is RUNNING again, so RUNNING
     # alone would let the abandoned run's write through.
@@ -698,7 +698,7 @@ def _resolve_entry_fks(
                     # EvalLogger stores only observation_span_id. If another
                     # trace in this project reuses the OTel ID, materializing
                     # either row would make the eventual target arbitrary.
-                    raise EvalTaskSelectionRejected(_SAFE_AMBIGUOUS_SPAN_MESSAGE)
+                    raise EvalTaskSelectionRejected(SelectionFailure.AMBIGUOUS_SPAN)
             fks.update(
                 {
                     str(span["id"]): {

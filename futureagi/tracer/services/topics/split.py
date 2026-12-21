@@ -32,6 +32,13 @@ import structlog
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    nonspan_attributes,
+    reserved_value_key,
+    stored_attribute_value,
+)
+
 logger = structlog.get_logger(__name__)
 
 # ── Frozen constants (CONTRACT §2.2.5) ──────────────────────────────────────
@@ -341,7 +348,14 @@ def _measure(measure_id: str, source: str) -> _Measure:
             per_unit=_eval_measure,
             needs=("evals", measure_id[5:]),
         )
-    if measure_id.startswith("attr:") and len(measure_id) > 5:
+    # An attribute whose values are never read back (reserved_value_key) has
+    # no reading here: it is the fallback measure, as an unknown id is, and
+    # measures.value() refuses it (parse_id).
+    if (
+        measure_id.startswith("attr:")
+        and len(measure_id) > 5
+        and not reserved_value_key(measure_id[5:])
+    ):
         return _Measure(
             measure_id,
             unit,
@@ -406,10 +420,12 @@ def _live_fallback(project, unit: str, window, measure_id: str):
 def eligible(prop: dict) -> tuple[bool, str | None]:
     """Whether a property can split topics, and the reason when it can't.
 
-    Checked in order: per-session IDs, lists (and the Annotator), dates, free
-    text, then metrics (System numbers, eval scores, numeric annotations).
-    Everything else splits: strings, booleans, attribute numbers, eval
-    pass/fail and choices, categorical and thumbs annotations.
+    Checked in order: keys whose stored values are never read back (skill
+    file-read evidence and its containers), per-session IDs, lists (and the
+    Annotator), dates, free text, then metrics (System numbers, eval scores,
+    numeric annotations). Everything else splits: strings, booleans,
+    attribute numbers, eval pass/fail and choices, categorical and thumbs
+    annotations.
     """
     prop = prop or {}
     key = str(prop.get("key") or "")
@@ -417,6 +433,8 @@ def eligible(prop: dict) -> tuple[bool, str | None]:
     value_type = str(prop.get("value_type") or "string").lower()
     if not key:
         return False, NO_KEY_REASON
+    if kind != "eval" and not _read_spec(prop).keys:
+        return False, RESERVED_KEY_MESSAGE
     if key.lower() in ID_KEYS or ID_RE.search(key):
         return False, ID_REASON
     if (
@@ -476,7 +494,16 @@ def _eval_value(entry):
     return None
 
 
+def _readable(keys) -> tuple:
+    """``keys`` in order and without repeats, less those whose stored values
+    are never read back (``reserved_value_key``: skill file-read evidence and
+    its containers)."""
+    return tuple(key for key in dict.fromkeys(keys) if not reserved_value_key(key))
+
+
 def _read_spec(prop: dict) -> _Read:
+    """How a property's values are read. Its attrs keys are ``_readable``
+    ones: a property stored only under reserved keys reads no key."""
     key = str(prop.get("key") or "")
     kind = str(prop.get("type") or "attribute").lower()
     if kind == "eval":
@@ -487,16 +514,21 @@ def _read_spec(prop: dict) -> _Read:
         if label:
             keys.append(f"annotation.{label}")
         keys.append(key if key.startswith("annotation.") else f"annotation.{key}")
-        return _Read("attrs", tuple(dict.fromkeys(keys)), "session")
+        return _Read("attrs", _readable(keys), "session")
     read_key = READ_ALIASES.get(key, key)
     rule = "most_called" if read_key == "tool_name" else "last_root_span"
-    return _Read("attrs", (read_key,), rule)
+    return _Read("attrs", _readable((read_key,)), rule)
 
 
 def _read_value(read: _Read, entries: list):
-    """The first stored value among a unit's entries for the read keys."""
-    for entry in entries:
-        value = _eval_value(entry) if read.source == "evals" else _norm(entry)
+    """The first stored value among a unit's entries, one per read key in
+    order. An attrs entry is read as the value of its key without skill
+    file-read evidence (``stored_attribute_value``)."""
+    for key, entry in zip(read.keys, entries, strict=True):
+        if read.source == "evals":
+            value = _eval_value(entry)
+        else:
+            value = _norm(stored_attribute_value(entry, key=key))
         if value is not None:
             return value
     return None
@@ -1172,7 +1204,10 @@ def _load_live(
                     "topic_id": fact_topic[row["id"]],
                     "raw": _read_value(read, entries) if read.keys else None,
                     "m": measure.per_unit(row),
-                    "attrs": row.get("attrs") if with_attrs else None,
+                    # Without skill file-read evidence (nonspan_attributes).
+                    "attrs": nonspan_attributes(row.get("attrs"))
+                    if with_attrs
+                    else None,
                 }
             )
     return _Loaded(units, truncated)
@@ -1252,7 +1287,8 @@ def _load_bridge(
 
     units = []
     for unit_id, topic_id, fact in kept:
-        unit_attrs = attrs.get(unit_id) or {}
+        # Without skill file-read evidence (nonspan_attributes).
+        unit_attrs = nonspan_attributes(attrs.get(unit_id) or {})
         unit_evals = evals.get(unit_id) or {}
         stored = unit_evals if read.source == "evals" else unit_attrs
         row = dict(fact)
@@ -1331,6 +1367,9 @@ def _rank(units, measure: _Measure, value_of, names: dict, exclude: set) -> list
     candidates = []
     for key, count in coverage.items():
         if key.startswith("annotation.") or key in NOT_GROUPS or key in exclude:
+            continue
+        # A key whose values are never read back is never suggested.
+        if reserved_value_key(key):
             continue
         value_type = _observed_type(observed[key])
         kind = "system" if key in SYSTEM_DIMS else "attribute"
@@ -1825,18 +1864,23 @@ def unit_values(project, unit: str, unit_ids: list[str], key: str) -> dict[str, 
     ``eval:<config_id>`` (the eval's label, else Passed or Failed) or
     ``annotation:<name>``. Facts are read first. Units without a fact (a
     report's sessions) are read through unit_data over the last 30 days: this
-    signature carries no window, so that window is assumed.
+    signature carries no window, so that window is assumed. A key whose
+    values are never read back (``reserved_value_key``) has none on any unit.
     """
     from tracer.services.topics import store
 
     if key.startswith("eval:"):
         read = _Read("evals", (key[5:],), "session")
     elif key.startswith("annotation:"):
-        read = _Read("attrs", (f"annotation.{key[11:]}",), "session")
+        read = _Read("attrs", _readable((f"annotation.{key[11:]}",)), "session")
     else:
-        read = _Read("attrs", (READ_ALIASES.get(key, key),), "last_root_span")
+        read = _Read(
+            "attrs", _readable((READ_ALIASES.get(key, key),)), "last_root_span"
+        )
 
     requested = {_canon(i): i for i in unit_ids or [] if _canon(i)}
+    if not read.keys:
+        return dict.fromkeys(requested.values())
     found: dict[str, object] = {}
     if requested:
         facts = store.facts(project, unit=unit, unit_ids=set(requested))

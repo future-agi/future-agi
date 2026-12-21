@@ -85,6 +85,61 @@ def _send_slack_best_effort(alert_type: str, message: str) -> None:
         )
 
 
+def evaluate_stale_waiter_alerts(
+    stale_rows: Sequence[SandboxSlot],
+    *,
+    now: datetime,
+    stale_after_seconds: int,
+) -> dict[str, int]:
+    """One log line and one batched Slack message per pass for hosted waiters whose
+    workflow stopped polling. A row alerts once for each heartbeat it stopped on,
+    claimed in Postgres, so it alerts again only after it polled and died again.
+    The rows stay queued; they are only left out of ranking and the wait alerts.
+    Never raises into the reconciler loop.
+    """
+    counts = {"alerts_stale_waiting": 0}
+    if not stale_rows:
+        return counts
+    ordered = sorted(stale_rows, key=lambda r: (r.enqueued_at, r.id))
+    logger.warning(
+        "sandbox_stale_waiting_hosted_skipped",
+        count=len(ordered),
+        sample_job_ids=[r.owner_id for r in ordered[:_SAMPLE_JOB_ID_LIMIT]],
+        stale_after_seconds=stale_after_seconds,
+    )
+    newly_stale: list[SandboxSlot] = []
+    for row in ordered:
+        heartbeat = row.wait_heartbeat_at or row.enqueued_at
+        if row.stale_wait_alerted_for == heartbeat:
+            continue
+        claim = SandboxSlot.no_workspace_objects.filter(
+            id=row.id, state=SandboxSlot.State.WAITING
+        )
+        if row.wait_heartbeat_at is None:
+            claim = claim.filter(wait_heartbeat_at__isnull=True)
+        else:
+            claim = claim.filter(wait_heartbeat_at=row.wait_heartbeat_at)
+        claimed = claim.exclude(stale_wait_alerted_for=heartbeat).update(
+            stale_wait_alerted_for=heartbeat, updated_at=now
+        )
+        if claimed == 1:
+            newly_stale.append(row)
+    if newly_stale:
+        counts["alerts_stale_waiting"] = len(newly_stale)
+        sample_ids = ", ".join(r.owner_id for r in newly_stale[:_SAMPLE_JOB_ID_LIMIT])
+        _send_slack_best_effort(
+            "stale_waiting",
+            (
+                f"Hosted sandbox waiting-queue alert: {len(newly_stale)} queued "
+                f"job(s) stopped polling (no heartbeat for over "
+                f"{stale_after_seconds}s). They keep their place; admission and "
+                f"the wait alerts ignore them until they poll again. "
+                f"Sample job_ids: {sample_ids}"
+            ),
+        )
+    return counts
+
+
 def evaluate_waiting_queue_alerts(
     waiting_rows: Sequence[SandboxSlot],
     *,

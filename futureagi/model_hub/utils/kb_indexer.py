@@ -4,8 +4,10 @@ import concurrent.futures
 import os
 import re
 import tempfile
+import threading
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import structlog
 from django.db import close_old_connections
@@ -20,8 +22,8 @@ from model_hub.services.document_text import (
     extract_document_text,
     extract_pdf_reader_text,
 )
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.telemetry import wrap_for_thread
+from tfc.utils.private_storage import fget_private_object, resolve_private_bucket
 from tfc.utils.storage_client import get_storage_client
 
 logger = structlog.get_logger(__name__)
@@ -29,6 +31,9 @@ logger = structlog.get_logger(__name__)
 KB_TABLE_NAME = "syn"
 KB_INDEX_COL_TYPE = "text"
 KB_INDEX_COL_NAME = "chunk_text"
+# Cap process-wide concurrent KB indexing fan-out into ClickHouse.
+_KB_CH_FANOUT_LIMIT = 8
+_KB_CH_FANOUT_SEMAPHORE = threading.BoundedSemaphore(_KB_CH_FANOUT_LIMIT)
 
 # Shown to the user as the file's / knowledge base's error.
 KB_EMBEDDINGS_UNAVAILABLE_ERROR = (
@@ -65,7 +70,7 @@ class KBIndexer:
         self.embedding_manager = EmbeddingManager()
         self.chunks: list[Chunk] = []
 
-        self.bucket_name = UPLOAD_BUCKET_NAME
+        self.bucket_name = resolve_private_bucket()
 
         self.minio_client = get_storage_client()
 
@@ -232,14 +237,15 @@ class KBIndexer:
                     for chunk in new_chunks
                 ]
 
-                # Process batch in parallel
+                # Process batch in parallel, throttled by the client-side CH semaphore
                 try:
-                    inserted_ids = self.embedding_manager.parallel_process_metadata(
-                        eval_id=kb_id,
-                        metadatas=metadatas,
-                        inputs_formater=[KB_INDEX_COL_NAME],
-                        table_name=KB_TABLE_NAME,
-                    )
+                    with _KB_CH_FANOUT_SEMAPHORE:
+                        inserted_ids = self.embedding_manager.parallel_process_metadata(
+                            eval_id=kb_id,
+                            metadatas=metadatas,
+                            inputs_formater=[KB_INDEX_COL_NAME],
+                            table_name=KB_TABLE_NAME,
+                        )
                     logger.info(
                         f"Processed batch {batch_idx + 1} of {(len(documents) + batch_size - 1) // batch_size}"
                     )
@@ -387,7 +393,7 @@ class KBIndexer:
             local_path = os.path.join(temp_dir, file_name)
 
             # Download the file
-            self.minio_client.fget_object(self.bucket_name, object_key, local_path)
+            fget_private_object(object_key, local_path, client=self.minio_client)
 
             logger.info(f"Successfully downloaded {file_name} to {temp_dir}")
             return local_path
@@ -448,7 +454,7 @@ class KBIndexer:
                 kb_id,
                 file_id,
                 tempdir,
-                filepath.split(".")[-1],
+                urlsplit(filepath).path.split(".")[-1],
             )
 
             # Process the file

@@ -366,6 +366,127 @@ class TestCustomEvalConfigPartialUpdateAPI:
 
 @pytest.mark.integration
 @pytest.mark.api
+class TestCustomEvalConfigRequiredMappingKeys:
+    """A config must map every required input of its template: runtime
+    resolves only the keys a config maps, so an unmapped required input
+    would never reach the evaluator."""
+
+    URL = "/tracer/custom-eval-config/"
+
+    @pytest.fixture
+    def required_template(self, db, organization, workspace):
+        from model_hub.models.evals_metric import EvalTemplate
+
+        return EvalTemplate.objects.create(
+            name="required-keys-template",
+            organization=organization,
+            workspace=workspace,
+            config={
+                "type": "pass_fail",
+                "required_keys": ["input", "output", "context"],
+                "optional_keys": ["context"],
+            },
+        )
+
+    def _create(self, auth_client, project, template, name, mapping):
+        return auth_client.post(
+            self.URL,
+            {
+                "project": str(project.id),
+                "eval_template": str(template.id),
+                "name": name,
+                "mapping": mapping,
+            },
+            format="json",
+        )
+
+    def test_create_rejects_a_mapping_missing_a_required_key(
+        self, auth_client, project, required_template
+    ):
+        rejected = self._create(
+            auth_client,
+            project,
+            required_template,
+            "Missing Output",
+            {"input": "input.value"},
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        body = json.dumps(rejected.json())
+        assert "missing required key" in body
+        assert "'output'" in body
+        assert "'context'" not in body
+        assert not CustomEvalConfig.objects.filter(name="Missing Output").exists()
+
+        empty = self._create(auth_client, project, required_template, "No Mapping", {})
+        assert empty.status_code == status.HTTP_400_BAD_REQUEST
+        body = json.dumps(empty.json())
+        assert "'input'" in body and "'output'" in body
+        assert not CustomEvalConfig.objects.filter(name="No Mapping").exists()
+
+    def test_create_accepts_every_required_key_with_optional_left_unmapped(
+        self, auth_client, project, required_template
+    ):
+        accepted = self._create(
+            auth_client,
+            project,
+            required_template,
+            "Fully Mapped",
+            {"input": "input.value", "output": "output.value", "context": ""},
+        )
+        assert accepted.status_code == status.HTTP_200_OK, accepted.content
+        saved = CustomEvalConfig.objects.get(name="Fully Mapped")
+        assert saved.mapping == {"input": "input.value", "output": "output.value"}
+
+    def test_create_keeps_user_built_custom_evals_exempt(
+        self, auth_client, project, required_template
+    ):
+        required_template.config = {**required_template.config, "custom_eval": True}
+        required_template.save(update_fields=["config"])
+
+        accepted = self._create(
+            auth_client, project, required_template, "Custom Unmapped", {}
+        )
+        assert accepted.status_code == status.HTTP_200_OK, accepted.content
+        assert CustomEvalConfig.objects.filter(name="Custom Unmapped").exists()
+
+    def test_partial_update_checks_a_changed_mapping_only(
+        self, auth_client, project, required_template
+    ):
+        config = CustomEvalConfig.objects.create(
+            name="Saved Before The Check",
+            project=project,
+            eval_template=required_template,
+            config={},
+            mapping={"input": "input.value"},
+            filters={},
+        )
+        url = f"{self.URL}{config.id}/"
+
+        # An edit that leaves the mapping alone keeps working on a config
+        # saved before this check.
+        renamed = auth_client.patch(url, {"name": "Renamed"}, format="json")
+        assert renamed.status_code == status.HTTP_200_OK, renamed.content
+
+        rejected = auth_client.patch(
+            url, {"mapping": {"output": "output.value"}}, format="json"
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        assert "'input'" in json.dumps(rejected.json())
+        config.refresh_from_db()
+        assert config.mapping == {"input": "input.value"}
+
+        fixed = auth_client.patch(
+            url,
+            {"mapping": {"input": "input.value", "output": "output.value"}},
+            format="json",
+        )
+        assert fixed.status_code == status.HTTP_200_OK, fixed.content
+        config.refresh_from_db()
+        assert config.mapping == {"input": "input.value", "output": "output.value"}
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestCustomEvalConfigListAPI:
     """Tests for GET /tracer/custom-eval-config/list_custom_eval_configs/ endpoint."""
 

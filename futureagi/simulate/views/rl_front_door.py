@@ -338,7 +338,7 @@ class PingView(_OrsView):
         status, content, content_type = rl_sessions.relay_buffered(
             session, "POST", "ping", b""
         )
-        return HttpResponse(content, status=status, content_type=content_type)
+        return rl_sessions.buffered_http_response(status, content, content_type)
 
 
 class CreateView(_OrsView):
@@ -346,11 +346,16 @@ class CreateView(_OrsView):
         session = rl_sessions.live_session(request, _sid(request))
         playable = rl_sessions.Playable.of_session(session)
         rl_sessions.verify_request_pin(request, playable)
-        vetted = rl_sessions.check_create(_body(request), playable)
+        raw_body = _body(request)
+        rl_sessions.check_create_weighted_reward(session, raw_body)
+        vetted = rl_sessions.check_create(raw_body, playable)
         if not rl_sessions.ensure_booting(session):
             return rl_sessions.starting_response()
         status, content, content_type = rl_sessions.relay_buffered(
-            session, "POST", "create", json.dumps(vetted).encode()
+            session,
+            "POST",
+            "create",
+            json.dumps(rl_sessions.create_body(session, vetted)).encode(),
         )
         # A `/create` repeated for the episode the session already holds answers as the first did.
         if 200 <= status < 300 or rl_sessions.episode_already_created(
@@ -358,7 +363,7 @@ class CreateView(_OrsView):
         ):
             rl_sessions.record_start(session, vetted, playable)
             return JsonResponse({"sid": str(session.id)})
-        return HttpResponse(content, status=status, content_type=content_type)
+        return rl_sessions.buffered_http_response(status, content, content_type)
 
 
 class DeleteView(_OrsView):
@@ -385,7 +390,7 @@ class DeleteView(_OrsView):
                 session, "POST", "delete", b""
             )
             if not 200 <= status < 300:
-                return HttpResponse(content, status=status, content_type=content_type)
+                return rl_sessions.buffered_http_response(status, content, content_type)
         return JsonResponse({"sid": str(session.id)})
 
 

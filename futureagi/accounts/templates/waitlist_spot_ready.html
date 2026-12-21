@@ -1,0 +1,24 @@
+{% extends "billing/base_billing.html" %}
+{% block title %}Your Future AGI access is ready{% endblock %}
+{% block preheader %}Your spot is ready. Set up your workspace and invite your team.{% endblock %}
+{% block txid %}◦ EARLY ACCESS / READY{% endblock %}
+{% block content %}
+  <h1 class="hx" style="font-family:'Inter',sans-serif; font-size:28px; line-height:1.22; font-weight:600; color:#fafafa; letter-spacing:-0.015em; margin:16px 0 14px 0;">
+    Your Future AGI access is ready
+  </h1>
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:16px; line-height:1.65; color:#d4d4d8; margin:0 0 20px 0;">
+    Hi{% if name %} {{ name }}{% endif %}, thanks for your patience. Your spot is ready!
+  </p>
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:16px; line-height:1.65; color:#d4d4d8; margin:0 0 20px 0;">
+    Set up your workspace and invite your team. Then you can start building with Future AGI.
+  </p>
+  <div style="margin: 8px 0 0 0;">
+    {% include "billing/_button.html" with url=app_url text="Set up your workspace" variant="primary" %}
+  </div>
+  <p style="font-family:'Inter',sans-serif; font-size:13px; line-height:1.6; color:#a1a1aa; margin:24px 0 0 0;">
+    Sign in with {{ email }}. If the button does not work, reply to this email.
+  </p>
+  <p style="font-family:'Inter',sans-serif; font-size:13px; line-height:1.6; color:#a1a1aa; margin:24px 0 0 0;">
+    You get this email because you signed up for early access to Future AGI.
+  </p>
+{% endblock %}

@@ -55,6 +55,7 @@ admin GET /-/orgs/{org_id}/config
 admin GET /-/orgs/{org_id}/credits
 admin GET /-/orgs/{org_id}/decisions/models
 admin GET /-/orgs/{org_id}/models
+admin GET /-/orgs/{org_id}/ratelimits/usage
 admin GET /-/orgs/{org_id}/runs/{run_id}/guard
 admin GET /-/shadow/stats
 admin GET /-/telemetry-drops
@@ -129,6 +130,7 @@ admin POST /-/modeldb/refresh
 admin POST /-/orgs/configs/bulk
 admin POST /-/orgs/{orgId}/agents/{agentId}/triggers
 admin-execution POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/test
+admin-execution POST /-/orgs/{org_id}/alerting/channels/test
 admin POST /-/orgs/{org_id}/credits
 admin POST /-/orgs/{org_id}/managed/eligibility
 admin POST /-/orgs/{org_id}/runs/{run_id}/resume

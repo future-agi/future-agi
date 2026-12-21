@@ -503,7 +503,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           )}
                           {(item.fields ||
                             hasBuiltinConfigEditor(item.name)) && (
-                            <Button
+                            <Button variant="outlined"
                               size="small"
                               aria-label={
                                 hasBuiltinConfigEditor(item.name)

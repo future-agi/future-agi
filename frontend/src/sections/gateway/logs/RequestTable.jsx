@@ -21,6 +21,7 @@ import StackedRowCards from "../components/StackedRowCards";
 import useCardLayout from "../components/useCardLayout";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 
+import StatusBadge from "src/components/status-badge";
 import {
   GatewayEmptyState,
   GatewayGrid,
@@ -137,6 +138,60 @@ Flag.propTypes = {
   color: PropTypes.string,
 };
 
+function parseCacheSimilarity(raw) {
+  if (raw === null || raw === undefined || typeof raw === "boolean") {
+    return null;
+  }
+  if (typeof raw === "string" && raw.trim() === "") {
+    return null;
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0 || num > 1) {
+    return null;
+  }
+  return num.toFixed(2);
+}
+
+function CacheFlag({ data }) {
+  if (!data.cache_hit) return null;
+  const rawStatus = data.cache_status ?? data.metadata?.cache_status;
+  const cacheStatus =
+    typeof rawStatus === "string" ? rawStatus.trim().toLowerCase() : "";
+  const isSemantic =
+    cacheStatus === "hit_semantic" || cacheStatus === "semantic";
+  if (!isSemantic) {
+    return (
+      <Flag icon="cache" label="Served from cache" color="text.secondary" />
+    );
+  }
+  const simText = parseCacheSimilarity(
+    data.cache_similarity ?? data.metadata?.cache_similarity,
+  );
+  const badgeLabel = simText ? `Semantic ${simText}` : "Semantic";
+  const tooltipLabel = simText
+    ? `Semantic cache hit (${simText})`
+    : "Semantic cache hit";
+  return (
+    <Tooltip title={tooltipLabel} placement="top" arrow>
+      <Box
+        component="span"
+        data-testid="semantic-cache-badge"
+        sx={{ display: "inline-flex", alignItems: "center" }}
+      >
+        <StatusBadge
+          role="info"
+          size="sm"
+          dot={false}
+          icon={<GatewayIcon name="cache" size={12} />}
+          label={badgeLabel}
+        />
+      </Box>
+    </Tooltip>
+  );
+}
+
+CacheFlag.propTypes = { data: PropTypes.object.isRequired };
+
 // A request the gateway refused names who refused it, in the category
 // filter's and the drawer's words (enforcement.js CATEGORY_LABELS), with its
 // HTTP status after it as the quieter detail; a denied tool call has no
@@ -249,9 +304,7 @@ function StatusCell({ data }) {
           color="warning.dark"
         />
       )}
-      {data.cache_hit && (
-        <Flag icon="cache" label="Served from cache" color="text.secondary" />
-      )}
+      <CacheFlag data={data} />
       {data.fallback_used && (
         <Flag icon="fallbacks" label="Fallback used" color="text.secondary" />
       )}
@@ -747,6 +800,7 @@ const RequestTable = ({
           severity="warning"
           action={
             <Button
+              variant="outlined"
               color="inherit"
               disabled={isFetching}
               onClick={() => (onRetryRefresh ?? refetch)()}

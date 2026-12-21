@@ -166,6 +166,11 @@
 .sg-nav a:hover {
   color: var(--ds-fg-default);
 }
+.sg-top-right {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
 .sg-stage {
   position: relative;
   z-index: 1;
@@ -1222,4 +1227,99 @@
   overflow-y: auto;
   margin-right: -8px;
   padding-right: 8px;
+}
+
+/* ---------- chips, textarea, waitlist ---------- */
+.sg-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sg-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--ds-fg-default);
+  cursor: pointer;
+  background: none;
+  width: auto;
+  transition:
+    border-color 150ms var(--sg-ease),
+    background-color 150ms var(--sg-ease);
+}
+.sg-chip:hover {
+  border-color: var(--ds-border-strong);
+}
+.sg-chip.on {
+  border-color: var(--ds-fg-secondary);
+  background: var(--ds-bg-hover);
+}
+.sg-chip:focus-within {
+  outline: 2px solid var(--ds-border-focus);
+  outline-offset: 2px;
+}
+.sg-chip input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.sg-input.area {
+  height: auto;
+  align-items: stretch;
+  padding: 8px 12px;
+}
+.sg-input textarea {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: var(--ds-fg-default);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  resize: vertical;
+  min-height: 80px;
+  padding: 0;
+}
+.sg-input textarea::placeholder {
+  color: var(--ds-fg-tertiary);
+}
+.sg-count {
+  font-weight: 400;
+  color: var(--ds-fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.sg-wl-card {
+  border: 1px solid var(--ds-border-default);
+  border-radius: 8px;
+  padding: 14px;
+  background: var(--ds-bg-overlay);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sg-post {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--ds-bg-muted);
+  color: var(--ds-fg-default);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+/* Last, so it wins over grid button heights on phones. */
+@media (max-width: 760px) {
+  .sg-btn.sg-touch {
+    height: 44px;
+  }
 }

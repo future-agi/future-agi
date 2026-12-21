@@ -31,6 +31,20 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         description="Record outcomes of production and protected skill label moves",
     ),
     ScheduleConfig(
+        schedule_id="deliver-skills-webhooks",
+        activity_name="deliver_skills_webhooks",
+        interval_seconds=15,
+        queue="tasks_l",
+        description="Deliver due Skills webhook events with backoff",
+    ),
+    ScheduleConfig(
+        schedule_id="purge-skills-webhook-events",
+        activity_name="purge_skills_webhook_events",
+        interval_seconds=900,
+        queue="tasks_l",
+        description="Drain settled Skills webhook events past retention",
+    ),
+    ScheduleConfig(
         schedule_id="eval-evaluation",
         activity_name="execute_evaluation",
         interval_seconds=10,
@@ -104,6 +118,13 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         interval_seconds=3600,
         queue="default",
         description="Daily annotation digest at user-local morning",
+    ),
+    ScheduleConfig(
+        schedule_id="annotation-export-cleanup",
+        activity_name="cleanup_expired_export_jobs",
+        interval_seconds=36000,  # 10 hours, like delete-unused-compare-folder
+        queue="default",
+        description="Reclaim finished annotation export jobs past retention",
     ),
     ScheduleConfig(
         schedule_id="dataset-import-preview-sweep",

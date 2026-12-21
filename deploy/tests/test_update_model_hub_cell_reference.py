@@ -7,7 +7,6 @@ import collections
 import contextlib
 import io
 import runpy
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -218,8 +217,13 @@ class ModelHubCellReferenceTests(unittest.TestCase):
             ):
                 ship_driver.seed_reference_table(bad_entry, 100000)
 
-    def test_source_fields_match_supported_release_models(self):
-        from deploy.tests.test_update_usage_reference import REVISIONS, ROOT
+    def test_source_fields_are_in_every_seedable_release_and_dev(self):
+        # model_hub seeds a reviewed subset of each model's fields, so a release
+        # (or dev) may add fields; it may never drop or rename one we write.
+        from deploy.tests.reference_inventory_sources import (
+            read_source,
+            source_revisions,
+        )
 
         base_fields = {"created_at", "updated_at", "deleted", "deleted_at"}
         expected = {
@@ -228,17 +232,8 @@ class ModelHubCellReferenceTests(unittest.TestCase):
             "Row": set(reference.ROW_FIELDS) - base_fields,
             "Cell": set(reference.CELL_FIELDS) - base_fields,
         }
-        for revision in REVISIONS + ("HEAD",):
-            raw = subprocess.check_output(
-                [
-                    "git",
-                    "-C",
-                    str(ROOT),
-                    "show",
-                    f"{revision}:futureagi/model_hub/models/develop_dataset.py",
-                ],
-                text=True,
-            )
+        for revision in [*source_revisions(), None]:
+            raw = read_source(revision, "futureagi/model_hub/models/develop_dataset.py")
             tree = ast.parse(raw)
             found = {}
             for node in tree.body:
@@ -252,13 +247,25 @@ class ModelHubCellReferenceTests(unittest.TestCase):
                         ):
                             cols.add(stmt.targets[0].id)
                     found[node.name] = cols
-            with self.subTest(revision=revision):
-                if revision == "HEAD":
-                    self.assertEqual(set(found), set(expected))
-                    for model_name, expected_cols in expected.items():
-                        self.assertLessEqual(expected_cols, found[model_name])
-                else:
-                    self.assertEqual(found, expected)
+            with self.subTest(revision=revision or "dev"):
+                self.assertEqual(set(found), set(expected))
+                for model_name, expected_cols in expected.items():
+                    self.assertLessEqual(expected_cols, found[model_name])
+
+    def test_every_source_field_list_is_in_each_seedable_release_and_dev(self):
+        # Every model_hub reference program checks SOURCE_FIELDS <= the model's
+        # fields, so each list must hold at every release the seed runs on.
+        from deploy.tests.reference_inventory_sources import (
+            field_names,
+            source_revisions,
+        )
+        from scripts import update_rehearsal_model_hub_reference as model_hub
+
+        for revision in [*source_revisions(), None]:
+            for name, fields in model_hub._MODEL_HUB_SOURCE_FIELDS.items():
+                with self.subTest(revision=revision or "dev", model=name):
+                    actual = set(field_names(revision, "model_hub", name))
+                    self.assertFalse(fields - actual, sorted(fields - actual))
 
     def test_prepare_rows_program_executes_silently(self):
         output = io.StringIO()

@@ -255,9 +255,9 @@ export default function SaveAgentCodeTab({
             </Typography>
           </Box>
           <Stack spacing={0.75} sx={{ maxHeight: 180, overflowY: "auto" }}>
-            {perNode.map((node) => (
+            {perNode.map((node, index) => (
               <LineStatsRow
-                key={node.name}
+                key={`${node.status}-${node.id || node.name}-${index}`}
                 label={node.name}
                 lines={node}
                 testId={`save-code-node-stats-${node.name}`}

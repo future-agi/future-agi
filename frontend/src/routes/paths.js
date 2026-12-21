@@ -20,6 +20,7 @@ export const paths = {
       verify: `${ROOTS.AUTH}/jwt/verify`,
       sso: `${ROOTS.AUTH}/jwt/sso-sml`,
       setup_org: `${ROOTS.AUTH}/jwt/setup-org`,
+      waitlist: `${ROOTS.AUTH}/jwt/waitlist`,
       org_removed: `${ROOTS.AUTH}/jwt/org-removed`,
       twoFactor: `${ROOTS.AUTH}/jwt/two-factor`,
       inviteAccepted: `${ROOTS.AUTH}/jwt/invite-accepted`,
@@ -60,6 +61,7 @@ export const paths = {
       pricing: `${ROOTS.DASHBOARD}/settings/pricing`,
       eeLicenses: `${ROOTS.DASHBOARD}/settings/ee-licenses`,
       updates: `${ROOTS.DASHBOARD}/settings/updates`,
+      deploymentHealth: `${ROOTS.DASHBOARD}/settings/deployment-health`,
     },
     performance: `${ROOTS.DASHBOARD}/performance`,
     data: `${ROOTS.DASHBOARD}/data`,
@@ -90,6 +92,7 @@ export const paths = {
       reviews: `${ROOTS.DASHBOARD}/skills/reviews`,
       archived: `${ROOTS.DASHBOARD}/skills/archived`,
       allowance: `${ROOTS.DASHBOARD}/skills/allowance`,
+      webhooks: `${ROOTS.DASHBOARD}/skills/webhooks`,
       contextRollouts: `${ROOTS.DASHBOARD}/skills/contexts/rollouts`,
       contextRollout: (id) =>
         `${ROOTS.DASHBOARD}/skills/contexts/rollouts/${id}`,

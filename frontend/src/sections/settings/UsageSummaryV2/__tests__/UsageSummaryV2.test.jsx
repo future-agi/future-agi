@@ -341,6 +341,113 @@ describe("UsageSummaryV2", () => {
     expect(await screen.findByText("1 to 26 GB")).toBeInTheDocument();
     expect(screen.getByText(/Hide pricing tiers/)).toBeInTheDocument();
   });
+
+  it("folds simulation dimensions by USD cost without summing heterogeneous units and preserves sub-dimension drill-down", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    const { default: UsageSummaryV2, foldSimulationDimensions } = await import(
+      "../UsageSummaryV2"
+    );
+    const dims = [
+      {
+        key: "sandbox_vcpu_hours",
+        display_name: "Sandbox Compute",
+        display_unit: "vCPU-hours",
+        current_usage: 20,
+        projected_usage: 25,
+        free_allowance: 10,
+        estimated_cost: 0.48,
+        tier_breakdown: [],
+      },
+      {
+        key: "rl_environment_model_usd",
+        display_name: "RL environment model credits",
+        display_unit: "USD",
+        current_usage: 2.5,
+        current_usage_raw: 2.5,
+        projected_usage: 3.0,
+        free_allowance: 0,
+        estimated_cost: 3.0,
+        tier_breakdown: [],
+      },
+      {
+        key: "text_sim_tokens",
+        display_name: "Text Simulation",
+        display_unit: "tokens",
+        current_usage: 5000,
+        current_usage_raw: 5000,
+        projected_usage: 6000,
+        free_allowance: 0,
+        estimated_cost: 0.01,
+        tier_breakdown: [],
+      },
+      {
+        key: "voice_sim_minutes",
+        display_name: "Voice Simulation",
+        display_unit: "minutes",
+        current_usage: 12,
+        current_usage_raw: 12,
+        projected_usage: 15,
+        free_allowance: 0,
+        estimated_cost: 0,
+        tier_breakdown: [],
+      },
+    ];
+
+    const folded = foldSimulationDimensions(dims);
+    expect(folded.map((d) => d.key)).toEqual([
+      "sandbox_vcpu_hours",
+      "simulation",
+    ]);
+    expect(folded[1].display_name).toBe("Simulation");
+    expect(folded[1].display_unit).toBe("USD");
+    expect(folded[1].estimated_cost).toBeCloseTo(3.01, 6);
+    // Must fold by USD cost, NEVER sum heterogeneous tokens + minutes + USD (5014.5).
+    expect(folded[1].current_usage).toBeCloseTo(3.01, 6);
+    expect(folded[1].source_dimensions.map((d) => d.key)).toEqual([
+      "rl_environment_model_usd",
+      "text_sim_tokens",
+      "voice_sim_minutes",
+    ]);
+
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      total_estimated_cost: 3.49,
+      total_with_platform: 3.49,
+      dimensions: dims,
+    });
+
+    renderWithQuery(<UsageSummaryV2 />);
+
+    expect((await screen.findAllByText("Simulation")).length).toBeGreaterThan(
+      0,
+    );
+    expect(screen.queryByText("Text Simulation")).not.toBeInTheDocument();
+    expect(screen.queryByText("Voice Simulation")).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("simulation-unified-usage-summary"),
+    ).toHaveTextContent("Text: 5,000 tokens");
+    expect(
+      screen.getByTestId("simulation-unified-usage-summary"),
+    ).toHaveTextContent("Voice: 12 minutes");
+
+    // Select Simulation tab in Usage details and verify drill-down into Voice sub-dimension.
+    const simChips = screen.getAllByText("Simulation");
+    fireEvent.click(simChips[simChips.length - 1]);
+    expect(
+      await screen.findByTestId("simulation-source-selector"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Daily usage — Simulation (Model credits)"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("simulation-source-chip-voice_sim_minutes"));
+    expect(
+      await screen.findByText("Daily usage — Simulation (Voice)"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Usage by workspace — Simulation (Voice)"),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("WorkspaceBreakdown", () => {

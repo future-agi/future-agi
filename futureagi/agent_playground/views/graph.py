@@ -29,6 +29,7 @@ from agent_playground.serializers.graph import (
     GraphListSerializer,
     GraphUpdateSerializer,
     ReferenceableGraphSerializer,
+    max_concurrent_nodes_error_message,
 )
 from agent_playground.serializers.graph_version import (
     GraphVersionDetailSerializer,
@@ -257,14 +258,19 @@ class GraphViewSet(ModelViewSet):
             workspace = request.workspace
 
             with transaction.atomic():
-                graph = Graph.no_workspace_objects.create(
-                    name=serializer.validated_data["name"],
-                    description=serializer.validated_data.get("description"),
-                    organization=organization,
-                    workspace=workspace,
-                    created_by=user,
-                    is_template=False,  # we are not allowing user to create templates for now
-                )
+                create_kwargs = {
+                    "name": serializer.validated_data["name"],
+                    "description": serializer.validated_data.get("description"),
+                    "organization": organization,
+                    "workspace": workspace,
+                    "created_by": user,
+                    "is_template": False,  # we are not allowing user to create templates for now
+                }
+                if "max_concurrent_nodes" in serializer.validated_data:
+                    create_kwargs["max_concurrent_nodes"] = serializer.validated_data[
+                        "max_concurrent_nodes"
+                    ]
+                graph = Graph.no_workspace_objects.create(**create_kwargs)
 
                 # Create empty draft version
                 GraphVersion.no_workspace_objects.create(
@@ -313,9 +319,11 @@ class GraphViewSet(ModelViewSet):
             )
 
     def _blocking_reference_message(self, graph_ids):
-        version_ids = GraphVersion.no_workspace_objects.filter(
-            graph_id__in=graph_ids
-        ).values_list("id", flat=True)
+        version_ids = (
+            GraphVersion.no_workspace_objects.using("default")
+            .filter(graph_id__in=graph_ids)
+            .values_list("id", flat=True)
+        )
 
         node = (
             Node.no_workspace_objects.using("default")
@@ -330,9 +338,7 @@ class GraphViewSet(ModelViewSet):
             referencing_name = (
                 self.get_queryset()
                 .using("default")
-                .filter(
-                    pk=node.graph_version.graph_id, workspace=self.request.workspace
-                )
+                .filter(pk=node.graph_version.graph_id)
                 .values_list("name", flat=True)
                 .first()
             )
@@ -352,7 +358,7 @@ class GraphViewSet(ModelViewSet):
     @primary_required
     def _update_graph_metadata(self, request):
         """
-        Update graph metadata only (name, description).
+        Update graph metadata only (name, description, max_concurrent_nodes).
 
         Does NOT touch versions.
         """
@@ -361,6 +367,10 @@ class GraphViewSet(ModelViewSet):
                 instance = self.get_object(for_update=True)
                 serializer = GraphUpdateSerializer(data=request.data, partial=True)
                 if not serializer.is_valid():
+                    if serializer.errors.get("max_concurrent_nodes"):
+                        return self._gm.bad_request(
+                            max_concurrent_nodes_error_message(serializer.errors)
+                        )
                     return self._gm.bad_request(serializer.errors)
 
                 for field, value in serializer.validated_data.items():
@@ -702,7 +712,8 @@ class GraphViewSet(ModelViewSet):
                         get_error_message("CANNOT_DELETE_ONLY_VERSION")
                     )
                 if (
-                    Node.no_workspace_objects.filter(ref_graph_version=version)
+                    Node.no_workspace_objects.using("default")
+                    .filter(ref_graph_version=version)
                     .exclude(graph_version=version)
                     .exists()
                 ):

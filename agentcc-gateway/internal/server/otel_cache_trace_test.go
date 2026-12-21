@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -274,13 +276,14 @@ func TestOTelTracesAuthorizedCacheHitsBeforeCacheLookup(t *testing.T) {
 		t.Fatalf("hit x-agentcc-trace-id = %q, want distinct non-empty ID (miss=%q)", hitGatewayTraceID, missGatewayTraceID)
 	}
 
-	// 3. Unauthenticated request (401) must create no trace span.
+	// 3. Unauthenticated request (401): refused before tracing, it still
+	// exports a SERVER span with its status.
 	unauthStatus, _, _ := postChatWithTraceparent(t, h.gateway.URL, invalidKey, "00-"+unauthTrace+"-"+unauthParent+"-01", body)
 	if unauthStatus != http.StatusUnauthorized {
 		t.Fatalf("invalid key status = %d, want 401", unauthStatus)
 	}
 
-	// 4. RBAC-forbidden request (403) must create no trace span.
+	// 4. RBAC-forbidden request (403): likewise.
 	forbidStatus, _, _ := postChatWithTraceparent(t, h.gateway.URL, forbiddenKey, "00-"+forbidTrace+"-"+forbidParent+"-01", body)
 	if forbidStatus != http.StatusForbidden {
 		t.Fatalf("forbidden key status = %d, want 403", forbidStatus)
@@ -289,20 +292,54 @@ func TestOTelTracesAuthorizedCacheHitsBeforeCacheLookup(t *testing.T) {
 	// Synchronously flush buffered OTLP spans to the collector before inspecting.
 	h.otelPlugin.Close()
 
+	// One SERVER span per request (miss, hit, 401, 403) and one CLIENT span
+	// for the miss's upstream call; the cache hit made none.
 	spans := h.collector.allSpans()
-	if len(spans) != 2 {
-		t.Fatalf("exported OTLP spans = %d, want 2 (1 miss + 1 cache hit, 0 for 401/403)", len(spans))
+	if len(spans) != 5 {
+		t.Fatalf("exported OTLP spans = %d, want 5 (4 server + 1 client for the miss's upstream call)", len(spans))
 	}
 
 	byTrace := make(map[string]*tracepb.Span, len(spans))
+	var clients []*tracepb.Span
 	for _, s := range spans {
-		byTrace[hex.EncodeToString(s.TraceId)] = s
+		switch s.Kind {
+		case tracepb.Span_SPAN_KIND_SERVER:
+			byTrace[hex.EncodeToString(s.TraceId)] = s
+		case tracepb.Span_SPAN_KIND_CLIENT:
+			clients = append(clients, s)
+		default:
+			t.Fatalf("span %q has kind %v, want SERVER or CLIENT", s.Name, s.Kind)
+		}
 	}
-	if _, leaked := byTrace[unauthTrace]; leaked {
-		t.Fatal("unauthenticated 401 request unexpectedly exported a trace span")
-	}
-	if _, leaked := byTrace[forbidTrace]; leaked {
-		t.Fatal("RBAC-forbidden 403 request unexpectedly exported a trace span")
+	for _, refused := range []struct {
+		name, trace, parent string
+		status              int64
+	}{{"unauthenticated", unauthTrace, unauthParent, 401}, {"RBAC-forbidden", forbidTrace, forbidParent, 403}} {
+		span := byTrace[refused.trace]
+		if span == nil {
+			t.Fatalf("%s request exported no SERVER span", refused.name)
+		}
+		// A 4xx is the client's error: UNSET per the HTTP semantic
+		// conventions; the status code and error.type mark it.
+		if span.Status.GetCode() != tracepb.Status_STATUS_CODE_UNSET {
+			t.Errorf("%s span status = %v, want UNSET", refused.name, span.Status.GetCode())
+		}
+		if v := spanAttr(span.Attributes, "error.type"); v.GetStringValue() != strconv.FormatInt(refused.status, 10) {
+			t.Errorf("%s span error.type = %v, want %d", refused.name, v, refused.status)
+		}
+		if v := spanAttr(span.Attributes, "http.response.status_code"); v.GetIntValue() != refused.status {
+			t.Errorf("%s span http.response.status_code = %v, want %d", refused.name, v, refused.status)
+		}
+		if got := hex.EncodeToString(span.ParentSpanId); got != refused.parent {
+			t.Errorf("%s span parent = %q, want %q", refused.name, got, refused.parent)
+		}
+		// Refused before authorization: nothing the caller sent beyond the
+		// model reaches the collector.
+		for _, key := range []string{"user.id", "session.id", "metadata", "input.value"} {
+			if v := spanAttr(span.Attributes, key); v != nil {
+				t.Errorf("%s span carries %s = %v", refused.name, key, v)
+			}
+		}
 	}
 
 	missSpan := byTrace[missTrace]
@@ -350,13 +387,28 @@ func TestOTelTracesAuthorizedCacheHitsBeforeCacheLookup(t *testing.T) {
 		t.Errorf("cache-hit gen_ai.cost.total = %#v, want DoubleValue(0.0)", hitCostVal)
 	}
 
+	if len(clients) != 1 {
+		t.Fatalf("CLIENT spans = %d, want 1 (the miss's upstream call)", len(clients))
+	}
+	if !bytes.Equal(clients[0].TraceId, missSpan.TraceId) || !bytes.Equal(clients[0].ParentSpanId, missSpan.SpanId) {
+		t.Errorf("upstream CLIENT span is not the miss SERVER span's child")
+	}
+	if v := spanAttr(hitSpan.Attributes, "agentcc.cache_hit"); !v.GetBoolValue() {
+		t.Errorf("cache-hit agentcc.cache_hit = %v, want true", v)
+	}
+	if v := spanAttr(missSpan.Attributes, "agentcc.cache_hit"); v == nil || v.GetBoolValue() {
+		t.Errorf("miss agentcc.cache_hit = %v, want false", v)
+	}
+
 	m := h.otelPlugin.Metrics().Snapshot()
 	if m.CacheHits != 1 || m.CacheMisses != 1 {
 		t.Errorf("otel metrics CacheHits=%d CacheMisses=%d, want 1 and 1", m.CacheHits, m.CacheMisses)
 	}
 }
 
-func TestOTelDoesNotTraceIPACLBlockedRequests(t *testing.T) {
+// An IP-blocked request never reaches the pipeline, but it still exports a
+// SERVER span with its 403, nested under the caller's span.
+func TestOTelTracesIPACLBlockedRequests(t *testing.T) {
 	h := newOTelCacheTraceHarness(t, config.IPACLConfig{
 		Enabled: true,
 		Allow:   []string{"198.51.100.0/24"},
@@ -376,7 +428,21 @@ func TestOTelDoesNotTraceIPACLBlockedRequests(t *testing.T) {
 
 	h.otelPlugin.Close()
 
-	if spans := h.collector.allSpans(); len(spans) != 0 {
-		t.Fatalf("exported OTLP spans for IP-blocked request = %d, want 0", len(spans))
+	spans := h.collector.allSpans()
+	if len(spans) != 1 {
+		t.Fatalf("exported OTLP spans for IP-blocked request = %d, want 1", len(spans))
+	}
+	span := spans[0]
+	if span.Kind != tracepb.Span_SPAN_KIND_SERVER || span.Status.GetCode() != tracepb.Status_STATUS_CODE_UNSET {
+		t.Fatalf("IP-blocked span kind/status = %v/%v, want SERVER/UNSET", span.Kind, span.Status.GetCode())
+	}
+	if v := spanAttr(span.Attributes, "http.response.status_code"); v.GetIntValue() != http.StatusForbidden {
+		t.Errorf("IP-blocked span http.response.status_code = %v, want 403", v)
+	}
+	if got := hex.EncodeToString(span.TraceId); got != blockedTrace {
+		t.Errorf("IP-blocked span trace = %q, want %q", got, blockedTrace)
+	}
+	if strings.Contains(span.String(), "blocked ip") {
+		t.Error("IP-blocked span carries the request body")
 	}
 }

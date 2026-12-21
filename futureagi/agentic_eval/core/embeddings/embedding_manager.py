@@ -240,13 +240,8 @@ class EmbeddingManager:
         try:
             if self.db_client:
                 self.db_client.close()
-            # Close all database connections properly
-            from django.db import connections
-
-            for conn in connections.all():
-                conn.close()
-        except Exception as e:
-            logger.exception(f"Error closing RAG: {e}")
+        except Exception:
+            logger.exception("embedding_manager_close_failed")
 
     def get_feedback_count(self, eval_id: str, organization_id: str = None, workspace_id: str = None) -> int:
         """Return the number of non-deleted feedback rows for a given eval_id."""
@@ -1474,17 +1469,22 @@ class EmbeddingManager:
                 )
                 return
 
-            # Construct and execute delete query using metadata.key and metadata.value
+            # Construct and execute delete query using parameterized query
             delete_query = f"""
             ALTER TABLE {table_name}
-            DELETE WHERE eval_id = '{kb_id}'
+            DELETE WHERE eval_id = %(kb_id)s
             AND arrayExists(x -> x = 'file_id', metadata.key)
-            AND arrayElement(metadata.value, indexOf(metadata.key, 'file_id')) = '{file_id}'
+            AND arrayElement(metadata.value, indexOf(metadata.key, 'file_id')) = %(file_id)s
             AND arrayExists(x -> x = 'organization_id', metadata.key)
-            AND arrayElement(metadata.value, indexOf(metadata.key, 'organization_id')) = '{organization_id}'
+            AND arrayElement(metadata.value, indexOf(metadata.key, 'organization_id')) = %(organization_id)s
             """
+            params = {
+                "kb_id": str(kb_id),
+                "file_id": str(file_id),
+                "organization_id": str(organization_id),
+            }
 
-            self.db_client.client.execute(delete_query)
+            self.db_client.client.execute(delete_query, params)
             logger.info(
                 f"Successfully deleted chunks with eval_id {kb_id} and file_id {file_id} from table {table_name}"
             )

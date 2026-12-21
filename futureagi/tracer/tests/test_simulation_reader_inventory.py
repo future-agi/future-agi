@@ -862,6 +862,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="weekly retention job: deletes rows soft-deleted long ago; no view",
         ),
     },
+    "ee.usage.migration_preconditions": {
+        "DEDUPE_DEFAULTS_SQL": filed(
+            NO_SPAN_TABLE,
+            why="pre-migration dedupe of plan-default entitlements before usage 0043",
+            table="usage_planentitlement",
+        ),
+    },
     "ee.usage.migrations.0015_backfill_plan_and_wallet_credits": {
         "migrate_wallet_to_credits": filed(
             NO_SPAN_TABLE,
@@ -909,6 +916,24 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="the many-to-many table being migrated",
         ),
     },
+    "model_hub.migrations.0144_datasets_experiments_v2_triggers": {
+        "_audit_rows": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "PostgreSQL trigger audit helper for model_hub_rowactivity inserts "
+                "into accounts_audit_log; no ClickHouse spans table"
+            ),
+            table="new_records, model_hub_rowactivity",
+        ),
+        "_audit_runs": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "PostgreSQL trigger audit helper for model_hub_experimentrun inserts "
+                "and updates into accounts_audit_log; no ClickHouse spans table"
+            ),
+            table="new_records, model_hub_experimentrun",
+        ),
+    },
     "model_hub.selectors.eval_usage": {
         "_latest_usage_slice": filed(
             NO_SPAN_TABLE,
@@ -941,6 +966,37 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "source resolver takes from Project.no_workspace_objects scoped to the "
                 "request's workspace and organization; bounded and refused past the cap"
             ),
+        ),
+    },
+    "model_hub.services.import_image_slots": {
+        "_adopt": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "adopts a shared import image object by locking the dataset cell, "
+                "row and dataset"
+            ),
+            table="Cell, Row and Dataset",
+        ),
+        "_cells_referencing": filed(
+            NO_SPAN_TABLE,
+            why="finds dataset cells referencing an imported image object key",
+            table="Cell, Row and Dataset",
+        ),
+        "_hold_target": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "locks target dataset row, column and dataset before recording an "
+                "image slot claim"
+            ),
+            table="Row, Column and Dataset",
+        ),
+        "_target_still_gone": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "checks whether a claimed image slot's dataset, row or column is "
+                "deleted before purge"
+            ),
+            table="Dataset, Row and Column",
         ),
     },
     "model_hub.services.skills_hub.v11.adoption": {
@@ -1090,6 +1146,25 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 table="UserAlertMonitor",
             )
         ),
+    },
+    "tfc.temporal.backfill.minimal_backfill": {
+        **{
+            name: filed(
+                NOT_A_USER_READ,
+                why=(
+                    "operator-started Vapi recording backfill: rewrites recording "
+                    "URLs on every project's spans, simulation ones included; no "
+                    "project view"
+                ),
+            )
+            for name in (
+                "_ch_count_extra_pending_day_chunked",
+                "_ch_count_map_pending",
+                "_ch_project_days",
+                "_proof_rows",
+                "vapi_observability_backfill_batch",
+            )
+        },
     },
     "tracer.benchmarks.skills_cohort_summary_benchmark": {
         "seed": filed(
@@ -1242,6 +1317,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.cluster_rca_spans": {
         "_RCA_DEV_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
         "_RCA_LOGICAL_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
+        "_latest_spans": _ROOT_CAUSE_AGENT_READ,
         "aggregate_span_field": _ROOT_CAUSE_AGENT_READ,
         "aggregate_trace_field": _ROOT_CAUSE_AGENT_READ,
         "distinct_sessions": _ROOT_CAUSE_AGENT_READ,
@@ -1916,6 +1992,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "DashboardQueryBuilderV2._eval_root_rows": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._exact_filter_replay_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._spans_source": _DASHBOARD_V2_SOURCE,
+        "DashboardQueryBuilderV2._wrap_spans_source_with_saved_tags": filed(
+            PROJECT_SET,
+            why=(
+                "saved_tags overlay for dashboard tag queries, scoped to the "
+                "dashboard's project ids"
+            ),
+        ),
         "DashboardQueryBuilderV2.build_raw_metric_group_query": filed(
             NOT_A_USER_READ,
             why="dead code: no file names it",
@@ -2290,6 +2373,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "manager; the third, the session comparison, passes only a session "
                 "id, after a trace session manager check of the organization when "
                 "one is passed, and a hidden project has no session row to pass it"
+            ),
+        ),
+        "CHSpanReader.recent_ids_with_filters": filed(
+            PROJECT_SET,
+            why=(
+                "recent span ids for the project it is given, used only by the eval "
+                "task mapping preflight, which passes the task's project after the "
+                "project manager check of the organization"
             ),
         ),
         "CHSpanReader.source_arrivals_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
@@ -3497,6 +3588,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.views.trace": {
+        "_bookmark_reused_id_probe.<locals>.probe": filed(
+            PROJECT_SET,
+            why=(
+                "probes spans for bookmarked trace ids that also appear in "
+                "another project in the request's scoped project set, using "
+                "project_ids taken from the trace list's project manager"
+            ),
+        ),
         "_has_voice_conversation_roots": filed(
             PROJECT_SET,
             why=(
@@ -3568,6 +3667,8 @@ TOKEN_FILES = {
     "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
     "tracer/services/clickhouse/v2/retention.py": "trace retention resolves every project's org, simulation ones included, so their expired traces are deleted too",
     "tracer/utils/pii_settings.py": "resolves name-wide PII redaction across all live projects including hidden simulation projects",
+    "simulate/temporal/utils/rehost_admission.py": "resolves a recording's organization for the storage admission check, simulation projects included",
+    "tfc/temporal/backfill/minimal_backfill.py": "the operator Vapi recording backfill resolves a recording's organization, simulation projects included",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -3638,15 +3739,18 @@ ENTRY_POINTS = {
     # Evaluation Logs source navigation reads one project from
     # tracer.utils.request_authority.project_queryset_for_request, a manager
     # that leaves out simulation projects, and takes no run scope, so it never
-    # opens a hidden project. Task comparison trace steps take the same
-    # manager's ids (model_hub.views.experiment_run_traces._project_ids) and
-    # refuse any project id outside them.
+    # opens a hidden project. Task comparison trace steps and persisted run
+    # paths (model_hub/views/run_paths.py -> model_hub/services/run_paths.py)
+    # take the same manager's ids
+    # (model_hub.views.experiment_run_traces._project_ids) and refuse any
+    # project id outside them.
     "read_trace_detail": (
         None,
         frozenset(
             {
                 _DETAIL_FILE,
                 "model_hub/services/eval_log_source_navigation.py",
+                "model_hub/services/run_paths.py",
                 "model_hub/services/task_trace_steps.py",
                 "tracer/services/clickhouse/v2/query_builders/trace_detail.py",
                 "tracer/views/trace.py",
@@ -3693,6 +3797,10 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
         "reads only the span ids that export_fields_by_ids names in the where clause"
+    ),
+    "tracer.services.clickhouse.cluster_rca_spans:_latest_spans": (
+        "wraps the root-cause agent's reads, which name the trace ids or the "
+        "session they were given in the where clause the caller passes"
     ),
     "ee.agenthub.insights.evidence:EvidenceQueryBuilder.content_query": (
         "reads the physical span identities (trace, span and version) that "
@@ -3748,6 +3856,9 @@ def operator_tooling(module):
         or module == "tracer.services.clickhouse.v2.trajectory_preflight"
         # Benchmarks, run by hand against a disposable test database.
         or module.startswith("tracer.benchmarks.")
+        # The Vapi recording backfill workflow: only the backfill_vapi_minimal
+        # command starts it, and only the Temporal worker registry imports it.
+        or module == "tfc.temporal.backfill.minimal_backfill"
     )
 
 
@@ -4794,6 +4905,7 @@ ROW_TYPES = {
     "integrations.IntegrationConnection.project": USER_MADE,
     "model_hub.AnnotationQueue.project": USER_MADE,
     "model_hub.AnnotationsLabels.project": USER_MADE,
+    "model_hub.AutomationRule.project": USER_MADE,
     "prism.AgentccProject.tracer_project": USER_MADE,
     # Only the attachment session bootstrap makes one: a disabled row
     # (enabled=False), for a writer allowed to write to the workspace, never
@@ -5079,7 +5191,8 @@ def _install_recorder(monkeypatch):
         return len(spans)
 
     monkeypatch.setattr(
-        "simulate.services.sim_collector_emit.OTLPSpanExporter", Exporter
+        "simulate.services.sim_collector_emit.span_exporter",
+        lambda protocol, **kwargs: Exporter(**kwargs),
     )
     monkeypatch.setattr(
         "tracer.services.collector_ingest.emit_spans_to_collector", emit

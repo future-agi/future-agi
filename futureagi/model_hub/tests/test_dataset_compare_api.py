@@ -2191,7 +2191,7 @@ def preview_rows_evaluated(monkeypatch):
     """The rows the compare preview sends for evaluation. No evaluation runs."""
     rows = []
 
-    def evaluate(runner, user, row, mapping, *args):
+    def evaluate(runner, user, row, mapping, *args, **kwargs):
         rows.append(row.id)
         return {"row_id": str(row.id)}
 
@@ -2307,7 +2307,7 @@ def preview_runner_class(monkeypatch):
     )
     monkeypatch.setattr(
         "model_hub.views.develop_dataset.process_eval_for_single_row",
-        lambda runner, user, row, *args: {"row_id": str(row.id)},
+        lambda runner, user, row, *args, **kwargs: {"row_id": str(row.id)},
     )
     return runner_class
 
@@ -2420,3 +2420,37 @@ def test_compare_stats_on_own_datasets_returns_stats(
     expected = {str(base.id), str(other.id)}
     assert set(response.data["result"]) == expected
     assert set(compare_stats_reads) == expected
+
+
+@pytest.mark.django_db
+def test_get_compare_evals_list_keeps_eval_when_dataset_has_duplicate_named_metric(
+    auth_client, compare_datasets, compare_eval_metrics
+):
+    base = compare_datasets["base_dataset"]
+    other = compare_datasets["other_dataset"]
+    base_metric = compare_eval_metrics[0]
+
+    # A second metric row with the same name on one dataset (or repeated
+    # dataset_ids) must not hide the shared evaluation on reload.
+    UserEvalMetric.objects.create(
+        name=base_metric.name,
+        organization=base.organization,
+        dataset=base,
+        template=base_metric.template,
+        config=base_metric.config,
+        status=StatusType.INACTIVE.value,
+        user=base_metric.user,
+    )
+
+    response = auth_client.post(
+        "/model-hub/datasets/compare/get-evals-list/",
+        {
+            "eval_type": "user",
+            "dataset_ids": [str(base.id), str(other.id)],
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    names = [item["name"] for item in response.data["result"]["evals"]]
+    assert base_metric.name in names

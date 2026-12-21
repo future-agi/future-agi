@@ -18,9 +18,12 @@ from typing import Any, Literal
 from urllib.parse import urlencode
 
 import structlog
+from django.conf import settings as django_settings
+from django.core.cache import cache
 from django.db import DatabaseError, OperationalError, connection, models, transaction
 from django.db.models import (
     Avg,
+    Case,
     Count,
     F,
     Max,
@@ -29,9 +32,11 @@ from django.db.models import (
     Q,
     Subquery,
     Sum,
+    TextField,
+    When,
     Window,
 )
-from django.db.models.functions import Coalesce, RowNumber
+from django.db.models.functions import Cast, Coalesce, RowNumber
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -146,6 +151,7 @@ from simulate.serializers.response.test_execution import (
     RerunCallsResponseSerializer,
 )
 from simulate.serializers.run_test import (
+    RunTestListAgentSerializer,
     RunTestListSummarySerializer,
     RunTestSerializer,
     harness_run_tests_context,
@@ -177,7 +183,6 @@ from simulate.serializers.test_execution import (
     TestExecutionStatusSerializer,
 )
 from simulate.services.agent_definition import resolve_api_key_for_version
-from simulate.services.alk_simulate_ingestion import _HARNESS_EVAL_NAMESPACE
 from simulate.services.call_provider import (
     call_agent_provider_expression,
     execution_agent_provider,
@@ -188,15 +193,20 @@ from simulate.services.call_rerun import (
     clear_call_for_rerun,
     closed_attempt_metadata,
     has_active_eval_only_claim,
+    has_active_eval_only_rerun,
     has_newer_eval_stamp,
     hide_earlier_call_logs,
+    new_eval_only_rerun_id,
     restore_eval_only_rerun_state,
     stage_eval_only_calls_locked,
 )
 from simulate.services.eval_analytics import kpi_eval_rows
 from simulate.services.eval_config_edit import (
+    HARNESS_RESULT_COLUMN,
     EvalConfigEditRefused,
+    harness_column_refusal,
     has_own_mapping,
+    keeps_own_mapping,
     resolve_eval_groups,
     resolve_eval_templates,
     update_eval_config,
@@ -213,6 +223,7 @@ from simulate.services.harness_evals import (
     harness_artifact_level,
     is_harness_run_test,
     is_regrading_a_finished_harness_run,
+    regrade_mapping,
     require_recording_if_mapped,
     runnable_eval_config_ids,
     with_hosted_call_context,
@@ -226,14 +237,17 @@ from simulate.services.regrade_snapshot import (
 )
 from simulate.services.run_outcome import hosted_receipt_outcomes, outcome_fields
 from simulate.services.run_regrade import (
+    NO_COMPLETED_CALL_MESSAGE,
     RegradeAlreadyRunning,
     RegradeDispatchFailed,
     RegradeEvalNotFound,
     RegradeNoCalls,
     RegradeNoCompletedCall,
     RegradeRefused,
+    RegradeRunNotCompleted,
     RegradeStillFinishing,
     pend_evals,
+    preflight_harness_regrade,
     regrade_run_evals,
     regrade_still_finishing,
 )
@@ -260,6 +274,7 @@ from simulate.utils.agent_optimiser import (
     dispatch_optimiser_run,
     get_latest_optimiser_result,
     get_or_create_optimiser_for_test_execution,
+    populate_optimiser_run_input,
 )
 from simulate.utils.baseline import resolve_baseline_id
 from simulate.utils.eval_summary import (
@@ -269,6 +284,7 @@ from simulate.utils.eval_summary import (
     _get_eval_configs_with_template,
     iter_live_eval_outputs,
 )
+from simulate.utils.owned_relations import with_owned_run_relation
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
@@ -473,6 +489,25 @@ def _run_test_read_queryset(queryset):
     eval_config_queryset = SimulateEvalConfig.objects.select_related(
         "eval_group", "eval_template"
     )
+    # The simulator agent and the prompt version's owner come from the same
+    # query, so the serializer's ownership checks read no row of their own.
+    live_version = Q(prompt_version__deleted=False)
+    queryset = with_owned_run_relation(queryset, "simulator_agent").annotate(
+        _prompt_version_organization_id=Case(
+            When(
+                live_version,
+                then=F("prompt_version__original_template__organization_id"),
+            ),
+            default=None,
+        ),
+        _prompt_version_workspace_id=Case(
+            When(
+                live_version,
+                then=F("prompt_version__original_template__workspace_id"),
+            ),
+            default=None,
+        ),
+    )
     return queryset.select_related(
         "agent_definition",
         "agent_definition__epoch_constraints_record",
@@ -532,24 +567,22 @@ def _run_test_summary_queryset(queryset):
         "eval_group_id",
         "eval_group__name",
     )
-    return (
-        queryset.select_related("agent_definition")
-        .only(
-            "id",
-            "name",
-            "source_type",
-            "agent_definition_id",
-            "created_at",
-            "agent_definition__id",
-            "agent_definition__agent_name",
-            "agent_definition__agent_type",
-            "agent_definition__provider",
-            "agent_definition__contact_number",
-        )
-        .prefetch_related(
-            Prefetch("scenarios", queryset=scenario_queryset),
-            Prefetch("simulate_eval_configs", queryset=eval_config_queryset),
-        )
+    # The card's agent comes from the same query, and only where the agent
+    # belongs to the run's own tenant.
+    queryset = with_owned_run_relation(
+        queryset,
+        "agent_definition",
+        fields=RunTestListAgentSerializer.Meta.fields,
+    )
+    return queryset.only(
+        "id",
+        "name",
+        "source_type",
+        "agent_definition_id",
+        "created_at",
+    ).prefetch_related(
+        Prefetch("scenarios", queryset=scenario_queryset),
+        Prefetch("simulate_eval_configs", queryset=eval_config_queryset),
     )
 
 
@@ -1086,6 +1119,7 @@ class RunTestDetailView(APIView):
             200: RunTestResponseSerializer,
             400: RunTestErrorResponseSerializer,
             404: RunTestErrorResponseSerializer,
+            409: RunTestErrorResponseSerializer,
             500: RunTestErrorResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -1135,11 +1169,22 @@ class RunTestDetailView(APIView):
                     run_test.dataset_row_ids = validated_data["dataset_row_ids"]
 
                 if "eval_config_ids" in validated_data:
-                    eval_configs = SimulateEvalConfig.objects.filter(
-                        run_test_workspace_filter(request, "run_test"),
-                        id__in=validated_data["eval_config_ids"],
-                        run_test__organization=user_organization,
+                    eval_configs = list(
+                        SimulateEvalConfig.objects.filter(
+                            run_test_workspace_filter(request, "run_test"),
+                            id__in=validated_data["eval_config_ids"],
+                            run_test__organization=user_organization,
+                        )
                     )
+                    for eval_config in eval_configs:
+                        if eval_config.run_test_id != run_test.id:
+                            refusal = harness_column_refusal(eval_config)
+                            if refusal is not None:
+                                return self.gm.custom_error_response(
+                                    status.HTTP_409_CONFLICT,
+                                    refusal,
+                                    code=HARNESS_RESULT_COLUMN,
+                                )
                     # Update the run_test field for existing eval configs
                     for eval_config in eval_configs:
                         eval_config.run_test = run_test
@@ -1181,7 +1226,11 @@ class RunTestDetailView(APIView):
             )
 
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             refusal = _environment_owned_refusal(self.gm, run_test)
@@ -1483,12 +1532,20 @@ class RunTestExecutionView(APIView):
         Creates TestExecution record and starts TestExecutionWorkflow.
         The workflow handles all orchestration (setup, call creation, execution).
         """
+        from simulate.services.alk_simulate_ingestion import (
+            NATIVE_TEMPORAL_RESULT_SINK,
+            with_result_sink,
+        )
         from simulate.services.harness_usage import (
             NATIVE_RUN_BUDGET_KEY,
             is_cloud_billing_active,
         )
+        from simulate.services.stranded_runs_sweep import (
+            REASON_TEST_EXEC_NOT_SCHEDULED,
+        )
         from simulate.temporal.client import start_test_execution_workflow
 
+        test_execution = None
         try:
             # Get simulator agent if provided
             simulator_agent = None
@@ -1505,9 +1562,10 @@ class RunTestExecutionView(APIView):
             else:
                 simulator_agent = run_test.simulator_agent
 
-            exec_metadata: dict = {
-                GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-            }
+            exec_metadata: dict = with_result_sink(
+                {GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test)},
+                NATIVE_TEMPORAL_RESULT_SINK,
+            )
             if track_run_budget and (
                 max_credits is not None or is_cloud_billing_active()
             ):
@@ -1557,6 +1615,18 @@ class RunTestExecutionView(APIView):
 
         except Exception as e:
             logger.exception(f"Failed to start Temporal workflow: {str(e)}")
+            if test_execution is not None:
+                now = timezone.now()
+                TestExecution.objects.filter(
+                    id=test_execution.id,
+                    status=TestExecution.ExecutionStatus.PENDING,
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    picked_up_by_executor=False,
+                    error_reason=REASON_TEST_EXEC_NOT_SCHEDULED,
+                    completed_at=now,
+                    updated_at=now,
+                )
             return {
                 "success": False,
                 "error": f"Failed to start test execution: {str(e)}",
@@ -1613,8 +1683,12 @@ class RunTestExecutionView(APIView):
             precreate_alk_sim_call_executions,
             with_result_sink,
         )
+        from simulate.services.stranded_runs_sweep import (
+            REASON_TEST_EXEC_NOT_SCHEDULED,
+        )
         from simulate.temporal.client import start_simulation_runner_workflow
 
+        test_execution = None
         try:
             simulator_agent = None
             if simulator_id:
@@ -1674,6 +1748,18 @@ class RunTestExecutionView(APIView):
             }
         except Exception as e:
             logger.exception(f"Failed to start hosted runner workflow: {str(e)}")
+            if test_execution is not None:
+                now = timezone.now()
+                TestExecution.objects.filter(
+                    id=test_execution.id,
+                    status=TestExecution.ExecutionStatus.PENDING,
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    picked_up_by_executor=False,
+                    error_reason=REASON_TEST_EXEC_NOT_SCHEDULED,
+                    completed_at=now,
+                    updated_at=now,
+                )
             return {
                 "success": False,
                 "error": f"Failed to start hosted test execution: {str(e)}",
@@ -1826,6 +1912,14 @@ class TestExecutionCancelView(APIView):
                     status.HTTP_409_CONFLICT, "This run has already finished."
                 )
             test_execution.status = TestExecution.ExecutionStatus.CANCELLING
+            from simulate.utils.websocket_notifications import (
+                schedule_test_execution_update,
+            )
+
+            schedule_test_execution_update(
+                test_execution.id,
+                state=TestExecution.ExecutionStatus.CANCELLING,
+            )
 
             # Check if Temporal test execution is enabled
             if getattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", False):
@@ -2710,6 +2804,14 @@ class RunTestKPIsView(APIView):
                 # A hosted run whose calls have not been made yet: its job knows how many scenarios it runs.
                 scenario_count = planned_scenario_count(test_execution_id)
 
+            include_debug_counts = str(
+                request.query_params.get("include_debug_counts", "true")
+            ).strip().lower() not in {"0", "false", "no"}
+            compute_debug_counts = (
+                include_debug_counts
+                and test_executor.status in _FINISHED_EXECUTION_STATUSES
+            )
+
             # Prepare response
             kpi_data = {
                 "total_calls": total_calls,
@@ -2759,19 +2861,17 @@ class RunTestKPIsView(APIView):
                 # which `connected_calls` above is not.
                 "debug_failures_connected_calls": (
                     connected_call_count(test_executor)
-                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
+                    if compute_debug_counts
                     else None
                 ),
                 "failing_calls": (
-                    failing_call_count(test_executor)
-                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
-                    else None
+                    failing_call_count(test_executor) if compute_debug_counts else None
                 ),
                 # Debug failures opens a run's earlier analysis even when the rule
                 # would refuse a new one.
                 "has_debug_failures_analysis": (
                     has_debug_failures_analysis(test_executor)
-                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
+                    if compute_debug_counts
                     else None
                 ),
                 "total_duration": total_duration,
@@ -3599,6 +3699,8 @@ class TestExecutionDetailView(APIView):
 
             return Response(response_data, status=status.HTTP_200_OK)
 
+        except Http404:
+            return _gm.not_found("Test execution not found")
         except RecordingVerdictUnavailable:
             return _recording_verdict_unavailable_response()
         except Exception as e:
@@ -4690,8 +4792,32 @@ class CallExecutionLogsView(APIView):
             # exist or the task records an empty summary.
             has_stored_logs = base_queryset.exists()
             pcd = call_execution.provider_call_data or {}
-            vapi = pcd.get("vapi") or {}
-            provider_log_url = (vapi.get("artifact") or {}).get("logUrl")
+            vapi = pcd.get("vapi") if isinstance(pcd, dict) else None
+            retell = pcd.get("retell") if isinstance(pcd, dict) else None
+            vapi_log_url = (
+                (vapi.get("artifact") or {}).get("logUrl")
+                if isinstance(vapi, dict)
+                else None
+            )
+            retell_log_url = (
+                retell.get("public_log_url") if isinstance(retell, dict) else None
+            )
+            # A Retell agent's own log is Retell's public log; the Vapi entry
+            # in the same call data belongs to the platform's side of the call.
+            execution = call_execution.test_execution
+            agent_version = execution.agent_version or call_execution.agent_version
+            agent_snapshot = getattr(agent_version, "configuration_snapshot", None)
+            agent_provider = (
+                agent_snapshot.get("provider")
+                if isinstance(agent_snapshot, dict)
+                else None
+            ) or getattr(execution.agent_definition, "provider", None)
+            agent_provider = str(agent_provider or "").strip().lower()
+            prefer_retell = bool(retell_log_url) and (
+                not vapi_log_url or agent_provider == "retell"
+            )
+            provider_log_url = retell_log_url if prefer_retell else vapi_log_url
+            log_provider = "retell" if prefer_retell else "vapi"
             log_url = call_execution.customer_log_url or provider_log_url
             has_ingestion_summary = bool(call_execution.customer_logs_summary)
             should_start_ingestion = (
@@ -4736,7 +4862,9 @@ class CallExecutionLogsView(APIView):
                         # The task resolves the call-log key for the execution's
                         # version itself.
                         provider_call_id = (
-                            vapi.get("id") if isinstance(vapi, dict) else None
+                            retell.get("call_id")
+                            if log_provider == "retell" and isinstance(retell, dict)
+                            else (vapi.get("id") if isinstance(vapi, dict) else None)
                         )
 
                         try:
@@ -4799,6 +4927,16 @@ class CallExecutionLogsView(APIView):
                 for entry in paginated_entries
             ]
 
+            active_summary = (
+                call_execution.customer_logs_summary
+                if source == CallLogEntry.LogSource.CUSTOMER
+                else call_execution.logs_summary
+            )
+            ingestion_error = (
+                active_summary.get("error")
+                if isinstance(active_summary, dict)
+                else None
+            )
             logs_serializer = CallExecutionLogsResponseSerializer(
                 {
                     "results": results,
@@ -4806,7 +4944,10 @@ class CallExecutionLogsView(APIView):
                     "ingestion_pending": ingestion_pending,
                 }
             )
-            return paginator.get_paginated_response(logs_serializer.data)
+            response_payload = dict(logs_serializer.data)
+            if ingestion_error:
+                response_payload["ingestion_error"] = str(ingestion_error)
+            return paginator.get_paginated_response(response_payload)
 
         except Http404:
             return self.gm.not_found("Call execution not found.")
@@ -4984,6 +5125,7 @@ class TestExecutionBulkDeleteView(APIView):
 
             run_test = get_object_or_404(
                 RunTest,
+                run_test_workspace_filter(request),
                 id=run_test_id,
                 organization=user_organization,
                 deleted=False,
@@ -5174,7 +5316,11 @@ class RunTestDeleteView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             # Check if run test has any running test executions
@@ -5632,7 +5778,11 @@ class AddEvalConfigView(APIView):
 
             # Get the run test and verify it belongs to the user's organization
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             evaluations_config = request.validated_data["evaluations_config"]
@@ -5967,29 +6117,6 @@ class GetEvalConfigStructureView(APIView):
             )
 
 
-def _is_harness_owned_eval_config(eval_config: SimulateEvalConfig) -> bool:
-    """Whether ``eval_config`` is a harness-filled result column on a harness run.
-
-    User-created eval configs on hosted runs (such as agent evals configured for
-    Ask) may also leave ``mapping`` empty, so an empty mapping alone is not
-    sufficient: a harness-owned column either carries the deterministic harness
-    UUID5 primary key or has at least one ``source="harness"`` verdict recorded
-    under its ID on this run test.
-    """
-    if has_own_mapping(eval_config):
-        return False
-    expected_id = uuid.uuid5(
-        _HARNESS_EVAL_NAMESPACE,
-        f"{eval_config.run_test_id}:{eval_config.eval_template_id}:{eval_config.name}",
-    )
-    if eval_config.id == expected_id:
-        return True
-    return CallExecution.objects.filter(
-        test_execution__run_test_id=eval_config.run_test_id,
-        eval_outputs__contains={str(eval_config.id): {"source": "harness"}},
-    ).exists()
-
-
 class UpdateEvalConfigView(APIView):
     """
     API View to update an evaluation config with optional rerun
@@ -5998,9 +6125,166 @@ class UpdateEvalConfigView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    # Request fields other than edit fields: run=True with nothing else is a bare rerun.
+    _NOT_AN_EDIT = frozenset({"run", "test_execution_id"})
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._gm = GeneralMethods()
+
+    def _regrade_refusal(
+        self,
+        run_test,
+        test_execution,
+        code,
+        message,
+        status_code=status.HTTP_409_CONFLICT,
+    ):
+        logger.info(
+            "eval_edit_regrade_refused",
+            code=code,
+            run_test_id=str(run_test.id),
+            test_execution_id=str(test_execution.id),
+        )
+        return self._gm.custom_error_response(status_code, message, code=code)
+
+    def _regrade_on_harness_run(
+        self,
+        run_test,
+        test_execution,
+        eval_config,
+        *,
+        user,
+        artifact_level,
+        definition_before_edit,
+        bare_rerun,
+    ):
+        """Grade one eval again on a hosted harness run through ``regrade_run_evals``."""
+        execution_id = str(test_execution.id)
+        response_ids = {
+            "eval_config_id": str(eval_config.id),
+            "run_test_id": str(run_test.id),
+            "test_execution_id": execution_id,
+        }
+
+        def refuse(code, message, status_code=status.HTTP_409_CONFLICT):
+            return self._regrade_refusal(
+                run_test, test_execution, code, message, status_code
+            )
+
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        try:
+            call_execution_count = regrade_run_evals(
+                run_test,
+                [execution_id],
+                {execution_id: test_execution.status},
+                [str(eval_config.id)],
+                harness_run=True,
+                replaced_by=user,
+                artifact_level=artifact_level,
+                definitions={str(eval_config.id): definition_before_edit},
+            )
+        except (RegradeEvalNotFound, RegradeRefused):
+            return refuse(
+                "rerun_evals_changed",
+                "This evaluation changed while the request was being made. Try again.",
+            )
+        except EvalSelectionRefused as refused:
+            return refuse(
+                "invalid",
+                str(refused),
+                status.HTTP_400_BAD_REQUEST,
+            )
+        except (RegradeNoCompletedCall, RegradeNoCalls) as refused:
+            return refuse(
+                "rerun_evals_no_completed_call",
+                str(refused) or NO_COMPLETED_CALL_MESSAGE,
+                status.HTTP_400_BAD_REQUEST,
+            )
+        except RegradeAlreadyRunning:
+            if bare_rerun:
+                return refuse(
+                    "rerun_evals_already_running",
+                    "Grading is already running on this run.",
+                )
+            return Response(
+                EvalConfigUpdateResponseSerializer(
+                    {
+                        **response_ids,
+                        "message": (
+                            "Evaluation config updated. Grading is already running "
+                            "on this run, so this change grades the next time evals "
+                            "run."
+                        ),
+                    }
+                ).data,
+                status=status.HTTP_200_OK,
+            )
+        except HostedHarnessError as exc:
+            # The run's credit headroom moved between the preflight and the
+            # re-grade (run_limit_reached), or spend could not be read. Nothing
+            # was queued. An edit is already saved, so say so instead of
+            # reporting a failed update.
+            if bare_rerun:
+                return refuse(exc.code, exc.message, exc.status_code)
+            logger.info(
+                "eval_edit_regrade_refused",
+                code=exc.code,
+                run_test_id=str(run_test.id),
+                test_execution_id=execution_id,
+            )
+            return Response(
+                EvalConfigUpdateResponseSerializer(
+                    {
+                        **response_ids,
+                        "message": (
+                            "Evaluation config updated. Grading did not start: "
+                            f"{exc.message}"
+                        ),
+                    }
+                ).data,
+                status=status.HTTP_200_OK,
+            )
+        except RegradeDispatchFailed as dispatch_failed:
+            if bare_rerun:
+                return refuse(
+                    "rerun_evals_dispatch_failed",
+                    "The re-grade may not have started: dispatch failed. "
+                    "The earlier results are back, and it is safe to retry.",
+                    status.HTTP_500_INTERNAL_SERVER_ERROR,
+                )
+            return Response(
+                EvalConfigUpdateResponseSerializer(
+                    {
+                        **response_ids,
+                        "message": (
+                            "Evaluation config updated. The re-grade may not have "
+                            "started: dispatch failed. The earlier results are back, "
+                            "and it is safe to retry."
+                        ),
+                        "call_execution_count": dispatch_failed.call_execution_count,
+                    }
+                ).data,
+                status=status.HTTP_200_OK,
+            )
+
+        message = (
+            "Rerun triggered successfully"
+            if bare_rerun
+            else "Evaluation config updated and rerun triggered successfully"
+        )
+        return Response(
+            EvalConfigUpdateResponseSerializer(
+                {
+                    **response_ids,
+                    "message": message,
+                    "call_execution_count": call_execution_count,
+                    "note": f"{call_execution_count} calls will be graded again",
+                }
+            ).data,
+            status=status.HTTP_200_OK,
+        )
 
     @validated_request(
         tags=["Run Tests - Eval Configs"],
@@ -6015,6 +6299,7 @@ class UpdateEvalConfigView(APIView):
             400: EvalErrorResponseSerializer,
             401: "Unauthorized",
             404: EvalErrorResponseSerializer,
+            409: EvalErrorResponseSerializer,
             500: EvalErrorResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -6036,18 +6321,35 @@ class UpdateEvalConfigView(APIView):
 
             # Get the run test and verify it belongs to the user's organization
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             # Get the eval config and verify it belongs to the run test
             eval_config = get_object_or_404(
-                SimulateEvalConfig,
+                SimulateEvalConfig.objects.select_related("eval_template"),
                 id=eval_config_id,
                 run_test=run_test,
                 deleted=False,
             )
 
             run = validated.get("run", False)
+            bare_rerun = run and not (set(validated) - self._NOT_AN_EDIT)
+            harness_run = is_harness_run_test(run_test.id)
+            eval_name = eval_config.name or "This evaluation"
+
+            refusal = harness_column_refusal(
+                eval_config, harness_run=harness_run, bare_rerun=bare_rerun
+            )
+            if refusal is not None:
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT, refusal, code=HARNESS_RESULT_COLUMN
+                )
+
+            had_mapping = has_own_mapping(eval_config)
             # The config as it stands before this edit, kept beside a verdict
             # the rerun replaces. It need not be what graded that verdict: an
             # earlier edit saved without run changed the config and kept the
@@ -6057,56 +6359,133 @@ class UpdateEvalConfigView(APIView):
             # one is neither saved nor graded, as the environments API refuses
             # it. Asked before the save, so a refusal writes nothing.
             artifact_level = harness_artifact_level(run_test.id)
-            eval_name = eval_config.name or "This evaluation"
-            harness_run = is_harness_run_test(run_test.id)
-            had_own_mapping = has_own_mapping(eval_config)
-            if harness_run and _is_harness_owned_eval_config(eval_config):
-                return self._gm.bad_request(
-                    f"{eval_name} is set by the harness and can't be edited here."
-                )
 
-            def keeps_what_it_reads(edited):
-                if harness_run and had_own_mapping and not has_own_mapping(edited):
-                    raise EvalConfigEditRefused(
-                        f"{eval_name} needs at least one input mapped"
-                    )
-                if run or "mapping" in validated:
-                    require_recording_if_mapped(
-                        eval_name, edited.mapping, artifact_level
-                    )
-
-            try:
-                update_eval_config(
-                    eval_config,
-                    validated,
-                    organization=user_organization,
-                    workspace=getattr(request, "workspace", None),
-                    before_save=keeps_what_it_reads,
-                )
-            except (EvalConfigEditRefused, EvalSelectionRefused) as refused:
-                return self._gm.bad_request(str(refused))
-
-            # If run is True, trigger rerun on the specified test execution
-            # (Phase 0.2: test_execution_id required check moved to EvalConfigUpdateRequestSerializer.validate())
+            test_execution: TestExecution | None = None
             if run:
-                test_execution_id = validated.get("test_execution_id")
-
-                # Get the specific test execution and verify it belongs to the run_test
                 test_execution = get_object_or_404(
-                    TestExecution,
-                    id=test_execution_id,
+                    user_executions(),
+                    id=validated.get("test_execution_id"),
                     run_test=run_test,
                 )
+                if harness_run:
+                    from simulate.services.hosted_harness import HostedHarnessError
 
-                # Verify test execution is COMPLETED
-                if test_execution.status not in [
+                    try:
+                        # One unit per completed call for this eval, plus the
+                        # tool-call eval when the run test grades it, as
+                        # regrade_run_evals counts them below.
+                        preflight_harness_regrade(
+                            test_execution,
+                            evals_per_call=(
+                                2 if run_test.enable_tool_evaluation else 1
+                            ),
+                            organization_id=run_test.organization_id,
+                        )
+                    except HostedHarnessError as exc:
+                        return self._regrade_refusal(
+                            run_test,
+                            test_execution,
+                            exc.code,
+                            exc.message,
+                            exc.status_code,
+                        )
+                    except RegradeStillFinishing as still_finishing:
+                        return self._regrade_refusal(
+                            run_test,
+                            test_execution,
+                            "rerun_evals_still_finishing",
+                            str(still_finishing),
+                        )
+                    except RegradeRunNotCompleted as not_completed:
+                        return self._regrade_refusal(
+                            run_test,
+                            test_execution,
+                            "rerun_evals_run_not_completed",
+                            str(not_completed),
+                        )
+                    except RegradeNoCompletedCall as no_completed_call:
+                        return self._regrade_refusal(
+                            run_test,
+                            test_execution,
+                            "rerun_evals_no_completed_call",
+                            str(no_completed_call),
+                            status.HTTP_400_BAD_REQUEST,
+                        )
+                elif test_execution.status not in [
                     TestExecution.ExecutionStatus.COMPLETED,
                     TestExecution.ExecutionStatus.CANCELLED,
                     TestExecution.ExecutionStatus.FAILED,
                 ]:
-                    return self._gm.bad_request(
-                        "Only test executions with COMPLETED, CANCELLED, or FAILED status can have evaluations rerun"
+                    return self._regrade_refusal(
+                        run_test,
+                        test_execution,
+                        "rerun_evals_run_not_completed",
+                        "Only test executions with COMPLETED, CANCELLED, or FAILED status can have evaluations rerun",
                     )
+
+            if bare_rerun:
+                if harness_run and regrade_mapping(eval_config) is None:
+                    return self._gm.bad_request(
+                        f"{eval_name} needs at least one input mapped"
+                    )
+                try:
+                    require_recording_if_mapped(
+                        eval_name,
+                        regrade_mapping(eval_config) or eval_config.mapping
+                        if harness_run
+                        else eval_config.mapping,
+                        artifact_level,
+                    )
+                except EvalSelectionRefused as refused:
+                    return self._gm.bad_request(str(refused))
+            else:
+                keep_mapping = (
+                    keeps_own_mapping(eval_name)
+                    if harness_run and had_mapping
+                    else None
+                )
+
+                def before_save(edited):
+                    if keep_mapping is not None:
+                        keep_mapping(edited)
+                    if harness_run and run and regrade_mapping(edited) is None:
+                        raise EvalConfigEditRefused(
+                            f"{eval_name} needs at least one input mapped"
+                        )
+                    if run or "mapping" in validated:
+                        require_recording_if_mapped(
+                            eval_name,
+                            regrade_mapping(edited) or edited.mapping
+                            if harness_run and run
+                            else edited.mapping,
+                            artifact_level,
+                        )
+
+                try:
+                    update_eval_config(
+                        eval_config,
+                        validated,
+                        organization=user_organization,
+                        workspace=getattr(request, "workspace", None),
+                        before_save=before_save,
+                    )
+                except (EvalConfigEditRefused, EvalSelectionRefused) as refused:
+                    return self._gm.bad_request(str(refused))
+
+            # If run is True, trigger rerun on the specified test execution
+            if test_execution is not None:
+                if harness_run:
+                    return self._regrade_on_harness_run(
+                        run_test,
+                        test_execution,
+                        eval_config,
+                        user=request.user,
+                        artifact_level=artifact_level,
+                        definition_before_edit=definition_before_edit,
+                        bare_rerun=bare_rerun,
+                    )
+
+                test_execution_id = validated.get("test_execution_id")
 
                 # Only finished calls are graded; failed or cancelled ones have
                 # nothing to evaluate.
@@ -6187,12 +6566,43 @@ class UpdateEvalConfigView(APIView):
                 status=status.HTTP_200_OK,
             )
 
+        except Http404:
+            return self._gm.not_found("Run test or evaluation config not found")
         except Exception as e:
             logger.exception(f"Error in updating the evaluation config: {str(e)}")
             traceback.print_exc()
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_UPDATE_EVALUATION_AND_PROCESS")
             )
+
+
+_COVERED_SCENARIO_COUNT_CACHE_TTL_SECONDS = 300
+_COVERED_SCENARIO_COUNT_CACHE_PREFIX = "simulate:covered_scenario_count:v1"
+
+
+def _covered_scenario_count_cache_key(
+    run_test_id: Any,
+    *,
+    execution_count: int,
+    max_id: Any,
+    max_created_at: Any,
+    max_updated_at: Any,
+    total_scenarios_sum: int = 0,
+) -> str:
+    created_ts = (
+        max_created_at.isoformat()
+        if hasattr(max_created_at, "isoformat")
+        else str(max_created_at or "")
+    )
+    updated_ts = (
+        max_updated_at.isoformat()
+        if hasattr(max_updated_at, "isoformat")
+        else str(max_updated_at or "")
+    )
+    return (
+        f"{_COVERED_SCENARIO_COUNT_CACHE_PREFIX}:"
+        f"{run_test_id}:{execution_count}:{max_id or ''}:{created_ts}:{updated_ts}:{total_scenarios_sum}"
+    )
 
 
 def _covered_scenario_count(run_test) -> int:
@@ -6203,15 +6613,54 @@ def _covered_scenario_count(run_test) -> int:
     so they would count as a single scenario. Runs without keys are native
     runs, where each entry in ``scenario_ids`` is a scenario of its own.
     """
-    covered: set[str] = set()
-    rows = (
-        user_executions()
-        .filter(run_test=run_test)
-        .values_list("scenario_ids", "execution_metadata__selected_scenario_keys")
+    qs = user_executions().filter(run_test=run_test)
+    watermark = qs.aggregate(
+        execution_count=Count("id"),
+        max_id=Max(Cast("id", TextField())),
+        max_created_at=Max("created_at"),
+        max_updated_at=Max("updated_at"),
+        total_scenarios_sum=Coalesce(Sum("total_scenarios"), 0),
     )
+    execution_count = int(watermark.get("execution_count") or 0)
+    if execution_count == 0:
+        return 0
+
+    run_test_id = getattr(run_test, "id", run_test)
+    cache_key = _covered_scenario_count_cache_key(
+        run_test_id,
+        execution_count=execution_count,
+        max_id=watermark.get("max_id"),
+        max_created_at=watermark.get("max_created_at"),
+        max_updated_at=watermark.get("max_updated_at"),
+        total_scenarios_sum=int(watermark.get("total_scenarios_sum") or 0),
+    )
+    try:
+        cached = cache.get(cache_key)
+    except Exception:  # noqa: BLE001 - cache lookup must fail open to DB computation
+        structlog.get_logger(__name__).warning(
+            "covered_scenario_count_cache_get_failed",
+            run_test_id=str(run_test_id),
+            exc_info=True,
+        )
+        cached = None
+    if isinstance(cached, int) and not isinstance(cached, bool):
+        return cached
+
+    covered: set[str] = set()
+    rows = qs.values_list("scenario_ids", "execution_metadata__selected_scenario_keys")
     for scenario_ids, keys in rows:
         covered.update(str(item) for item in (keys or scenario_ids or []))
-    return len(covered)
+    count = len(covered)
+
+    try:
+        cache.set(cache_key, count, timeout=_COVERED_SCENARIO_COUNT_CACHE_TTL_SECONDS)
+    except Exception:  # noqa: BLE001 - cache write failure must not break runs polling
+        structlog.get_logger(__name__).warning(
+            "covered_scenario_count_cache_set_failed",
+            run_test_id=str(run_test_id),
+            exc_info=True,
+        )
+    return count
 
 
 def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]:
@@ -6243,7 +6692,6 @@ def _execution_summaries(request, run_test, status_filter: str) -> Response:
             "id",
             "status",
             "created_at",
-            "execution_metadata",
             "agent_version__version_name",
         )
         .order_by("-created_at")
@@ -7499,9 +7947,11 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
 
                 optimiser = get_or_create_optimiser_for_test_execution(test_execution)
 
-                run = create_optimiser_run_for_test_execution(test_execution, optimiser)
+                run = create_optimiser_run_for_test_execution(
+                    test_execution, optimiser, prepare_input=False
+                )
 
-            if run:
+            if run and populate_optimiser_run_input(run, test_execution.id):
                 dispatch_optimiser_run(run, test_execution.id)
                 logger.info(
                     f"Created optimiser analysis run {run.id} for test execution {test_execution_id}"
@@ -7586,11 +8036,22 @@ def _create_rerun_call_execution(call_execution):
     """Create new CreateCallExecution for rerun"""
 
     # Get the original call data from metadata
+    from simulate.services.call_metadata_prompts import resolve_call_metadata_prompt
+
     call_metadata = call_execution.call_metadata or {}
-    phone_number = call_execution.phone_number
-    system_prompt = call_metadata.get("dynamic_prompt") or call_metadata.get(
-        "base_prompt", ""
+    exec_meta = (
+        getattr(call_execution.test_execution, "execution_metadata", None)
+        if call_execution.test_execution_id
+        else None
     )
+    phone_number = call_execution.phone_number
+    resolved_base_prompt = resolve_call_metadata_prompt(
+        call_metadata, "base_prompt", execution_metadata=exec_meta
+    )
+    resolved_dynamic_prompt = resolve_call_metadata_prompt(
+        call_metadata, "dynamic_prompt", execution_metadata=exec_meta
+    )
+    system_prompt = resolved_dynamic_prompt or resolved_base_prompt or ""
     voice_settings = call_metadata.get("voice_settings", {})
 
     metadata = {
@@ -7603,8 +8064,8 @@ def _create_rerun_call_execution(call_execution):
         "row_id": str(call_execution.row_id) if call_execution.row_id else None,
         "row_data": call_metadata.get("row_data", {}),
         "dataset_id": call_metadata.get("dataset_id"),
-        "base_prompt": call_metadata.get("base_prompt"),
-        "dynamic_prompt": call_metadata.get("dynamic_prompt"),
+        "base_prompt": resolved_base_prompt,
+        "dynamic_prompt": resolved_dynamic_prompt,
         "call_direction": call_metadata.get("call_direction", "inbound"),
         "user_assistant_id": call_metadata.get("user_assistant_id"),
         "user_phone_number": call_metadata.get("user_phone_number"),
@@ -7842,6 +8303,7 @@ class _PreparedEvalOnlyExecution:
     failed_reruns: list[dict[str, str]]
     snapshot_ids_by_call: dict[str, Any]
     stamped_at: Any = None
+    rerun_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -7924,12 +8386,22 @@ def _prepare_eval_only_rerun_for_execution(
                 if not calls:
                     return None
 
+                stamp_enabled = bool(
+                    getattr(
+                        django_settings,
+                        "EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED",
+                        False,
+                    )
+                )
+                rerun_id = new_eval_only_rerun_id(stamped_at) if stamp_enabled else None
+
                 successful_ids, failed_reruns, snapshot_ids_by_call = (
                     stage_eval_only_calls_locked(
                         calls,
                         rerun_eval_ids=rerun_eval_ids,
                         replacement=replacement,
                         now=stamped_at,
+                        rerun_id=rerun_id,
                     )
                 )
                 pre_rerun_status = locked_execution.status
@@ -7947,10 +8419,13 @@ def _prepare_eval_only_rerun_for_execution(
                 claim_token = str(uuid.uuid4())
                 exec_meta.pop("active_rerun_workflow_id", None)
                 exec_meta.pop("rerun_dispatch_failed", None)
-                exec_meta[EVAL_ONLY_CLAIM_KEY] = {
+                claim_payload: dict[str, Any] = {
                     "token": claim_token,
                     "claimed_at": stamped_at.isoformat(),
                 }
+                if rerun_id is not None:
+                    claim_payload["rerun_id"] = rerun_id
+                exec_meta[EVAL_ONLY_CLAIM_KEY] = claim_payload
                 locked_execution.execution_metadata = exec_meta
                 update_fields = ["execution_metadata"]
                 if pre_rerun_status != TestExecution.ExecutionStatus.RUNNING:
@@ -7967,6 +8442,7 @@ def _prepare_eval_only_rerun_for_execution(
                     failed_reruns=failed_reruns,
                     snapshot_ids_by_call=snapshot_ids_by_call,
                     stamped_at=stamped_at,
+                    rerun_id=rerun_id,
                 )
         except OperationalError as exc:
             if not _is_deadlock(exc):
@@ -7992,17 +8468,51 @@ def _assert_no_eval_only_rerun_in_progress(test_execution_id: Any) -> None:
             if isinstance(locked_execution.execution_metadata, dict)
             else {}
         )
-        active_wf = exec_meta.get("active_rerun_workflow_id")
         if (
             locked_execution.status == TestExecution.ExecutionStatus.EVALUATING
-            or has_active_eval_only_claim(exec_meta, now=timezone.now())
-            or (
-                locked_execution.status == TestExecution.ExecutionStatus.RUNNING
-                and isinstance(active_wf, str)
-                and active_wf.startswith("rerun-coord-eval-")
-            )
+            or has_active_eval_only_rerun(exec_meta, now=timezone.now())
         ):
             raise _EvalOnlyRerunAlreadyRunning()
+
+
+def _record_call_and_eval_dispatch_locked(
+    test_execution_id: Any,
+    *,
+    dispatch_error_message: str | None,
+    workflow_id: str | None,
+    merged: bool,
+) -> None:
+    with transaction.atomic():
+        locked_execution = (
+            TestExecution.objects.select_for_update()
+            .filter(id=test_execution_id)
+            .first()
+        )
+        if locked_execution is None:
+            return
+        now = timezone.now()
+        fresh_meta = (
+            dict(locked_execution.execution_metadata)
+            if isinstance(locked_execution.execution_metadata, dict)
+            else {}
+        )
+        eval_only_active = has_active_eval_only_rerun(fresh_meta, now=now)
+        update_fields = ["execution_metadata", "updated_at"]
+        if dispatch_error_message:
+            fresh_meta["rerun_dispatch_failed"] = dispatch_error_message
+            if not eval_only_active:
+                locked_execution.status = TestExecution.ExecutionStatus.FAILED
+                locked_execution.picked_up_by_executor = False
+                update_fields.extend(["status", "picked_up_by_executor"])
+        else:
+            fresh_meta.pop("rerun_dispatch_failed", None)
+            locked_execution.status = TestExecution.ExecutionStatus.RUNNING
+            locked_execution.picked_up_by_executor = True
+            update_fields.extend(["status", "picked_up_by_executor"])
+            if not merged and workflow_id and not eval_only_active:
+                fresh_meta["active_rerun_workflow_id"] = workflow_id
+        locked_execution.execution_metadata = fresh_meta
+        locked_execution.save(update_fields=update_fields)
 
 
 def _has_open_grading_calls(test_execution_id: Any, *, stamped_at: Any) -> bool:
@@ -8065,6 +8575,7 @@ def _complete_eval_only_rerun_dispatch(
     call_execution_ids: list[str],
     snapshot_ids: Mapping[str, Any],
     stamped_at: Any = None,
+    rerun_id: str | None = None,
 ) -> Literal["recorded", "cancelled", "superseded"]:
     workflow_id = rerun_result.get("workflow_id")
     outcome: Literal["recorded", "cancelled", "superseded"]
@@ -8152,7 +8663,7 @@ def _complete_eval_only_rerun_dispatch(
                 stopped = terminate_eval_only_rerun_workflow(
                     workflow_id,
                     call_execution_ids=call_execution_ids,
-                    rerun_id=rerun_result.get("rerun_id"),
+                    rerun_id=rerun_result.get("rerun_id") or rerun_id,
                     reason=restore_reason,
                 )
                 if not stopped:
@@ -8176,6 +8687,7 @@ def _complete_eval_only_rerun_dispatch(
             restore_reason,
             snapshot_ids=snapshot_ids,
             stamped_at=stamped_at,
+            rerun_id=rerun_id,
         )
 
         if outcome == "superseded":
@@ -8211,12 +8723,14 @@ def _rollback_eval_only_rerun_dispatch(
     *,
     snapshot_ids: Mapping[str, Any],
     stamped_at: Any = None,
+    rerun_id: str | None = None,
 ) -> None:
     restore_eval_only_rerun_state(
         call_execution_ids,
         dispatch_error_message,
         snapshot_ids=snapshot_ids,
         stamped_at=stamped_at,
+        rerun_id=rerun_id,
     )
     with transaction.atomic():
         locked_execution = (
@@ -8280,6 +8794,7 @@ def _dispatch_eval_only_rerun_for_execution(
                 workspace_id=workspace_id_str,
                 eval_only=True,
                 active_workflow_id=None,
+                rerun_id=prepared.rerun_id,
             )
         except Exception as dispatch_error:
             dispatch_error_message = str(dispatch_error)
@@ -8298,6 +8813,7 @@ def _dispatch_eval_only_rerun_for_execution(
                 dispatch_error_message,
                 snapshot_ids=prepared.snapshot_ids_by_call,
                 stamped_at=prepared.stamped_at,
+                rerun_id=prepared.rerun_id,
             )
         else:
             outcome = _complete_eval_only_rerun_dispatch(
@@ -8308,6 +8824,7 @@ def _dispatch_eval_only_rerun_for_execution(
                 call_execution_ids=successful_reruns,
                 snapshot_ids=prepared.snapshot_ids_by_call,
                 stamped_at=prepared.stamped_at,
+                rerun_id=prepared.rerun_id,
             )
             if outcome == "recorded":
                 logger.info(
@@ -8642,7 +9159,7 @@ class CallExecutionRerunView(APIView):
                         rerun_calls_in_run,
                     )
 
-                    rerun_ids = [call.id for call in call_executions]
+                    rerun_ids = list(call_executions.values_list("id", flat=True))
                     try:
                         rerun_calls_in_run(test_execution, rerun_ids)
                     except HostedHarnessError as exc:
@@ -8833,10 +9350,6 @@ class CallExecutionRerunView(APIView):
                             error=dispatch_error_message,
                         )
 
-                    # Store workflow info in execution_metadata
-                    if not test_execution.execution_metadata:
-                        test_execution.execution_metadata = {}
-
                     if dispatch_error_message:
                         now = timezone.now()
                         CreateCallExecution.objects.filter(
@@ -8852,26 +9365,15 @@ class CallExecutionRerunView(APIView):
                             ),
                             updated_at=now,
                         )
-                        test_execution.status = TestExecution.ExecutionStatus.FAILED
-                        test_execution.picked_up_by_executor = False
-                        test_execution.execution_metadata["rerun_dispatch_failed"] = (
-                            dispatch_error_message
-                        )
-                    else:
-                        # Update status to RUNNING since Temporal is executing
-                        test_execution.status = TestExecution.ExecutionStatus.RUNNING
-                        test_execution.picked_up_by_executor = True
-                        test_execution.execution_metadata.pop(
-                            "rerun_dispatch_failed", None
-                        )
 
-                    # Store active workflow ID for merge strategy (only if new workflow started)
-                    if not dispatch_error_message and not rerun_result.get("merged"):
-                        test_execution.execution_metadata[
-                            "active_rerun_workflow_id"
-                        ] = rerun_result.get("workflow_id")
-
-                    test_execution.save()
+                    raw_wf_id = rerun_result.get("workflow_id")
+                    wf_id = raw_wf_id if isinstance(raw_wf_id, str) else None
+                    _record_call_and_eval_dispatch_locked(
+                        test_execution.id,
+                        dispatch_error_message=dispatch_error_message,
+                        workflow_id=wf_id,
+                        merged=bool(rerun_result.get("merged")),
+                    )
 
                     merged_info = " (merged)" if rerun_result.get("merged") else ""
                     logger.info(
@@ -9000,6 +9502,9 @@ class TestExecutionRerunView(APIView):
             with transaction.atomic():
                 if call_ids_to_delete_transcripts:
                     CallTranscript.objects.filter(
+                        call_execution_id__in=call_ids_to_delete_transcripts
+                    ).delete()
+                    ChatMessageModel.objects.filter(
                         call_execution_id__in=call_ids_to_delete_transcripts
                     ).delete()
                     SDKPromptChatSend.objects.filter(
@@ -9447,29 +9952,15 @@ class TestExecutionRerunView(APIView):
                             ),
                             updated_at=now,
                         )
-                        test_execution.status = TestExecution.ExecutionStatus.FAILED
-                        test_execution.picked_up_by_executor = False
-                    else:
-                        # Update status only after workflow dispatch starts.
-                        test_execution.status = TestExecution.ExecutionStatus.RUNNING
-                        test_execution.picked_up_by_executor = True
 
-                    if not test_execution.execution_metadata:
-                        test_execution.execution_metadata = {}
-                    if not dispatch_error_message:
-                        test_execution.execution_metadata.pop(
-                            "rerun_dispatch_failed", None
-                        )
-                    if not dispatch_error_message and not rerun_result.get("merged"):
-                        test_execution.execution_metadata[
-                            "active_rerun_workflow_id"
-                        ] = rerun_result.get("workflow_id")
-                    if dispatch_error_message:
-                        test_execution.execution_metadata["rerun_dispatch_failed"] = (
-                            dispatch_error_message
-                        )
-
-                    test_execution.save()
+                    raw_wf_id = rerun_result.get("workflow_id")
+                    wf_id = raw_wf_id if isinstance(raw_wf_id, str) else None
+                    _record_call_and_eval_dispatch_locked(
+                        test_execution.id,
+                        dispatch_error_message=dispatch_error_message,
+                        workflow_id=wf_id,
+                        merged=bool(rerun_result.get("merged")),
+                    )
 
                     merged_info = " (merged)" if rerun_result.get("merged") else ""
                     logger.info(
@@ -9670,6 +10161,8 @@ class RunNewEvalsOnTestExecutionView(APIView):
             if eval_configs.count() != len(eval_config_ids):
                 return self._gm.bad_request(eval_config_not_found)
 
+            from simulate.services.hosted_harness import HostedHarnessError
+
             try:
                 call_execution_count = regrade_run_evals(
                     run_test,
@@ -9700,6 +10193,8 @@ class RunNewEvalsOnTestExecutionView(APIView):
                     status.HTTP_409_CONFLICT,
                     "Grading is already running on this run.",
                 )
+            except HostedHarnessError as exc:
+                return Response(exc.as_dict(), status=exc.status_code)
             except RegradeDispatchFailed as dispatch_failed:
                 # The runs and calls are back as they were, so the page can
                 # offer a retry instead of an error.

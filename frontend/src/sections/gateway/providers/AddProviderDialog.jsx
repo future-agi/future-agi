@@ -881,9 +881,14 @@ const AddProviderDialog = ({
     savedDestination.current = null;
   };
 
-  const handleClose = () => {
+  const closeDialog = () => {
     resetForm();
     onClose();
+  };
+
+  const handleClose = () => {
+    if (updateProvider.isPending) return;
+    closeDialog();
   };
 
   const handleProviderChange = (newName) => {
@@ -1238,7 +1243,7 @@ const AddProviderDialog = ({
           }
           // A partial model save needs an explicit visible notice, not an
           // unqualified success followed by a closed dialog.
-          if (!dropped) handleClose();
+          if (!dropped) closeDialog();
         },
         onError: (err) => {
           enqueueSnackbar(
@@ -1794,6 +1799,7 @@ const AddProviderDialog = ({
                 sx={{ mb: 1 }}
                 action={
                   <Button
+                    variant="outlined"
                     color="inherit"
                     onClick={() => loadSavedModels(provider.name)}
                   >
@@ -2137,7 +2143,9 @@ const AddProviderDialog = ({
           borderColor: "divider",
         }}
       >
-        <Button onClick={handleClose}>Cancel</Button>
+        <Button onClick={handleClose} disabled={updateProvider.isPending}>
+          Cancel
+        </Button>
         {/* Held for the states a click could never get past. Each is explained
             on its own field, and each has a way out — pick or type a model, or
             enter a key that lists them. */}

@@ -181,6 +181,7 @@ const WORKFLOWS = {
       "plan",
       "test",
       "saml-multiworker",
+      "owned-session",
       "migrated-database",
       "agentic-eval",
       "extended-overlay",
@@ -211,6 +212,7 @@ const WORKFLOWS = {
     elsewhere: {
       timings: "github.event_name == 'push'",
       "contract-drift": "github.event_name == 'push'",
+      "released-migrations-dev": "github.event_name == 'push'",
       // The release gate's forced full run (release-images.yml backend_tests).
       certification: "inputs.scope == 'full'",
       "queue-pool": "github.event_name == 'merge_group'",
@@ -698,6 +700,7 @@ test("Backend Tests Pass fails when the plan selected suites that were skipped",
         "collection",
         "terminal-parity",
         "saml-multiworker",
+        "owned-session",
         "migrated-database",
         "agentic-eval",
         "attachment-schema-isolated",

@@ -46,6 +46,9 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "rl_billing_preflight",
         "run_standalone_temporal_worker",
         "start_temporal_worker",
+        # Dedicated single-slot worker for the opt-in Vapi recording backfill
+        # queue; like start_temporal_worker it only polls Temporal.
+        "start_vapi_backfill_worker",
         # Trajectory store checks (tracer/management/commands). Neither writes
         # Postgres, ClickHouse or Redis.
         # SELECT-only, readonly=2 (trajectory_preflight.open_readonly_executor);
@@ -71,6 +74,11 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
+        # Starts/steers the resumable Vapi recording backfill workflow.
+        "backfill_vapi_minimal",
+        # Re-stamps the project of trace_session queue items left NULL when
+        # ClickHouse was unreachable during 0117; safe to re-run.
+        "rebackfill_queueitem_session_project",
         "ingest_alk_local_run",
         # Helm bootstrap Job: migrate, seeds, ClickHouse schema, CDC, schedules.
         "bootstrap_install",
@@ -88,6 +96,13 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "integrations_reencrypt",
         "migrate",
         "seal_org_api_keys",
+        "retire_organization_keys",
+        "hard_erase_member",
+        "hard_erase_organization",
+        "offboard_organization_member",
+        "restart_demo_seeding",
+        "replace_unedited_demo_rows",
+        "seed_demo_workspace",
         "omega_hub_import_official",
         "omega_hub_ensure_official_publisher",
         "omega_hub_outbox",
@@ -134,6 +149,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # collector scrape in Redis (SET traj:canary:collectors with a TTL),
         # and it posts alerts to Slack.
         "trajectory_canary_report",
+        # Launch waitlist: deploy reconcile after migrate, and the operator switch.
+        "waitlist",
+        "waitlist_reconcile",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:
@@ -315,14 +333,15 @@ def _is_uuid(value: str) -> bool:
 
 
 def _seal_org_api_keys_read_only(options: list[str]) -> bool:
-    """Permit read-only ``seal_org_api_keys --status`` / ``--dry-run`` inspections."""
-    if not any(tok in {"--status", "--dry-run"} for tok in options):
+    """Permit read-only ``seal_org_api_keys --status`` / ``--dry-run`` / ``--check`` inspections."""
+    read_only_flags = {"--status", "--dry-run", "--check"}
+    if not any(tok in read_only_flags for tok in options):
         return False
     index = 0
     while index < len(options):
         token = options[index]
         following = options[index + 1] if index + 1 < len(options) else ""
-        if token in {"--status", "--dry-run"}:
+        if token in read_only_flags:
             index += 1
         elif (
             token in {"--database", "--batch-size"}
@@ -420,6 +439,10 @@ def guarded_management_command(argv: list[str]) -> str | None:
         and _ledger_legacy_backfill_repair_read_only(argv[argv.index(command) + 1 :])
     ):
         return None
+    if command == "replace_unedited_demo_rows":
+        # The bare dry run prints counts only: it locks no row and writes nothing.
+        if argv[argv.index(command) + 1 :] == ["--dry-run"]:
+            return None
     if command == "migrate":
         # Django 5.1 runs --prune before the --check exit. Permit only this
         # closed check-only form, not arbitrary options containing --check.

@@ -38,6 +38,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
     create_selected_harness_run,
+    execution_manifest_for_job,
     job_pins,
     resolve_run_pins,
 )
@@ -88,7 +89,7 @@ def _ready(environment, agent_version_id, environment_version, suite_version):
     from tfc.utils import storage_client
 
     runtime = _runtime(agent_version_id)
-    object_key = f"bundles/{uuid.uuid4().hex}.tar.gz"
+    object_key = f"harness-bundles/{uuid.uuid4().hex}.tar.gz"
     # A ready bundle's archive is stored; readiness reads it before a run.
     storage_client._client.objects[object_key] = archives.pack_archive({})
     row, _ = HarnessAssembledBundle._base_manager.update_or_create(
@@ -632,7 +633,7 @@ class TestPickedRun:
         assert metadata["assembly"]["cached"] is True
         assert metadata["assembly"]["defaults"] is False
         assert metadata["selected_scenario_keys"] == [ONLY_IN_S1]
-        assert [entry["scenario_key"] for entry in metadata["execution_manifest"]] == [
+        assert [entry["scenario_key"] for entry in execution_manifest_for_job(run)] == [
             ONLY_IN_S1
         ]
 

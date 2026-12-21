@@ -187,6 +187,26 @@ describe("classifySaveChanges", () => {
     expect(research.added).toBeGreaterThan(0);
     expect(research.removed).toBe(0);
   });
+
+  it("counts per-node lines for each node when two share a name", () => {
+    const previous = snapshot([
+      node("a", "Twin", { prompt: "same" }),
+      node("b", "Twin", { prompt: "old second" }),
+    ]);
+    const current = snapshot([
+      node("a2", "Twin", { prompt: "same" }),
+      node("b2", "Twin", { prompt: "new second prompt" }),
+    ]);
+    const result = classifySaveChanges({
+      previousSnapshot: previous,
+      currentSnapshot: current,
+    });
+    const twins = result.perNode.filter((row) => row.name === "Twin");
+    expect(twins).toHaveLength(2);
+    const changed = twins.filter((row) => row.added || row.removed);
+    expect(changed).toHaveLength(1);
+    expect(changed[0].id).toBe("b2");
+  });
 });
 
 describe("definition document", () => {

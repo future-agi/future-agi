@@ -25,6 +25,21 @@ from simulate.services.harness_source_writer import (
 )
 from simulate.services.harness_versioning import archives, assembly, drafts, versions
 from simulate.services.hosted_harness import HostedHarnessError, default_pair_unsealed
+from simulate.utils.websocket_notifications import (
+    EnvironmentUpdateResource,
+    schedule_environment_update,
+)
+
+
+def _notify_generation_state(review: HarnessSourceReview, state: str) -> None:
+    schedule_environment_update(
+        organization_id=review.organization_id,
+        workspace_id=review.workspace_id,
+        resource=EnvironmentUpdateResource.SOURCE_GENERATION,
+        environment_id=review.owner_id,
+        review_id=review.id,
+        state=state,
+    )
 
 
 def _conflict():
@@ -103,9 +118,17 @@ def dispatch(identifier, *, attempt=None):
             dispatch_timeout_seconds=30,
         )
     except (OSError, RuntimeError, TemporalError):
-        Generation.objects.filter(pk=identifier, state=Generation.State.QUEUED).update(
-            state=Generation.State.FAILED, error=_DISPATCH_ERROR
-        )
+        failed = Generation.objects.filter(
+            pk=identifier, state=Generation.State.QUEUED
+        ).update(state=Generation.State.FAILED, error=_DISPATCH_ERROR)
+        if failed:
+            row = (
+                Generation.objects.select_related("review")
+                .filter(pk=identifier)
+                .first()
+            )
+            if row is not None:
+                _notify_generation_state(row.review, Generation.State.FAILED)
         return False
     return True
 
@@ -249,9 +272,10 @@ def reserve(row, user, *, refuse_unsaved_edits=False):
         },
     )
     if job.state == Generation.State.FAILED and job.error == _DISPATCH_ERROR:
-        Generation.objects.filter(
+        if Generation.objects.filter(
             pk=job.pk, state=job.state, error=_DISPATCH_ERROR
-        ).update(state=Generation.State.QUEUED, error="")
+        ).update(state=Generation.State.QUEUED, error=""):
+            _notify_generation_state(row, Generation.State.QUEUED)
         job.refresh_from_db()
     if job.state == Generation.State.QUEUED:
         transaction.on_commit(lambda: dispatch(job.id))
@@ -553,7 +577,7 @@ def _seal(
         or metadata.get("reviewed_source") != pin
         or split.sealed.get("environment-bundle/reviewed-source.json")
         != sources._canonical(pin)
-        or metadata.get("sealed_from") != drafts.sealed_from(output)
+        or not drafts.stamp_matches(metadata.get("sealed_from"), output)
     ):
         raise _unsealed()
     return archives.pack_archive(output), digest
@@ -813,6 +837,8 @@ def process(generation_id, *, retry_available=False) -> dict:
     claimed = Generation.objects.filter(
         pk=job.pk, state=Generation.State.QUEUED
     ).update(state=Generation.State.RUNNING, error="", result={})
+    if claimed:
+        _notify_generation_state(job.review, Generation.State.RUNNING)
     if not claimed:
         job.refresh_from_db()
         if job.state != Generation.State.RUNNING:
@@ -858,7 +884,8 @@ def process(generation_id, *, retry_available=False) -> dict:
         retryable = not isinstance(exc, HostedHarnessError) or exc.retryable
         running = Generation.objects.filter(pk=job.pk, state=Generation.State.RUNNING)
         if retryable and retry_available:
-            running.update(state=Generation.State.QUEUED, error="")
+            if running.update(state=Generation.State.QUEUED, error=""):
+                _notify_generation_state(job.review, Generation.State.QUEUED)
             raise
         state = (
             Generation.State.STALE
@@ -871,7 +898,8 @@ def process(generation_id, *, retry_available=False) -> dict:
             updates["result"] = {BEFORE_GENERATION: True}
         if not retryable:
             updates["writer_output"] = None
-        running.update(**updates)
+        if running.update(**updates):
+            _notify_generation_state(job.review, state)
         if retryable:
             raise
     job.refresh_from_db()

@@ -35,6 +35,8 @@ from rest_framework.exceptions import (
 )
 from rest_framework.response import Response
 
+from accounts.api_key_policy import APIKeyRetired, reject_if_retired
+from accounts.key_scopes import refuse_scoped_key_request
 from accounts.models import AuthScopeRevision, OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -61,6 +63,7 @@ from accounts.services.scope_selection import (
     selection_denied,
 )
 from accounts.services.workspace_membership import create_workspace_membership
+from accounts.waitlist.gate import enforce_waitlist_gate
 from tfc.constants.levels import Level
 from tfc.constants.roles import RolePermissions
 from tfc.ee_gating import is_oss
@@ -82,6 +85,10 @@ from tfc.utils.error_codes import get_error_message
 
 logger = structlog.get_logger(__name__)
 security_logger = structlog.get_logger("saml2_auth.security")
+# Cache-outage warnings of the auth rate limiter. They fire inside anonymous
+# login-form requests, so this logger is one of the auth-flow loggers whose
+# events drop the request identity (tfc.logging.processors.AUTH_FLOW_LOGGERS).
+rate_limit_logger = structlog.get_logger("accounts.auth_rate_limit")
 
 # Postgres or Redis being slow or down says nothing about a credential.
 INFRASTRUCTURE_ERRORS = (
@@ -398,7 +405,8 @@ def bearer_is_support_session(user, token: str) -> bool:
     if token_id is None:
         return True
     own_sign_in = (
-        AuthToken.objects.filter(id=token_id, user_id=user.pk)
+        AuthToken.objects.using("default")
+        .filter(id=token_id, user_id=user.pk)
         .exclude(auth_origin=SOS_ORIGIN)
         .exists()
     )
@@ -587,12 +595,18 @@ class APIKeyAuthentication(BaseAuthentication):
             )
 
             self._reject_if_expired(org_api_key)
+            reject_if_retired(org_api_key, request=request)
 
             self._refuse_key_type(request, org_api_key)
+            refuse_scoped_key_request(request, org_api_key)
 
             # Validate that the API key has a valid organization
             if not org_api_key.organization:
                 raise AuthenticationFailed("API key has no organization")
+
+            # Before the enabled check: a gated org's disabled system key answers
+            # 403 waitlisted, and a key enabled by mistake is still refused.
+            enforce_waitlist_gate(request, org_api_key.organization)
 
             # Validate that the API key is enabled
             if not org_api_key.enabled:
@@ -818,6 +832,10 @@ class APIKeyAuthentication(BaseAuthentication):
         from accounts.middleware.require_2fa import enforce_org_2fa_for_request
 
         enforce_org_2fa_for_request(user, organization, request=request)
+
+        # Launch waitlist: the one gate for every auth class that calls this.
+        # Before workspace resolution, so a refused request writes nothing.
+        enforce_waitlist_gate(request, organization)
 
         # --- Step 2: Resolve workspace within that org ---
         workspace = self._get_requested_workspace(request, user, organization)
@@ -1392,14 +1410,18 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
             raise AuthenticationFailed("Invalid API key or secret key") from e
 
         self._reject_if_expired(org_api_key)
+        reject_if_retired(org_api_key, request=request)
 
         if not org_api_key.organization:
             raise AuthenticationFailed("API key has no organization")
+
+        enforce_waitlist_gate(request, org_api_key.organization)
 
         if not org_api_key.enabled:
             raise AuthenticationFailed("API key is disabled")
 
         self._refuse_key_type(request, org_api_key)
+        refuse_scoped_key_request(request, org_api_key)
 
         # Same resolution as the parent class, except a coding agent key, whose
         # user is null, is never accepted here.
@@ -1454,7 +1476,7 @@ class AuthMonitoringMiddleware:
                 "/accounts/signup/",
                 "/accounts/password-reset-initiate/",
             )
-            logger.warning(
+            rate_limit_logger.warning(
                 "auth_rate_limit_cache_unavailable",
                 component="auth_rate_limit",
                 fallback="service_unavailable" if limit_required else "not_throttled",
@@ -1480,7 +1502,7 @@ class AuthMonitoringMiddleware:
             except _CACHE_UNAVAILABLE_ERRORS as exc:
                 if _cache_transport_category(exc) is None:
                     raise
-                logger.warning(
+                rate_limit_logger.warning(
                     "auth_rate_limit_cache_unavailable",
                     component="auth_rate_limit",
                     fallback="not_refunded",
@@ -1914,8 +1936,10 @@ def decode_token(
                 ):
                     reload_user = "organization" not in user._state.fields_cache
                     if reload_user:
-                        user = User.objects.select_related("organization").get(
-                            pk=user.pk
+                        user = (
+                            User.objects.using("default")
+                            .select_related("organization")
+                            .get(pk=user.pk)
                         )
                     if reload_user or transport != "http":
                         token_cache.call(
@@ -1931,7 +1955,8 @@ def decode_token(
         if cache_data:
             token_cache.call("delete", cache_key)
         token_row = (
-            AuthToken.objects.filter(id=token_id)
+            AuthToken.objects.using("default")
+            .filter(id=token_id)
             .values(
                 "id",
                 "user_id",
@@ -1955,7 +1980,11 @@ def decode_token(
             credential = validate_saml_credential(
                 token_row, user_id, now=now, transport=transport
             )
-            user = User.objects.select_related("organization").get(id=user_id)
+            user = (
+                User.objects.using("default")
+                .select_related("organization")
+                .get(id=user_id)
+            )
             if touch and not _touch_live_token(
                 AuthToken.objects.filter(id=token_id, is_active=True),
                 now,
@@ -1990,17 +2019,19 @@ def decode_token(
             )
         if (
             token_row["auth_origin"] == SOS_ORIGIN
-            and not AuthToken.objects.filter(
-                id=token_row["id"], created_at__gte=_sos_session_cutoff(now)
-            ).exists()
+            and not AuthToken.objects.using("default")
+            .filter(id=token_row["id"], created_at__gte=_sos_session_cutoff(now))
+            .exists()
         ):
             # A read-only no-touch check refuses it but cleans nothing up.
             if touch:
                 AuthToken.objects.filter(id=token_row["id"]).update(is_active=False)
             raise AuthenticationFailed("Support session expired")
 
-        users = User.objects.select_related("organization").filter(
-            id=user_id, is_active=True
+        users = (
+            User.objects.using("default")
+            .select_related("organization")
+            .filter(id=user_id, is_active=True)
         )
         if not touch:
             user = users.get()
@@ -2284,16 +2315,17 @@ def _error_response(exc, context):
             pass
 
     if response is not None:
+        extra = None
+        if isinstance(exc, ViewerReadOnly) and exc.action:
+            extra = {"action": exc.action}
+        elif isinstance(exc, APIKeyRetired) and getattr(exc, "create_url", None):
+            extra = {"create_url": exc.create_url}
         response.data = build_error_envelope(
             response.data,
             status_code=response.status_code,
             code=exception_code(exc),
             details=error_details(response.data),
-            extra=(
-                {"action": exc.action}
-                if isinstance(exc, ViewerReadOnly) and exc.action
-                else None
-            ),
+            extra=extra,
         )
 
     return response

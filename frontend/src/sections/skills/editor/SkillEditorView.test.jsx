@@ -345,7 +345,7 @@ describe("skill editor", () => {
 
 vi.mock("src/sections/skills/tests/EditorTestsPanel", () => ({ default: (props) => {
   api.tests = props;
-  return <div>Editor tests<button onClick={async () => { api.testSnapshot = await props.onSave(); }}>Prepare test snapshot</button><button onClick={() => props.onImproveSelection({ sourceRunId: 'failed-run', caseId: 'case-id' })}>Improve selection</button></div>;
+  return <div>Editor tests<button onClick={async () => { api.testSnapshot = await props.onSave(); }}>Prepare test snapshot</button><button onClick={() => props.onImproveSelection({ sourceRunId: 'failed-run', caseId: 'case-id' })}>Improve selection</button>{props.onReviseFailures ? <button onClick={() => props.onReviseFailures({ sourceRunId: 'failed-run', caseIds: ['case-a', 'case-b'] })}>Revise failures</button> : null}</div>;
 } }));
 vi.mock("src/sections/skills/assist/AssistPanel", () => ({ default: (props) => {
   api.assist = props;
@@ -389,6 +389,35 @@ vi.mock("src/api/skills/testing", () => ({ useSkillV11Scope: () => ({ identity: 
    expect(api.assist.kind).toBe('description');
    expect(api.assist.sourceRunId).toBe('failed-run');
    expect(api.save).not.toHaveBeenCalled();
+ });
+
+ it('opens revision assistance from a run link with the failing test cases it names', async () => {
+   mount('/dashboard/skills/skill-id/edit?assist=revise&run=failed-run&cases=case-a,case-b');
+   await screen.findByText('Draft assistance: revise');
+   expect(api.assist.kind).toBe('revise');
+   expect(api.assist.sourceRunId).toBe('failed-run');
+   expect(api.assist.caseIds).toEqual(['case-a', 'case-b']);
+   expect(api.assist.draft.revision).toBe(4);
+   expect(api.save).not.toHaveBeenCalled();
+ });
+
+ it('hands the failing test cases chosen in editor Tests to revision assistance', async () => {
+   mount('/dashboard/skills/skill-id/edit?tab=tests');
+   fireEvent.click(await screen.findByRole('button', { name: 'Revise failures' }));
+   await screen.findByText('Draft assistance: revise');
+   expect(api.assist.kind).toBe('revise');
+   expect(api.assist.sourceRunId).toBe('failed-run');
+   expect(api.assist.caseIds).toEqual(['case-a', 'case-b']);
+   expect(api.save).not.toHaveBeenCalled();
+ });
+
+ it('neither offers revision nor opens it from a link when the workspace has assistance off', async () => {
+   api.assistEnabled = false;
+   mount('/dashboard/skills/skill-id/edit?tab=tests&assist=revise&run=failed-run&cases=case-a');
+   await screen.findByRole('button', { name: 'Improve selection' });
+   expect(api.tests.onReviseFailures).toBeUndefined();
+   expect(screen.queryByRole('button', { name: 'Revise failures' })).not.toBeInTheDocument();
+   expect(screen.queryByText('Draft assistance: revise')).not.toBeInTheDocument();
  });
 
  it('opens assistance from a failed run over unsaved edits without asking to leave', async () => {

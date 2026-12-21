@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { errorFeedLegSpecs, errorFeedSpecWeight, errorFeedSpecWeights, listEntitledErrorFeedSpecs } from '../lib/shard.ts';
+import { errorFeedLegSpecs, errorFeedSpecWeight, errorFeedSpecWeights, findUnrecognizedErrorFeedStackGuards, listEntitledErrorFeedSpecs } from '../lib/shard.ts';
 import { legManifest, reconcile, sanitizedFailure, wholeManifest } from './error-feed-receipt.mjs';
 
 const manifest = { 'one.spec.ts': ['CASE'] };
@@ -255,4 +255,36 @@ test('failed cases record only sanitized spec location and allowlisted matcher w
   assert.equal(sanitizedFailure({
     error: { location: { file: 'e2e/flows/error-feed/../../secret.ts' } },
   }), null);
+});
+
+test('checked-in e2e specs have no unrecognized E2E_STACK error-feed guards', () => {
+  assert.deepEqual(findUnrecognizedErrorFeedStackGuards(), []);
+});
+
+test('unrecognized E2E_STACK error-feed guards and unregistered licensed specs fail the gate', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'error-feed-guard-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const folder of ['flows/error-feed', 'flows/other', 'harness']) {
+    mkdirSync(join(dir, folder), { recursive: true });
+  }
+  const ordinary = 'flows/error-feed/slack.spec.ts';
+  writeFileSync(
+    join(dir, ordinary),
+    "test.skip(process.env.E2E_STACK === 'standalone', 'dist');\nconst meta = { area: 'error-feed' };\n",
+  );
+  const aliased = 'flows/error-feed/aliased-guard.spec.ts';
+  writeFileSync(
+    join(dir, aliased),
+    "const stack = process.env.E2E_STACK;\ntest.skip(stack !== 'error-feed', 'licensed only');\n",
+  );
+  assert.deepEqual(findUnrecognizedErrorFeedStackGuards(dir), [aliased]);
+  assert.throws(() => listEntitledErrorFeedSpecs(dir), /unrecognized E2E_STACK error-feed guard/);
+
+  unlinkSync(join(dir, aliased));
+  assert.deepEqual(findUnrecognizedErrorFeedStackGuards(dir), []);
+
+  const unregistered = 'flows/other/unregistered-licensed.spec.ts';
+  writeFileSync(join(dir, unregistered), "import { test } from '../../lib/error-feed-fixtures';\n");
+  assert.deepEqual(listEntitledErrorFeedSpecs(dir), [unregistered]);
+  assert.equal(wholeManifest({}, listEntitledErrorFeedSpecs(dir)), false);
 });

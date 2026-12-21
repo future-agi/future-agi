@@ -49,6 +49,7 @@ import { useCreateCompositeEval } from "../hooks/useCompositeEval";
 import FewShotExamples from "./FewShotExamples";
 import InstructionEditor from "./InstructionEditor";
 import LLMPromptEditor from "./LLMPromptEditor";
+import { deriveLlmInstructions } from "../utils/llmMessageInstructions";
 import OutputTypeConfig from "./OutputTypeConfig";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
@@ -56,6 +57,7 @@ import { buildCompositeChildConfigs } from "../Helpers/compositeRuntimeConfig";
 import { useCompositeChildrenUnionKeys } from "../hooks/useCompositeChildrenKeys";
 import CodeEvalEditor, { PYTHON_CODE_TEMPLATE } from "./CodeEvalEditor";
 import CompositeDetailPanel from "./CompositeDetailPanel";
+import { publishNameError, publishNameErrorOf } from "./createNameError";
 import CustomTagInput from "./CustomTagInput";
 import { getEvalTags } from "./evalTags";
 import { withPendingTag } from "./tagUtils";
@@ -333,6 +335,17 @@ function EvalCreateForm() {
 
   // --- Single eval state ---
   const [name, setName] = useState("");
+  const nameInputRef = useRef(null);
+  const [nameTouched, setNameTouched] = useState(false);
+  const [rejectedName, setRejectedName] = useState(null);
+  const nameError =
+    rejectedName?.value === name
+      ? rejectedName.message
+      : nameTouched && publishNameError(name);
+  useEffect(() => {
+    // Save can be far from the field. Ignore a refusal for a previous edit.
+    if (rejectedName?.value === name) nameInputRef.current?.focus();
+  }, [name, rejectedName]);
   const [evalType, setEvalType] = useState("agent");
   const [instructions, setInstructions] = useState("");
   const [code, setCode] = useState(PYTHON_CODE_TEMPLATE);
@@ -643,9 +656,7 @@ function EvalCreateForm() {
         evalType === "code"
           ? undefined
           : evalType === "llm"
-            ? instructions ||
-              messages.find((m) => m.role === "system")?.content ||
-              undefined
+            ? deriveLlmInstructions(messages) || instructions || undefined
             : instructions || undefined,
       code: evalType === "code" ? code : undefined,
       code_language: evalType === "code" ? codeLanguage : undefined,
@@ -663,9 +674,9 @@ function EvalCreateForm() {
       summary: evalType === "agent" ? summary : undefined,
       error_localizer_enabled: errorLocalizerActive,
       messages: evalType === "llm" ? messages : undefined,
-      // Send [] for LLM evals so the BE can persist a user-cleared list.
+      // Send [] for Agent and LLM evals so the BE can persist a user-cleared list.
       few_shot_examples:
-        evalType === "llm"
+        evalType === "agent" || evalType === "llm"
           ? fewShotExamples.map((ds) => ({ id: ds.id, name: ds.name }))
           : undefined,
       template_format: templateFormat,
@@ -873,6 +884,11 @@ function EvalCreateForm() {
       enqueueSnackbar("Evaluation saved successfully", { variant: "success" });
       navigate(`/dashboard/evaluations/${targetId}`);
     } catch (error) {
+      const message = publishNameErrorOf(error);
+      if (message) {
+        setRejectedName({ value: name, message });
+        return;
+      }
       enqueueSnackbar(
         getSafeActionErrorMessage(error, "Failed to save evaluation"),
         { variant: "error" },
@@ -1080,6 +1096,7 @@ function EvalCreateForm() {
       : "";
   const canSaveSingle =
     !!name.trim() &&
+    !nameError &&
     !jevBlockedReason &&
     (evalType === "code" ? !!code.trim() : singleHasInstructionVariables);
   const canSaveComposite = compositeName.trim() && selectedChildren.length > 0;
@@ -1201,9 +1218,11 @@ function EvalCreateForm() {
                   {/* Eval Name */}
                   <Box>
                     <Typography
+                      component="label"
+                      htmlFor="eval-create-name"
                       variant="body2"
                       fontWeight={600}
-                      sx={{ mb: 0.5 }}
+                      sx={{ display: "block", mb: 0.5 }}
                     >
                       Eval Name
                       <Box
@@ -1217,15 +1236,23 @@ function EvalCreateForm() {
                       fullWidth
                       size="small"
                       placeholder="Eg: Hallucination detector"
+                      id="eval-create-name"
+                      inputRef={nameInputRef}
+                      required
                       value={name}
-                      onChange={(e) =>
+                      onBlur={() => setNameTouched(true)}
+                      onChange={(e) => {
+                        setNameTouched(true);
+                        setRejectedName(null);
                         setName(
                           e.target.value
                             .toLowerCase()
                             .replace(/[^a-z0-9_-]/g, ""),
-                        )
-                      }
-                      helperText="Enter unique evaluation name"
+                        );
+                      }}
+                      error={!!nameError}
+                      helperText={nameError || "Enter unique evaluation name"}
+                      FormHelperTextProps={{ "aria-live": "polite" }}
                     />
                   </Box>
 
@@ -1331,8 +1358,7 @@ function EvalCreateForm() {
                         messages={messages}
                         onMessagesChange={(msgs) => {
                           setMessages(msgs);
-                          const sysMsg = msgs.find((m) => m.role === "system");
-                          if (sysMsg) setInstructions(sysMsg.content);
+                          setInstructions(deriveLlmInstructions(msgs));
                         }}
                         templateFormat={templateFormat}
                         onTemplateFormatChange={setTemplateFormat}
@@ -1342,14 +1368,17 @@ function EvalCreateForm() {
                         datasetJsonSchemas={datasetJsonSchemas}
                       />
 
-                      {/* Few-shot examples — dataset selector */}
-                      <FewShotExamples
-                        isJevModel={isJevModel}
-                        modelLabel={decisionLabel}
-                        selectedDatasets={fewShotExamples}
-                        onChange={setFewShotExamples}
-                      />
                     </>
+                  )}
+
+                  {/* Few-shot examples — shared dataset selector across Agents and LLM-As-A-Judge */}
+                  {(evalType === "agent" || evalType === "llm") && (
+                    <FewShotExamples
+                      isJevModel={isJevModel}
+                      modelLabel={decisionLabel}
+                      selectedDatasets={fewShotExamples}
+                      onChange={setFewShotExamples}
+                    />
                   )}
 
                   {/* Code tab — Monaco editor with Falcon AI */}
@@ -1839,6 +1868,8 @@ function EvalCreateForm() {
                     }
                   } else if (jevBlockedReason) {
                     saveDisabledReason = jevBlockedReason;
+                  } else if (nameError) {
+                    saveDisabledReason = nameError;
                   } else if (!name.trim()) {
                     saveDisabledReason =
                       "Give this evaluation a name before saving.";
