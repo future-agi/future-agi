@@ -11,41 +11,42 @@ finishes. Two windows made it launch a node it had already launched:
 The fake activities below keep exactly that database state, so each window is
 hit on every run instead of one run in three.
 
-IMPORTANT: run with -p no:xdist, like test_e2e_workflow.py.
+The tests need no database. They run on Temporal's time-skipping test server,
+the one Backend CI provides through TEMPORAL_TEST_SERVER.
 """
 
 import asyncio
+import os
 import uuid
 from collections import Counter
 from pathlib import Path
 
-import pytest
+import pytest_asyncio
 from temporalio import activity
 from temporalio.client import WorkflowHistory
+from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from tfc.temporal.agent_playground.types import ExecuteGraphInput
 from tfc.temporal.agent_playground.workflows import GraphExecutionWorkflow
 
-pytestmark = [pytest.mark.e2e, pytest.mark.xdist_group("temporal_e2e")]
-
 TASK_QUEUE = "test-agent-playground-launch-once"
 
-# node -> (seconds its activity takes, the nodes it needs)
-RACE_GRAPH = {
-    "fast": (0.05, []),
-    "slow_a": (0.6, []),
-    "slow_b": (0.6, []),
-}
-FAILING_GRAPH = {
-    "bad": (0.05, []),
-    "after": (0.05, ["bad"]),
-}
+# node -> the nodes it needs
+RACE_GRAPH = {"fast": [], "slow_a": [], "slow_b": []}
+FAILING_GRAPH = {"bad": [], "after": ["bad"]}
 # "skipme" is skipped on the first read, while "keep" runs.
-SKIP_GRAPH = {
-    "keep": (0.3, []),
-    "skipme": (0.05, []),
-}
+SKIP_GRAPH = {"keep": [], "skipme": []}
+
+
+@pytest_asyncio.fixture
+async def launch_environment():
+    options = {}
+    path = os.environ.get("TEMPORAL_TEST_SERVER")
+    if path:
+        options["test_server_existing_path"] = path
+    async with await WorkflowEnvironment.start_time_skipping(**options) as env:
+        yield env
 
 
 def _fake_activities(
@@ -55,20 +56,25 @@ def _fake_activities(
     fail_before_row=(),
     skip_first_read=(),
     stale_second_read=(),
+    stale_second_skip=(),
+    hold_until_second_read=(),
 ):
     """Activities over an in-memory "database" where a node is ready until it is done.
 
     A launched node is not marked as started anywhere, as when its activity is
     still waiting for a worker, so it stays ready until it finishes. A node in
-    `fail_before_row` returns FAILED without ever being recorded as done.
+    `fail_before_row` returns FAILED without ever being recorded as done. A node
+    in `hold_until_second_read` stays running until the second readiness read.
 
     The first readiness read reports `skip_first_read` as nodes to skip. The
-    second read is stale: it still offers `stale_second_read` as ready, as a
-    read served before the status write of the skip is visible.
+    second read is stale: it still offers `stale_second_read` as ready and
+    `stale_second_skip` as nodes to skip, as a read served before the status
+    write of the skip is visible.
     """
     node_ids = list(graph)
     done: set[str] = set()
     reads = 0
+    second_read = asyncio.Event()
 
     def not_settled(node_id):
         return node_id not in done and node_id not in skipped
@@ -90,12 +96,16 @@ def _fake_activities(
     async def get_ready(_input) -> dict:
         nonlocal reads
         reads += 1
+        if reads >= 2:
+            second_read.set()
         waiting = [n for n in node_ids if not_settled(n)]
         skip = []
         if reads == 1:
             skip = [(n, "upstream failed") for n in skip_first_read]
             waiting = [n for n in waiting if n not in skip_first_read]
-        ready = [n for n in waiting if all(d in done for d in graph[n][1])]
+        if reads == 2:
+            skip = [(n, "upstream failed") for n in stale_second_skip]
+        ready = [n for n in waiting if all(d in done for d in graph[n])]
         if reads == 2:
             ready += [n for n in stale_second_read if n not in ready]
         return {
@@ -114,7 +124,8 @@ def _fake_activities(
     async def execute_node(input) -> dict:
         node_id = input["node_id"]
         executions[node_id] += 1
-        await asyncio.sleep(graph[node_id][0])
+        if node_id in hold_until_second_read:
+            await asyncio.wait_for(second_read.wait(), timeout=30)
         if node_id in fail_before_row:
             return {"status": "FAILED", "node_id": node_id}
         done.add(node_id)
@@ -139,16 +150,14 @@ def _fake_activities(
     ]
 
 
-async def run_graph(env, graph, fail_before_row=(), **reads):
+async def run_graph(env, graph, **fakes):
     executions: Counter = Counter()
     skipped: list = []
     async with Worker(
         env.client,
         task_queue=TASK_QUEUE,
         workflows=[GraphExecutionWorkflow],
-        activities=_fake_activities(
-            graph, executions, skipped, fail_before_row, **reads
-        ),
+        activities=_fake_activities(graph, executions, skipped, **fakes),
         workflow_runner=UnsandboxedWorkflowRunner(),
     ):
         handle = await env.client.start_workflow(
@@ -168,10 +177,10 @@ async def run_graph(env, graph, fail_before_row=(), **reads):
 
 
 async def test_node_still_pending_when_a_neighbour_finishes_is_not_launched_again(
-    workflow_environment,
+    launch_environment,
 ):
     result, executions, _skipped, _handle = await run_graph(
-        workflow_environment, RACE_GRAPH
+        launch_environment, RACE_GRAPH, hold_until_second_read=("slow_a", "slow_b")
     )
 
     assert result.status == "SUCCESS", result.error
@@ -179,10 +188,10 @@ async def test_node_still_pending_when_a_neighbour_finishes_is_not_launched_agai
 
 
 async def test_node_whose_activity_fails_before_writing_a_row_is_launched_once(
-    workflow_environment,
+    launch_environment,
 ):
     result, executions, skipped, _handle = await run_graph(
-        workflow_environment, FAILING_GRAPH, fail_before_row={"bad"}
+        launch_environment, FAILING_GRAPH, fail_before_row={"bad"}
     )
 
     # It has no row, so the database still shows it ready; it is not run again.
@@ -193,16 +202,33 @@ async def test_node_whose_activity_fails_before_writing_a_row_is_launched_once(
 
 
 async def test_a_skipped_node_is_not_launched_when_a_stale_read_offers_it(
-    workflow_environment,
+    launch_environment,
 ):
     result, executions, skipped, _handle = await run_graph(
-        workflow_environment,
+        launch_environment,
         SKIP_GRAPH,
         skip_first_read=("skipme",),
         stale_second_read=("skipme",),
     )
 
     # The second read still offers the node it skipped; it is not run.
+    assert skipped == ["skipme"]
+    assert executions == Counter({"keep": 1})
+    assert result.status == "FAILED"
+
+
+async def test_a_skipped_node_offered_again_to_skip_is_marked_once(
+    launch_environment,
+):
+    result, executions, skipped, _handle = await run_graph(
+        launch_environment,
+        SKIP_GRAPH,
+        skip_first_read=("skipme",),
+        stale_second_skip=("skipme",),
+    )
+
+    # The stale second read lists the node to skip again; it is marked once and
+    # the sibling still runs to the end.
     assert skipped == ["skipme"]
     assert executions == Counter({"keep": 1})
     assert result.status == "FAILED"

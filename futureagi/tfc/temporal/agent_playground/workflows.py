@@ -230,12 +230,18 @@ class GraphExecutionWorkflow:
                     ready_result, "pending_node_ids", []
                 )
 
-                # Leave out the nodes this run has already launched or skipped
-                # (see the comment above the loop).  Behind a patch so a history
-                # recorded without the filter replays the way it ran.
+                # Leave out the nodes this run has already launched or skipped,
+                # from both lists (see the comment above the loop).  Behind a
+                # patch so a history recorded without the filter replays the way
+                # it ran.
                 if workflow.patched(_LAUNCH_ONCE_PATCH):
                     ready_node_ids = [
                         n for n in ready_node_ids if n not in launched_or_skipped
+                    ]
+                    skip_nodes = [
+                        (n, reason)
+                        for n, reason in skip_nodes
+                        if n not in launched_or_skipped
                     ]
 
                 # Mark skipped nodes
