@@ -31,7 +31,6 @@ from rest_framework.views import APIView
 
 from accounts.models import Organization
 from accounts.utils import get_request_organization
-from model_hub.utils.workspace_scope import request_organization
 from agentic_eval.core.utils.jinja_utils import (
     SpacedPlaceholderPositionError,
     SpacedPlaceholderUnclassifiableError,
@@ -151,6 +150,7 @@ from model_hub.utils.utils import (
     get_model_mode,
     remove_empty_text_from_messages,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.prompt_template import handle_media
 from model_hub.views.utils.utils import (
     sanitize_uuid_for_jinja,
@@ -3321,9 +3321,9 @@ class RetrieveRunPromptOptionsView(APIView):
                 model["is_available"] = provider_has_key.get(provider, False)
 
             # Get available tools for the organization
-            given_tools = Tools.objects.filter(
-                organization=organization
-            ).values("id", "name", "config", "config_type", "description")
+            given_tools = Tools.objects.filter(organization=organization).values(
+                "id", "name", "config", "config_type", "description"
+            )
             tools = []
             for tool in given_tools:
                 yaml_config = None
