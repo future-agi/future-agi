@@ -1951,7 +1951,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                     "provide the complete prompt configuration."
                                 )
                             if (
-                                not execution.is_draft
+                                not is_sdk
+                                and not execution.is_draft
                                 and prompt_updates[0]
                                 != execution.prompt_config_snapshot
                             ):
@@ -1977,7 +1978,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                     )
                                 version_to_run = execution.template_version
                                 forked_from_committed = True
-                            elif execution.is_draft:
+                            elif execution.is_draft or is_sdk:
                                 execution.prompt_config_snapshot = prompt_updates[0]
                                 update_fields.append("prompt_config_snapshot")
                         if not forked_from_committed:
