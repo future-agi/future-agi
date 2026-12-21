@@ -2,7 +2,6 @@ import hashlib
 import json
 import math
 import time
-from typing import Any
 
 import jinja2
 import structlog
@@ -15,6 +14,13 @@ from agentic_eval.core.llm.completion_result import (
     is_blank,
 )
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.eval_judge import (
+    PASS_FAIL_JUDGE_INSTRUCTIONS,
+    SCORE_JUDGE_INSTRUCTIONS,
+    choices_judge_instructions,
+    compute_eval_failure,
+    response_format_schema,
+)
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
     SpacedPlaceholderPositionError,
@@ -26,16 +32,11 @@ from agentic_eval.core.utils.jinja_utils import (
     replace_placeholders_literally,
 )
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
-from agentic_eval.core.utils.llm_payloads import (
-    choices_judge_instructions,
-    detect_and_build_media_blocks,
-    response_format_schema,
-)
+from agentic_eval.core.utils.llm_payloads import detect_and_build_media_blocks
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.score import clamp_unit_score
-from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
 from agentic_eval.core_evals.fi_evals.eval_type import LlmEvalTypeId
-from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult, EvalResult
+from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
@@ -130,7 +131,7 @@ def judge_model_params(raw) -> dict:
     return params
 
 
-class CustomPromptEvaluator(BaseEvaluator, LLM):
+class CustomPromptEvaluator(LLM):
     """
     This evaluator can be configured with custom examples and instructions.
     """
@@ -161,8 +162,9 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
         self._model = model
         self._effective_model = model
         self.system_template_value = ""  # Store the template value for use in messages
+        self._pass_threshold = float(kwargs.get("pass_threshold", 0.5))
         if kwargs.get("fractional_score") and output_type in ("score", "numeric"):
-            self._fractional_score_threshold = float(kwargs.get("pass_threshold", 0.5))
+            self._fractional_score_threshold = self._pass_threshold
             self.system_template_value = "a numeric fraction between 0 and 1"
         self._choices = choices
         self._multi_choice = multi_choice
@@ -215,50 +217,28 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
     def default_model(self):
         return self._model
 
-    @property
-    def metric_ids(self) -> list[str]:
-        return [LlmEvalTypeId.CUSTOM_PROMPT_EVAL.value]
-
-    @property
-    def required_args(self) -> list[str]:
-        # Required keys are template-specific and validated at runtime in _evaluate.
-        return []
-
-    @property
-    def examples(self):
-        return None
-
-    def run(self, **kwargs) -> BatchRunResult:
-        return LLM.run(self, **kwargs)
-
-    def run_batch(
-        self,
-        data: list[Any],
-        max_parallel_evals: int = 5,
-        upload_to_fi: bool = False,
-    ) -> BatchRunResult:
-        return LLM.run_batch(
-            self,
-            data,
-            max_parallel_evals=max_parallel_evals,
-            upload_to_fi=upload_to_fi,
-        )
-
-    def _run_batch_generator_async(
-        self, data: list[Any], max_parallel_evals: int
-    ) -> list[Any | None]:
-        return LLM._run_batch_generator_async(self, data, max_parallel_evals)
-
-    def _run_batch_generator(self, data: list[Any]):
-        return LLM._run_batch_generator(self, data)
-
     def to_config(self) -> dict | None:
         return {
             "eval_prompt": self.rule_prompt,
         }
 
+    def _determine_failure(self, result_value) -> bool:
+        threshold = getattr(self, "_fractional_score_threshold", None)
+        if threshold is None:
+            threshold = getattr(self, "_pass_threshold", 0.5)
+        return compute_eval_failure(
+            self._output_type,
+            result_value,
+            choices=getattr(self, "_choices", None),
+            choice_scores=getattr(self, "_choice_scores", None),
+            pass_threshold=threshold,
+            multi_choice=getattr(self, "_multi_choice", False),
+        )
+
     def is_failure(self, result) -> bool | None:
-        return bool(str(result).lower() == "fail")
+        if getattr(self, "_output_type", "Pass/Fail") == "Pass/Fail":
+            return bool(str(result).lower() == "fail")
+        return self._determine_failure(result)
 
     def _user_message(self, **kwargs) -> str:
         if "chat_history" in kwargs:
@@ -282,12 +262,7 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
         )
         if self._output_type == "Pass/Fail":
             self.system_template_value = "Pass/Fail"
-            return (
-                judge_preamble
-                + "You MUST return a JSON object with the following fields:\n"
-                "- result: Result must be either 'Pass' or 'Fail'.\n"
-                "- explanation: An explanation of why the result is Pass or Fail.\n"
-            )
+            return judge_preamble + PASS_FAIL_JUDGE_INSTRUCTIONS
         elif self._output_type in ("score", "numeric"):
             if self._fractional_score_threshold is not None:
                 return (
@@ -298,12 +273,7 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             self.system_template_value = (
                 "score in 0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0"
             )
-            return (
-                judge_preamble
-                + "You MUST return a JSON object with the following fields:\n"
-                "- result: A NUMERIC score between 0.0 and 1.0 in increments of 0.1. Do NOT return text labels.\n"
-                "- explanation: An explanation of the score.\n"
-            )
+            return judge_preamble + SCORE_JUDGE_INSTRUCTIONS
         elif self._output_type == "choices":
             self.system_template_value = "choices " + " ".join(self._choices)
             score_hint = ""
@@ -952,11 +922,7 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             "name": self.name,
             "display_name": self.display_name,
             "data": {"result": result_value},
-            "failure": (
-                result_value < self._fractional_score_threshold
-                if self._fractional_score_threshold is not None
-                else result_value == "Fail"
-            ),
+            "failure": self._determine_failure(result_value),
             "metadata": metadata,
             "reason": chat_completion_response_json["explanation"],
             "runtime": eval_runtime_ms,
