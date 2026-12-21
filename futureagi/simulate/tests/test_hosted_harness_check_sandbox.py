@@ -1211,3 +1211,244 @@ def test_a_replaced_sandbox_that_could_not_be_deleted_hands_off_to_detached_stop
     start.assert_called_once()
     assert len(storage.objects) == 1
     assert _names(inline, STOP) == [[str(ctx.conversation.id), "sandbox-live"]]
+
+
+def _checked_with_mid_check_message_and_agent_change(
+    organization, capture, monkeypatch, *, checkpoint=True, outcome="success"
+):
+    """Run a post-build check whose wanted agent changed mid-check while a person's
+    message waited in the queue; returns ``(ctx, person, turn)``."""
+    ctx = _checked(organization, capture)
+    monkeypatch.setattr(rebuild, "runs_as_wanted_agent", lambda _lease, _wanted: False)
+    queued: list[Message] = []
+
+    def queue_person():
+        queued.append(
+            enqueue_message(ctx.job, content="run next", client_request_id="p1")[1]
+        )
+
+    _turn(
+        ctx,
+        ctx.check,
+        checkpoint=checkpoint,
+        outcome=outcome,
+        before_end=queue_person,
+    )
+    assert _lease(ctx).state == Lease.State.EXPIRED
+    turn = HostedHarnessConversationEvent.no_workspace_objects.get(
+        conversation=ctx.conversation, sequence=ctx.turn_sequence
+    )
+    return ctx, queued[0], turn
+
+
+@pytest.mark.django_db
+def test_message_queued_during_changed_agent_check_is_not_abandoned_while_publishing(
+    organization, storage, inline, django_capture_on_commit_callbacks, monkeypatch
+):
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    ctx, person, turn = _checked_with_mid_check_message_and_agent_change(
+        organization, django_capture_on_commit_callbacks, monkeypatch
+    )
+    now = timezone.now()
+    turn_at = now - timedelta(seconds=60)
+    HostedHarnessConversationEvent.no_workspace_objects.filter(pk=turn.pk).update(
+        created_at=turn_at
+    )
+    Message.no_workspace_objects.filter(id=person.id).update(
+        created_at=now - timedelta(seconds=RUNTIME_GIVE_UP_SECONDS + 120)
+    )
+    Conversation.no_workspace_objects.filter(id=ctx.conversation.id).update(
+        updated_at=now - timedelta(seconds=RUNTIME_RETRY_BACKOFF_SECONDS + 5)
+    )
+    person.refresh_from_db()
+
+    assert rebuild.holds_conversation(_conversation(ctx)) is True
+    assert rebuild.waiting_since(_conversation(ctx), person) == turn_at
+
+    starts = []
+
+    def schedule(conversation_id):
+        assert conversation_id == str(ctx.conversation.id)
+        starts.append(_ensure(ctx)[1].called)
+
+    counts = recover_stalled_conversations(schedule)
+    assert (counts["restarted"], counts["abandoned"]) == (1, 0)
+    assert starts == [False]
+    assert _abandon_outstanding(ctx.conversation.id) == 0
+    person.refresh_from_db()
+    assert person.state == Message.State.QUEUED
+
+
+@pytest.mark.django_db
+def test_message_queued_during_changed_agent_check_starts_when_publish_never_settles_and_gives_up_after_margin(
+    organization, storage, inline, django_capture_on_commit_callbacks, monkeypatch
+):
+    ctx, person, turn = _checked_with_mid_check_message_and_agent_change(
+        organization, django_capture_on_commit_callbacks, monkeypatch
+    )
+    starts = []
+
+    def schedule(conversation_id):
+        assert conversation_id == str(ctx.conversation.id)
+        starts.append(_ensure(ctx)[1].called)
+
+    def sweep(after_turn, *, last_asked):
+        turn_at = timezone.now() - timedelta(seconds=after_turn)
+        HostedHarnessConversationEvent.no_workspace_objects.filter(pk=turn.pk).update(
+            created_at=turn_at
+        )
+        # Queued 4 minutes before the check ended, so the message itself is already
+        # past RUNTIME_GIVE_UP_SECONDS while publish is still pending.
+        Message.no_workspace_objects.filter(id=person.id).update(
+            created_at=turn_at - timedelta(minutes=4)
+        )
+        Conversation.no_workspace_objects.filter(id=ctx.conversation.id).update(
+            updated_at=turn_at + timedelta(seconds=last_asked)
+        )
+        return recover_stalled_conversations(schedule)
+
+    last = PLATFORM_LANDING_WAIT_SECONDS - 10
+    held = sweep(last, last_asked=last - RUNTIME_RETRY_BACKOFF_SECONDS - 1)
+    assert (held["restarted"], held["abandoned"]) == (1, 0)
+    assert starts == [False]
+    person.refresh_from_db()
+    assert person.state == Message.State.QUEUED
+
+    # Past PLATFORM_LANDING_WAIT_SECONDS, still inside the post-check give-up margin:
+    # sweep schedules start, which fences the expired publish and starts the new sandbox.
+    released = sweep(last + RUNTIME_RETRY_BACKOFF_SECONDS + 1, last_asked=last)
+    assert (released["restarted"], released["abandoned"]) == (1, 0)
+    assert starts == [False, True]
+    assert _fenced(ctx) is True
+    assert len(_not_kept_lines(ctx)) == 1
+    person.refresh_from_db()
+    assert person.state == Message.State.QUEUED
+
+    # If the restarted sandbox also dies and we cross RUNTIME_GIVE_UP_SECONDS past
+    # the check's completion, the message is cleanly abandoned rather than held forever.
+    Lease.no_workspace_objects.filter(conversation=ctx.conversation).update(
+        state=Lease.State.EXPIRED
+    )
+    past = RUNTIME_GIVE_UP_SECONDS + 10
+    abandoned = sweep(past, last_asked=past - RUNTIME_RETRY_BACKOFF_SECONDS - 1)
+    assert (abandoned["restarted"], abandoned["abandoned"]) == (0, 1)
+    person.refresh_from_db()
+    assert person.state == Message.State.FAILED
+
+
+@pytest.mark.django_db
+def test_message_queued_during_long_changed_agent_check_survives_sweep_after_landing_settles(
+    organization, storage, inline, django_capture_on_commit_callbacks, monkeypatch
+):
+    ctx, person, turn = _checked_with_mid_check_message_and_agent_change(
+        organization, django_capture_on_commit_callbacks, monkeypatch
+    )
+    _publish(ctx, {"digest": ctx.digest, "sequence": ctx.checkpoint_sequence})
+    assert (
+        platform_landing_pending(job=_job(ctx), conversation=_conversation(ctx))
+        is False
+    )
+
+    now = timezone.now()
+    HostedHarnessConversationEvent.no_workspace_objects.filter(pk=turn.pk).update(
+        created_at=now - timedelta(seconds=30)
+    )
+    Message.no_workspace_objects.filter(id=person.id).update(
+        created_at=now - timedelta(seconds=RUNTIME_GIVE_UP_SECONDS + 120)
+    )
+    Conversation.no_workspace_objects.filter(id=ctx.conversation.id).update(
+        updated_at=now - timedelta(seconds=RUNTIME_RETRY_BACKOFF_SECONDS + 5)
+    )
+    starts = []
+    counts = recover_stalled_conversations(
+        lambda _cid: starts.append(_ensure(ctx)[1].called)
+    )
+
+    assert (counts["restarted"], counts["abandoned"]) == (1, 0)
+    assert starts == [True]
+    person.refresh_from_db()
+    assert person.state == Message.State.QUEUED
+
+
+@pytest.mark.django_db
+def test_message_queued_during_long_failed_changed_agent_check_gets_fresh_wait_window(
+    organization, storage, inline, django_capture_on_commit_callbacks, monkeypatch
+):
+    ctx, person, turn = _checked_with_mid_check_message_and_agent_change(
+        organization,
+        django_capture_on_commit_callbacks,
+        monkeypatch,
+        checkpoint=False,
+        outcome="failed",
+    )
+    now = timezone.now()
+    HostedHarnessConversationEvent.no_workspace_objects.filter(pk=turn.pk).update(
+        created_at=now - timedelta(seconds=30)
+    )
+    Message.no_workspace_objects.filter(id=person.id).update(
+        created_at=now - timedelta(seconds=RUNTIME_GIVE_UP_SECONDS + 120)
+    )
+    Conversation.no_workspace_objects.filter(id=ctx.conversation.id).update(
+        updated_at=now - timedelta(seconds=RUNTIME_RETRY_BACKOFF_SECONDS + 5)
+    )
+    starts = []
+    counts = recover_stalled_conversations(
+        lambda _cid: starts.append(_ensure(ctx)[1].called)
+    )
+
+    assert (counts["restarted"], counts["abandoned"]) == (1, 0)
+    assert starts == [True]
+    person.refresh_from_db()
+    assert person.state == Message.State.QUEUED
+
+
+@pytest.mark.django_db
+def test_message_sent_after_check_keeps_its_own_wait_clock_and_abandons_after_give_up(
+    organization, storage, inline, django_capture_on_commit_callbacks
+):
+    ctx = _checked_with_files(organization, django_capture_on_commit_callbacks)
+    _publish(ctx, {"digest": ctx.digest, "sequence": ctx.checkpoint_sequence})
+    _, person, _ = enqueue_message(
+        ctx.job, content="later", client_request_id="p-later"
+    )
+
+    now = timezone.now()
+    turn_at = now - timedelta(seconds=RUNTIME_GIVE_UP_SECONDS + 600)
+    msg_at = now - timedelta(seconds=RUNTIME_GIVE_UP_SECONDS + 10)
+    HostedHarnessConversationEvent.no_workspace_objects.filter(
+        conversation=ctx.conversation, sequence=ctx.turn_sequence
+    ).update(created_at=turn_at)
+    Message.no_workspace_objects.filter(id=person.id).update(created_at=msg_at)
+    Conversation.no_workspace_objects.filter(id=ctx.conversation.id).update(
+        updated_at=now - timedelta(seconds=RUNTIME_RETRY_BACKOFF_SECONDS + 5)
+    )
+    person.refresh_from_db()
+
+    assert rebuild.waiting_since(_conversation(ctx), person) == msg_at
+    assert rebuild.holds_conversation(_conversation(ctx)) is False
+
+    starts = []
+    counts = recover_stalled_conversations(lambda _cid: starts.append(True))
+    assert (counts["restarted"], counts["abandoned"]) == (0, 1)
+    assert starts == []
+    person.refresh_from_db()
+    assert person.state == Message.State.FAILED
+
+
+@pytest.mark.django_db
+def test_abandon_outstanding_rechecks_holds_conversation_under_lock(
+    organization, storage, inline, django_capture_on_commit_callbacks, monkeypatch
+):
+    from simulate.services import hosted_harness_conversation as conversation_service
+
+    ctx, person, _turn = _checked_with_mid_check_message_and_agent_change(
+        organization, django_capture_on_commit_callbacks, monkeypatch
+    )
+    monkeypatch.setattr(
+        conversation_service, "_past_give_up", lambda *_args, **_kwargs: True
+    )
+
+    assert conversation_service._abandon_outstanding(ctx.conversation.id) == 0
+    person.refresh_from_db()
+    assert person.state == Message.State.QUEUED
