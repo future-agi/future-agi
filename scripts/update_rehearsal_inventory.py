@@ -99,6 +99,36 @@ def inventory_shape(model,shapes,written=None):
 """
 
 
+# Django fills every field a row was not built with ('' for a text field with no
+# default), so the insert succeeds without a declared field and bulk_create
+# always sends every column: neither the insert nor its columns can show that a
+# declared written field went unwritten. The check reads the keyword arguments
+# each row is built with instead; it needs nothing from Django.
+_INSERT_CHECK = """
+def build(model,**fields):
+    # A row of a model with a written list is built with every declared field.
+    declared=WRITTEN_LIST.get(getattr(model,'__name__',None),())
+    missing=[name for name in declared if name not in fields and name+'_id' not in fields]
+    assert not missing, 'FAMILY_reference: declared written field not inserted '+model.__name__+'.'+''.join(missing[:1])
+    return model(**fields)
+"""
+
+
+def insert_check(family, written):
+    """The insert check as program text: `build(model, **fields)` refuses a row
+    of a model in `written` without each field declared for it (by name, or by
+    its `_id` column for a relation), and returns `model(**fields)`.
+
+    Its assert messages are literal for `family`, as in shape_check.
+    """
+    if not isinstance(family, str) or not re.fullmatch(r"[a-z][a-z_]*", family):
+        raise ValueError("malformed family name")
+    # The list sits inside build, since a test may keep only a program's functions.
+    return _INSERT_CHECK.replace("WRITTEN_LIST", repr(written)).replace(
+        "'FAMILY_reference: ", "'" + family + "_reference: "
+    )
+
+
 def shape_check(family):
     """The shape check as program text, its assert messages literal for `family`.
 

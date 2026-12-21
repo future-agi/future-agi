@@ -7,6 +7,7 @@ shape check, rendered for each family, runs against every shape of the
 error-feed, call-snapshot, test-execution and call-execution inventories.
 """
 
+import ast
 import subprocess
 import sys
 import tempfile
@@ -213,6 +214,167 @@ def written_families():
             investigation.INVESTIGATION_REFERENCE_WRITTEN,
             investigation.PLAIN_SCHEMA_CHECK,
         ),
+    )
+
+
+class InsertedFieldTests(unittest.TestCase):
+    """Every row a seed inserts is built with each field its family declares written.
+
+    Django fills a field a row was not built with ('' for a text field with no
+    default), so an insert alone cannot show that a declared field went unwritten.
+    """
+
+    class M:
+        def __init__(self, **fields):
+            self.fields = fields
+
+    @staticmethod
+    def build(written):
+        env = {}
+        exec(inventory.insert_check("f", written), env)  # noqa: S102 - the program text the families embed
+        return env["build"]
+
+    def test_a_row_without_a_declared_field_is_refused(self):
+        build = self.build({"M": ("id", "a", "b")})
+        with self.assertRaisesRegex(
+            AssertionError, "^f_reference: declared written field not inserted M.a$"
+        ):
+            build(self.M, id=1, b_id=2)
+
+    def test_a_row_with_every_declared_field_by_name_or_column_is_built(self):
+        build = self.build({"M": ("id", "a", "b")})
+        for fields in (
+            {"id": 1, "a": "", "b": 2},
+            {"id": 1, "a": "", "b_id": 2, "c": 3},
+        ):
+            with self.subTest(fields=fields):
+                row = build(self.M, **fields)
+                self.assertIsInstance(row, self.M)
+                self.assertEqual(row.fields, fields)
+
+    def test_a_model_without_a_written_list_is_not_checked(self):
+        build = self.build({"Other": ("id", "a")})
+        self.assertEqual(build(self.M, id=1).fields, {"id": 1})
+
+    def test_the_family_name_is_literal_in_the_messages(self):
+        text = inventory.insert_check("trace", {})
+        self.assertIn("'trace_reference: declared written field not inserted '", text)
+        self.assertNotIn("FAMILY", text)
+        for bad in ("", "Trace", "trace-x", None):
+            with (
+                self.subTest(bad=bad),
+                self.assertRaisesRegex(ValueError, "malformed family name"),
+            ):
+                inventory.insert_check(bad, {})
+
+    # Programs that insert without a written list, and why.
+    UNLISTED = MappingProxyType(
+        {
+            # The model hub and the older seed families declare no written list.
+            **{
+                "scripts.update_rehearsal_shipping." + name: "no written list"
+                for name in vars(shipping)
+                if name.startswith(("MODEL_HUB_", "REFERENCE_SEED"))
+            },
+            # The backfill path runs only on a source before 0118 and is checked
+            # against its own SOURCE_FIELDS; the written list is the plain path's.
+            "scripts.update_rehearsal_investigation_reference.PREPARE": "backfill path",
+            "scripts.update_rehearsal_investigation_reference.CHUNK": "backfill path",
+        }
+    )
+
+    def test_every_family_with_a_written_list_builds_its_rows_through_the_check(self):
+        # eval_task is not here: its matching() reads back exactly the declared
+        # columns and indexes each payload row by every one of them.
+        modules = (shipping, call_snapshot, test_execution, investigation, trace)
+        checked = 0
+        for module in modules:
+            texts = {n: t for n, t in vars(module).items() if isinstance(t, str)}
+            for name, text in texts.items():
+                key = module.__name__ + "." + name
+                # Whole programs only: a piece other programs are built from is
+                # checked as part of them.
+                if "bulk_create(" not in text or any(
+                    text in other for o, other in texts.items() if o != name
+                ):
+                    continue
+                if key in self.UNLISTED:
+                    continue
+                with self.subTest(program=key):
+                    self.assertIn("\ndef build(model,**fields):\n", text)
+                    self.assertEqual(direct_builds(text), [])
+                    checked += 1
+        self.assertGreaterEqual(checked, 10)
+
+    def test_a_direct_build_of_a_listed_model_is_found(self):
+        program = (
+            "def build(model,**fields):\n"
+            "    declared={'TraceErrorGroup': ('id',)}.get(model.__name__,())\n"
+            "    return model(**fields)\n"
+            "Group=apps.get_model('tracer','TraceErrorGroup')\n"
+            "Project=apps.get_model('tracer','Project')\n"
+            "rows=[Group(id=1), build(Group,id=2), Project(id=3)]\n"
+            "more=[model(**row) for row in rows]\n"
+            "kinds=[models[kind](**row) for row in rows]\n"
+            "stub=models[kind](pk=1,created_at=None)\n"
+            "Group.all_objects.bulk_update([Group(id=1,title='')],['title'])\n"
+        )
+        self.assertEqual(direct_builds(program), [6, 7, 8])
+
+
+def direct_builds(text):
+    """The lines that build a row of a model with a written list other than
+    through build(): a call of a name bound to such a model by apps.get_model,
+    of `model`, or of `models[...]`. A call with pk=, or inside a bulk_update
+    call, builds an update stub rather than a row to insert."""
+    tree = ast.parse(text)
+    parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
+    check = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "build"
+    )
+    declared = ast.literal_eval(
+        next(node for node in ast.walk(check) if isinstance(node, ast.Dict))
+    )
+    bound = {
+        target.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Call)
+        and getattr(node.value.func, "attr", None) == "get_model"
+        and getattr(node.value.args[-1], "value", None) in declared
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+    def exempt(node):
+        while node in parents:
+            node = parents[node]
+            if node is check or (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "attr", None) == "bulk_update"
+            ):
+                return True
+        return False
+
+    def builds_a_row(func):
+        if isinstance(func, ast.Name):
+            return func.id in bound or func.id == "model"
+        return (
+            isinstance(func, ast.Subscript)
+            and getattr(func.value, "id", None) == "models"
+        )
+
+    return sorted(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and builds_a_row(node.func)
+        and not any(keyword.arg == "pk" for keyword in node.keywords)
+        and not exempt(node)
     )
 
 

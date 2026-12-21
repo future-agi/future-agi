@@ -14,6 +14,7 @@ shape_check, check_shapes, check_written = (
     _INVENTORY['check_shapes'],
     _INVENTORY['check_written'],
 )
+insert_check = _INVENTORY['insert_check']
 
 TEST_EXECUTION_REFERENCE_MODELS = {
     ("simulate", "TestExecution"): "simulate_test_execution"
@@ -198,6 +199,7 @@ def payloads(start,stop):
 
 COMMON = (
     ROWS
+    + insert_check("test_execution", TEST_EXECUTION_WRITTEN)
     + """
 from collections import Counter
 from django.apps import apps
@@ -218,7 +220,7 @@ def matching(kind,objects,expected):
     assert actual==expected, 'test_execution_reference: incompatible existing '+kind
 
 def instances(rows):
-    return {kind:[models[kind](**row) for row in data] for kind,data in rows.items()}
+    return {kind:[build(models[kind],**row) for row in data] for kind,data in rows.items()}
 
 def values(kind,objects):
     fields=value_fields(kind)
@@ -601,6 +603,7 @@ def call_payloads(start,stop):
 
 CALL_COMMON = (
     CALL_ROWS
+    + insert_check("call_execution", CALL_EXECUTION_WRITTEN)
     + """
 from django.apps import apps
 from django.db import connection, transaction
@@ -619,7 +622,7 @@ def matching(kind,objects,expected):
     assert actual==expected, 'call_execution_reference: incompatible existing '+kind
 
 def instances(rows):
-    return {kind:[models[kind](**row) for row in data] for kind,data in rows.items()}
+    return {kind:[build(models[kind],**row) for row in data] for kind,data in rows.items()}
 
 def values(kind,objects):
     fields=value_fields(kind)

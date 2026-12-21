@@ -34,6 +34,7 @@ from pathlib import Path
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
 shape_check, check_shapes, check_written = (
     _INVENTORY['shape_check'], _INVENTORY['check_shapes'], _INVENTORY['check_written'])
+insert_check = _INVENTORY['insert_check']
 
 
 TRACE_REFERENCE_MODELS = {
@@ -182,7 +183,7 @@ def payloads(context,start,stop):
     return list(sessions.values()),traces,spans
 """
 
-COMMON = """
+COMMON = insert_check('trace', TRACE_REFERENCE_WRITTEN) + """
 from django.apps import apps
 from django.db import connection, transaction, models
 from django.db.models import Q, Exists, OuterRef
@@ -206,7 +207,7 @@ def subsets():
 def seeded_counts():
     return {query.model._meta.db_table:query.count() for query in subsets()}
 def expected_objects(model,rows):
-    return [model(**row) for row in rows]
+    return [build(model,**row) for row in rows]
 def matching(model,objects):
     # Compare every concrete field, including defaults/FKs/soft-delete state,
     # not only a chunk sentinel or a namespace count. Never hide conflicts.

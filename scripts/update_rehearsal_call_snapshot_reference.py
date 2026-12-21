@@ -17,6 +17,7 @@ from pathlib import Path
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
 shape_check, check_shapes, check_written = (
     _INVENTORY['shape_check'], _INVENTORY['check_shapes'], _INVENTORY['check_written'])
+insert_check = _INVENTORY['insert_check']
 
 
 CALL_SNAPSHOT_REFERENCE_MODELS = {('simulate', 'CallExecutionSnapshot'): 'simulate_call_execution_snapshot'}
@@ -137,7 +138,7 @@ def payloads(start,stop):
     return rows
 '''
 
-COMMON = ROWS + '''
+COMMON = ROWS + insert_check('call_snapshot', SNAPSHOT_WRITTEN) + '''
 from django.apps import apps
 from django.db import connection, transaction
 from django.db.models import Count
@@ -155,7 +156,7 @@ def matching(kind,objects,expected):
     assert actual==expected, 'call_snapshot_reference: incompatible existing '+kind
 
 def instances(rows):
-    return {kind:[models[kind](**row) for row in data] for kind,data in rows.items()}
+    return {kind:[build(models[kind],**row) for row in data] for kind,data in rows.items()}
 
 def values(kind,objects):
     fields=value_fields(kind)

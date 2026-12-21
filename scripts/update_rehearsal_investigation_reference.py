@@ -83,6 +83,7 @@ from pathlib import Path
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
 shape_check, check_shapes, check_written = (
     _INVENTORY['shape_check'], _INVENTORY['check_shapes'], _INVENTORY['check_written'])
+insert_check = _INVENTORY['insert_check']
 
 
 INVESTIGATION_REFERENCE_MODELS = {
@@ -713,7 +714,8 @@ INVESTIGATION_REFERENCE_WRITTEN = check_written(INVESTIGATION_REFERENCE_INVENTOR
         'group_label', 'fix_layer', 'confidence', 'requirement', 'cluster',
     ),
 })
-PLAIN = '\nPLAIN_TABLES = ' + repr(PLAIN_TABLES) + '\n' + """
+PLAIN = ('\nPLAIN_TABLES = ' + repr(PLAIN_TABLES) + '\n'
+    + insert_check('investigation', INVESTIGATION_REFERENCE_WRITTEN)) + """
 def plain_models():
     # Insertion order follows the foreign keys.
     return (('Job',Job),('Attempt',Attempt),('Report',Report),('Finding',Finding))
@@ -841,7 +843,7 @@ with transaction.atomic():
         for name,model in plain_models():
             # Jobs precede their reports, so current_report starts NULL and is
             # set below once the reports exist.
-            model.all_objects.bulk_create([model(**(dict(row,current_report_id=None)
+            model.all_objects.bulk_create([build(model,**(dict(row,current_report_id=None)
                 if name=='Job' else row)) for row in rows[name]],batch_size=500)
             # auto_now(_add) applies during bulk_create; restore fixture history.
             model.all_objects.filter(pk__in=[row['id'] for row in rows[name]]).update(
