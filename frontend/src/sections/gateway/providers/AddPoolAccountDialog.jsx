@@ -548,16 +548,31 @@ export default function AddPoolAccountDialog({
               </Alert>
             )}
 
-            <Button
-              variant={oauthSession ? "outlined" : "contained"}
-              color={oauthSession ? "inherit" : "primary"}
-              fullWidth
-              onClick={handleStartOAuth}
-              disabled={busy || httpBlocked}
-              data-testid="pool-start-oauth-btn"
-            >
-              {startOAuth.isPending ? "Preparing sign-in..." : continueCtaLabel}
-            </Button>
+            {/* Once a sign-in is under way, its own step holds the primary
+                action, so starting again steps down to outlined. */}
+            {oauthSession ? (
+              <Button
+                variant="outlined"
+                color="inherit"
+                fullWidth
+                onClick={handleStartOAuth}
+                disabled={busy || httpBlocked}
+                data-testid="pool-start-oauth-btn"
+              >
+                {startOAuth.isPending ? "Preparing sign-in…" : continueCtaLabel}
+              </Button>
+            ) : (
+              <Button
+                variant="contained"
+                color="primary"
+                fullWidth
+                onClick={handleStartOAuth}
+                disabled={busy || httpBlocked}
+                data-testid="pool-start-oauth-btn"
+              >
+                {startOAuth.isPending ? "Preparing sign-in…" : continueCtaLabel}
+              </Button>
+            )}
 
             {oauthSession && isManualCallbackFlow && (
               <Stack
