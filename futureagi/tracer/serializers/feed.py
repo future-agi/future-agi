@@ -252,6 +252,15 @@ class RcaSummarySerializer(serializers.Serializer):
     )
     analyzed_at = serializers.DateTimeField(allow_null=True, required=False)
     failures_at_run = serializers.IntegerField(allow_null=True, required=False)
+    # Optional in schema for contract compatibility; omitted on core detail
+    # responses where the trail is fetched lazily via /rca-trace/.
+    trace = RcaTrailStepSerializer(many=True, required=False, allow_null=True)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get("trace") is None:
+            data.pop("trace", None)
+        return data
 
 
 class RcaTraceResponseSerializer(serializers.Serializer):

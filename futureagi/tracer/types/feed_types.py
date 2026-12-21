@@ -154,6 +154,8 @@ class RcaSummary:
     evidence_trace_ids: list[str] = field(default_factory=list)
     analyzed_at: datetime | None = None
     failures_at_run: int | None = None
+    # Investigation trail is loaded lazily via /rca-trace/; stays None on core detail.
+    trace: list[dict] | None = None
 
 
 @dataclass

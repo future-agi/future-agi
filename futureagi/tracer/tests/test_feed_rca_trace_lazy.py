@@ -56,7 +56,9 @@ def _seed_trail(cluster: TraceErrorGroup) -> list[dict]:
 
 
 def test_core_detail_defers_rca_trace_and_omits_it_from_payload(
-    auth_client, make_issue, error_feed_licensed
+    auth_client,  # noqa: F811
+    make_issue,  # noqa: F811
+    error_feed_licensed,  # noqa: F811
 ):
     cluster = make_issue("none")
     _seed_trail(cluster)
@@ -67,7 +69,7 @@ def test_core_detail_defers_rca_trace_and_omits_it_from_payload(
     assert detail is not None
     assert detail.rca is not None
     assert detail.rca.synthesis == "The prompt omits the guard."
-    assert not hasattr(detail.rca, "trace")
+    assert detail.rca.trace is None
     cluster_selects = [
         q["sql"]
         for q in queries
@@ -85,7 +87,9 @@ def test_core_detail_defers_rca_trace_and_omits_it_from_payload(
 
 
 def test_lazy_rca_trace_endpoint_returns_strict_trail_and_enforces_scope(
-    auth_client, make_issue, error_feed_licensed
+    auth_client,  # noqa: F811
+    make_issue,  # noqa: F811
+    error_feed_licensed,  # noqa: F811
 ):
     cluster = make_issue("none")
     _seed_trail(cluster)

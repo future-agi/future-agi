@@ -914,7 +914,8 @@ def get_cluster_rca_trace(
         return None
     from tracer.services.simulation_recordings import strict_mode_value
 
-    return strict_mode_value(cluster.rca_trace or [])
+    sanitized = strict_mode_value(cluster.rca_trace or [])
+    return sanitized if isinstance(sanitized, list) else []
 
 
 class InvalidFeedAssignee(ValueError):
