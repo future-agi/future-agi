@@ -2404,8 +2404,8 @@ PRIVATE_STORAGE_BUCKET = os.getenv("PRIVATE_STORAGE_BUCKET", "").strip()
 PRIVATE_STORAGE_LEGACY_FALLBACK = os.getenv(
     "PRIVATE_STORAGE_LEGACY_FALLBACK", "true"
 ).strip().lower() in ("1", "true", "yes", "on")
-# Temporary break-glass opt-in to bypass fail-closed GCS enforcement when
-# PRIVATE_STORAGE_BUCKET is unset.
+# Acknowledges a shared GCS upload bucket when PRIVATE_STORAGE_BUCKET is unset;
+# it only changes the startup error log (GCS falls back for one release).
 ALLOW_INSECURE_GCS_SINGLE_BUCKET = os.getenv(
     "ALLOW_INSECURE_GCS_SINGLE_BUCKET", "false"
 ).strip().lower() in ("1", "true", "yes", "on")

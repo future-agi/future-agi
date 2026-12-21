@@ -27,11 +27,14 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
    Pin the chart digest and the target release's signing identity together. Retain
    the verification record beside the reviewed change, without credentials.
 
-### External GCS installs: `objectStorage.privateBucket` is now required
+### External GCS installs: set `objectStorage.privateBucket`
 
 Google Cloud Storage cannot apply per-prefix anonymous Deny policies on a
-public upload bucket. Before upgrading an install with
-`objectStorage.mode=external` and `objectStorage.backend=gcs`:
+public upload bucket. An install with `objectStorage.mode=external` and
+`objectStorage.backend=gcs` and no `objectStorage.privateBucket` keeps working:
+for this release, private objects stay in `objectStorage.bucket` as before, with
+an error log on startup and a warning in the install notes. A later release
+will require the private bucket. To move off the shared bucket:
 
 1. Provision a dedicated private GCS bucket with uniform bucket-level access
    and public access prevention enforced, and grant the existing HMAC
@@ -39,8 +42,9 @@ public upload bucket. Before upgrading an install with
 2. Set `objectStorage.privateBucket` to that bucket name (must differ from
    `objectStorage.bucket`). Existing objects continue to be served via
    dual-read fallback (`PRIVATE_STORAGE_LEGACY_FALLBACK=true`) until backfilled.
-3. Only as a temporary break-glass override, you may set
-   `config.extraEnv.ALLOW_INSECURE_GCS_SINGLE_BUCKET: "true"`.
+
+`config.extraEnv.ALLOW_INSECURE_GCS_SINGLE_BUCKET: "true"` is still accepted;
+it keeps the shared bucket and only changes the error log.
 
 External S3 and external MinIO installs without `objectStorage.privateBucket`
 continue to render and fall back to `objectStorage.bucket` for one release with

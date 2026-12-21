@@ -1204,7 +1204,7 @@
         },
         "privateBucket": {
           "type": "string",
-          "description": "[PRIVATE_STORAGE_BUCKET] dedicated private bucket with no public/anonymous access for agent code, harness archives, knowledge bases, Falcon attachments and RL logs. Must differ from `bucket`. Bundled mode defaults to `futureagi-private` when empty; external `gcs` requires it."
+          "description": "[PRIVATE_STORAGE_BUCKET] dedicated private bucket with no public/anonymous access for agent code, harness archives, knowledge bases, Falcon attachments and RL logs. Must differ from `bucket`. Bundled mode defaults to `futureagi-private` when empty; external `s3`, `minio` and `gcs` fall back to `bucket` for one release with an error log."
         },
         "region": {
           "type": "string",
