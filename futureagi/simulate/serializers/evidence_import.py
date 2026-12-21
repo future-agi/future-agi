@@ -446,6 +446,12 @@ class EvidenceImportCaseSerializer(serializers.Serializer):
     )
     status = serializers.ChoiceField(choices=EvidenceImportCase.Status.choices)
     reason = serializers.CharField(allow_blank=True)
+    simulated = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="True when this case came from a simulated conversation rather "
+        "than production traffic.",
+    )
     source_available = serializers.BooleanField(
         help_text="False once Observe or the dataset no longer holds the source: "
         "its provenance is unavailable, though what became of the case stands. "
@@ -808,6 +814,12 @@ class EvidenceReviewCaseSerializer(serializers.Serializer):
 
     id = serializers.UUIDField()
     source_id = serializers.CharField()
+    simulated = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="True when this case came from a simulated conversation rather "
+        "than production traffic.",
+    )
     source_ref = serializers.CharField(
         allow_blank=True,
         help_text="What a person knows the source by: a transcript's own id or "

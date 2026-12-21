@@ -40,6 +40,7 @@ from simulate.selectors.evidence_import import (
     _texts,
     current_evidence,
     is_dataset,
+    call_simulated_map,
     is_production,
     is_simulated,
     is_transcript,
@@ -202,6 +203,20 @@ def import_review(
         + repro_counts["failed"]
     )
     repro_total = repro_pending + repro_done
+    base_simulated = is_simulated(evidence_import)
+    sim_by_source = call_simulated_map(evidence_import, cases)
+    if (
+        evidence_import.source_kind == EvidenceImport.SourceKind.CALL
+        and not base_simulated
+        and cases
+    ):
+        review_simulated = all(sim_by_source.get(c.source_id, False) for c in cases)
+        review_production = any(
+            not sim_by_source.get(c.source_id, False) for c in cases
+        )
+    else:
+        review_simulated = base_simulated
+        review_production = is_production(evidence_import)
     return {
         "id": evidence_import.id,
         "source_kind": evidence_import.source_kind,
@@ -209,8 +224,8 @@ def import_review(
         "project_id": evidence_import.project_id,
         "dataset_id": evidence_import.dataset_id,
         "created_at": evidence_import.created_at,
-        "production": is_production(evidence_import),
-        "simulated": is_simulated(evidence_import),
+        "production": review_production,
+        "simulated": review_simulated,
         "drafting": evidence_import.drafting_job_id is not None or queued > 0,
         "reproducing": repro_pending > 0,
         "reproduce_trials": evidence_import.reproduce_trials,
@@ -254,6 +269,7 @@ def import_review(
             {
                 "id": case.id,
                 "source_id": case.source_id,
+                "simulated": sim_by_source.get(case.source_id, base_simulated),
                 "source_ref": case.source_ref,
                 "source_unit": case.source_unit,
                 "source_issue": (

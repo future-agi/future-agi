@@ -214,6 +214,7 @@ class CaseBundle:
     expected_outcome: ExpectedOutcomePart
     also_from: int
     duplicate_of: DuplicateOf | None
+    simulated: bool = False
 
 
 @dataclass(frozen=True)
@@ -339,6 +340,57 @@ def is_production(evidence_import: EvidenceImport) -> bool:
     if is_declared(evidence_import):
         return evidence_import.declared_production
     return not is_simulated(evidence_import)
+
+
+def is_call_simulated(
+    evidence_import: EvidenceImport, source: SourceEvidence | None
+) -> bool:
+    """Whether a single imported source is simulated, combining import-level
+    provenance with per-call provenance for voice provider Observe projects."""
+    if is_simulated(evidence_import):
+        return True
+    if source is not None and source.simulated is not None:
+        return source.simulated
+    return False
+
+
+def call_simulated_map(
+    evidence_import: EvidenceImport,
+    cases: Iterable[EvidenceImportCase],
+    evidence: Mapping[str, SourceEvidence | None] | None = None,
+) -> dict[str, bool]:
+    """Return ``{source_id: simulated}`` for each case in ``cases``."""
+    case_list = list(cases)
+    if not case_list:
+        return {}
+    if is_simulated(evidence_import):
+        return {case.source_id: True for case in case_list}
+    if evidence is not None:
+        return {
+            case.source_id: is_call_simulated(
+                evidence_import, evidence.get(case.source_id)
+            )
+            for case in case_list
+        }
+    if (
+        evidence_import.source_kind != EvidenceImport.SourceKind.CALL
+        or evidence_import.project is None
+    ):
+        return {case.source_id: False for case in case_list}
+    source_ids = list(dict.fromkeys(case.source_id for case in case_list))
+    try:
+        found = observe_evidence(evidence_import.project, "call", source_ids)
+    except Exception as exc:  # noqa: BLE001 - review stays readable on CH errors
+        logger.warning(
+            "evidence_import_call_provenance_failed",
+            import_id=str(evidence_import.id),
+            error_type=type(exc).__name__,
+        )
+        return {sid: False for sid in source_ids}
+    return {
+        sid: bool(ev.simulated) if (ev := found.get(sid)) is not None else False
+        for sid in source_ids
+    }
 
 
 def environment_evidence_import(
@@ -1150,6 +1202,7 @@ def import_bundle(
                 repeated.get(case.duplicate_of_id) if case.duplicate_of_id else None
             ),
             deferred=case.parts is not None and case.source_id in deferred_ids,
+            simulated=is_call_simulated(evidence_import, current.get(case.source_id)),
         )
         for case in cases
     )
@@ -1178,8 +1231,24 @@ def import_bundle(
         source_kind=evidence_import.source_kind,
         created_at=evidence_import.created_at,
         drafting=evidence_import.drafting_job_id is not None,
-        simulated=is_simulated(evidence_import),
-        production=is_production(evidence_import),
+        simulated=(
+            all(bundle.simulated for bundle in case_bundles)
+            if (
+                evidence_import.source_kind == EvidenceImport.SourceKind.CALL
+                and not is_simulated(evidence_import)
+                and case_bundles
+            )
+            else is_simulated(evidence_import)
+        ),
+        production=(
+            any(not bundle.simulated for bundle in case_bundles)
+            if (
+                evidence_import.source_kind == EvidenceImport.SourceKind.CALL
+                and not is_simulated(evidence_import)
+                and case_bundles
+            )
+            else is_production(evidence_import)
+        ),
         cases=case_bundles,
         redaction=redaction,
     )
@@ -1766,6 +1835,7 @@ def _case(
     also_from: int = 0,
     duplicate_of: DuplicateOf | None = None,
     deferred: bool = False,
+    simulated: bool = False,
 ) -> CaseBundle:
     """One case as the review shows it; ``stored`` is a transcript case's text and
     ``name`` what any other case is called (blank for an Observe source).
@@ -1801,6 +1871,7 @@ def _case(
                 ),
                 also_from=also_from,
                 duplicate_of=duplicate_of,
+                simulated=simulated,
             )
         # A drafted, blocked or added case keeps what became of it; only one
         # still waiting reads as unavailable. Its evidence is gone either way.
@@ -1838,6 +1909,7 @@ def _case(
             expected_outcome=ExpectedOutcomePart(status="missing", reason=reason),
             also_from=also_from,
             duplicate_of=duplicate_of,
+            simulated=simulated,
         )
     digest = evidence_digest(evidence)
     tools = _tools(evidence)
@@ -1881,6 +1953,7 @@ def _case(
         expected_outcome=expected,
         also_from=also_from,
         duplicate_of=duplicate_of,
+        simulated=simulated,
     )
 
 
@@ -2261,14 +2334,39 @@ def evidence_document(
     else:
         by_slot, _method, reason = _analysed_sources(cases, evidence)
         redacted = {slot: redact(text, hits) for slot, (text, hits) in by_slot.items()}
-    lines = _document_head(evidence_import, reason)
-    for case in cases:
-        source = evidence.get(case.source_id)
-        if source is None:
-            continue
+    present_cases = [
+        (case, src)
+        for case in cases
+        if (src := evidence.get(case.source_id)) is not None
+    ]
+    sim_by_source = {
+        case.source_id: is_call_simulated(evidence_import, src)
+        for case, src in present_cases
+    }
+    has_simulated = any(sim_by_source.values())
+    has_production = any(not flag for flag in sim_by_source.values())
+    per_call_tags = (
+        evidence_import.source_kind == EvidenceImport.SourceKind.CALL
+        and not is_simulated(evidence_import)
+        and has_simulated
+    )
+    lines = _document_head(
+        evidence_import,
+        reason,
+        has_simulated=has_simulated,
+        has_production=has_production,
+    )
+    for case, source in present_cases:
         lines += [
             "",
-            _document_case(evidence_import, case, source),
+            _document_case(
+                evidence_import,
+                case,
+                source,
+                simulated=(
+                    sim_by_source.get(case.source_id) if per_call_tags else None
+                ),
+            ),
             f"-- transcript: {_transcript(source).status}",
         ]
         for i, turn in enumerate(source.turns):
@@ -2314,7 +2412,13 @@ def evidence_document(
     return "\n".join(lines) + "\n"
 
 
-def _document_head(evidence_import: EvidenceImport, reason: str) -> list[str]:
+def _document_head(
+    evidence_import: EvidenceImport,
+    reason: str,
+    *,
+    has_simulated: bool = False,
+    has_production: bool = False,
+) -> list[str]:
     """What the evidence document says before its cases: where the evidence
     comes from, whether it is production, and what redaction did."""
     redaction = "# Personal data is replaced with tokens such as <EMAIL_ADDRESS>." + (
@@ -2377,15 +2481,32 @@ def _document_head(evidence_import: EvidenceImport, reason: str) -> list[str]:
             "# Labels are what annotators said: input evidence, not the expected answer.",
         ]
     kind = evidence_import.source_kind
+    all_simulated = is_simulated(evidence_import) or (
+        kind == EvidenceImport.SourceKind.CALL and has_simulated and not has_production
+    )
+    mixed_calls = (
+        kind == EvidenceImport.SourceKind.CALL
+        and not is_simulated(evidence_import)
+        and has_simulated
+        and has_production
+    )
+    if all_simulated:
+        provenance_line = (
+            f"# These {kind}s come from a Simulator project: simulated, not "
+            "production. Never write a case as something a customer did."
+        )
+    elif mixed_calls:
+        provenance_line = (
+            f"# Some of these {kind}s are simulated and some are production: "
+            "each case says which. Never write a simulated case as something "
+            "a customer did."
+        )
+    else:
+        provenance_line = f"# These are production {kind}s: each case is regression evidence."
     return [
         f"# Evidence import {evidence_import.id}: {kind}s "
         f"from Observe project {evidence_import.project_id}.",
-        (
-            f"# These {kind}s come from a Simulator project: simulated, not "
-            "production. Never write a case as something a customer did."
-            if is_simulated(evidence_import)
-            else f"# These are production {kind}s: each case is regression evidence."
-        ),
+        provenance_line,
         redaction,
         "# Observe never records the starting state: anything you assume about "
         "it is synthetic and must be labelled so.",
@@ -2394,7 +2515,11 @@ def _document_head(evidence_import: EvidenceImport, reason: str) -> list[str]:
 
 
 def _document_case(
-    evidence_import: EvidenceImport, case: EvidenceImportCase, source: SourceEvidence
+    evidence_import: EvidenceImport,
+    case: EvidenceImportCase,
+    source: SourceEvidence,
+    *,
+    simulated: bool | None = None,
 ) -> str:
     if is_failing_case(evidence_import):
         return (
@@ -2411,11 +2536,14 @@ def _document_case(
             f"traces {', '.join(source.trace_ids)}, "
             f"{source.started_at.isoformat()} to {source.ended_at.isoformat()})"
         )
+    origin_tag = ""
+    if simulated is not None:
+        origin_tag = ", simulated" if simulated else ", production"
     if source.started_at is None or source.ended_at is None:
         noun = source_noun(evidence_import.source_kind)
-        return f"== case {case.id} ({noun} {case.source_id})"
+        return f"== case {case.id} ({noun} {case.source_id}{origin_tag})"
     return (
-        f"== case {case.id} ({evidence_import.source_kind} {case.source_id}, "
+        f"== case {case.id} ({evidence_import.source_kind} {case.source_id}{origin_tag}, "
         f"traces {', '.join(source.trace_ids)}, "
         f"{source.started_at.isoformat()} to {source.ended_at.isoformat()})"
     )
