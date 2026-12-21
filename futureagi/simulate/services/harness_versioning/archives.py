@@ -13,11 +13,11 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
-from typing import IO
 import tarfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import IO
 
 from minio.error import S3Error
 

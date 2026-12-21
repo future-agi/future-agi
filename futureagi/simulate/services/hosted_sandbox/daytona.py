@@ -3,8 +3,8 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import logging
-import re
 import os
+import re
 import shlex
 import tempfile
 from collections.abc import Callable, Collection, Iterator
