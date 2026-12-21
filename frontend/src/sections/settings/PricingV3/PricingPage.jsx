@@ -199,13 +199,22 @@ function TierCard({
           : "Everything in Free, with no usage caps. Pay only for what you use beyond the free allowance."}
       </Typography>
 
-      {!isCurrent && (
+      {!isCurrent && isFree && (
         <Button
-          variant={isFree ? "outlined" : "contained"}
+          variant="outlined"
           fullWidth
           onClick={() => onUpgrade(tier.key)}
         >
-          {isFree ? "Switch to Developer" : "Upgrade to PAYG"}
+          Switch to Developer
+        </Button>
+      )}
+      {!isCurrent && !isFree && (
+        <Button
+          variant="contained"
+          fullWidth
+          onClick={() => onUpgrade(tier.key)}
+        >
+          Upgrade to PAYG
         </Button>
       )}
       {isCurrent && (
