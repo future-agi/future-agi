@@ -697,4 +697,9 @@ export const Events = {
   waitlistPostClicked: "waitlist_post_clicked",
   waitlistPostSubmitted: "waitlist_post_submitted",
   waitlistCallClicked: "waitlist_call_clicked",
+
+  // Onboarding API key & first trace
+  onboardingStartHereClicked: "onboarding_start_here_clicked",
+  onboardingApiKeyCreated: "onboarding_api_key_created",
+  onboardingNextStepClicked: "onboarding_next_step_clicked",
 };

@@ -24,6 +24,8 @@ import { copyToClipboard } from "src/utils/utils";
 import SvgColor from "src/components/svg-color";
 import { handleError } from "src/utils/queryErrorHandler";
 import { replayBlockProps } from "src/utils/replay-block";
+import { useNavigate } from "react-router-dom";
+import { Events, trackEvent } from "src/utils/Mixpanel";
 import { expiresAtFromDate } from "./keyExpiry";
 
 // KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
@@ -37,7 +39,9 @@ const CreateApiKey = ({
   refreshGrid,
   onCreated,
   showAccess = true,
+  source = "keys_page",
 }) => {
+  const navigate = useNavigate();
   const [keyName, setKeyName] = useState("");
   const [expiryDate, setExpiryDate] = useState(null);
   const [showKeys, setShowKeys] = useState(false);
@@ -76,7 +80,7 @@ const CreateApiKey = ({
     },
     onSuccess: (response) => {
       setShowKeys(true);
-      // trackEvent(Events.saveApiClicked, { [PropertyName.click]: true });
+      trackEvent(Events.onboardingApiKeyCreated, { source });
       const result = response?.data?.result || {};
       const apiKey = result.api_key || result.apiKey || "";
       const secretKey = result.secret_key || result.secretKey || "";
@@ -285,6 +289,66 @@ const CreateApiKey = ({
                 </Box>
               </Box>
               <Divider orientation="horizontal" />
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 1,
+                }}
+              >
+                <Typography variant="subtitle2" color="text.primary">
+                  Next: send your first trace
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Add these environment variables to your app, then follow the
+                  tracing setup guide.
+                </Typography>
+                <Box
+                  sx={{
+                    p: 1.5,
+                    borderRadius: 1,
+                    bgcolor: "background.neutral",
+                    border: "1px solid",
+                    borderColor: "divider",
+                    display: "flex",
+                    alignItems: "flex-start",
+                    justifyContent: "space-between",
+                    gap: 1,
+                  }}
+                >
+                  <Box
+                    component="pre"
+                    data-testid="api-key-env-snippet"
+                    sx={{
+                      m: 0,
+                      fontFamily: "monospace",
+                      fontSize: "0.75rem",
+                      overflowX: "auto",
+                      whiteSpace: "pre-wrap",
+                      wordBreak: "break-all",
+                    }}
+                  >
+                    {`FI_API_KEY="${keys.apiKey || ""}"
+FI_SECRET_KEY="${keys.secretKey || ""}"`}
+                  </Box>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    sx={{ flexShrink: 0 }}
+                    onClick={() => {
+                      copyToClipboard(
+                        `FI_API_KEY="${keys.apiKey || ""}"
+FI_SECRET_KEY="${keys.secretKey || ""}"`,
+                      );
+                      enqueueSnackbar("Snippet copied to clipboard", {
+                        variant: "success",
+                      });
+                    }}
+                  >
+                    Copy
+                  </Button>
+                </Box>
+              </Box>
             </Box>
           </ShowComponent>
         </DialogContent>
@@ -313,21 +377,28 @@ const CreateApiKey = ({
               fullWidth
               onClick={handleClose}
               size="small"
+              disabled={!keyName}
             >
-              Cancel
+              Done
             </Button>
-            <LoadingButton
+            <Button
               type="button"
               size="small"
               fullWidth
               variant="contained"
               color="primary"
-              onClick={handleClose}
-              loading={loading}
-              disabled={!keyName}
+              onClick={() => {
+                trackEvent(Events.onboardingNextStepClicked, {
+                  action: "setup_tracing",
+                });
+                handleClose();
+                navigate(
+                  "/dashboard/get-started?tab=SetupObsabilityInApplication",
+                );
+              }}
             >
-              Done
-            </LoadingButton>
+              Set up tracing
+            </Button>
           </DialogActions>
         </ShowComponent>
       </Box>
@@ -343,4 +414,5 @@ CreateApiKey.propTypes = {
   refreshGrid: PropTypes.func,
   onCreated: PropTypes.func,
   showAccess: PropTypes.bool,
+  source: PropTypes.string,
 };

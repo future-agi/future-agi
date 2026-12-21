@@ -12,7 +12,21 @@ import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 import CreateApiKey from "../CreateApiKey";
 
-const mocks = vi.hoisted(() => ({ post: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  post: vi.fn(),
+  trackEvent: vi.fn(),
+  navigate: vi.fn(),
+}));
+
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useNavigate: () => mocks.navigate,
+}));
+
+vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackEvent: mocks.trackEvent,
+}));
 
 vi.mock("src/utils/axios", () => ({
   default: { post: mocks.post },
@@ -189,5 +203,35 @@ describe("CreateApiKey", () => {
       `[data-sentry-block].${REPLAY_BLOCK_CLASS}`,
     );
     expect(blockedAncestor).not.toBeNull();
+  });
+
+  it("shows next tracing step with replay-blocked env snippet and never sends key values to trackEvent", async () => {
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText(/Key name/), {
+      target: { value: "ci key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(
+      await screen.findByText("Next: send your first trace"),
+    ).toBeInTheDocument();
+    const snippet = screen.getByTestId("api-key-env-snippet");
+    expect(snippet).toHaveTextContent('FI_API_KEY="api"');
+    expect(snippet).toHaveTextContent('FI_SECRET_KEY="secret"');
+    expect(
+      snippet.closest(`[data-sentry-block].${REPLAY_BLOCK_CLASS}`),
+    ).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Set up tracing" }));
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      "/dashboard/get-started?tab=SetupObsabilityInApplication",
+    );
+
+    const serializedEvents = JSON.stringify(mocks.trackEvent.mock.calls);
+    expect(serializedEvents).toContain("onboarding_api_key_created");
+    expect(serializedEvents).toContain("onboarding_next_step_clicked");
+    expect(serializedEvents).not.toContain('"api"');
+    expect(serializedEvents).not.toContain('"secret"');
   });
 });

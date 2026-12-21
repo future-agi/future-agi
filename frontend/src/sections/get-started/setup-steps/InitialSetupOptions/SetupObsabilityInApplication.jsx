@@ -29,7 +29,7 @@ const SetupObsabilityInApplication = ({ setCurrentLabel }) => {
       <Box sx={{ display: "flex", justifyContent: "space-between" }}>
         <HeaderContent
           title="Set observability in application"
-          description="This tour will guide you through the key features and functionalities"
+          description="Create a Future AGI API key and configure your app to send its first trace."
         />
         <Button
           variant="text"
