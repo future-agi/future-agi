@@ -13,8 +13,6 @@ import json
 import re
 from pathlib import Path
 
-import pytest
-
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "license_text_sha256.json"
 SIMULATE_ROOT = Path(__file__).resolve().parents[1]
 DATA_FIXTURE_PATH = SIMULATE_ROOT / "data" / "license_text_sha256.json"
@@ -58,8 +56,13 @@ def test_license_fixture_matches_canonical_spdx_sha256() -> None:
 
 
 def test_license_hash_parity_with_alk_when_importable() -> None:
-    alk_licenses = pytest.importorskip("fi.alk.harness.corpora.licenses")
     data = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+    prod_data = json.loads(DATA_FIXTURE_PATH.read_text(encoding="utf-8"))
+    assert prod_data == data == CANONICAL_SPDX_SHA256
+    try:
+        from fi.alk.harness.corpora import licenses as alk_licenses
+    except ImportError:
+        return
 
     assert dict(alk_licenses.SPDX_SHA256) == data
     for spdx, expected in data.items():
