@@ -2137,10 +2137,10 @@ def _store_required_names(
     """Write the names the reading says the agent needs onto its version, on the row the
     store step holds locked, so a run warns of each one that has no value."""
     from simulate.services.harness_agent_versions import (
-        REQUIRED_NAMES_FROM_PARENT,
         NoAnswer,
         merge_required_names,
         reading_required_names,
+        replacing_parent_choices,
     )
 
     # Storing the document may have saved the payload (the prompt's own mark comes off),
@@ -2148,6 +2148,7 @@ def _store_required_names(
     locked.refresh_from_db(
         fields=[
             "agent_payload",
+            "parent_id",
             "required_variable_names",
             "required_variable_choices",
             "preflight_status",
@@ -2163,11 +2164,10 @@ def _store_required_names(
         )
         return
     pending = locked.preflight_status == Status.PENDING
-    mark = (locked.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT)
-    replacing_parent = (
-        locked.required_variable_names is None
-        or mark is True
-        or (mark is None and pending)
+    replacing_parent = replacing_parent_choices(
+        locked,
+        locked.agent_payload,
+        pending=pending,
     )
     required, own_payload = merge_required_names(
         locked.required_variable_names,

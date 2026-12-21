@@ -1130,3 +1130,42 @@ def test_ensure_environment_agent_replaces_inherited_parent_choices(
     assert child_runtime.required_variable_names == ["CHECK_ONLY"]
     assert child_runtime.required_variable_choices == []
     assert (child_runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT) is False
+
+
+@pytest.mark.usefixtures("storage")
+def test_root_version_with_own_choices_and_null_names_survives_reading(agent):
+    version = _connect(agent, required_choices=[["A_KEY", "B_KEY"]])
+    runtime = _runtime(version)
+    assert runtime.parent_id is None
+    assert runtime.required_variable_names is None
+    assert runtime.required_variable_choices == [["A_KEY", "B_KEY"]]
+    assert (runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT) is False
+
+    _store(version, agent, _contract("OTHER_KEY"))
+
+    runtime = _runtime(version)
+    assert runtime.required_variable_names == ["OTHER_KEY"]
+    assert runtime.required_variable_choices == [["A_KEY", "B_KEY"]]
+
+
+@pytest.mark.usefixtures("storage")
+def test_root_version_with_own_choices_and_null_names_survives_preflight_pass_none(
+    agent,
+):
+    version = _connect(agent, required_choices=[["A_KEY", "B_KEY"]])
+    runtime = _runtime(version)
+    assert runtime.parent_id is None
+    assert runtime.required_variable_names is None
+    assert runtime.required_variable_choices == [["A_KEY", "B_KEY"]]
+
+    updated = service._write_preflight_pass(
+        runtime,
+        report={"ok": True},
+        required_variable_names=["OTHER_KEY"],
+        required_variable_choices=None,
+    )
+
+    assert updated is True
+    runtime.refresh_from_db()
+    assert runtime.required_variable_names == ["OTHER_KEY"]
+    assert runtime.required_variable_choices == [["A_KEY", "B_KEY"]]
