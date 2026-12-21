@@ -260,6 +260,7 @@ x-backend-env: &backend-env
   S3_ACCESS_KEY: ${MINIO_ROOT_USER:-futureagi}
   S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-futureagi}
   S3_BUCKET: futureagi
+  PRIVATE_STORAGE_BUCKET: ${PRIVATE_STORAGE_BUCKET:-futureagi-private}
 
   # Temporal
   TEMPORAL_HOST: temporal:7233
@@ -844,6 +845,7 @@ services:
       CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
       CODE_EXECUTOR_EGRESS_PORTS: ${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
       CODE_EXECUTOR_INTERNAL_CIDRS: ${CODE_EXECUTOR_INTERNAL_CIDRS:-}
+      CODE_EVAL_EXTRA_MODULES: ${CODE_EVAL_EXTRA_MODULES:-}
     deploy:
       resources:
         limits:

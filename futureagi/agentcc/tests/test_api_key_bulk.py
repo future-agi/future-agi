@@ -137,7 +137,8 @@ class TestAPIKeyBulkPayload:
         body = admin_client.get("/agentcc/api-keys/bulk/").json()
 
         for item in body["result"]:
-            assert set(item) == set(APIKeyBulkItemSerializer().fields)
+            assert set(item) == set(APIKeyBulkItemSerializer().fields) - {"key_type"}
+            assert "key_type" not in item
         assert set(body) <= set(APIKeyBulkResponseSerializer().fields)
         response = APIKeyBulkResponseSerializer(data=body)
         assert response.is_valid(), response.errors
@@ -167,7 +168,8 @@ class TestAPIKeyBulkPayload:
 
         assert set(BulkKeyRow.__slots__) == set(BULK_KEY_VALUE_FIELDS)
         payload = gateway_key_payload(row)
-        assert set(payload) == set(APIKeyBulkItemSerializer().fields)
+        assert set(payload) == set(APIKeyBulkItemSerializer().fields) - {"key_type"}
+        assert "key_type" not in payload
         assert payload["metadata"]["org_id"] == str(org_id)
         assert payload["metadata"]["user_id"] == str(user_id)
         assert payload["metadata_enforcement"] == "reject"
@@ -562,7 +564,10 @@ class TestAPIKeyBulkAndRebuildServerMetadata:
             response = APIKeyBulkView.as_view()(request)
 
         assert response.status_code == status.HTTP_200_OK
-        assert len(seen_queries) == 4  # keys + bindings + policies + grants (no N+1)
+        # keys + bindings + policies + grants, plus one query for the hosted authoring
+        # key source on the last page (no N+1).
+        assert len(seen_queries) == 5
+        assert "simulate_harness_authoring_key" in seen_queries[-1][0]
         assert all(pinned for _, pinned in seen_queries)
         assert not routers._is_force_primary()
 

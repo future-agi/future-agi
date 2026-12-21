@@ -799,3 +799,40 @@ describe("Legacy MCP ?tab=calls redirect route", () => {
     expect(dest.searchParams.has("tab")).toBe(false);
   });
 });
+
+describe("Retired legacy /dashboard/prompt routes", () => {
+  it("redirects /dashboard/prompt to /dashboard/workbench", () => {
+    const route = leafRoute(WITHOUT_FLAG, "/dashboard/prompt");
+    expect(route).toBeTruthy();
+    expect(route).not.toBe(CATCH_ALL);
+    expect(route.element.props.to).toBe("/dashboard/workbench");
+    expect(route.element.props.replace).toBe(true);
+  });
+
+  it("redirects /dashboard/prompt/add/:id to /dashboard/workbench/create/:id", () => {
+    const routes = [
+      ...dashboardRoutes(WITHOUT_FLAG, null, { isCloud: true }),
+      CATCH_ALL,
+    ];
+    const matches = matchRoutes(routes, "/dashboard/prompt/add/prompt-123");
+    const addRoute = matches.at(-1).route;
+    let currentPathname = null;
+
+    function LocationProbe() {
+      const location = useLocation();
+      currentPathname = location.pathname;
+      return null;
+    }
+
+    render(
+      <MemoryRouter initialEntries={["/dashboard/prompt/add/prompt-123"]}>
+        <Routes>
+          <Route path="/dashboard/prompt/add/:id" element={addRoute.element} />
+          <Route path="*" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(currentPathname).toBe("/dashboard/workbench/create/prompt-123");
+  });
+});
