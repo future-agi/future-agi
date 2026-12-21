@@ -200,6 +200,12 @@ def test_scoped_dataset_queryset_for_stored_workspace(scope_fixture):
     ds_other_org = Dataset.no_workspace_objects.create(
         name="Other Org DS", organization=s.org_b, workspace=s.ws_b, deleted=False
     )
+    Dataset.no_workspace_objects.create(
+        name="Inactive WS DS",
+        organization=s.org_a,
+        workspace=s.ws_a_inactive,
+        deleted=False,
+    )
 
     ids = set(
         scoped_dataset_queryset_for_stored_workspace(s.ws_a_default).values_list(
