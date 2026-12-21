@@ -145,7 +145,7 @@ export default function AddEvalsDrawer({
               setIndex(0);
               setCollected([]);
             }}
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
           >
             Add evaluations{selected.length ? ` (${selected.length})` : ""}
           </Button>

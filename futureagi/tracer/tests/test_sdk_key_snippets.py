@@ -87,3 +87,28 @@ class TestSdkKeySnippets:
                 assert variable not in snippet
             assert "YOUR_FI_API_KEY" in snippet
             assert "YOUR_FI_SECRET_KEY" in snippet
+
+    def test_non_prod_cloud_emits_api_url_only_when_collector_is_localhost(
+        self, settings, monkeypatch
+    ):
+        settings.CLOUD_DEPLOYMENT = "DEV"
+        settings.FI_API_PUBLIC_URL = "https://dev.api.futureagi.com"
+        settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4318"
+        for key in ("FI_API_KEY", "FI_SECRET_KEY", *SDK_URL_VARIABLES):
+            monkeypatch.delenv(key, raising=False)
+
+        snippets = sdk_key_snippets()
+        assert (
+            'os.environ["FI_BASE_URL"] = "https://dev.api.futureagi.com"'
+            in snippets["Python"]
+        )
+        assert "FI_TRACES_URL" not in snippets["Python"]
+        assert (
+            'process.env.FI_BASE_URL = "https://dev.api.futureagi.com";'
+            in snippets["TypeScript"]
+        )
+        assert "FI_TRACES_URL" not in snippets["TypeScript"]
+
+        exec(snippets["Python"], {})  # noqa: S102
+        assert os.environ["FI_BASE_URL"] == "https://dev.api.futureagi.com"
+        assert "FI_TRACES_URL" not in os.environ

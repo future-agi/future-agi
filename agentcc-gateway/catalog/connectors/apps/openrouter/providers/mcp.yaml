@@ -1,0 +1,33 @@
+# OpenRouter's hosted MCP server with MCP OAuth: the client approves a login
+# in the browser, and the authorization server accepts dynamic client
+# registration (DCR) with public clients only. EE takes only a declared
+# oauth2 spec with a pre-registered client, so it gets none. OSS is left out
+# until omega mcp login can register a client itself (DCR).
+schema: "connector-manifest/v1#provider"
+app: openrouter
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.openrouter.ai/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://openrouter.ai/docs/guides/overview/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://openrouter.ai/docs/guides/overview/mcp-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

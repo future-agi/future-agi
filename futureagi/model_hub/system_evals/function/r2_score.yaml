@@ -1,5 +1,6 @@
 eval_id: 182
 name: r2_score
+display_name: "R2 Score"
 description: Computes R-squared (coefficient of determination). Measures proportion of variance explained by predictions.
 eval_tags:
 - NLP Metrics

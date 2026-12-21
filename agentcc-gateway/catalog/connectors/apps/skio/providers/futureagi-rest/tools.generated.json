@@ -1,0 +1,695 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.skio.com/",
+    "sha256": "3173c0b6476a10eb210752db11a03926f23e44cfc0e8fc6c98749e2bc87ff91b"
+  },
+  "tools": [
+    {
+      "name": "list_skio_subscriptions",
+      "title": "List Skio skio subscriptions",
+      "description": "Retrieve a paginated list of skio subscriptions from Skio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skio subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_skio_subscription",
+      "title": "Get Skio skio subscription",
+      "description": "Fetch full details for one Skio skio subscription by subscription_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Skio skio subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_skio_subscription",
+      "title": "Create Skio skio subscription",
+      "description": "Create a new skio subscription record in Skio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "billing_interval": {
+            "type": "string",
+            "description": "MONTH or WEEK"
+          },
+          "lines": {
+            "type": "array",
+            "description": "Recurring SKU lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "customer_email",
+          "billing_interval",
+          "lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_skio_subscription",
+      "title": "Update Skio skio subscription",
+      "description": "Update fields on an existing Skio skio subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Skio skio subscription identifier"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "billing_interval": {
+            "type": "string",
+            "description": "MONTH or WEEK"
+          },
+          "lines": {
+            "type": "array",
+            "description": "Recurring SKU lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_skio_subscription",
+      "title": "Delete Skio skio subscription",
+      "description": "Permanently delete a skio subscription from Skio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Skio skio subscription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_skio_plans",
+      "title": "List Skio skio plans",
+      "description": "Retrieve a paginated list of skio plans from Skio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/selling-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skio plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_skio_plan",
+      "title": "Get Skio skio plan",
+      "description": "Fetch full details for one Skio skio plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/selling-plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Skio skio plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_skio_plan",
+      "title": "Create Skio skio plan",
+      "description": "Create a new skio plan record in Skio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/selling-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Subscribe-and-save plan title"
+          },
+          "discount_pct": {
+            "type": "number",
+            "description": "Subscriber discount percent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "name",
+          "discount_pct"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_skio_plan",
+      "title": "Update Skio skio plan",
+      "description": "Update fields on an existing Skio skio plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/selling-plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Skio skio plan identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscribe-and-save plan title"
+          },
+          "discount_pct": {
+            "type": "number",
+            "description": "Subscriber discount percent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cancel_flows",
+      "title": "List Skio cancel flows",
+      "description": "Retrieve a paginated list of cancel flows from Skio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cancel-flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cancel flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cancel_flow",
+      "title": "Get Skio cancel flow",
+      "description": "Fetch full details for one Skio cancel flow by flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cancel-flows/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Skio cancel flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cancel_flow",
+      "title": "Create Skio cancel flow",
+      "description": "Create a new cancel flow record in Skio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cancel-flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Churn save offer flow name"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cancel_flow",
+      "title": "Update Skio cancel flow",
+      "description": "Update fields on an existing Skio cancel flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cancel-flows/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Skio cancel flow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Churn save offer flow name"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_skio_rules",
+      "title": "List Skio skio rules",
+      "description": "Retrieve a paginated list of skio rules from Skio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/surprise-delight"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skio rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_skio_rule",
+      "title": "Get Skio skio rule",
+      "description": "Fetch full details for one Skio skio rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/surprise-delight/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Skio skio rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_skio_rule",
+      "title": "Create Skio skio rule",
+      "description": "Create a new skio rule record in Skio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/surprise-delight"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Free gift milestone rule"
+          },
+          "order_count": {
+            "type": "integer",
+            "description": "Qualifying cycle number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "name",
+          "order_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_skio_rule",
+      "title": "Delete Skio skio rule",
+      "description": "Permanently delete a skio rule from Skio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/surprise-delight/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Skio skio rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delay_skio_next_billing",
+      "title": "Delay Skio subscription renewal date",
+      "description": "Reschedule the next billing date for an active Skio DTC subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions/{subscription_id}/next-billing-date"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription ID"
+          },
+          "next_billing_date": {
+            "type": "string",
+            "description": "New ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "subscription_id",
+          "next_billing_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_skio_subscription",
+      "title": "Pause Skio customer subscription",
+      "description": "Pause recurring deliveries on a Skio subscription while retaining customer perks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions/{subscription_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skio.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

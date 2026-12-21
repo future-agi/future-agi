@@ -2,8 +2,11 @@ from django.core.paginator import Paginator
 from django.db.models import QuerySet
 from rest_framework.request import Request
 
+from common.utils.page_limits import API_MAX_PAGE_SIZE
+
 DEFAULT_PAGE_SIZE = 10
-MAX_PAGE_SIZE = 100
+# This helper's own cap, kept below the global one (common.utils.page_limits).
+MAX_PAGE_SIZE = min(100, API_MAX_PAGE_SIZE)
 
 
 def paginate_queryset(queryset: QuerySet, request: Request) -> tuple[list, dict]:

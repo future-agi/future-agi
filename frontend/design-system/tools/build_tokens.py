@@ -136,6 +136,8 @@ PAIRS = [
     ("fg.tertiary", "bg.surface", 4.5, "Meta text on panels"),
     ("fg.tertiary", "bg.canvas", 4.5, "Meta text on the frame"),
     ("fg.tertiary", "bg.subtle", 4.5, "Column headers"),
+    ("fg.tertiary", "bg.muted", 4.5, "Meta text on muted fills"),
+    ("fg.tertiary", "bg.selected", 4.5, "Meta text on selected rows"),
     ("fg.link", "bg.surface", 4.5, "Links"),
     ("fg.default", "bg.overlay", 4.5, "Menu text"),
     ("fg.inverse", "bg.inverse", 4.5, "Tooltip and toast text"),

@@ -477,6 +477,51 @@ def _project_matches_workspace(project, workspace):
     return project_workspace_id is None and getattr(workspace, "is_default", False)
 
 
+def _validate_strict_clickhouse_filters(
+    builder, filters: list[dict], *, query_mode: str | None = None
+) -> None:
+    """Validate that every non-time ClickHouse filter clause translates cleanly.
+
+    Raises ``FilterTranslationError`` naming the first clause that the filter
+    translator would otherwise drop, so automation rules never over-match.
+    """
+    from tracer.services.clickhouse.query_builders.filters import is_skill_filter
+
+    candidate_filters = (
+        builder._extract_span_filters()
+        if hasattr(builder, "_extract_span_filters")
+        else list(filters or [])
+    )
+    check_filters = [
+        f
+        for f in candidate_filters
+        if not is_skill_filter(f)
+        and not (
+            (f.get("filter_config") or f.get("filterConfig") or {}).get("col_type")
+            in {"METRIC_FIELD", "metric"}
+            or (f.get("filter_config") or f.get("filterConfig") or {}).get("colType")
+            in {"METRIC_FIELD", "metric"}
+            or str(f.get("column_id") or f.get("columnId") or "").startswith(
+                "metric_field:"
+            )
+            or str(f.get("property_id") or "").startswith("metric_field:")
+        )
+    ]
+    if not check_filters:
+        return
+    fb_cls = builder._FILTER_BUILDER_CLS
+    fb_kwargs: dict[str, Any] = {
+        "eval_count_mode": bool(getattr(builder, "eval_count_mode", False)),
+        "table": builder.TABLE,
+        "annotation_label_ids": getattr(builder, "annotation_label_ids", None),
+        "project_id": getattr(builder, "project_id", None),
+    }
+    if query_mode is not None:
+        fb_kwargs["query_mode"] = query_mode
+    fb = fb_cls(**fb_kwargs)
+    fb.translate(check_filters, strict=True)
+
+
 def _resolve_voice_call_ids_clickhouse(
     *,
     project_id,
@@ -488,6 +533,7 @@ def _resolve_voice_call_ids_clickhouse(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Resolve voice-call trace IDs via ClickHouse, mirroring ``list_voice_calls``.
 
@@ -516,6 +562,8 @@ def _resolve_voice_call_ids_clickhouse(
             remove_simulation_calls=remove_simulation_calls,
         )
     )
+    if strict_filters:
+        _validate_strict_clickhouse_filters(builder, filters or [])
     if not builder.supports_bounded_filter_scan():
         raise BulkSelectionReadIncomplete(
             builder.bounded_filter_degraded_error_code() or "unsupported_bounded_filter"
@@ -614,6 +662,7 @@ def _resolve_trace_ids_clickhouse(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Resolve regular trace IDs via ClickHouse, mirroring ``list_traces_of_session``.
 
@@ -660,6 +709,8 @@ def _resolve_trace_ids_clickhouse(
             bounded_bulk_scan=True,
         )
     )
+    if strict_filters:
+        _validate_strict_clickhouse_filters(builder, filters or [])
     if not builder.supports_bounded_filter_scan():
         raise BulkSelectionReadIncomplete(
             builder.bounded_filter_degraded_error_code() or "unsupported_bounded_filter"
@@ -746,6 +797,7 @@ def resolve_filtered_trace_ids(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Return trace IDs matching ``filters`` in ``project_id``, minus ``exclude_ids``.
 
@@ -826,6 +878,7 @@ def resolve_filtered_trace_ids(
             annotation_label_ids=annotation_label_ids,
             cursor=cursor,
             resumable=resumable,
+            strict_filters=strict_filters,
             **_optional_deadline_kwargs(deadline),
         )
     return _resolve_trace_ids_clickhouse(
@@ -836,6 +889,7 @@ def resolve_filtered_trace_ids(
         annotation_label_ids=annotation_label_ids,
         cursor=cursor,
         resumable=resumable,
+        strict_filters=strict_filters,
         **_optional_deadline_kwargs(deadline),
     )
 
@@ -881,6 +935,7 @@ def _resolve_span_ids_clickhouse(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Resolve span IDs from ClickHouse, mirroring ``list_spans_observe``.
 
@@ -918,6 +973,12 @@ def _resolve_span_ids_clickhouse(
             bounded_identity_only=True,
         )
     )
+    if strict_filters:
+        _validate_strict_clickhouse_filters(
+            builder,
+            ch_filters,
+            query_mode=builder._FILTER_BUILDER_CLS.QUERY_MODE_SPAN,
+        )
     if not builder.supports_bounded_filter_scan():
         raise BulkSelectionReadIncomplete(
             builder.bounded_filter_degraded_error_code() or "unsupported_bounded_filter"
@@ -1006,6 +1067,7 @@ def resolve_filtered_span_ids(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Return span IDs matching ``filters`` in ``project_id``, minus ``exclude_ids``.
 
@@ -1059,6 +1121,7 @@ def resolve_filtered_span_ids(
         annotation_label_ids=annotation_label_ids,
         cursor=cursor,
         resumable=resumable,
+        strict_filters=strict_filters,
         **_optional_deadline_kwargs(deadline),
     )
 
@@ -1244,6 +1307,7 @@ def _resolve_session_ids_clickhouse(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Re-derive the filter-matched session-id set from ClickHouse.
 
@@ -1299,6 +1363,8 @@ def _resolve_session_ids_clickhouse(
             bounded_internal_scan=True,
         )
     )
+    if strict_filters:
+        _validate_strict_clickhouse_filters(builder, ch_filters)
     if not builder.supports_bounded_filter_scan():
         raise BulkSelectionReadIncomplete(
             builder.bounded_filter_degraded_error_code() or "unsupported_bounded_filter"
@@ -1394,6 +1460,7 @@ def resolve_filtered_session_ids(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Return session IDs matching ``filters`` in ``project_id``.
 
@@ -1448,6 +1515,7 @@ def resolve_filtered_session_ids(
         cap=cap,
         cursor=cursor,
         resumable=resumable,
+        strict_filters=strict_filters,
         **_optional_deadline_kwargs(deadline),
     )
 
@@ -1688,7 +1756,7 @@ def resolve_filtered_call_execution_ids(
 
     ``project_id`` is reinterpreted here as the agent_definition_id to keep
     the serializer contract uniform across source types. The resolver
-    scopes by organization + workspace through the agent_definition FK.
+    scopes by organization and by the call's workspace, as the per-item add does.
 
     Supports ``apply_created_at_filters`` in ``filters``; other filter
     shapes are currently ignored — Phase 8 is scoped to the simple case.
@@ -1707,7 +1775,11 @@ def resolve_filtered_call_execution_ids(
         test_execution__run_test__deleted=False,
     )
     if workspace is not None:
-        qs = qs.filter(test_execution__agent_definition__workspace=workspace)
+        from model_hub.utils.annotation_queue_helpers import (
+            filter_call_executions_to_workspace,
+        )
+
+        qs = filter_call_executions_to_workspace(qs, workspace)
 
     if filters:
         qs, remaining = apply_created_at_filters(qs, filters)

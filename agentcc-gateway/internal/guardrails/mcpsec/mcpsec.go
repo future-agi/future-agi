@@ -26,7 +26,7 @@ var injectionPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\|\s*sh\b`),
 	regexp.MustCompile(`(?i)\bdrop\s+table\b`),
 	regexp.MustCompile(`(?i)\bdelete\s+from\b`),
-	regexp.MustCompile(`<script[^>]*>`),
+	regexp.MustCompile(`(?i)<script[^>]*>`),
 }
 
 // toolRateCounter tracks per-tool call counts in time buckets for rate limiting.
@@ -114,7 +114,7 @@ func New(name string, cfg map[string]interface{}) *MCPSecGuardrail {
 	return g
 }
 
-func (g *MCPSecGuardrail) Name() string           { return g.name }
+func (g *MCPSecGuardrail) Name() string            { return g.name }
 func (g *MCPSecGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
 // IsMCPSecConfig returns true if the config specifies an MCP security guardrail.

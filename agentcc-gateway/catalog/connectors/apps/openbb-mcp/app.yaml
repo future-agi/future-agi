@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "openbb-mcp"
+version: "1.0.0"
+name: "OpenBB Financial MCP"
+description: "Local stdio MCP server exposing OpenBB open-source investment research, equities, and macro data."
+vendor:
+  name: "OpenBB"
+  domains:
+    - "openbb.co"
+eeCategory: "research"
+group: "other"
+categories:
+  - "market-data"
+  - "quant"
+  - "open-source"
+tags:
+  - "openbb"
+  - "equities"
+  - "macro"
+  - "fixed-income"
+docsUrl: "https://docs.openbb.co/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.openbb.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

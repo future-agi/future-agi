@@ -9,6 +9,7 @@ Covers TH-4335:
 
 import builtins
 import gzip
+import inspect
 from datetime import timedelta
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -23,6 +24,7 @@ from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
+    AgentVersionSetup,
     CallLogEntry,
     ProviderCredentials,
     Scenarios,
@@ -289,6 +291,17 @@ class TestIngestCallLogsHelper:
         )
         assert ok is False
 
+    def test_helper_takes_no_payload_key(self, call_execution):
+        # The helper resolves the key itself; no caller can pass a bearer.
+        assert "api_key" not in inspect.signature(_ingest_call_logs).parameters
+        with pytest.raises(TypeError):
+            _ingest_call_logs(
+                str(call_execution.id),
+                "https://example.com/log",
+                call_id="c",
+                api_key="x",
+            )
+
 
 # ============================================================================
 # ingest_call_logs_task — legacy wrapper forwards to helper
@@ -349,8 +362,151 @@ def _assert_log_download(call_execution, expected_key, *, call_id="call-1", **kw
             **kwargs,
         )
         download.assert_called_once_with(
-            url=url, verify_ssl=True, call_id=call_id, api_key=expected_key
+            url=url,
+            verify_ssl=True,
+            call_id=call_id,
+            api_key=expected_key,
+            raise_on_error=True,
         )
+
+
+def _bind_log_key(version, key):
+    """Bind a key to the version. The marker embeds the row's revision and the
+    version's scope, so call this after the last change to either."""
+    from simulate.services.voice_binding import MARKER, marker
+
+    row = ProviderCredentials.objects.create(
+        agent_version=version,
+        provider_type="vapi",
+        assistant_id="log-assistant",
+        api_key=key,
+    )
+    row.refresh_from_db()
+    version.refresh_from_db()
+    snapshot = {
+        **version.configuration_snapshot,
+        MARKER: marker(version, row, "vapi", "log-assistant", ""),
+    }
+    AgentVersion.objects.filter(pk=version.pk).update(configuration_snapshot=snapshot)
+    version.refresh_from_db()
+    return row
+
+
+@pytest.mark.django_db
+@requires_ee_voice
+class TestCallLogProviderRouting:
+    """The log format is chosen from the agent under test, not only from which
+    provider entries happen to exist in the call data."""
+
+    _VAPI_URL = "https://storage.vapi.ai/platform-call.log.gz"
+    _RETELL_URL = "https://retell-logs.example.com/customer-call.log"
+
+    def _retell_agent_run(self, call_execution, agent_definition):
+        version = _log_version(agent_definition, "retell")
+        execution = call_execution.test_execution
+        execution.agent_version = version
+        execution.save(update_fields=["agent_version"])
+        call_execution.provider_call_data = {
+            "vapi": {"id": "vapi-call", "artifact": {"logUrl": self._VAPI_URL}},
+            "retell": {"call_id": "retell-call", "public_log_url": self._RETELL_URL},
+        }
+        call_execution.save(update_fields=["provider_call_data"])
+        return version
+
+    def test_retell_agent_log_is_read_as_retell_and_stored_as_retell(
+        self, call_execution, agent_definition
+    ):
+        from tracer.models.observability_provider import ProviderChoices
+
+        self._retell_agent_run(call_execution, agent_definition)
+        with patch("ee.voice.tasks.call_log_tasks.VoiceServiceManager") as manager:
+            manager.return_value.iter_call_logs.return_value = iter(
+                [_fake_log_payload("retell line")]
+            )
+            # The customer-artifact dispatch passes neither provider nor call id.
+            assert ingest_call_logs_task(
+                str(call_execution.pk),
+                self._RETELL_URL,
+                source=CallLogEntry.LogSource.CUSTOMER,
+            )
+
+        manager.assert_called_once_with(system_voice_provider=ProviderChoices.RETELL)
+        manager.return_value.iter_call_logs.assert_called_once_with(
+            url=self._RETELL_URL,
+            verify_ssl=False,
+            call_id=None,
+            api_key=None,
+            raise_on_error=True,
+        )
+        rows = CallLogEntry.objects.filter(call_execution=call_execution)
+        assert list(rows.values_list("provider", flat=True)) == [
+            CallLogEntry.Provider.RETELL
+        ]
+
+    def test_vapi_url_in_call_data_is_still_read_as_vapi(
+        self, call_execution, agent_definition
+    ):
+        from tracer.models.observability_provider import ProviderChoices
+
+        self._retell_agent_run(call_execution, agent_definition)
+        with patch("ee.voice.tasks.call_log_tasks.VoiceServiceManager") as manager:
+            manager.return_value.iter_call_logs.return_value = iter(
+                [_fake_log_payload("vapi line")]
+            )
+            assert ingest_call_logs_task(
+                str(call_execution.pk),
+                self._VAPI_URL,
+                source=CallLogEntry.LogSource.CUSTOMER,
+            )
+
+        manager.assert_called_once_with(system_voice_provider=ProviderChoices.VAPI)
+        rows = CallLogEntry.objects.filter(call_execution=call_execution)
+        assert list(rows.values_list("provider", flat=True)) == [
+            CallLogEntry.Provider.VAPI
+        ]
+
+    def test_retell_call_id_never_resolves_a_vapi_key(
+        self, call_execution, agent_definition
+    ):
+        self._retell_agent_run(call_execution, agent_definition)
+        with (
+            patch("ee.voice.tasks.call_log_tasks._call_log_key") as key,
+            patch("ee.voice.tasks.call_log_tasks.VoiceServiceManager") as manager,
+        ):
+            manager.return_value.iter_call_logs.return_value = iter(())
+            assert ingest_call_logs_task(
+                str(call_execution.pk),
+                self._RETELL_URL,
+                source=CallLogEntry.LogSource.CUSTOMER,
+                call_id="retell-call",
+            )
+        key.assert_not_called()
+        assert manager.return_value.iter_call_logs.call_args.kwargs["api_key"] is None
+
+    def test_malformed_provider_log_is_persisted_as_ingestion_error(
+        self, call_execution, agent_definition
+    ):
+        self._retell_agent_run(call_execution, agent_definition)
+        full = gzip.compress(b"INFO line\n" * 200)
+        truncated = Mock(status_code=200, content=full[: len(full) // 2])
+        with (
+            patch("tfc.utils.ssrf_httpx.refuse_internal_name"),
+            patch("tfc.utils.ssrf_guard.safe_fetch", return_value=truncated),
+        ):
+            assert (
+                ingest_call_logs_task(
+                    str(call_execution.pk),
+                    self._RETELL_URL,
+                    source=CallLogEntry.LogSource.CUSTOMER,
+                )
+                is False
+            )
+
+        call_execution.refresh_from_db()
+        summary = call_execution.customer_logs_summary
+        assert summary["total_entries"] == 0
+        assert summary["error"] == "Provider returned a malformed compressed call log."
+        assert not CallLogEntry.objects.filter(call_execution=call_execution).exists()
 
 
 @pytest.mark.django_db
@@ -364,22 +520,28 @@ class TestCallLogCredentials:
         agent.provider = "vapi"
         agent.api_key = "definition"
         agent.save(update_fields=["provider", "api_key"])
+        _bind_log_key(log_version, "bound-key")
         legacy_url = "https://example.com/call.log.gz"
-        responses = [Mock(status_code=401), Mock(content=gzip.compress(b"{}\n"))]
+        responses = [
+            Mock(status_code=401),
+            Mock(status_code=200, content=gzip.compress(b"{}\n")),
+        ]
         with patch(
-            "tracer.utils.vapi_recording.requests.get", side_effect=responses
-        ) as get:
+            "tracer.utils.vapi_recording.safe_fetch", side_effect=responses
+        ) as fetch:
             assert ingest_call_logs_task(
                 str(call_execution.pk), legacy_url, call_id="call-1"
             )
 
-        authenticated, legacy = get.call_args_list
+        authenticated, legacy = fetch.call_args_list
         assert authenticated.args == ("https://api.vapi.ai/call/call-1/call-logs",)
-        assert authenticated.kwargs["headers"] == {"Authorization": "Bearer definition"}
-        assert authenticated.kwargs["verify"] is True
+        assert authenticated.kwargs["method"] == "GET"
+        assert authenticated.kwargs["headers"] == {"Authorization": "Bearer bound-key"}
+        assert "verify" not in authenticated.kwargs
         assert legacy.args == (legacy_url,)
+        assert legacy.kwargs["method"] == "GET"
         assert "headers" not in legacy.kwargs
-        assert legacy.kwargs["verify"] is False
+        assert "verify" not in legacy.kwargs
 
     def test_keyless_task_reads_execution_pin(self, call_execution, log_version):
         agent = log_version.agent_definition
@@ -396,11 +558,112 @@ class TestCallLogCredentials:
         _assert_log_download(call_execution, "pinned")
         _assert_log_download(call_execution, None, call_id=None)
 
-    def test_old_payload_keeps_its_explicit_key(self, call_execution, log_version):
+    @pytest.mark.parametrize(
+        "stored, enforced, expected",
+        [
+            ("bound", True, "rotated"),
+            ("bound", False, "rotated"),
+            ("unstamped", True, None),
+            (None, False, None),
+        ],
+    )
+    def test_queued_payload_key_is_ignored(
+        self, call_execution, log_version, settings, stored, enforced, expected
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+        if stored == "bound":
+            _bind_log_key(log_version, "rotated")
+        elif stored == "unstamped":
+            ProviderCredentials.objects.create(
+                agent_version=log_version, provider_type="vapi", api_key="rotated"
+            )
+        _assert_log_download(call_execution, expected, api_key="queued")
+
+    @pytest.mark.parametrize("enforced", [False, True])
+    def test_definition_key_is_never_a_bearer(
+        self, call_execution, log_version, settings, monkeypatch, enforced
+    ):
+        monkeypatch.setenv("VAPI_API_KEY", "service-key")
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+        agent = log_version.agent_definition
+        agent.provider = "vapi"
+        agent.api_key = "definition"
+        agent.save(update_fields=["provider", "api_key"])
+        legacy_url = "https://example.com/call.log.gz"
+        with patch(
+            "tracer.utils.vapi_recording.safe_fetch",
+            return_value=Mock(status_code=200, content=gzip.compress(b"{}\n")),
+        ) as fetch:
+            assert ingest_call_logs_task(
+                str(call_execution.pk), legacy_url, call_id="call-1"
+            )
+
+        (only,) = fetch.call_args_list
+        assert only.args == (legacy_url,)
+        assert only.kwargs["method"] == "GET"
+        assert "headers" not in only.kwargs
+
+    def test_bound_key_follows_the_exact_pin(
+        self, call_execution, log_version, settings
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = True
+        _bind_log_key(log_version, "pinned")
+        newer = _log_version(log_version.agent_definition, "vapi")
+        _bind_log_key(newer, "newer")
+        _assert_log_download(call_execution, "pinned")
+
+    @pytest.mark.parametrize("enforced, expected", [(False, "pinned"), (True, None)])
+    def test_unstamped_key_is_refused_when_enforced(
+        self, call_execution, log_version, settings, enforced, expected
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
         ProviderCredentials.objects.create(
-            agent_version=log_version, provider_type="vapi", api_key="rotated"
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
         )
-        _assert_log_download(call_execution, "queued", api_key="queued")
+        _assert_log_download(call_execution, expected)
+
+    def test_owner_refusal_never_reads_the_legacy_key(
+        self, call_execution, log_version, workspace, settings
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        _bind_log_key(log_version, "bound-key")
+        other = Workspace.objects.create(
+            name="Other workspace",
+            organization=workspace.organization,
+            created_by=workspace.created_by,
+        )
+        AgentVersion.objects.filter(pk=log_version.pk).update(workspace=other)
+        with patch("ee.voice.tasks.call_log_tasks._vapi_log_key") as legacy:
+            _assert_log_download(call_execution, None)
+            legacy.assert_not_called()
+
+    def test_keyless_version_has_no_bearer(self, call_execution, log_version, settings):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        AgentVersionSetup.objects.create(
+            agent_version=log_version, agent_kind="source", status="stored"
+        )
+        with patch("ee.voice.tasks.call_log_tasks._vapi_log_key") as legacy:
+            _assert_log_download(call_execution, None)
+            legacy.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "test_pin, call_pin, expected",
+        [(None, "v", "pinned"), ("v", "other", None)],
+    )
+    def test_call_pin_is_used_when_the_execution_has_none(
+        self, call_execution, log_version, test_pin, call_pin, expected
+    ):
+        execution = call_execution.test_execution
+        execution.agent_version = log_version if test_pin == "v" else None
+        execution.save(update_fields=["agent_version"])
+        call_execution.agent_version = (
+            log_version
+            if call_pin == "v"
+            else _log_version(log_version.agent_definition, "vapi")
+        )
+        call_execution.save(update_fields=["agent_version"])
+        _bind_log_key(log_version, "pinned")
+        _assert_log_download(call_execution, expected)
 
     def test_no_execution_pin_uses_legacy_url(self, call_execution):
         _assert_log_download(call_execution, None)
@@ -467,21 +730,27 @@ class TestCallLogCredentials:
     @pytest.mark.parametrize(
         "provider, stored_key, expected",
         [
-            ("vapi", "", "definition"),
+            ("vapi", "", None),
             ("vapi", "enc::not-ciphertext", None),
             ("retell", "other-provider", None),
         ],
     )
-    def test_definition_fallback_only_for_empty_vapi_row(
+    def test_definition_key_is_never_read_for_vapi_row(
         self, call_execution, log_version, provider, stored_key, expected
     ):
         agent = log_version.agent_definition
         agent.provider = "vapi"
         agent.api_key = "definition"
         agent.save(update_fields=["provider", "api_key"])
-        ProviderCredentials.objects.create(
-            agent_version=log_version, provider_type=provider, api_key=stored_key
+        row = ProviderCredentials.objects.create(
+            agent_version=log_version,
+            provider_type=provider,
+            api_key="" if stored_key.startswith("enc::") else stored_key,
         )
+        if stored_key.startswith("enc::"):
+            ProviderCredentials.no_workspace_objects.filter(pk=row.pk).update(
+                api_key=stored_key
+            )
         _assert_log_download(call_execution, expected)
 
     @pytest.mark.parametrize("snapshot_provider", ["bland", ""])
@@ -549,6 +818,79 @@ class TestCallLogCredentials:
         ) as decrypt:
             _assert_log_download(call_execution, None)
             decrypt.assert_not_called()
+
+    def test_row_bound_to_a_sibling_version_is_never_read(
+        self, call_execution, log_version, settings
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        agent = log_version.agent_definition
+        row = _bind_log_key(_log_version(agent, "vapi"), "sibling-key")
+        # The sibling's row keeps the definition link 0076 left on it.
+        ProviderCredentials.objects.filter(pk=row.pk).update(agent_definition=agent)
+        _assert_log_download(call_execution, None)
+
+    def test_stamped_pin_with_a_drifted_binding_has_no_bearer(
+        self, call_execution, log_version, settings
+    ):
+        from simulate.services.voice_binding import Reason, Refused
+
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        _bind_log_key(log_version, "pinned")
+        with patch(
+            "simulate.services.voice_binding.resolve_voice_binding",
+            return_value=Refused(Reason.AMBIGUOUS),
+        ):
+            _assert_log_download(call_execution, None)
+
+    @pytest.mark.parametrize(
+        "reason",
+        ["SOURCE", "OWNER", "UNREADABLE", "MOVED", "TARGET", "MASK"],
+    )
+    def test_other_refusals_never_reach_the_legacy_reader(
+        self, call_execution, log_version, settings, reason
+    ):
+        from simulate.services.voice_binding import Reason, Refused
+
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
+        )
+        with (
+            patch(
+                "simulate.services.voice_binding.resolve_voice_binding",
+                return_value=Refused(Reason[reason]),
+            ),
+            patch("ee.voice.tasks.call_log_tasks._vapi_log_key") as legacy,
+        ):
+            _assert_log_download(call_execution, None)
+            legacy.assert_not_called()
+
+    def test_definition_must_come_from_the_execution_or_its_run(
+        self, call_execution, log_version
+    ):
+        _bind_log_key(log_version, "pinned")
+        execution = call_execution.test_execution
+        TestExecution.objects.filter(pk=execution.pk).update(agent_definition=None)
+        RunTest.objects.filter(pk=execution.run_test_id).update(agent_definition=None)
+        with patch("simulate.services.voice_binding.resolve_voice_binding") as resolve:
+            _assert_log_download(call_execution, None)
+            resolve.assert_not_called()
+
+    def test_run_definition_is_used_when_the_execution_has_none(
+        self, call_execution, log_version
+    ):
+        _bind_log_key(log_version, "pinned")
+        execution = call_execution.test_execution
+        TestExecution.objects.filter(pk=execution.pk).update(agent_definition=None)
+        _assert_log_download(call_execution, "pinned")
+
+    def test_ignored_payload_key_is_logged_without_its_value(
+        self, call_execution, log_version
+    ):
+        with patch("ee.voice.tasks.call_log_tasks.logger") as log:
+            _assert_log_download(call_execution, None, api_key="queued-secret")
+        log.warning.assert_any_call("call_log_payload_key_ignored")
+        assert "queued-secret" not in repr(log.mock_calls)
 
 
 @requires_ee_voice
@@ -675,7 +1017,6 @@ class TestCallExecutionLogsViewEmpty:
                 "verify_ssl": False,
                 "source": CallLogEntry.LogSource.CUSTOMER,
                 "call_id": None,
-                "api_key": None,
             },
         )
         call_execution.refresh_from_db()
@@ -687,6 +1028,41 @@ class TestCallExecutionLogsViewEmpty:
         inner = payload.get("results") or {}
         assert inner.get("results") == []
         assert inner.get("ingestion_pending") is True
+
+    @requires_ee_voice
+    def test_lazy_backfill_reads_retell_log_for_a_retell_agent(
+        self, auth_client, call_execution, agent_definition
+    ):
+        version = _log_version(agent_definition, "retell")
+        execution = call_execution.test_execution
+        execution.agent_version = version
+        execution.save(update_fields=["agent_version"])
+        retell_url = "https://retell-logs.example.com/customer-call.log"
+        call_execution.provider_call_data = {
+            "vapi": {
+                "id": "vapi-call",
+                "artifact": {"logUrl": "https://storage.vapi.ai/platform.log.gz"},
+            },
+            "retell": {"call_id": "retell-call", "public_log_url": retell_url},
+        }
+        call_execution.save(update_fields=["provider_call_data"])
+
+        with patch(
+            "ee.voice.tasks.call_log_tasks.ingest_call_logs_task.apply_async"
+        ) as apply_async:
+            response = auth_client.get(self.URL_TEMPLATE.format(call_execution.id))
+
+        assert response.status_code == status.HTTP_200_OK
+        apply_async.assert_called_once_with(
+            args=(str(call_execution.id), retell_url),
+            kwargs={
+                "verify_ssl": False,
+                "source": CallLogEntry.LogSource.CUSTOMER,
+                "call_id": "retell-call",
+            },
+        )
+        call_execution.refresh_from_db()
+        assert call_execution.customer_log_url == retell_url
 
     @requires_ee_voice
     def test_stale_ingestion_attempt_is_not_pending_forever(

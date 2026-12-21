@@ -5,6 +5,8 @@ import React from "react";
 import Iconify from "src/components/iconify";
 import { CallLogsStatus } from "./CallLogsStatus";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 
 const CallLogsCellRenderer = (props) => {
   const value = props?.value ?? "";
@@ -36,10 +38,27 @@ const CallLogsCellRenderer = (props) => {
   let content;
 
   if (columnId === "call_summary") {
-    content = (
+    const dateText = (
       <Typography variant="caption" color="text.primary">
         {formattedDate}
       </Typography>
+    );
+    // The voice list sets `content_unavailable` when a root's full input or
+    // output could not be read; mark that call next to its date.
+    const contentUnavailable =
+      knownUnavailableSides(rowData?.content_unavailable).length > 0;
+    content = contentUnavailable ? (
+      <Box display="flex" flexDirection="row" alignItems="center" gap={0.5}>
+        {dateText}
+        <ContentUnavailableChip
+          sides={rowData.content_unavailable}
+          subject="call"
+          compact
+          previewShown={false}
+        />
+      </Box>
+    ) : (
+      dateText
     );
   } else if (columnId === "customer_name") {
     content = (
@@ -60,8 +79,8 @@ const CallLogsCellRenderer = (props) => {
       <Box display="flex" flexDirection="row" alignItems="center" gap={0.5}>
         <Iconify
           icon="solar:clock-circle-linear"
-          width={14}
-          height={14}
+          width={13}
+          height={13}
           sx={{ mb: 0.2, color: "text.primary" }}
         />
         <Typography typography="s1">{formatted}</Typography>
@@ -78,7 +97,7 @@ const CallLogsCellRenderer = (props) => {
     content = (
       <Typography
         variant="body2"
-        sx={{ fontSize: 12, color: "text.secondary" }}
+        sx={{ fontSize: 11, color: "text.secondary" }}
       >
         {fmtStarted}
       </Typography>
@@ -92,7 +111,7 @@ const CallLogsCellRenderer = (props) => {
     content = value ? (
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 400,
           color: palette ? `status.${palette}.fg` : "text.secondary",
           textTransform: "capitalize",
@@ -110,6 +129,7 @@ const CallLogsCellRenderer = (props) => {
       "assistant-ended-call": "info",
       "silence-timed-out": "danger",
       "max-duration-reached": "warning",
+      "exceeded-max-duration": "warning",
       error: "danger",
     };
     const key = (value || "").toLowerCase();
@@ -125,7 +145,7 @@ const CallLogsCellRenderer = (props) => {
       <CustomTooltip show={value.length > 20} arrow title={value}>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 400,
             color: reasonPalette
               ? `status.${reasonPalette}.fg`
@@ -149,7 +169,7 @@ const CallLogsCellRenderer = (props) => {
     content = (
       <Typography
         variant="body2"
-        sx={{ fontSize: 12, fontVariantNumeric: "tabular-nums" }}
+        sx={{ fontSize: 11, fontVariantNumeric: "tabular-nums" }}
       >
         {formatted}
       </Typography>
@@ -159,7 +179,7 @@ const CallLogsCellRenderer = (props) => {
     content = (
       <Typography
         variant="body2"
-        sx={{ fontSize: 12, fontVariantNumeric: "tabular-nums" }}
+        sx={{ fontSize: 11, fontVariantNumeric: "tabular-nums" }}
       >
         {Number.isFinite(n) ? String(n) : "-"}
       </Typography>
@@ -169,7 +189,7 @@ const CallLogsCellRenderer = (props) => {
     content = (
       <Typography
         variant="body2"
-        sx={{ fontSize: 12, fontVariantNumeric: "tabular-nums" }}
+        sx={{ fontSize: 11, fontVariantNumeric: "tabular-nums" }}
       >
         {Number.isFinite(n) ? `${n}%` : "-"}
       </Typography>
@@ -184,7 +204,7 @@ const CallLogsCellRenderer = (props) => {
     content = (
       <Typography
         variant="body2"
-        sx={{ fontSize: 12, fontVariantNumeric: "tabular-nums" }}
+        sx={{ fontSize: 11, fontVariantNumeric: "tabular-nums" }}
       >
         {formatted}
       </Typography>
@@ -194,7 +214,7 @@ const CallLogsCellRenderer = (props) => {
     content = (
       <Typography
         variant="body2"
-        sx={{ fontSize: 12, fontVariantNumeric: "tabular-nums" }}
+        sx={{ fontSize: 11, fontVariantNumeric: "tabular-nums" }}
       >
         {Number.isFinite(n) ? String(Math.round(n)) : "-"}
       </Typography>
@@ -209,7 +229,7 @@ const CallLogsCellRenderer = (props) => {
       <Typography
         variant="body2"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: hasInterrupts ? "status.warning.fg" : "text.primary",
           fontWeight: hasInterrupts ? 600 : 400,
           fontVariantNumeric: "tabular-nums",

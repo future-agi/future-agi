@@ -6,6 +6,7 @@ import Field from "../components/Field";
 import CountryCodeSelect from "../components/CountryCodeSelect";
 import { COUNTRY_BY_ISO } from "../components/countryCodes";
 import { phoneNumberError } from "../components/phoneNumber";
+import { PREFLIGHT_FIELD } from "./preflightChecks";
 
 // E.164 caps a full number at 15 digits; the country code has its own select,
 // so the number field only ever holds digits.
@@ -36,9 +37,10 @@ export default function ContactInformation({
   agentSpeaksFirst,
   onAgentSpeaksFirst,
   phoneOnly = false,
+  webOnly = false,
   inboundOnly = false,
 }) {
-  const effectiveMode = phoneOnly ? "phone" : mode;
+  const effectiveMode = phoneOnly ? "phone" : webOnly ? "web" : mode;
   const inboundLocked = phoneOnly || inboundOnly;
   const [contactTouched, setContactTouched] = useState(false);
   const contactError = contactTouched
@@ -52,7 +54,9 @@ export default function ContactInformation({
         }
       : {
           title: "Web simulation (WebRTC)",
-          body: "No phone call is placed and no telephony provider is needed.",
+          body: webOnly
+            ? "Runs over WebRTC against the sandboxed clone. Phone simulation is available in Connect only mode."
+            : "No phone call is placed and no telephony provider is needed.",
         };
 
   return (
@@ -70,14 +74,16 @@ export default function ContactInformation({
               {header.body}
             </Typography>
           </Box>
-          <SegmentedToggle
-            value={mode}
-            onChange={onMode}
-            options={[
-              { value: "web", label: "Web" },
-              { value: "phone", label: "Phone" },
-            ]}
-          />
+          {!webOnly && (
+            <SegmentedToggle
+              value={mode}
+              onChange={onMode}
+              options={[
+                { value: "web", label: "Web" },
+                { value: "phone", label: "Phone" },
+              ]}
+            />
+          )}
         </Stack>
       )}
 
@@ -89,6 +95,7 @@ export default function ContactInformation({
           </Box>
           <Box sx={{ flex: 1 }}>
             <Field
+              id={PREFLIGHT_FIELD.phone}
               label="Contact Number"
               required
               placeholder="Number to call for the simulation"
@@ -135,6 +142,7 @@ ContactInformation.propTypes = {
   agentSpeaksFirst: PropTypes.bool,
   onAgentSpeaksFirst: PropTypes.func,
   phoneOnly: PropTypes.bool,
+  webOnly: PropTypes.bool,
   inboundOnly: PropTypes.bool,
 };
 

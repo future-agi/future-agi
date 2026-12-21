@@ -70,7 +70,10 @@ def test_deadline_uses_creation_not_attempt_or_start_time(
     "new,old",
     [
         (CheckedReconcileInput("t", require_running=True), ReconcileActivityInput("t")),
-        (CheckedReapInput("t", 45, 2, True, True), ReapInput("t", 45, 2, True)),
+        (
+            CheckedReapInput("t", 45, 2, True, require_running=True),
+            ReapInput("t", 45, 2, True),
+        ),
     ],
 )
 async def test_default_converter_preserves_old_fields_and_ignores_opt_in(new, old):
@@ -304,13 +307,13 @@ async def test_pending_patch_between_running_update_and_ack_reread(
             assert release.wait(30), "detail PATCH did not release the status reread"
         return result
 
-    def set_status_with_barrier(pk, status, expected_status=None):
+    def set_status_with_barrier(pk, status, expected_status=None, failure_reason=None):
         if (pk, status, expected_status) == (task_id, "running", "pending"):
             # Only this activity thread's connection is wrapped. Its real SELECT
             # cannot start until the detail request on a separate connection commits.
             with connections["default"].execute_wrapper(after_update):
-                return set_status(pk, status, expected_status)
-        return set_status(pk, status, expected_status)
+                return set_status(pk, status, expected_status, failure_reason)
+        return set_status(pk, status, expected_status, failure_reason)
 
     monkeypatch.setattr(activities, "_set_task_status_sync", set_status_with_barrier)
     queue = f"pending-ack-{uuid.uuid4()}"

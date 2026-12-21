@@ -200,7 +200,9 @@ def _applied(
             "release_not_found", "the composition's environment no longer exists", 404
         )
     with _owned_by(organization):
-        row = _store_suite(organization, suite_dir, suite, personas, release)
+        row = _store_suite(
+            organization, suite_dir, suite, personas, release, release.workspace
+        )
     trajectories = _read(change / "trajectories.json")
     updated = {
         **composition,
@@ -233,8 +235,14 @@ def promote_composition_checkpoint(
     stale.
     """
     from simulate.services.harness_scenarios import index_scenarios
+    from simulate.services.harness_versioning.release_versions import (
+        land_release_pair,
+    )
     from simulate.services.hosted_harness_conversation import _bind_added_scenarios
     from simulate.services.hosted_harness_gateway import authoring_basis
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    assert_benchmark_mutable(environment)
 
     basis = authoring_basis(checkpoint) or expected_revision
     stale = None
@@ -289,13 +297,19 @@ def promote_composition_checkpoint(
                 environment.save(update_fields=fields)
                 if changed_suite is not None:
                     suite, personas, suite_dir = changed_suite
+                    documents = scenario_documents(
+                        suite, lambda path: (suite_dir / path).read_bytes()
+                    )
                     index_scenarios(
                         environment,
-                        scenario_documents(
-                            suite, lambda path: (suite_dir / path).read_bytes()
-                        ),
+                        documents,
                         prune=True,
                         strict_keys=True,
+                    )
+                    # The new suite release as a version, a child of the one it was
+                    # sealed from; this save moves the pair a lock reads.
+                    land_release_pair(
+                        environment, parent_suite_digest=current, documents=documents
                     )
                     _bind_added_scenarios(
                         environment,

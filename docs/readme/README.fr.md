@@ -99,11 +99,11 @@ Dans les deux cas, ouvrez **Keys** dans la barre latérale, sélectionnez **Add 
 **2. Installez le SDK et configurez vos clés.**
 
 ```bash
-pip install -U fi-instrumentation-otel traceai-openai openai
+pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
 export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
 export OPENAI_API_KEY="<your OpenAI key>"
 # En auto-hébergement uniquement : envoyez les traces au collecteur de votre instance
-export FI_BASE_URL="http://localhost:4318"
+export FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"
 ```
 
 **3. Lancez votre application avec le traçage automatique.** Aucun import de traçage n’est nécessaire dans votre code. Lancez l’application avec `fi-instrument` : chaque bibliothèque qu’elle utilise est tracée si le paquet traceAI correspondant est installé.
@@ -351,7 +351,7 @@ Le cœur du logiciel est sous licence Apache 2.0. Le code des répertoires nomm�
 
 ### Télémétrie
 
-La télémétrie de déploiement des instances auto-hébergées est **activée par défaut**. L’instance envoie une déclaration initiale contenant **les adresses e-mail et les domaines de messagerie des comptes propriétaire, administrateurs et membres du personnel de l’instance**, puis des compteurs d’utilisation à intervalles réguliers. **Aucune trace, aucun prompt, aucune réponse de modèle, aucun jeu de données et aucune clé API ne sont jamais transmis.** Pour désactiver la télémétrie, installez le logiciel avec `./bin/install --no-telemetry` ou définissez `FUTURE_AGI_TELEMETRY_DISABLED=true` dans `.env` (`config.telemetry=false` avec Helm). Même dans ce cas, l’instance envoie une déclaration initiale sans adresse e-mail ; bloquez `api.futureagi.com` pour ne rien envoyer. La page [Télémétrie et connexions sortantes](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) détaille le contenu exact des envois et recense toutes les connexions sortantes.
+La télémétrie de déploiement est **désactivée par défaut** : une instance auto-hébergée n’envoie rien, pas même une déclaration. Pour l’activer, définissez `FUTURE_AGI_ANALYTICS=true` et `FUTURE_AGI_TELEMETRY_DISABLED=false` dans `.env` (`config.telemetry=true` avec Helm). L’instance envoie alors une déclaration initiale avec son identifiant, sa version et son type de déploiement, puis des compteurs d’utilisation à intervalles réguliers et des événements d’utilisation sans contenu (connexions, nouvelles clés API, requêtes API avec route, méthode, code de statut et durée) avec des identifiants pseudonymisés. **Les adresses e-mail et les domaines de messagerie des comptes propriétaire, administrateurs et membres du personnel** ne sont ajoutés qu’avec un accord distinct : `FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true` (`config.telemetryShareAdminEmails=true` avec Helm). **Aucune trace, aucun prompt, aucune réponse de modèle, aucun jeu de données et aucune clé API ne sont jamais transmis.** Pour la désactiver, installez avec `./bin/install --no-telemetry` ou définissez `FUTURE_AGI_TELEMETRY_DISABLED=true` ou `DO_NOT_TRACK=1` dans `.env` (`config.telemetry=false` avec Helm) ; rien n’est alors envoyé. Les licences ne sont pas concernées : l’utilisation d’un modèle géré (Turing, Falcon AI ou Protect) envoie l’identifiant et la version de l’instance pour activer la licence, et une instance dotée d’une clé de licence Enterprise envoie un signal de licence quotidien, sauf avec `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`. La page [Télémétrie et connexions sortantes](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) détaille le contenu exact des envois et recense toutes les connexions sortantes.
 
 ## Assistance
 

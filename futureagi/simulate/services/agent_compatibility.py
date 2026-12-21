@@ -138,6 +138,55 @@ def compare_documents(
     }
 
 
+def _contract_tool(spec: Mapping[str, Any]) -> dict[str, Any]:
+    from simulate.services.harness_tool_reach import tool_arguments
+
+    arguments = tool_arguments(spec)
+    return {
+        "name": str(spec.get("name") or ""),
+        "kind": spec.get("kind"),
+        "parameters": {
+            "properties": {
+                argument["name"]: {
+                    key: argument.get(key)
+                    for key in ("type", "unit", "values")
+                    if argument.get(key) is not None
+                }
+                for argument in arguments
+            },
+            "required": sorted(
+                argument["name"] for argument in arguments if argument.get("required")
+            ),
+        },
+    }
+
+
+def _contract_document(contract: Mapping[str, Any]) -> dict[str, Any]:
+    rules = contract.get("hard_constraints")
+    return {
+        "tools": [
+            _contract_tool(spec)
+            for spec in contract.get("tools") or []
+            if isinstance(spec, Mapping) and spec.get("name")
+        ],
+        "extension": {
+            "contract": {
+                "hard_constraints": [
+                    str(rule) for rule in (rules if isinstance(rules, list) else [])
+                ],
+                "tool_entrypoints": contract.get("tool_entrypoints") or [],
+                "dependencies": contract.get("dependencies") or [],
+            }
+        },
+    }
+
+
+def compare_contracts(
+    previous: Mapping[str, Any], current: Mapping[str, Any]
+) -> dict[str, Any]:
+    return compare_documents(_contract_document(previous), _contract_document(current))
+
+
 def _model_changed(previous: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
     """The model the documents state differs, or the code reads it from another
     setting, even with the same default written beside it.

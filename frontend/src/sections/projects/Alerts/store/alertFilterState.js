@@ -28,6 +28,30 @@ export const buildFilterParams = (activeFilters, multiValueFields = EMPTY) => {
   return Object.keys(params).length > 0 ? params : null;
 };
 
+/**
+ * Filters a `select_all` bulk action sends so it acts on the rows the list
+ * shows. Built from the same params as the list request; the bulk endpoints
+ * take every filter except `search_text` as a list.
+ */
+export const buildBulkSelectionFilters = ({
+  searchText,
+  activeFilters,
+  scopedProjectId,
+}) => {
+  const listParams = {
+    ...(scopedProjectId ? { project_id: scopedProjectId } : {}),
+    ...buildFilterParams(activeFilters, ALERT_LIST_MULTI_VALUE_FIELDS),
+  };
+  const body = Object.fromEntries(
+    Object.entries(listParams).map(([field, value]) => [
+      field,
+      [].concat(value),
+    ]),
+  );
+  if (searchText) body.search_text = searchText;
+  return body;
+};
+
 /** The state both stores hold, for spreading into `create`. */
 export const createFilterSlice = (set) => ({
   // `{field: [values]}` as produced by FilterPanel, or null when cleared.

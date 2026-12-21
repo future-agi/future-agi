@@ -10,9 +10,9 @@ rows are isolated; the test ClickHouse is ephemeral so no cleanup is needed
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pytest
 
@@ -24,10 +24,10 @@ from tracer.services.clickhouse.v2.query_builders.monitor_metrics import (
 )
 from tracer.utils.monitor import _get_historical_stats, _get_metric_value
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("ch_eval_logger_table")]
 
 # Whole-second, tz-naive: CH DateTime64 and the builder's _parse_dt both want naive.
-NOW = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+NOW = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
 WINDOW_START = NOW - timedelta(minutes=30)
 WINDOW_END = NOW + timedelta(minutes=1)
 
@@ -59,35 +59,81 @@ def project_id() -> str:
     return str(uuid.uuid4())
 
 
-def _span(project_id: str, **kw: Any) -> Dict[str, Any]:
-    row = dict(
-        id=str(uuid.uuid4()),
-        trace_id=str(uuid.uuid4()),
-        project_id=project_id,
-        name="s",
-        observation_type="llm",
-        status="OK",
-        start_time=NOW,
-        created_at=NOW,
-        total_tokens=0,
-        latency_ms=0,
-        is_deleted=0,
-        trace_session_id=None,
-        provider="",
-        attrs_string={},
-    )
+@pytest.fixture
+def unmerged_spans(ch):
+    """Hold off background merges of ``spans`` while a test reads the
+    versions it seeded, so they stay separate parts until the builder runs."""
+    ch.execute("SYSTEM STOP MERGES spans")
+    try:
+        yield
+    finally:
+        ch.execute("SYSTEM START MERGES spans")
+
+
+def _span(project_id: str, **kw: Any) -> dict[str, Any]:
+    row = {
+        "id": str(uuid.uuid4()),
+        "trace_id": str(uuid.uuid4()),
+        "project_id": project_id,
+        "name": "s",
+        "observation_type": "llm",
+        "status": "OK",
+        "start_time": NOW,
+        "created_at": NOW,
+        "total_tokens": 0,
+        "latency_ms": 0,
+        "is_deleted": 0,
+        "trace_session_id": None,
+        "provider": "",
+        "attrs_string": {},
+    }
     row.update(kw)
     return row
 
 
-def _seed_spans(ch, rows: List[Dict[str, Any]]) -> None:
+def _seed_spans(ch, rows: list[dict[str, Any]]) -> None:
     ch.execute(
-        "INSERT INTO spans (%s) VALUES" % ",".join(_SPAN_COLS),
+        "INSERT INTO spans ({}) VALUES".format(",".join(_SPAN_COLS)),
         [{c: r[c] for c in _SPAN_COLS} for r in rows],
     )
 
 
-def _seed_evals(ch, config_id: str, evals: List[Dict[str, Any]]) -> None:
+def _seed_versions(ch, rows: list[dict[str, Any]]) -> None:
+    """Insert physical span versions with explicit ``_version``s, unmerged.
+
+    One INSERT per version number, each with ``optimize_on_insert = 0``: the
+    server default (1) replaces the versions of a span that arrive in one
+    block at insert time, and a test would then pass on a read that counts
+    every physical row. The physical rows are counted after the inserts, so a
+    test cannot pass on a table that already holds only the newest versions.
+    """
+    cols = [*_SPAN_COLS, "_version"]
+    insert = "INSERT INTO spans ({}) VALUES".format(",".join(cols))
+    for version in sorted({r["_version"] for r in rows}):
+        ch.execute(
+            insert,
+            [{c: r[c] for c in cols} for r in rows if r["_version"] == version],
+            settings={"optimize_on_insert": 0},
+        )
+    project_ids = sorted({r["project_id"] for r in rows})
+    assert len(project_ids) == 1
+    [(physical, spans)] = ch.execute(
+        "SELECT count(), uniqExact(id) FROM spans WHERE project_id = %(project_id)s",
+        {"project_id": project_ids[0]},
+    )
+    assert physical == len(rows), "versions were replaced before the read"
+    assert physical > spans
+
+
+def _versions(span: dict[str, Any], *changes: dict[str, Any]) -> list[dict[str, Any]]:
+    """``span`` as version 1, then one newer version per ``changes`` entry."""
+    rows = [{**span, "_version": 1}]
+    for number, change in enumerate(changes, start=2):
+        rows.append({**rows[-1], **change, "_version": number})
+    return rows
+
+
+def _seed_evals(ch, config_id: str, evals: list[dict[str, Any]]) -> None:
     table, _ = eval_logger_source()
     # id is part of the ReplacingMergeTree sort key — must be unique per row or
     # FINAL collapses distinct evals of the same config.
@@ -116,24 +162,24 @@ def _seed_evals(ch, config_id: str, evals: List[Dict[str, Any]]) -> None:
                 "created_at": ev.get("created_at", NOW),
             }
         )
-    ch.execute("INSERT INTO %s (%s) VALUES" % (table, ",".join(cols)), rows)
+    ch.execute("INSERT INTO {} ({}) VALUES".format(table, ",".join(cols)), rows)
 
 
 def _monitor(project_id: str, metric_type: str, **kw: Any) -> SimpleNamespace:
-    base = dict(
-        id=uuid.uuid4(),
-        metric_type=metric_type,
-        project_id=project_id,
-        filters=None,
-        metric=None,
-        threshold_metric_value=None,
-        alert_frequency=60,
-    )
+    base = {
+        "id": uuid.uuid4(),
+        "metric_type": metric_type,
+        "project_id": project_id,
+        "filters": None,
+        "metric": None,
+        "threshold_metric_value": None,
+        "alert_frequency": 60,
+    }
     base.update(kw)
     return SimpleNamespace(**base)
 
 
-def _value(project_id: str, metric_type: str, **kw: Any) -> Optional[float]:
+def _value(project_id: str, metric_type: str, **kw: Any) -> float | None:
     return _get_metric_value(
         _monitor(project_id, metric_type, **kw), WINDOW_START, WINDOW_END
     )
@@ -530,8 +576,44 @@ def test_graph_percentage_change_marks_current_bucket_critical(ch, observe_proje
         warning_threshold_value=None,
     )
     out = get_percentage_change_metric_graph_data(monitor)
-    # The alert bars use the evaluator's band; the spike bucket must be critical.
-    assert any(bar["status"] == "critical" for bar in out["alert_bar_data"])
+    # The alert bars use the evaluator's threshold: previous-period mean 2 and
+    # 0% gives 2, so the current 10-error bucket (the last bar) is critical.
+    assert out["alert_bar_data"][-1]["status"] == "critical"
+
+
+@pytest.mark.django_db
+def test_end_to_end_percentage_change_fires_from_a_clean_baseline(ch, observe_project):
+    """Spans but no errors in the previous period (mean 0), errors now: the
+    monitor fires and the chart's current bar is critical."""
+    from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+    from tracer.utils.monitor import process_monitor_task
+    from tracer.utils.monitor_graphs import get_percentage_change_metric_graph_data
+
+    pid = str(observe_project.id)
+    h1, h2 = NOW - timedelta(hours=4), NOW - timedelta(hours=3)
+    _seed_spans(
+        ch,
+        [_span(pid, start_time=h1, created_at=h1)]
+        + [_span(pid, start_time=h2, created_at=h2) for _ in range(3)]
+        + [_span(pid, status="ERROR") for _ in range(5)],
+    )
+    monitor = UserAlertMonitor.objects.create(
+        organization=observe_project.organization,
+        project=observe_project,
+        name="E2E pct change clean baseline",
+        metric_type="count_of_errors",
+        threshold_operator="greater_than",
+        threshold_type="percentage_change",
+        critical_threshold_value=50,
+        alert_frequency=60,
+    )
+    process_monitor_task._original_func(
+        str(monitor.id), (NOW + timedelta(seconds=30)).isoformat()
+    )
+    assert UserAlertMonitorLog.objects.get(alert=monitor).type == "critical"
+
+    out = get_percentage_change_metric_graph_data(monitor)
+    assert out["alert_bar_data"][-1]["status"] == "critical"
 
 
 @pytest.mark.django_db
@@ -771,3 +853,146 @@ def test_attr_filter_is_span_scoped_and_windowed(ch, project_id):
         .data[0]["value"]
     )
     assert value == 1  # only the in-window ERROR span carrying the attr
+
+
+# --- Newest live version only (ReplacingMergeTree rows before a merge) --------
+
+_PROD_FILTER = {
+    "span_attributes_filters": [
+        {
+            "column_id": "deployment.environment",
+            "filter_config": {
+                "col_type": "SPAN_ATTRIBUTE",
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": "prod",
+            },
+        }
+    ]
+}
+
+
+def _v2_value(project_id: str, metric_type: str, filters=None) -> Any:
+    builder = MonitorMetricsQueryBuilderV2(project_id=project_id, filters=filters)
+    query, params = builder.build_metric_value_query(
+        metric_type, WINDOW_START, WINDOW_END
+    )
+    return _run_query(query, params)[0]["value"]
+
+
+def _versioned_error_spans(project_id: str) -> list[dict[str, Any]]:
+    """Unmerged versions; the newest live version of 2 spans is an ERROR."""
+    prod = {"deployment.environment": "prod"}
+    return [
+        # Re-versioned, ERROR in both versions: counts once.
+        *_versions(_span(project_id, status="ERROR", attrs_string=prod), {}),
+        # Tombstoned after an ERROR: counts zero.
+        *_versions(
+            _span(project_id, status="ERROR", attrs_string=prod), {"is_deleted": 1}
+        ),
+        # OK, then updated to ERROR: counts once.
+        *_versions(_span(project_id, attrs_string=prod), {"status": "ERROR"}),
+        # ERROR, then updated to OK: counts zero.
+        *_versions(
+            _span(project_id, status="ERROR", attrs_string=prod), {"status": "OK"}
+        ),
+    ]
+
+
+@pytest.mark.usefixtures("unmerged_spans")
+def test_count_of_errors_counts_the_newest_live_version_once(ch, project_id):
+    # 8 physical rows: 7 with is_deleted = 0, 5 of those ERROR; 2 live ERROR
+    # spans. Counting physical live rows would give 5.
+    _seed_versions(ch, _versioned_error_spans(project_id))
+    assert _v2_value(project_id, MonitorMetricTypeChoices.COUNT_OF_ERRORS) == 2
+    b = MonitorMetricsQueryBuilderV2(project_id=project_id)
+    query, params = b.build_time_series_query(
+        MonitorMetricTypeChoices.COUNT_OF_ERRORS, WINDOW_START, WINDOW_END, 3600
+    )
+    assert sum(row["value"] for row in _run_query(query, params)) == 2
+    query, params = b.build_historical_stats_query(
+        MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+        WINDOW_START,
+        WINDOW_END,
+        interval_kind="day",
+    )
+    assert _run_query(query, params)[0]["mean"] == pytest.approx(2.0)
+
+
+@pytest.mark.usefixtures("unmerged_spans")
+def test_rates_and_latency_read_the_newest_version(ch, project_id):
+    # One span, first OK at 100 ms, then ERROR at 300 ms: the rate is 1/1 and
+    # the latency 300, never 1/2 and 200.
+    _seed_versions(
+        ch,
+        _versions(
+            _span(project_id, latency_ms=100), {"status": "ERROR", "latency_ms": 300}
+        ),
+    )
+    rate = _v2_value(project_id, MonitorMetricTypeChoices.LLM_API_FAILURE_RATES)
+    assert rate == 1.0
+    latency = _v2_value(project_id, MonitorMetricTypeChoices.LLM_RESPONSE_TIME)
+    assert latency == 300.0
+
+
+@pytest.mark.usefixtures("unmerged_spans")
+def test_attribute_filter_judges_the_newest_version(ch, project_id):
+    # The filter decides on the newest version: a span whose attribute moved
+    # away from the value no longer counts, one that moved to it does.
+    prod = {"deployment.environment": "prod"}
+    dev = {"deployment.environment": "dev"}
+    rows = _versioned_error_spans(project_id)
+    rows += _versions(
+        _span(project_id, status="ERROR", attrs_string=prod), {"attrs_string": dev}
+    )
+    rows += _versions(
+        _span(project_id, status="ERROR", attrs_string=dev), {"attrs_string": prod}
+    )
+    _seed_versions(ch, rows)
+    errors = _v2_value(
+        project_id, MonitorMetricTypeChoices.COUNT_OF_ERRORS, filters=_PROD_FILTER
+    )
+    assert errors == 3
+
+
+@pytest.mark.usefixtures("unmerged_spans")
+def test_eval_membership_skips_a_tombstoned_span(ch, project_id):
+    cfg = str(uuid.uuid4())
+    live = _span(project_id)
+    deleted = _span(project_id)
+    _seed_versions(ch, _versions(live, {}) + _versions(deleted, {"is_deleted": 1}))
+    _seed_evals(
+        ch,
+        cfg,
+        [
+            {"span_id": live["id"], "output_float": 1.0},
+            {"span_id": deleted["id"], "output_float": 0.0},
+        ],
+    )
+    # The re-versioned live span admits its eval once; the tombstoned one none.
+    assert _eval_value(project_id, cfg, "SCORE") == 1.0
+
+
+@pytest.mark.usefixtures("unmerged_spans")
+def test_window_judges_the_newest_start_time(ch, project_id):
+    # A span whose newest version moved its start just before the window, in
+    # the same hour, is outside the window, though its older version is
+    # inside. Each version is its own part, so a window predicate that reached
+    # the FINAL read could prune the newest version's part and count the
+    # older one.
+    hour = NOW.replace(minute=0, second=0) - timedelta(hours=2)
+    window_start = hour + timedelta(minutes=30)
+    window_end = window_start + timedelta(minutes=10)
+    inside = window_start + timedelta(minutes=1)
+    outside = window_start - timedelta(minutes=1)
+    span = _span(project_id, status="ERROR", start_time=inside, created_at=hour)
+    _seed_versions(ch, _versions(span, {"start_time": outside}))
+    builder = MonitorMetricsQueryBuilderV2(project_id=project_id)
+    query, params = builder.build_metric_value_query(
+        MonitorMetricTypeChoices.COUNT_OF_ERRORS, window_start, window_end
+    )
+    assert _run_query(query, params)[0]["value"] == 0
+    query, params = builder.build_metric_value_query(
+        MonitorMetricTypeChoices.COUNT_OF_ERRORS, hour, window_start
+    )
+    assert _run_query(query, params)[0]["value"] == 1

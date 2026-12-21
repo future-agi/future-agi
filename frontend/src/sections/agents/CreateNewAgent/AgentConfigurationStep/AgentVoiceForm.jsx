@@ -37,9 +37,11 @@ import Image from "src/components/image";
 import { useFormContext, useWatch } from "react-hook-form";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { spin } from "../../../../animations/animations";
 import { pinCodeOptions } from "src/components/agent-definitions/helper";
 import { useAuthContext } from "src/auth/hooks";
+import { useCapabilities } from "src/hooks/useCapabilities";
 
 export default function AgentVoiceForm() {
   const { orgLimit } = useAuthContext();
@@ -208,11 +210,15 @@ export default function AgentVoiceForm() {
     meta: {
       errorHandled: true,
     },
-    onError: () => {
-      setError("assistantId", {
-        type: "manual",
-        message: `Syncing with ${selectedProvider} failed, Recheck the ID `,
-      });
+    onError: (error) => {
+      // Show the backend's reason (timeout, rejected key, unknown ID) only
+      // when it is one the backend wrote for users; anything else (500
+      // envelopes, proxy bodies) falls back to the generic message.
+      const reason = getSafeActionErrorMessage(
+        error,
+        `Syncing with ${selectedProvider} failed, Recheck the ID `,
+      );
+      setError("assistantId", { type: "manual", message: reason });
     },
   });
 
@@ -230,17 +236,39 @@ export default function AgentVoiceForm() {
     [mutate],
   );
 
-  const canEnableObservability = Boolean(apiKey && assistantId);
+  const {
+    data: capabilities,
+    isLoading: isLoadingCapabilities,
+    isError: isCapabilitiesError,
+  } = useCapabilities();
+  const voiceProviderImportEnabled =
+    !isLoadingCapabilities &&
+    !isCapabilitiesError &&
+    capabilities?.voice_provider_import_enabled === true;
+  const voiceProviderImportUnavailable =
+    !isLoadingCapabilities && !voiceProviderImportEnabled;
+
+  const canEnableObservability =
+    voiceProviderImportEnabled && Boolean(apiKey && assistantId);
   const keysRequired = inbound === false;
   // "others" provider brings its own endpoint, so outbound has no
   // meaning (nothing to call). Lock the toggle to inbound.
   const outboundLocked = selectedProvider === "others";
 
   useEffect(() => {
-    if (observabilityEnabled && (!apiKey || !assistantId)) {
+    if (
+      observabilityEnabled &&
+      (!apiKey || !assistantId || voiceProviderImportUnavailable)
+    ) {
       setValue("observabilityEnabled", false);
     }
-  }, [apiKey, assistantId, observabilityEnabled, setValue]);
+  }, [
+    apiKey,
+    assistantId,
+    observabilityEnabled,
+    setValue,
+    voiceProviderImportUnavailable,
+  ]);
 
   // Cleanup debounce timeout on unmount
   useEffect(() => {
@@ -286,8 +314,8 @@ export default function AgentVoiceForm() {
               src="/assets/icons/ic_refresh.svg"
               sx={{
                 animation: isPending ? `${spin} 1s linear infinite` : "none",
-                width: "16px",
-                height: "16px",
+                width: "14px",
+                height: "14px",
               }}
             />
             <Typography typography={"s3"} fontWeight={"fontWeightMedium"}>
@@ -307,7 +335,7 @@ export default function AgentVoiceForm() {
           >
             <SvgColor
               src="/assets/icons/ic_success_fill.svg"
-              sx={{ width: 16, height: 16, color: "status.success.fg" }}
+              sx={{ width: 14, height: 14, color: "status.success.fg" }}
             />
             <Typography typography={"s3"} fontWeight={"fontWeightMedium"}>
               {`Synced with ${selectedProvider}`}
@@ -464,34 +492,54 @@ export default function AgentVoiceForm() {
                 fontWeight={"fontWeightMedium"}
                 color={"text.primary"}
               >
-                Enable observability (Requires API key)
+                {voiceProviderImportUnavailable
+                  ? "Enable observability (Unavailable on this deployment)"
+                  : "Enable observability (Requires API key)"}
               </Typography>
-              <Box display="flex" alignItems="center" gap="4px">
+              {voiceProviderImportUnavailable ? (
                 <Typography
                   typography="s2_1"
                   fontWeight={"fontWeightRegular"}
-                  color={"text.primary"}
+                  color={"text.secondary"}
                 >
-                  Turn on observability to track calls, monitor logs, and debug
-                  agent behaviour
+                  {isCapabilitiesError
+                    ? "Unable to verify whether provider-import observability is enabled on this deployment."
+                    : "Provider-import observability is unavailable on this deployment. Enable COLLECTOR_SERVICE_GRANTS_ENABLED=true in the backend environment to pull calls into Observe, or instrument your voice app directly with traceAI."}
                 </Typography>
-                <Link
-                  href="https://docs.futureagi.com/docs/observe"
-                  color="status.info.fg"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  fontWeight="fontWeightMedium"
-                  fontSize="12px"
-                  sx={{ textDecoration: "underline" }}
-                >
-                  Learn more
-                </Link>
-              </Box>
+              ) : (
+                <Box display="flex" alignItems="center" gap="4px">
+                  <Typography
+                    typography="s2_1"
+                    fontWeight={"fontWeightRegular"}
+                    color={"text.primary"}
+                  >
+                    Turn on observability to track calls, monitor logs, and
+                    debug agent behaviour
+                  </Typography>
+                  <Link
+                    href="https://docs.futureagi.com/docs/observe"
+                    color="status.info.fg"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    fontWeight="fontWeightMedium"
+                    fontSize="11px"
+                    sx={{ textDecoration: "underline" }}
+                  >
+                    Learn more
+                  </Link>
+                </Box>
+              )}
             </Box>
 
             <Box p={0.5}>
               <CustomTooltip
-                title="Add an API key and Assistant ID to enable observability"
+                title={
+                  voiceProviderImportUnavailable
+                    ? isCapabilitiesError
+                      ? "Unable to verify whether provider-import observability is enabled on this deployment"
+                      : "Provider-import observability is unavailable on this deployment"
+                    : "Add an API key and Assistant ID to enable observability"
+                }
                 show={!canEnableObservability}
                 size="small"
                 arrow
@@ -505,7 +553,9 @@ export default function AgentVoiceForm() {
                     labelPlacement="end"
                     disabled={!canEnableObservability}
                     onChange={() => {
-                      trigger(["apiKey", "assistantId"]);
+                      if (voiceProviderImportEnabled) {
+                        trigger(["apiKey", "assistantId"]);
+                      }
                     }}
                   />
                 </Box>
@@ -591,7 +641,7 @@ export default function AgentVoiceForm() {
             <Box display="flex" alignItems="center" gap={0.5}>
               <SvgColor
                 src="/assets/icons/ic_success_fill.svg"
-                sx={{ width: 16, height: 16, color: "status.success.fg" }}
+                sx={{ width: 14, height: 14, color: "status.success.fg" }}
               />
               <Typography
                 typography="s2"
@@ -606,7 +656,7 @@ export default function AgentVoiceForm() {
             <Box display="flex" alignItems="center" gap={0.5}>
               <SvgColor
                 src="/assets/icons/ic_failed.svg"
-                sx={{ width: 16, height: 16, color: "status.danger.fg" }}
+                sx={{ width: 14, height: 14, color: "status.danger.fg" }}
               />
               <Typography
                 typography="s2"

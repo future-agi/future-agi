@@ -290,11 +290,11 @@ const OptimizeDrawerForm = ({ onClose, initialData, viewData }) => {
         label="Name"
         sx={{
           "& .MuiInputBase-input": {
-            fontSize: "16px",
+            fontSize: "14px",
             fontWeight: 600,
           },
           "& .MuiInputLabel-root": {
-            fontSize: "16px",
+            fontSize: "14px",
           },
         }}
         autoFocus
@@ -413,7 +413,7 @@ const OptimizeDrawerForm = ({ onClose, initialData, viewData }) => {
           sx={{
             padding: "12px 16px",
             fontWeight: 600,
-            fontSize: "12px",
+            fontSize: "11px",
             color: theme.palette.text.disabled,
             backgroundColor: theme.palette.divider,
           }}

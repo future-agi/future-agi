@@ -12,6 +12,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
 import {
   act,
   cleanup,
@@ -28,8 +29,11 @@ import {
 
 // Keep the real dashboard, calendar, WidgetChart, React Query and Axios request
 // path. MSW replaces only the server; metric cards render without a chart stub.
+// Navigation is recorded rather than performed.
+const navigateSpy = vi.hoisted(() => vi.fn());
 vi.mock("react-router-dom", async (original) => ({
   ...(await original()),
+  useNavigate: () => navigateSpy,
   useParams: () => ({ dashboardId: "date-dashboard" }),
 }));
 vi.mock("../hooks/useCanEditDashboard", () => ({
@@ -73,10 +77,14 @@ const pinnedWidget = {
   },
 };
 
+// Requests go through the real axios client, whose contract check would
+// otherwise load the contract on the first request and delay it.
+beforeAll(() => loadOpenApiContract());
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterAll(() => server.close());
 beforeEach(() => {
   requests = [];
+  navigateSpy.mockClear();
   client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: Infinity },
@@ -135,13 +143,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function openDashboard(dashboardWidget = widget) {
+async function openDashboard(dashboardWidget = widget, ...otherWidgets) {
   client.setQueryData(["dashboards", "detail", "date-dashboard"], {
     data: {
       result: {
         id: "date-dashboard",
         name: "Date selection",
-        widgets: [dashboardWidget],
+        widgets: [dashboardWidget, ...otherWidgets],
       },
     },
   });
@@ -186,6 +194,14 @@ const customDay = {
   custom_start: new Date(2026, 10, 1).toISOString(),
   custom_end: new Date(2026, 10, 2).toISOString(),
 };
+
+// Path and query of the latest navigation (into the widget editor, here).
+function lastNavigation() {
+  expect(navigateSpy).toHaveBeenCalled();
+  const [target] = navigateSpy.mock.calls.at(-1);
+  const url = new URL(target, "http://localhost");
+  return { path: url.pathname, query: Object.fromEntries(url.searchParams) };
+}
 
 describe("dashboard date request integration", () => {
   it("highlights each preset immediately and sends only the final range after 500 ms", async () => {
@@ -262,6 +278,29 @@ describe("dashboard date request integration", () => {
     expect(requests[2].body.time_range).toEqual(customDay);
   });
 
+  it("opens a widget's editor on the custom day picked on the dashboard", async () => {
+    await openDashboard(widget);
+    setCustomDay();
+    await advance(0);
+    fireEvent.click(screen.getByText("Synthetic latency"));
+    expect(lastNavigation()).toEqual({
+      path: "/dashboard/dashboards/date-dashboard/widget/date-widget",
+      query: { timePreset: "custom", ...customDay },
+    });
+  });
+
+  it("starts a widget from the dashboard menu on the picked custom day", async () => {
+    await openDashboard(widget);
+    setCustomDay();
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add Widget" }));
+    expect(lastNavigation()).toEqual({
+      path: "/dashboard/dashboards/date-dashboard/widget/new",
+      query: { timePreset: "custom", ...customDay },
+    });
+  });
+
   it("does not query an intermediate preset when the pending selection returns to Default", async () => {
     await openDashboard();
     fireEvent.click(screen.getByText("30D", { exact: true }));
@@ -287,6 +326,96 @@ describe("dashboard date request integration", () => {
       toTimeRangePayload(resolveGlobalDateRange("30D", null)),
     );
   });
+
+  it.each(["30 mins", "custom"])(
+    "refreshes the applied %s window for SQL and metric widgets",
+    async (preset) => {
+      const savedRequests = [];
+      const spans = [];
+      const savedQuery = {
+        project_id: "00000000-0000-4000-8000-000000000001",
+        saved_query_id: "00000000-0000-4000-8000-000000000002",
+      };
+      server.use(
+        http.post("*/tracer/sql-query/run-saved/", async ({ request }) => {
+          const body = await request.json();
+          savedRequests.push(body);
+          const count = spans.filter(
+            (start) => start >= body.start && start < body.end,
+          ).length;
+          const now = new Date().toISOString();
+          return HttpResponse.json(
+            {
+              id: "00000000-0000-4000-8000-000000000003",
+              project_id: body.project_id,
+              sql: "SELECT count() AS n FROM spans",
+              state: "succeeded",
+              created_at: now,
+              finished_at: now,
+              expires_at: new Date(Date.now() + 60000).toISOString(),
+              expired: false,
+              error: "",
+              result: {
+                columns: [{ name: "n", type: "UInt64" }],
+                rows: [[count]],
+                elapsed_ms: 1,
+              },
+            },
+            { status: 202 },
+          );
+        }),
+      );
+      await openDashboard(widget, {
+        id: "sql-widget",
+        name: "Span count",
+        position: 1,
+        query_config: { source: "sql", ...savedQuery },
+      });
+      expect(savedRequests).toEqual([savedQuery]);
+
+      const custom = preset === "custom";
+      vi.setSystemTime(new Date("2026-11-21T11:59:59.500Z"));
+      if (custom) setCustomDay();
+      else fireEvent.click(screen.getByText(preset, { exact: true }));
+      await advance(500);
+      await advance(10);
+      expect(screen.getByRole("cell", { name: "0" })).toBeInTheDocument();
+
+      spans.push("2026-11-21T12:05:00.000Z");
+      vi.setSystemTime(new Date("2026-11-21T12:10:00Z"));
+      fireEvent.click(screen.getByText("7D", { exact: true }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      await advance(10);
+      const fixed = {
+        start: customDay.custom_start,
+        end: customDay.custom_end,
+      };
+      const initial = custom
+        ? fixed
+        : {
+            start: "2026-11-21T11:30:00.000Z",
+            end: "2026-11-21T12:00:00.000Z",
+          };
+      const refreshed = custom
+        ? fixed
+        : {
+            start: "2026-11-21T11:40:00.000Z",
+            end: "2026-11-21T12:10:00.000Z",
+          };
+      expect(savedRequests.slice(1)).toEqual([
+        { ...savedQuery, ...initial },
+        { ...savedQuery, ...refreshed },
+      ]);
+      expect(requests[2]).toMatchObject({
+        refresh: "true",
+        body: { time_range: toTimeRangePayload(refreshed) },
+      });
+      expect(
+        screen.getByRole("cell", { name: custom ? "0" : "1" }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+    },
+  );
 
   it("cancels pending presets on unmount and reopens using the saved range", async () => {
     const view = await openDashboard();

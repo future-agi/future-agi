@@ -1,9 +1,9 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   Alert,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -157,7 +157,7 @@ export default function TaskSamplingSection({ control, getValues }) {
         ? "Restore group picking?"
         : pending?.kind === "historical"
           ? "Use counts for historical data?"
-          : "Choose a fixed sample window";
+          : "Pick whole groups from a past window";
   return (
     <Stack spacing={1.5} sx={{ minWidth: 0 }}>
       <Typography variant="caption" color="text.secondary">
@@ -236,7 +236,7 @@ export default function TaskSamplingSection({ control, getValues }) {
           <TaskSamplingSummary control={control} />
         </>
       )}
-      <Dialog
+      <ClosableDialog
         open={Boolean(pending)}
         onClose={cancelPending}
         maxWidth="sm"
@@ -253,32 +253,32 @@ export default function TaskSamplingSection({ control, getValues }) {
               </Typography>
             ) : pending?.kind === "restore" ? (
               <Typography variant="body2">
-                Your retained selection uses new incoming data. Restoring it
-                also switches the schedule to New incoming data; every retained
-                setting is preserved.
+                Your earlier group picking works on new incoming data. Restoring
+                it also switches the schedule to New incoming data and keeps
+                every group setting.
                 {isSimpleSamplingPolicy(pending.policy) &&
                   " Or use historical counts and choose a past window instead."}
               </Typography>
             ) : pending?.kind === "historical" ? (
               <Typography variant="body2">
                 Reset each group and All other{" "}
-                {pickNames(pending.policy.sampling_unit)} to 100, bounded by
-                what exists. Adjust the counts after switching. Choose a past
-                window of at most 31 days. Cancel keeps your row percentage and
-                retained shares unchanged.
+                {pickNames(pending.policy.sampling_unit)} to 100, or all of them
+                if the window has fewer. You can change the counts after
+                switching. Choose a past window of up to 31 days. Cancel keeps
+                your row percentage and shares as they are.
               </Typography>
             ) : (
               <Typography variant="body2">
-                Pick a past window of at most 31 days. Your percentage
-                selection’s time range is retained, not truncated.
+                Group picking counts groups in a past window of up to 31 days.
+                Set its start and end below. Your percentage setting and its
+                date range stay as they are, so you can switch back.
               </Typography>
             )}
             {pending?.kind !== "restore" &&
               pending?.policy.mode === "closed" && (
                 <>
                   <Typography variant="caption" color="text.secondary">
-                    Start with 100 {pickNames(pending.policy.sampling_unit)},
-                    bounded by what exists.
+                    {`It starts with 100 ${pickNames(pending.policy.sampling_unit)}, or all of them if the window has fewer.`}
                   </Typography>
                   {["start", "end"].map((bound) => (
                     <TextField
@@ -357,11 +357,11 @@ export default function TaskSamplingSection({ control, getValues }) {
                 ? "Restore group picking"
                 : pending?.kind === "historical"
                   ? "Use historical counts"
-                  : "Use group picking"}
+                  : "Pick groups from this window"}
           </Button>
         </DialogActions>
-      </Dialog>
-      <Dialog
+      </ClosableDialog>
+      <ClosableDialog
         open={remove}
         onClose={() => setRemove(false)}
         maxWidth="sm"
@@ -373,9 +373,9 @@ export default function TaskSamplingSection({ control, getValues }) {
         </DialogTitle>
         <DialogContent>
           <Typography variant="body2">
-            This replaces group picking with your retained{" "}
-            {getValues("samplingRate")}% and historical processing limit. Your
-            group settings stay available if you switch back before leaving.
+            This goes back to your earlier {getValues("samplingRate")}% of
+            matching rows and its row limit. Your group settings stay here if
+            you switch back before leaving the page.
           </Typography>
         </DialogContent>
         <DialogActions>
@@ -392,7 +392,7 @@ export default function TaskSamplingSection({ control, getValues }) {
             Use row percentage
           </Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
     </Stack>
   );
 }

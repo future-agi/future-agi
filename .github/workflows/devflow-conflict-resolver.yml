@@ -1,0 +1,100 @@
+name: Devflow conflict resolver
+
+# Dark by default: pull_request label runs only execute --dry-run with
+# read-only permissions and never push. Live --apply requires an explicit
+# workflow_dispatch on refs/heads/dev with DEVFLOW_CONFLICT_RESOLVER_MODE=live.
+
+on:
+  pull_request:
+    types: [labeled]
+    branches: [dev]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number to scan or resolve"
+        required: true
+        type: string
+      mode:
+        description: "dry-run (plan only) or apply (fast-forward merge commit when live)"
+        required: false
+        default: "dry-run"
+        type: choice
+        options:
+          - dry-run
+          - apply
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devflow-conflict-resolver-${{ github.event.pull_request.number || inputs.pr_number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Conflict resolver plan (dry-run)
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.event.action == 'labeled' &&
+       !github.event.pull_request.draft &&
+       contains(fromJSON('["train:conflict", "train:migration-clash", "auto-resolve"]'), github.event.label.name)) ||
+      (github.event_name == 'workflow_dispatch' &&
+       (inputs.mode != 'apply' || vars.DEVFLOW_CONFLICT_RESOLVER_MODE != 'live'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Self-test resolver
+        run: python3 -I .github/scripts/test_devflow_conflict_resolver.py
+      - name: Plan conflict resolution (dry-run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: |
+          python3 -I .github/scripts/devflow_conflict_resolver.py scan-pr \
+            --repo "$REPO" \
+            --pr "$PR_NUMBER" \
+            --repo-dir . \
+            --dry-run \
+            --json
+
+  apply:
+    name: Conflict resolver apply (Tier 1)
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/dev' &&
+      inputs.mode == 'apply' &&
+      vars.DEVFLOW_CONFLICT_RESOLVER_MODE == 'live'
+    environment: devflow-train
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Self-test resolver
+        run: python3 -I .github/scripts/test_devflow_conflict_resolver.py
+      - name: Apply deterministic Tier 1 resolution
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          git config --global user.name "devflow-conflict-resolver[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
+          python3 -I .github/scripts/devflow_conflict_resolver.py scan-pr \
+            --repo "$REPO" \
+            --pr "$PR_NUMBER" \
+            --repo-dir . \
+            --apply \
+            --json

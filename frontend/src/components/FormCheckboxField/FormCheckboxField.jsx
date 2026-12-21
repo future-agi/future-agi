@@ -21,10 +21,14 @@ export const FormCheckboxField = ({
   control,
   fieldName,
   label,
-  labelPlacement = "start",
+  labelPlacement = /** @type {import("@mui/material").FormControlLabelProps["labelPlacement"]} */ (
+    "start"
+  ),
   helperText,
-  defaultValue,
-  size = "medium",
+  defaultValue = undefined,
+  size = /** @type {import("@mui/material").CheckboxProps["size"]} */ (
+    "medium"
+  ),
   ...props
 }) => {
   const theme = useTheme();
@@ -97,13 +101,13 @@ export const FormCheckboxField = ({
                       marginLeft: -1,
                     }}
                   >
-                    <Typography sx={{ fontWeight: 500, fontSize: "12px" }}>
+                    <Typography sx={{ fontWeight: 500, fontSize: "11px" }}>
                       {label}
                     </Typography>
                     <Typography
                       sx={{
                         fontWeight: 400,
-                        fontSize: "12px",
+                        fontSize: "11px",
                         color: "text.disabled",
                       }}
                     >

@@ -239,8 +239,8 @@ const PromptTemplateCard = ({
               <IconButton size="small" onClick={onRemove}>
                 <SvgColor
                   sx={{
-                    height: "20px",
-                    width: "20px",
+                    height: "18px",
+                    width: "18px",
                     color: "text.primary",
                   }}
                   src={"/assets/icons/ic_delete.svg"}
@@ -364,6 +364,7 @@ const PromptTemplateCard = ({
                 }
                 showButtons={true}
                 extraParams={{ model_type: watchedModelType }}
+                preselectManaged
               />
               <Typography
                 typography={"s3"}

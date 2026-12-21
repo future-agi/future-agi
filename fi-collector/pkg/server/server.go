@@ -38,11 +38,13 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"golang.org/x/sync/semaphore"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 // Config is what main() passes us. Public fields = YAML wire format.
@@ -72,7 +74,32 @@ type Config struct {
 	// once. 0 = 3 from a 512 MiB Go memory limit up (and with none), 2 from
 	// 384 MiB, else 1.
 	InsertConcurrency int `yaml:"insert_concurrency"`
+	// UsageQueueDepth bounds the deduplicated-request usage jobs waiting for
+	// a usage worker (0 = 4096). A drain whose job finds the queue full
+	// emits it inline; jobs are never dropped.
+	UsageQueueDepth int `yaml:"usage_queue_depth"`
+	// UsageWorkers is how many goroutines emit usage jobs (0 = 2).
+	UsageWorkers int `yaml:"usage_workers"`
+	// ShutdownDrainTimeout bounds the listeners and drains at shutdown, from
+	// its start: then they stop waiting on calls and ClickHouse, and the
+	// writer dead-letters the rows not stored yet. 0 = 5s, which leaves 5s of
+	// the 10s stop grace of Docker and supervisord for the shutdown tail. The
+	// usage workers' stop (stopUsageWorkers) runs after it and is not bounded
+	// by it: at worst usageShutdownWait + usageShutdownDrain +
+	// usageShutdownJoin (16s), then the usage emitter's Close (about 6s).
+	// With the trajectory store on, that fits neither a 10s stop nor the
+	// Helm chart's defaults: the chart sets this to 20s, so the stop takes
+	// about 42s against the 35s left of its 45s grace after the 10s preStop
+	// sleep. Operators running the store must raise
+	// fiCollector.terminationGracePeriodSeconds and set this through
+	// fiCollector.extraEnv, since the chart derives it from the grace.
+	ShutdownDrainTimeout time.Duration `yaml:"shutdown_drain_timeout"`
 }
+
+const (
+	defaultUsageQueueDepth = 4096
+	defaultUsageWorkers    = 2
+)
 
 // Server owns the gRPC + HTTP OTLP listeners and the batch flusher goroutines.
 //
@@ -81,23 +108,26 @@ type Config struct {
 // the only difference: gRPC uses the generated stub; HTTP accepts
 // `application/x-protobuf` and `application/json` per the OTLP/HTTP spec.
 type Server struct {
-	traceNotifier   TraceNotifier
-	cfg             Config
-	writer          *chwriter.Writer
-	curated         *curatedwriter.Writer // CH-derived dimensions dual-write (P3b step2 HALF 2)
-	propertyCatalog PropertyCatalogWriter // observed keys + values spool; default nil
-	auth            *auth.Authenticator
-	router          auth.SimulationRouter // nil: requests of sandbox keys are dropped
-	refusalLog      auth.LogLimiter
-	usage           UsageEmitter
-	metering        Metering
-	log             *slog.Logger
-	pricer          chexp.Pricer
-	trajCfg         trajectory.Config
-	trajSeen        *trajectory.SeenStore
-	trajGate        trajectory.WriteGate // nil: closed, no span is extracted
-	grpc            *grpc.Server
-	httpd           *http.Server
+	attachmentStager AttachmentBindingStager
+	traceNotifier    TraceNotifier
+	cfg              Config
+	writer           *chwriter.Writer
+	curated          *curatedwriter.Writer // CH-derived dimensions dual-write (P3b step2 HALF 2)
+	propertyCatalog  PropertyCatalogWriter // observed keys + values spool; default nil
+	auth             *auth.Authenticator
+	router           auth.SimulationRouter // nil: requests of sandbox keys are dropped
+	refusalLog       auth.LogLimiter
+	writeLog         auth.LogLimiter
+	usage            UsageEmitter
+	metering         Metering
+	log              *slog.Logger
+	pricer           chexp.Pricer
+	trajCfg          trajectory.Config
+	trajSeen         *trajectory.SeenStore
+	trajGate         trajectory.WriteGate // nil: closed, no span is extracted
+	grpc             *grpc.Server
+	httpd            *http.Server
+	pii              piiScrubber
 
 	// The ingest budget (ingest_limits.go): its two pools, the live-heap
 	// backstop, the gRPC in-flight limits, and what was refused.
@@ -128,6 +158,27 @@ type Server struct {
 	smallFrameConns                    atomic.Int64
 	tapRefusalConns                    atomic.Int64 // closed at grpcMaxTapRefusals
 	draining                           atomic.Int32 // drains under way (the work pool's busy)
+	// trajSentinelNameSpans counts dedup spans stored inline because a
+	// producer attribute carries a trajectory sentinel's name.
+	trajSentinelNameSpans atomic.Int64
+	// trajStats counts what dedup did with the spans it extracted, for the
+	// /healthz trajectory section (TrajectoryStats).
+	trajStats trajectoryCounters
+	// Usage dispatcher (usage_dispatch.go): drains hand deduplicated
+	// requests' usage jobs to usage workers. usageRunning is set while the
+	// workers run (Run); otherwise a drain emits its job inline.
+	usageCh      chan usageJob
+	usageStop    chan struct{}
+	usageWG      sync.WaitGroup
+	usageRunning atomic.Bool
+	usageInline  atomic.Int64
+	// usageFlight holds the jobs usage workers are writing (until their
+	// events are written or failed); usageAbandoned is set once shutdown
+	// stops starting jobs. Both under usageFlightMu.
+	usageFlightMu  sync.Mutex
+	usageFlight    map[*usageFlight]struct{}
+	usageAbandoned bool
+	usageCount     usageCounters
 	// grpcConns holds the open OTLP/gRPC connections by remote address, for
 	// grpcConnTracker.
 	grpcConns sync.Map
@@ -175,6 +226,10 @@ type Server struct {
 
 	stopCh chan struct{}
 	wg     sync.WaitGroup
+	// drainCtx is every drain's context; endDrains ends it at the shutdown
+	// deadline (Config.ShutdownDrainTimeout).
+	drainCtx  context.Context
+	endDrains context.CancelFunc
 }
 
 // Option configures optional Server dependencies.
@@ -187,6 +242,7 @@ type Option struct {
 	trajCfg         *trajectory.Config
 	trajSeen        *trajectory.SeenStore
 	trajGate        trajectory.WriteGate
+	piiScrub        *PIIScrubConfig
 }
 
 // TraceNotifier receives ended roots only after their canonical batch is stored.
@@ -250,6 +306,15 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 	if cfg.BatchMaxAge <= 0 {
 		cfg.BatchMaxAge = 5 * time.Second
 	}
+	if cfg.UsageQueueDepth <= 0 {
+		cfg.UsageQueueDepth = defaultUsageQueueDepth
+	}
+	if cfg.UsageWorkers <= 0 {
+		cfg.UsageWorkers = defaultUsageWorkers
+	}
+	if cfg.ShutdownDrainTimeout <= 0 {
+		cfg.ShutdownDrainTimeout = 5 * time.Second
+	}
 	// The gRPC receive cap defaults to the OTLP/HTTP body cap, so both
 	// transports accept the same spans (Go gRPC's own default of 4 MiB
 	// refuses large single-span exports, e.g. an ended voice call with its
@@ -264,6 +329,7 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 	var trajCfg trajectory.Config
 	var trajSeen *trajectory.SeenStore
 	var trajGate trajectory.WriteGate
+	var piiCfg PIIScrubConfig
 	if authenticator != nil {
 		router = authenticator
 	}
@@ -292,6 +358,9 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		if o.trajGate != nil {
 			trajGate = o.trajGate
 		}
+		if o.piiScrub != nil {
+			piiCfg = *o.piiScrub
+		}
 	}
 
 	if !trajCfg.Normalized() {
@@ -315,13 +384,14 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		trajGate:        trajGate,
 		propertyCatalog: propertyCatalogWriter,
 		// Share the span writer's HTTP client (keep-alive) for the curated RMTs,
-		// but the curated path writes BEST-EFFORT (chwriter.InsertBestEffort:
-		// single POST, no retry, no dead-letter) so it can't stall the span flush
-		// loop or pollute the span dead-letter. Targets end_users /
-		// trace_sessions, never the pinned span table.
+		// but the curated path (chwriter.InsertBestEffort) retries within one
+		// request timeout and dead-letters to its own file, never the span one.
+		// Targets end_users / trace_sessions / traces, never the span table.
 		curated:       curatedwriter.New(writer),
 		pendCh:        make(chan struct{}, 1),
 		stopCh:        make(chan struct{}),
+		usageCh:       make(chan usageJob, cfg.UsageQueueDepth),
+		usageStop:     make(chan struct{}),
 		limits:        limits,
 		wire:          newMemPool("wire", limits.wire),
 		work:          newMemPool("work", limits.work),
@@ -333,6 +403,8 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		grpcAge:       grpcMaxConnAge,
 		grpcHandshake: grpcConnTimeout,
 	}
+	s.pii.cfg = piiCfg
+	s.drainCtx, s.endDrains = context.WithCancel(context.Background())
 	s.grpcAuth, s.requireCreds = authenticator.AuthenticateGRPC, authenticator != nil
 	s.grpcKnown = authenticator.KnownGRPCCredentials
 	s.wire.setMaxWait(limits.maxWait)
@@ -415,6 +487,11 @@ func (s *Server) RunWithReady(ctx context.Context, ready func(httpAddr, grpcAddr
 		return fmt.Errorf("at least one of GRPCAddr / HTTPAddr must be set")
 	}
 	s.logLimits()
+	if s.trajSeen != nil {
+		// Startup Redis check and the traj:contract:v2 keeper. trajSeen is
+		// set only while the trajectory store is active (cmd/fi-collector).
+		go s.trajSeen.Run(ctx)
+	}
 
 	// One error channel sized for both listeners — first error wins, the
 	// other listener is shut down by the select-case below.
@@ -436,7 +513,8 @@ func (s *Server) RunWithReady(ctx context.Context, ready func(httpAddr, grpcAddr
 		// compressed bytes, not the call, so it cannot wait on the call for a
 		// share of the wire pool or hold that share until the handler
 		// returns, as OTLP/HTTP gzip requests do. A gzip call gets
-		// UNIMPLEMENTED before its message is read.
+		// UNIMPLEMENTED before its message is read; grpcEncodingRefusals
+		// counts and logs it.
 		// TestGRPCGzipDecompressorIsNotRegistered (cmd/fi-collector) fails if
 		// any import registers one.
 		// Export authenticates in its handler, before its message is read
@@ -484,6 +562,7 @@ func (s *Server) RunWithReady(ctx context.Context, ready func(httpAddr, grpcAddr
 		go func() { serveErr <- s.httpd.Serve(lis) }()
 	}
 
+	s.startUsageWorkers()
 	s.wg.Add(1)
 	go s.flushLoop()
 	if ready != nil {
@@ -506,19 +585,72 @@ func (s *Server) RunWithReady(ctx context.Context, ready func(httpAddr, grpcAddr
 // shutdown stops both listeners, waits for the flusher to exit, drains the
 // in-flight batch. Called once from Run on either ctx cancel or a serve
 // error. Safe to call when one of grpc/httpd is nil.
+//
+// The listeners wait at most half of Config.ShutdownDrainTimeout: gRPC calls
+// not answered by then are cut (clients retry; rows they had enqueued may come
+// twice), and the HTTP listener stops waiting on open requests. The drains
+// wait until the full ShutdownDrainTimeout, so the final drain always has at
+// least the second half to insert the rows the listeners left. Then the
+// writer dead-letters the rows not stored (span and curated, each to its own
+// file), and one WARN gives the counts.
 func (s *Server) shutdown() {
+	before := s.writerStats()
+	listenersEnd := time.Now().Add(s.cfg.ShutdownDrainTimeout / 2)
+	var callsCut atomic.Bool
+	cutCalls := time.AfterFunc(time.Until(listenersEnd), func() {
+		if s.grpc != nil {
+			callsCut.Store(true)
+			s.grpc.Stop() // ends a GracefulStop still waiting on calls
+		}
+	})
+	deadline := time.AfterFunc(s.cfg.ShutdownDrainTimeout, s.endDrains)
+	defer s.endDrains()
 	if s.grpc != nil {
 		s.grpc.GracefulStop()
 	}
+	cutCalls.Stop()
+	httpCut := false
 	if s.httpd != nil {
-		shCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = s.httpd.Shutdown(shCtx)
+		shCtx, cancel := context.WithDeadline(context.Background(), listenersEnd)
+		httpCut = s.httpd.Shutdown(shCtx) != nil
+		cancel()
+	}
+	if callsCut.Load() || httpCut {
+		s.log.Warn("shutdown listener deadline reached; requests still open were cut",
+			"event", "shutdown_listener_deadline", "timeout", (s.cfg.ShutdownDrainTimeout / 2).String(),
+			"grpc_cut", callsCut.Load(), "http_cut", httpCut)
 	}
 	s.closeAdmission()
 	close(s.stopCh)
 	s.wg.Wait()
-	s.drainNow(context.Background())
+	s.drainNow(s.drainCtx)
+	if !deadline.Stop() {
+		s.logShutdownDeadline(before)
+	}
+	// After the final drain no job can be sent any more. The usage jobs keep
+	// their own budgets (usageJobBudget, usageCommitBudget), not the drain
+	// deadline: their rows are stored or dead-lettered by now, and their
+	// usage is still owed.
+	s.stopUsageWorkers(usageShutdownWait, usageShutdownDrain, usageShutdownJoin)
+}
+
+// writerStats is the span writer's counters, zero without a writer.
+func (s *Server) writerStats() chwriter.Stats {
+	if s.writer == nil {
+		return chwriter.Stats{}
+	}
+	return s.writer.Snapshot()
+}
+
+// logShutdownDeadline logs the deadline WARN, its row counts since shutdown began.
+func (s *Server) logShutdownDeadline(before chwriter.Stats) {
+	after := s.writerStats()
+	s.log.Warn("shutdown drain deadline reached; counts are rows dead-lettered or lost since shutdown began",
+		"event", "shutdown_drain_deadline", "timeout", s.cfg.ShutdownDrainTimeout.String(),
+		"rows_dead_lettered", after.RowsDeadLettered-before.RowsDeadLettered,
+		"rows_lost", after.RowsLost-before.RowsLost,
+		"curated_rows_dead_lettered", after.CuratedRowsDeadLettered-before.CuratedRowsDeadLettered,
+		"curated_rows_lost", after.CuratedRowsLost-before.CuratedRowsLost)
 }
 
 func (s *Server) closeAdmission() {
@@ -605,35 +737,42 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	md, _ := metadata.FromIncomingContext(ctx)
 	prepared, rej := h.s.prepareExport(ctx, decode, auth.ProjectNameMetadataValues(md), held)
 	if rej != nil {
-		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(rej)
+		err := h.s.rejectGRPC(rej)
+		if rej == rejectPIIUnresolved || rej == rejectPIIScrub {
+			// RetryInfo is the OTLP/gRPC counterpart to HTTP's Retry-After.
+			hint := &errdetails.RetryInfo{RetryDelay: durationpb.New(piiSettingsRetrySeconds * time.Second)}
+			if st, detailErr := status.Convert(err).WithDetails(hint); detailErr == nil {
+				err = st.Err()
+			}
+		}
+		return ptraceotlp.NewExportResponse(), false, err
 	}
 	ctx, req := prepared.ctx, prepared.req
 	if prepared.ingestionHold != "" {
 		return ingestionHoldResponse(prepared.originalSpans, prepared.ingestionHold), false, nil
 	}
 	if prepared.routed.DroppedSpans() > 0 && req.Traces().ResourceSpans().Len() == 0 {
-		return partialSuccessResponse(prepared.routed), false, nil
+		return h.s.acceptedExportResponse(&prepared), false, nil
 	}
-	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions())
+	if check, ok := h.s.checkIngestBytes(ctx, req.Traces()); !ok {
+		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(usageRejection(check))
+	}
+	billingKey := h.s.billingKey(req.Traces())
+	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions(billingKey))
 	if err != nil {
-		return ptraceotlp.NewExportResponse(), false, err
+		return ptraceotlp.NewExportResponse(), false, status.Error(status.Code(err), "could not convert OTLP request")
 	}
+	h.s.noteSentinelNameSpans(res.SentinelNameSpans)
 	if ctx.Err() != nil {
 		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(rejectProjectUnavailable)
 	}
-	var deferredUsage *pendingUsage
-	if res.Usage.DedupApplied {
-		deferredUsage = h.s.buildPendingUsage(ctx, req.Traces(), res.Usage)
-	}
-	if h.s.enqueueRoutedWithTrajectory(res.Rows, res.Identities, res.Trajectory, deferredUsage, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
+	reqUsage := h.s.prepareUsage(ctx, req.Traces(), trajectoryResult{usage: res.Usage, batch: res.Trajectory}, billingKey)
+	if h.s.enqueueRoutedWithTrajectory(res.Rows, res.Identities, res.Trajectory, reqUsage, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
 		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(rejectShutdown)
 	}
-	if deferredUsage == nil {
-		h.s.emitUsageWithReport(ctx, req.Traces(), res.Usage)
-	}
+	h.s.emitRequestUsage(ctx, req.Traces(), res.Usage, reqUsage)
 
-	resp := ptraceotlp.NewExportResponse()
-	setProjectPartialSuccess(resp, prepared.rejectedSpans)
+	resp := h.s.acceptedExportResponse(&prepared)
 	return resp, len(res.Rows) > 0, nil
 }
 
@@ -649,11 +788,9 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 // attributes; a resource attribute `project_name` still wins (see
 // auth.ProjectNameHeader).
 //
-// Success is HTTP 200 + an empty (or near-empty) ExportTraceServiceResponse
-// in the response media type that matches the request — the spec requires
-// echoing the content-type so client SDKs can decode the partial-success
-// field. We always return the fully-successful response since our pipeline
-// is at-least-once + dead-letter for failed inserts.
+// Success is HTTP 200 with an ExportTraceServiceResponse in the request's
+// media type. Partial success counts permanent drops even when no rows remain,
+// and reports redaction work-limit masks without rejecting the affected spans.
 func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := ingestContext(r.Context())
 	defer cancel()
@@ -690,7 +827,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 
 	// Refusals that need none of the body come before any of it is read.
 	if check, ok := s.checkUsage(r.Context()); !ok {
-		s.rejectHTTP(w, ct, quotaRejection(check.Reason))
+		s.rejectHTTP(w, ct, usageRejection(check))
 		return
 	}
 	if s.heap.overLimit(time.Now()) {
@@ -708,7 +845,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 	body, wire, err := s.readOTLPHTTPBody(w, r, gzipped)
 	defer wire.release()
 	if err != nil {
-		s.rejectHTTP(w, ct, s.bodyRejection(err))
+		s.rejectHTTP(w, ct, s.bodyRejection(err, gzipped))
 		return
 	}
 	held, rej := s.leaseWork(r.Context(), body, ct == "application/json", auth.ProjectNameHTTPValues(r.Header))
@@ -720,18 +857,26 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 	enqueued := false
 	defer func() { s.settleRows(held.rows, enqueued) }()
 
+	// The decoder can quote the input. Only its failure class and position
+	// leave this callback; preparation sees a constant error across retries.
+	var decodeFailure *rejection
 	prepared, rej := s.prepareExport(r.Context(), func() (ptraceotlp.ExportRequest, error) {
 		req := ptraceotlp.NewExportRequest()
 		if ct == "application/json" {
 			if err := req.UnmarshalJSON(body); err != nil {
-				return req, fmt.Errorf("decode json: %w", err)
+				decodeFailure = &rejection{reason: "malformed", decodeClass: "json_decode", byteOffset: jsoniterByteOffset(err)}
+				return req, errOTLPDecode
 			}
 		} else if err := req.UnmarshalProto(body); err != nil {
-			return req, fmt.Errorf("decode protobuf: %w", err)
+			decodeFailure = &rejection{reason: "malformed", decodeClass: "protobuf_decode", byteOffset: -1}
+			return req, errOTLPDecode
 		}
 		return req, nil
 	}, auth.ProjectNameHTTPValues(r.Header), held)
 	if rej != nil {
+		if decodeFailure != nil {
+			rej = decodeFailure
+		}
 		s.rejectHTTP(w, ct, rej)
 		return
 	}
@@ -741,38 +886,38 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if prepared.routed.DroppedSpans() > 0 && req.Traces().ResourceSpans().Len() == 0 {
-		writeExportResponse(w, ct, partialSuccessResponse(prepared.routed))
+		writeExportResponse(w, ct, s.acceptedExportResponse(&prepared))
 		return
 	}
-	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions())
+	if check, ok := s.checkIngestBytes(ctx, req.Traces()); !ok {
+		s.rejectHTTP(w, ct, usageRejection(check))
+		return
+	}
+	billingKey := s.billingKey(req.Traces())
+	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions(billingKey))
 	if err != nil {
 		// 4xx — the SDK shouldn't retry a malformed conversion.
-		s.rejectHTTP(w, ct, &rejection{reason: "convert", msg: "convert: " + err.Error()})
+		s.rejectHTTP(w, ct, &rejection{reason: "convert", msg: "could not convert OTLP request"})
 		return
 	}
+	s.noteSentinelNameSpans(res.SentinelNameSpans)
 	if ctx.Err() != nil {
 		s.rejectHTTP(w, ct, rejectProjectUnavailable)
 		return
 	}
-	var deferredUsage *pendingUsage
-	if res.Usage.DedupApplied {
-		deferredUsage = s.buildPendingUsage(ctx, req.Traces(), res.Usage)
-	}
-	if s.enqueueRoutedWithTrajectory(res.Rows, res.Identities, res.Trajectory, deferredUsage, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
+	reqUsage := s.prepareUsage(ctx, req.Traces(), trajectoryResult{usage: res.Usage, batch: res.Trajectory}, billingKey)
+	if s.enqueueRoutedWithTrajectory(res.Rows, res.Identities, res.Trajectory, reqUsage, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
 		s.rejectHTTP(w, ct, rejectShutdown)
 		return
 	}
+	resp := s.acceptedExportResponse(&prepared)
 	enqueued = len(res.Rows) > 0
 
-	if deferredUsage == nil {
-		s.emitUsageWithReport(ctx, req.Traces(), res.Usage)
-	}
+	s.emitRequestUsage(ctx, req.Traces(), res.Usage, reqUsage)
 
 	// ExportTraceServiceResponse — same wire shape, encoded to match the
 	// request's content-type. The spec requires the response media type to
 	// match the request.
-	resp := ptraceotlp.NewExportResponse()
-	setProjectPartialSuccess(resp, prepared.rejectedSpans)
 	writeExportResponse(w, ct, resp)
 }
 
@@ -795,17 +940,36 @@ func writeExportResponse(w http.ResponseWriter, ct string, resp ptraceotlp.Expor
 	_, _ = w.Write(out)
 }
 
-// Permanent project-value failures may discard part of a batch. Report the
-// actual rejected span count instead of acknowledging it as fully stored.
-func setProjectPartialSuccess(resp ptraceotlp.ExportResponse, rejected int64) {
-	if rejected > 0 {
-		resp.PartialSuccess().SetRejectedSpans(rejected)
-		resp.PartialSuccess().SetErrorMessage("spans rejected: project could not be resolved after a permanent value constraint failure")
+// acceptedExportResponse commits the final attempt's PII counts and reports
+// all permanent drops and work-limit masks. A masked value is not a rejected span.
+func (s *Server) acceptedExportResponse(p *preparedExport) ptraceotlp.ExportResponse {
+	resp := ptraceotlp.NewExportResponse()
+	if n := p.routed.DroppedSpans(); n > 0 {
+		addPartialSuccess(resp, int64(n), "simulation routing dropped "+strconv.Itoa(n)+" spans: "+p.routed.Summary())
 	}
+	if p.rejectedSpans > 0 {
+		addPartialSuccess(resp, p.rejectedSpans, "spans rejected: project could not be resolved after a permanent value constraint failure")
+	}
+	if p.pii.rejectedSpans > 0 {
+		addPartialSuccess(resp, p.pii.rejectedSpans, piiPartialMessage)
+	}
+	if s.recordPIIOutcome(p.pii) {
+		addPartialSuccess(resp, 0, piiWorkLimitNotice)
+	}
+	return resp
+}
+
+func addPartialSuccess(resp ptraceotlp.ExportResponse, rejected int64, message string) {
+	partial := resp.PartialSuccess()
+	partial.SetRejectedSpans(partial.RejectedSpans() + rejected)
+	if prev := partial.ErrorMessage(); prev != "" {
+		message = prev + "; " + message
+	}
+	partial.SetErrorMessage(message)
 }
 
 // bodyRejection maps an error from reading an OTLP/HTTP body.
-func (s *Server) bodyRejection(err error) *rejection {
+func (s *Server) bodyRejection(err error, gzipped bool) *rejection {
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooLarge) || errors.Is(err, errInflatedBodyTooLarge) || errors.Is(err, errLeaseTooLarge):
@@ -815,7 +979,10 @@ func (s *Server) bodyRejection(err error) *rejection {
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		return rejectReadTimeout
 	}
-	return &rejection{reason: "bad_body", msg: err.Error()}
+	if gzipped {
+		return &rejection{reason: "bad_body", msg: "could not read gzip request body", decodeClass: "gzip_body", byteOffset: -1}
+	}
+	return &rejection{reason: "bad_body", msg: "could not read request body", decodeClass: "request_body", byteOffset: -1}
 }
 
 // dropNoRouter is the reason given for a sandbox-key request that arrives
@@ -855,18 +1022,6 @@ func (s *Server) routeSimulation(ctx context.Context, result *auth.ResolveResult
 		s.log.Warn("simulation routing refused a request as retryable", "err", err)
 	}
 	return outcome, err
-}
-
-// partialSuccessResponse is the empty success response, carrying the count
-// and reasons of the spans routing dropped when there were any.
-func partialSuccessResponse(routed auth.RouteOutcome) ptraceotlp.ExportResponse {
-	resp := ptraceotlp.NewExportResponse()
-	if n := routed.DroppedSpans(); n > 0 {
-		partial := resp.PartialSuccess()
-		partial.SetRejectedSpans(int64(n))
-		partial.SetErrorMessage("simulation routing dropped " + strconv.Itoa(n) + " spans: " + routed.Summary())
-	}
-	return resp
 }
 
 // enqueueRouted parks the rows of a request. Rows of a hidden project, whether
@@ -1030,6 +1185,10 @@ func (s *Server) enqueueParcels(parcels ...parcel) enqueueOutcome {
 		return enqueueClosed
 	}
 	s.bufferedRows += total
+	if s.writer != nil {
+		// Under pendMu: counted before a drain can take, and count, the rows.
+		s.writer.CountAccepted(total)
+	}
 	for _, p := range parcels {
 		s.appendLocked(p)
 	}
@@ -1054,11 +1213,23 @@ func (s *Server) appendLocked(p parcel) {
 	base := len(s.pend)
 	s.pend = append(s.pend, rows...)
 	if s.traceNotifier != nil {
+		simTraces := traceavailable.SimulatedTraceIDs(rows)
+		skippedSimulated := 0
 		for i := range rows {
+			_, simTrace := simTraces[traceavailable.RowTraceKey(rows[i])]
+			if simTrace || traceavailable.IsSimulatedRow(rows[i]) {
+				if parent, ok := rows[i]["parent_span_id"].(string); ok && parent == "" {
+					skippedSimulated++
+				}
+				continue
+			}
 			for _, root := range traceavailable.ExtractRoots(rows[i:i+1], p.organizationID, p.workspaceID, p.projectIDs) {
 				s.pendRoots = append(s.pendRoots, root)
 				s.pendRootRows = append(s.pendRootRows, base+i)
 			}
+		}
+		if skippedSimulated > 0 && s.log != nil {
+			s.log.Debug("error feed skipped simulated roots", "organization_id", p.organizationID, "count", skippedSimulated)
 		}
 	}
 	if s.propertyCatalog != nil && p.organizationID != "" && p.workspaceID != "" {
@@ -1071,11 +1242,18 @@ func (s *Server) appendLocked(p parcel) {
 			} else if _, allowed := p.projectIDs[projectID]; !allowed {
 				scopeError = "project_workspace_mismatch"
 			}
+			// A compacted row is catalogued through its dedup-off
+			// attributes view, so the catalog is the same with dedup on
+			// or off (no sentinel key, the promoted key present).
+			catalogRow := row
+			if p.traj != nil {
+				catalogRow = p.traj.CatalogRow(row)
+			}
 			s.pendProperty = append(s.pendProperty, observedcatalog.ScopedSpan{
 				OrganizationID: p.organizationID,
 				WorkspaceID:    p.workspaceID,
 				ScopeError:     scopeError,
-				Row:            row,
+				Row:            catalogRow,
 			})
 		}
 	}
@@ -1121,9 +1299,9 @@ func (s *Server) flusher(tick <-chan time.Time) {
 		case <-s.stopCh:
 			return
 		case <-tick:
-			s.drainNow(context.Background())
+			s.drainNow(s.drainCtx)
 		case <-s.pendCh:
-			s.drainNow(context.Background())
+			s.drainNow(s.drainCtx)
 		}
 	}
 }
@@ -1188,30 +1366,71 @@ func (s *Server) drainNow(ctx context.Context) {
 	defer func() { s.pendMu.Lock(); s.bufferedRows -= len(batch); s.pendMu.Unlock() }()
 
 	// Trajectory Store invariant: durably commit unique trajectory_items
-	// BEFORE inserting spans that point to them, and mark items seen in the
-	// 2-tier SeenStore ONLY AFTER the ClickHouse insert commits. If the gate
-	// closed since conversion, or trajectory_items fails, restore every
-	// extracted span in this drain to inline encoding and emit raw-byte usage
-	// so neither dangling pointers nor billing under-counts can occur.
-	trajFallback, pointerRows := s.commitTrajectory(ctx, traj, stamp)
+	// BEFORE inserting spans that point to them. Items are recorded in the
+	// SeenStore only after that insert committed, and a storage-billed
+	// request's items only after its usage event was written (settleUsage).
+	// If the gate closed since conversion, or trajectory_items fails, restore
+	// every extracted span in this drain to inline encoding and bill raw
+	// bytes, so neither dangling pointers nor billing under-counts can occur.
+	trajFallback, pointerRows, itemsStored := s.commitTrajectory(ctx, traj, stamp)
 
-	confirmed, held, err := s.writer.InsertConfirmedWith(ctx, batch, chwriter.InsertOptions{StrictColumns: pointerRows, HoldSchemaRefusals: pointerRows})
+	insertOpts := chwriter.InsertOptions{StrictColumns: pointerRows, HoldSchemaRefusals: pointerRows}
+	var deadLetteredPointerRows atomic.Int64
+	if pointerRows {
+		// A pointer row that cannot be stored goes to the dead-letter file
+		// as its self-contained inline copy, so replaying the file never
+		// needs trajectory_items. Those spans end up stored inline, so the
+		// drain bills raw.
+		insertOpts.DeadLetterRow = func(row map[string]any) map[string]any {
+			inline, ok := traj.InlineCopy(row)
+			if ok {
+				deadLetteredPointerRows.Add(1)
+			}
+			return inline
+		}
+	}
+	confirmed, held, err := s.writer.InsertConfirmedWith(ctx, batch, insertOpts)
+	if n := deadLetteredPointerRows.Load(); n > 0 {
+		trajFallback = true
+		s.trajStats.inlineDeadLettered.Add(n)
+	}
 	if pointerRows && (anyHeld(held) || chwriter.IsSchemaMismatch(err)) {
+		s.trajStats.spansSchemaRefusals.Add(1)
+		s.trajStats.inlineSchemaRefused.Add(int64(countHeld(held)))
 		// ClickHouse refused a pointer column (strict columns), so nothing
 		// was stored as a preview. Close the gate so later requests are
 		// written inline, bill these requests raw, and send the refused rows
 		// once more inline on dev's URL instead of dead-lettering them.
-		s.trajGate.ReportSpansSchemaError(err)
+		s.trajGate.ReportSpansSchemaError(gateWriteError(err))
 		trajFallback = true
-		s.resendHeldInline(ctx, traj, batch, confirmed, held)
+		// The resend's error is joined first: it is why the held rows it did
+		// not store were dead-lettered or lost, so its ClickHouse status, if
+		// any, is the one logged below.
+		err = errors.Join(s.resendHeldInline(ctx, traj, batch, confirmed, held), err)
 	}
-	if len(usages) > 0 {
-		usageCtx, cancelUsage := context.WithTimeout(ctx, usageDrainSubmitTimeout)
-		for _, u := range usages {
-			s.emitPendingUsageContext(usageCtx, u, trajFallback)
-		}
-		cancelUsage()
+	// The writer dead-letters what it does not store, unless the dead-letter
+	// write fails too (rows lost); either way the rows were acknowledged, so
+	// the error is logged. Rows a held resend stored are not counted again.
+	if n := unconfirmedRows(confirmed); err != nil && n > 0 {
+		s.logWriteError(s.writer.Policy().Table, n, err)
 	}
+	// A span row the writer did not confirm was dead-lettered (a pointer row
+	// as its inline copy), or lost when the dead-letter write failed too; a
+	// dead-letter file that cannot be opened is never handed the rows, so
+	// DeadLetterRow above does not count them. Either way the row is not
+	// stored as a deduplicated pointer row, so the drain bills raw
+	// (raw_fallback): an over-bill at worst, never a credit for bytes that
+	// were not stored deduplicated. This covers the shutdown deadline too,
+	// where the writer dead-letters what the ended drain did not store.
+	// The rule is per drain, not per request or org: one org's unconfirmed
+	// row removes the dedup discount of every request in the drain, another
+	// org's stored rows included. It fails toward charging the raw amount.
+	if unconfirmedRows(confirmed) > 0 {
+		trajFallback = true
+	}
+	// Billing knows the final storage outcome here: after the items insert,
+	// the spans insert, any inline resend and any dead-lettering.
+	s.settleUsage(ctx, usages, trajFallback, itemsStored, stamp)
 	roots = confirmedSidecars(roots, rootRows, confirmed)
 	property = confirmedSidecars(property, propertyRows, confirmed)
 	if s.traceNotifier != nil && len(roots) > 0 {
@@ -1219,11 +1438,6 @@ func (s *Server) drainNow(ctx context.Context) {
 			s.log.Warn("error feed stored-root notification gap", "error", err)
 		}
 	}
-	// Insert returns an error on dead-letter; the writer already persisted
-	// the rows + bumped stats. We swallow here because the flusher's job
-	// is to make progress, not propagate per-batch failures. /healthz
-	// surfaces the writer's failure counter.
-
 	// Transfer observation ownership to the fsync-backed catalog spool only
 	// after confirmed canonical success. Backfill repairs the preceding crash
 	// gap. Catalog errors never change canonical writer health or dead-letter.
@@ -1235,45 +1449,110 @@ func (s *Server) drainNow(ctx context.Context) {
 
 	// CH-derived dimensions (P3b step2 HALF 2): BEST-EFFORT mirror the
 	// drain-scoped curated end_users / trace_sessions identities AFTER the span
-	// insert. curated.Write uses chwriter.InsertBestEffort (single POST, no
-	// retry, no dead-letter — see its doc), so even on a CH outage this adds at
-	// most two bounded requests and can NEVER stall span draining or pollute the
-	// span dead-letter. The result is swallowed — the span insert above already
-	// completed and Django's backfill reconciles any curated gap. One `stamp`
-	// (taken at the swap, above) stamps version/first_seen for every curated
-	// row in this drain.
+	// insert. curated.Write uses chwriter.InsertBestEffort (retries within one
+	// request timeout per table, then the curated dead-letter file — see its
+	// doc), so a CH outage adds a bounded delay. An error is logged
+	// (rate-limited) and does not touch the span batch — the span insert above
+	// already completed. One `stamp` (taken at the swap, above) stamps
+	// version/first_seen for every curated row in this drain.
 	if curated != nil && !curated.Empty() {
-		_ = s.curated.Write(ctx, curated, stamp)
+		if err := s.curated.Write(ctx, curated, stamp); err != nil {
+			s.logWriteError("curated", len(curated.EndUsers())+len(curated.Sessions())+len(curated.Traces()), err)
+		}
 	}
+}
+
+// logWriteError logs, at WARN, a writer error of a drain: the table, how
+// many of its rows were not confirmed stored, and why. At most one line a
+// minute per table and reason (writeLog). The error's text is not logged: a
+// ClickHouse message can quote the rows it refused.
+func (s *Server) logWriteError(table string, rows int, err error) {
+	reason, args := writeErrorReason(err)
+	if !s.writeLog.Allow(table+"/"+reason, time.Now()) {
+		return
+	}
+	args = append([]any{"event", "drain_write_error", "table", table, "rows", rows, "reason", reason}, args...)
+	s.log.Warn("drain write failed; rows not confirmed stored", args...)
+}
+
+// writeErrorReason classifies a writer error into a bounded reason, with the
+// ClickHouse status and exception code when it carries them.
+func writeErrorReason(err error) (string, []any) {
+	var se *chwriter.StatusError
+	switch {
+	case errors.Is(err, chwriter.ErrDeadLetterWrite):
+		return "dead_letter_write_failed", nil
+	case errors.As(err, &se):
+		return "clickhouse_error", []any{"status", se.Status, "code", se.Code}
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "context_ended", nil
+	}
+	return "not_inserted", nil
+}
+
+// The gate logs the error it receives. Give it only the same fixed reason
+// and numeric diagnostics as the drain, not a wrapper around the insert error.
+func gateWriteError(err error) error {
+	reason, fields := writeErrorReason(err)
+	if len(fields) == 0 {
+		return errors.New(reason)
+	}
+	return fmt.Errorf("%s %v", reason, fields)
+}
+
+// unconfirmedRows counts the positions of a drain not confirmed stored.
+func unconfirmedRows(confirmed []bool) int {
+	n := 0
+	for _, ok := range confirmed {
+		if !ok {
+			n++
+		}
+	}
+	return n
 }
 
 // convertOptions is the converter's view of the trajectory configuration.
 // The gate is passed only when one is installed, so a nil gate stays a nil
 // interface (closed).
-func (s *Server) convertOptions() chexp.ConvertOptions {
-	opts := chexp.ConvertOptions{Trajectory: s.trajCfg, Seen: s.trajSeen}
+func (s *Server) convertOptions(billingKey string) chexp.ConvertOptions {
+	opts := chexp.ConvertOptions{Trajectory: s.trajCfg, Seen: s.trajSeen, BillingKey: billingKey}
 	if s.trajGate != nil {
 		opts.Gate = s.trajGate
 	}
 	return opts
 }
 
+// billingKey is billingKeyFor(traces) while the trajectory store is active,
+// else "" (the dormant path computes nothing extra).
+func (s *Server) billingKey(traces ptrace.Traces) string {
+	if !s.trajCfg.Active() {
+		return ""
+	}
+	return billingKeyFor(traces)
+}
+
 // commitTrajectory writes the drain's new trajectory_items before the spans
 // that point at them. It reports fallback when the drain's extracted spans
 // were restored inline (gate closed since conversion, or the items insert
-// failed), and pointerRows when the span batch still carries pointer rows.
-func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, stamp time.Time) (fallback, pointerRows bool) {
+// failed), pointerRows when the span batch still carries pointer rows, and
+// itemsStored when the drain's items are durably in trajectory_items (stamped
+// persisted_at = stamp). It records nothing in the seen store: settleUsage
+// does, once each request is settled.
+func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, stamp time.Time) (fallback, pointerRows, itemsStored bool) {
 	if traj == nil || len(traj.Fallbacks()) == 0 {
-		return false, false
+		return false, false, false
 	}
+	extracted := int64(len(traj.Fallbacks()))
+	s.trajStats.extractedSpans.Add(extracted)
 	if s.trajGate == nil || !s.trajGate.Open() {
+		s.trajStats.inlineGateClosed.Add(extracted)
 		s.log.Warn("trajectory dedup gate closed since conversion; writing this drain's spans inline",
 			"event", "trajectory_dedup_inline_due_to_gate", "spans", len(traj.Fallbacks()), "items", len(traj.Items()))
 		traj.RestoreInline()
-		return true, false
+		return true, false, false
 	}
 	if len(traj.Items()) == 0 {
-		return false, true
+		return false, true, false
 	}
 	opts := chwriter.TableInsertOptions{
 		Settings:       s.trajGate.ItemsInsertSettings(),
@@ -1281,23 +1560,30 @@ func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, s
 		AttemptTimeout: s.trajCfg.ItemsInsertTimeout,
 	}
 	if err := s.writer.InsertTableWith(ctx, trajectory.ItemsTable, traj.ToRows(stamp), opts); err != nil {
+		diagnostic := gateWriteError(err)
 		s.log.Warn("trajectory_items insert failed; falling back to inline spans",
-			"event", "trajectory_items_fallback_inline", "items", len(traj.Items()), "spans", len(traj.Fallbacks()), "err", err)
-		s.trajGate.ReportItemsFailure(err)
+			"event", "trajectory_items_fallback_inline", "items", len(traj.Items()), "spans", len(traj.Fallbacks()), "err", diagnostic)
+		s.trajGate.ReportItemsFailure(diagnostic)
+		s.trajStats.itemsInsertFailures.Add(1)
+		s.trajStats.inlineItemsFailed.Add(extracted)
 		traj.RestoreInline()
-		return true, false
+		return true, false, false
 	}
-	if s.trajSeen != nil {
-		s.trajSeen.MarkCommitted(ctx, traj.Items())
-	}
-	return false, true
+	return false, true, true
 }
 
 // resendHeldInline restores the held rows of a refused pointer batch to
 // inline and inserts them once on dev's URL; rows from projects without
 // dedup are sent as they are. The writer dead-letters what this insert does
-// not store, now as inline rows. confirmed is updated in place.
-func (s *Server) resendHeldInline(ctx context.Context, traj *trajectory.Batch, batch []map[string]any, confirmed, held []bool) {
+// not store, now as inline rows. confirmed is updated in place. It returns
+// the resend's error.
+//
+// A held row may still have been stored by an attempt whose answer was lost
+// before the schema refusal, so each restored pointer row is resent with
+// _version one higher (as InlineCopy does for the dead-letter file): the
+// inline copy then always supersedes that pointer twin instead of tying
+// with it.
+func (s *Server) resendHeldInline(ctx context.Context, traj *trajectory.Batch, batch []map[string]any, confirmed, held []bool) error {
 	var rows []map[string]any
 	var at []int
 	for i, h := range held {
@@ -1307,10 +1593,23 @@ func (s *Server) resendHeldInline(ctx context.Context, traj *trajectory.Batch, b
 		}
 	}
 	if len(rows) == 0 {
-		return
+		return nil
 	}
 	if traj != nil {
+		pointer := make([]bool, len(rows))
+		for j, r := range rows {
+			pointer[j] = r["payload_encoding"] == trajectory.EncodingItemsV1
+		}
 		traj.RestoreInlineRows(rows)
+		for j, r := range rows {
+			if !pointer[j] || r["payload_encoding"] == trajectory.EncodingItemsV1 {
+				// Not a pointer row, or one the batch could not restore.
+				continue
+			}
+			if v, ok := r["_version"].(uint64); ok && v < ^uint64(0) {
+				r["_version"] = v + 1
+			}
+		}
 	}
 	again, err := s.writer.InsertConfirmed(ctx, rows)
 	for j, ok := range again {
@@ -1319,12 +1618,29 @@ func (s *Server) resendHeldInline(ctx context.Context, traj *trajectory.Batch, b
 		}
 	}
 	if err != nil {
-		s.log.Warn("trajectory pointer batch refused; inline resend failed and was dead-lettered",
-			"event", "trajectory_spans_inline_resend_failed", "rows", len(rows), "err", err)
-		return
+		// The reason, not the error's text: a ClickHouse message can quote
+		// the rows it refused.
+		msg := "trajectory pointer batch refused; inline resend failed and was dead-lettered"
+		if errors.Is(err, chwriter.ErrDeadLetterWrite) {
+			msg = "trajectory pointer batch refused; inline resend failed and its dead-letter write failed; rows lost"
+		}
+		reason, args := writeErrorReason(err)
+		s.log.Warn(msg, append([]any{"event", "trajectory_spans_inline_resend_failed", "rows", len(rows), "reason", reason}, args...)...)
+		return err
 	}
 	s.log.Warn("trajectory pointer batch refused by the spans columns; resent inline",
 		"event", "trajectory_spans_inline_resend", "rows", len(rows))
+	return nil
+}
+
+func countHeld(held []bool) int {
+	n := 0
+	for _, h := range held {
+		if h {
+			n++
+		}
+	}
+	return n
 }
 
 func anyHeld(held []bool) bool {
@@ -1386,4 +1702,16 @@ func ingestionHoldResponse(count int64, reason string) ptraceotlp.ExportResponse
 	resp.PartialSuccess().SetRejectedSpans(count)
 	resp.PartialSuccess().SetErrorMessage(reason)
 	return resp
+}
+
+// noteSentinelNameSpans counts and logs dedup spans that were stored inline
+// because a producer attribute carries a trajectory sentinel's name. Only a
+// dedup project can produce one, so dev's behaviour is unchanged.
+func (s *Server) noteSentinelNameSpans(n int) {
+	if n <= 0 {
+		return
+	}
+	total := s.trajSentinelNameSpans.Add(int64(n))
+	s.log.Warn("trajectory dedup skipped spans whose attributes carry a sentinel name; stored inline",
+		"spans", n, "total", total)
 }

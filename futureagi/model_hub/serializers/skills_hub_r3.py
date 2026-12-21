@@ -4,6 +4,7 @@ from rest_framework import serializers as s
 
 from model_hub.serializers.skills_hub_v11 import USD, Integer, ModelConfig
 from model_hub.serializers.skills_hub_v12 import ContextSerializer, Digest
+from model_hub.services.skills_hub import limits
 
 
 class PackagePin(ContextSerializer):
@@ -49,9 +50,15 @@ class NativeConfiguration(ContextSerializer):
     )
 
 
+class EvidenceJudge(ModelConfig):
+    class Meta:
+        # Inline the nullable judge without making the required model nullable.
+        ref_name = None
+
+
 class TextConfiguration(ContextSerializer):
     model = ModelConfig()
-    judge = ModelConfig(allow_null=True)
+    judge = EvidenceJudge(allow_null=True)
     harness_version = s.CharField(max_length=100)
     adapter_version = s.CharField(max_length=100)
     evaluator_version = s.CharField(max_length=100)
@@ -170,6 +177,18 @@ class ExternalPipelineReference(ContextSerializer):
     recorded_by = s.UUIDField()
 
 
+MAX_RELEASE_EVIDENCE = 20
+
+
+class ReleaseEvidenceList(s.ListSerializer):
+    # drf-yasg only infers maxItems from validators, not ListSerializer.max_length.
+    class Meta:
+        swagger_schema_fields = {"maxItems": MAX_RELEASE_EVIDENCE}
+
+    def __init__(self, **kwargs):
+        super().__init__(max_length=MAX_RELEASE_EVIDENCE, **kwargs)
+
+
 class ReleasePacket(ContextSerializer):
     schema = Integer(min_value=1, max_value=1)
     subject_kind = s.ChoiceField(choices=["skill", "agent_context"])
@@ -178,7 +197,7 @@ class ReleasePacket(ContextSerializer):
     candidate_digest = Digest()
     transition = PointerTransition()
     target = TargetConfiguration(allow_null=True)
-    evidence = EvidenceRef(many=True, max_length=20)
+    evidence = ReleaseEvidenceList(child=EvidenceRef())
     external_pipeline = ExternalPipelineReference(allow_null=True)
 
 
@@ -219,7 +238,7 @@ class RetainedPlanAcceptance(ContextSerializer):
     rights_confirmed = s.BooleanField()
     tags = s.ListField(
         child=s.RegexField(r"^[a-z0-9][a-z0-9._-]{0,39}$"),
-        max_length=20,
+        max_length=limits.MAX_TAGS,
         required=False,
     )
 

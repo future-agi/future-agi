@@ -13,8 +13,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
+
+// webhookTimeout bounds one webhook call.
+const webhookTimeout = 10 * time.Second
 
 // WebhookGuardrail calls an external HTTP endpoint for guardrail checks.
 type WebhookGuardrail struct {
@@ -24,6 +31,13 @@ type WebhookGuardrail struct {
 	headers map[string]string
 	retry   int
 	client  *http.Client
+	// judges is the check's kind on the answer, as its config sets it
+	// (guardrails.JudgesSays or JudgesShape), "" when unset; judgesSource
+	// is how it was decided (guardrails.KindSet, KindNone or KindInvalid).
+	judges, judgesSource string
+	// configErr is why the rule cannot run (an invalid "judges"), or nil.
+	// Check refuses every request while it is set, with no call.
+	configErr error
 }
 
 // webhookRequest is the payload sent to the webhook.
@@ -68,13 +82,47 @@ func (wr *webhookResponse) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// New creates a WebhookGuardrail from rule config.
-func New(name string, cfg map[string]interface{}) *WebhookGuardrail {
+// New creates a WebhookGuardrail from an organization's config. Its endpoint
+// is caller-controlled, so the call goes through the gateway's guarded egress
+// dialer (internal/mcp/egress): a loopback, private, link-local or
+// cloud-metadata URL is refused unless the operator listed it in
+// mcp.egress.private_allow, and redirects are re-checked.
+// A nil dialer is the guard with no exceptions. It is
+// the constructor the org-config factory uses.
+func New(name string, cfg map[string]interface{}, dialer *egress.Dialer) *WebhookGuardrail {
+	g := build(name, cfg)
+	g.client = dialer.CallbackClient(webhookTimeout)
+	return g
+}
+
+// NewConfigFileRule creates a WebhookGuardrail from a rule in the gateway's
+// own config file. An operator-trusted rule keeps a plain client (a
+// config.yaml webhook may point at the operator's own host without listing
+// it), as it always has. Only the config.yaml registry loop calls it.
+func NewConfigFileRule(name string, cfg map[string]interface{}) *WebhookGuardrail {
+	g := build(name, cfg)
+	g.client = &http.Client{Timeout: webhookTimeout, CheckRedirect: netguard.RefuseRedirect}
+	return g
+}
+
+// NewForOrg creates a WebhookGuardrail for an organization's own config.
+func NewForOrg(name string, cfg map[string]interface{}, allowPrivate bool) *WebhookGuardrail {
+	g := build(name, cfg)
+	g.client = &http.Client{
+		Timeout:       webhookTimeout,
+		Transport:     netguard.SharedTransport(allowPrivate),
+		CheckRedirect: netguard.RefuseRedirect,
+	}
+	return g
+}
+
+// build parses a rule into a WebhookGuardrail without its client; New and
+// NewConfigFileRule set the client.
+func build(name string, cfg map[string]interface{}) *WebhookGuardrail {
 	g := &WebhookGuardrail{
 		name:   name,
 		method: "POST",
 		retry:  0,
-		client: &http.Client{Timeout: 10 * time.Second},
 	}
 
 	if cfg != nil {
@@ -104,11 +152,34 @@ func New(name string, cfg map[string]interface{}) *WebhookGuardrail {
 		}
 	}
 
+	g.judgesSource = guardrails.KindNone
+	judges, err := guardrails.ParseJudges(cfg)
+	switch {
+	case err != nil:
+		g.judgesSource = guardrails.KindInvalid
+		g.configErr = fmt.Errorf("webhook guardrail %q: %w", name, err)
+	case judges != "":
+		g.judges, g.judgesSource = judges, guardrails.KindSet
+	}
+
 	return g
 }
 
 func (g *WebhookGuardrail) Name() string            { return g.name }
 func (g *WebhookGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
+
+// KindUnknown marks the check as one whose kind the gateway cannot tell
+// (guardrails.UnknownKindCheck): its endpoint decides what it judges and
+// its config sets no "judges". It then does not read a model's refusal, as
+// in production.
+func (g *WebhookGuardrail) KindUnknown() bool { return g.judges == "" }
+
+// JudgesShape marks the check as one that judges the answer's shape
+// (guardrails.ShapeCheck): its config's "judges" is "shape".
+func (g *WebhookGuardrail) JudgesShape() bool { return g.judges == guardrails.JudgesShape }
+
+// KindSource says how the check's kind was decided (guardrails.KindSourcer).
+func (g *WebhookGuardrail) KindSource() string { return g.judgesSource }
 
 // RealtimeReady validates configuration without contacting the dependency.
 func (g *WebhookGuardrail) RealtimeReady() error {
@@ -119,14 +190,21 @@ func (g *WebhookGuardrail) RealtimeReady() error {
 	return nil
 }
 
-// Check calls the webhook endpoint.
+// Check calls the webhook endpoint. A rule whose config is invalid fails
+// closed, with no call.
 func (g *WebhookGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
+	if g.configErr != nil {
+		return &guardrails.CheckResult{Pass: false, Score: 1.0, Message: g.configErr.Error()}
+	}
 	if input == nil || g.url == "" {
 		return errorResult("webhook requires input and URL")
 	}
 
+	// Send only the caller's own dimensions and identity IDs, stripped of any
+	// credential by name or value, so internal metadata and caller credentials
+	// never leave the gateway even if a caller passes an unfiltered input.
 	payload := webhookRequest{
-		Metadata: input.Metadata,
+		Metadata: webhookMetadata(input.Metadata, input.CallerMetadataKeys),
 	}
 	if input.Request != nil {
 		payload.Request = input.Request
@@ -160,10 +238,14 @@ func (g *WebhookGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 	return errorResult(fmt.Sprintf("webhook failed after %d attempts: %v", attempts, lastErr))
 }
 
+// doRequest makes one webhook call. A failure that could carry where the
+// gateway connected (the URL, a dial, DNS or proxy address) is reported
+// through guardrails.CallError, which names neither: the message reaches the
+// org whose request is checked.
 func (g *WebhookGuardrail) doRequest(ctx context.Context, body []byte) (*guardrails.CheckResult, error) {
 	req, err := http.NewRequestWithContext(ctx, g.method, g.url, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, guardrails.CallError(g.name, err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -173,7 +255,7 @@ func (g *WebhookGuardrail) doRequest(ctx context.Context, body []byte) (*guardra
 
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, guardrails.CallError(g.name, err)
 	}
 	defer resp.Body.Close()
 
@@ -183,7 +265,7 @@ func (g *WebhookGuardrail) doRequest(ctx context.Context, body []byte) (*guardra
 
 	respBody, err := guardrails.ReadResponseBody(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read webhook response: %v", err)
+		return nil, fmt.Errorf("failed to read webhook response: %w", guardrails.CallError(g.name, err))
 	}
 
 	var wr webhookResponse
@@ -258,6 +340,35 @@ func exactVerdict(body []byte) (bool, float64, error) {
 		score = *value
 	}
 	return *pass, score, nil
+}
+
+// webhookIdentityKeys are the only entries the gateway writes into a
+// request's metadata that a webhook receives: the organization and the key
+// the request came in on. Callers cannot set either (auth_ and org_ keys are
+// refused from caller metadata), so a receiver can rely on them.
+var webhookIdentityKeys = []string{"org_id", "auth_key_id"}
+
+// webhookMetadata is the metadata a webhook receives: the entries named by
+// callerKeys, the caller's own dimensions, and webhookIdentityKeys. No other
+// entry is sent, so the caller's gateway key, key metadata copied in as
+// key_<name>, and internal state stay in the gateway. A caller key that a
+// plugin also writes is sent with the value the request holds now; callers
+// cannot name authorization or a key_ entry. What is picked then goes
+// through models.ExportMetadata, so an entry that names or holds a credential
+// is left out too. md is not changed: later plugins still read it.
+func webhookMetadata(md map[string]string, callerKeys []string) map[string]string {
+	if len(md) == 0 {
+		return nil
+	}
+	picked := make(map[string]string, len(callerKeys)+len(webhookIdentityKeys))
+	for _, keys := range [][]string{callerKeys, webhookIdentityKeys} {
+		for _, k := range keys {
+			if v, ok := md[k]; ok {
+				picked[k] = v
+			}
+		}
+	}
+	return models.ExportMetadata(credentials.WithoutCredentials(picked))
 }
 
 func errorResult(msg string) *guardrails.CheckResult {

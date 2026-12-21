@@ -1,5 +1,6 @@
 """Schema-aware health checks: declared requirements, not discovered optionality."""
 
+import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY, Mock
 
@@ -144,9 +145,13 @@ def fake_client(columns, *, sample=None, parts=None, table_rows=None):
     return client
 
 
-def response():
+_TEST_INTERNAL_SECRET = "test-internal-monitoring-secret"
+
+
+def response(*, bearer: str | None = None):
+    headers = {"HTTP_AUTHORIZATION": f"Bearer {bearer}"} if bearer else {}
     return ClickHouseHealthView.as_view()(
-        APIRequestFactory().get("/api/health/clickhouse/")
+        APIRequestFactory().get("/api/health/clickhouse/", **headers)
     )
 
 
@@ -230,7 +235,8 @@ class TestSchemaAwareHealth:
             "max(_peerdb" in str(call) for call in client.execute_read.call_args_list
         )
 
-    def test_metadata_failure_is_not_healthy(self, configure):
+    def test_metadata_failure_is_not_healthy(self, configure, settings):
+        settings.INTERNAL_API_SECRET = _TEST_INTERNAL_SECRET
         client = fake_client({})
         read = client.execute_read.side_effect
 
@@ -241,7 +247,7 @@ class TestSchemaAwareHealth:
 
         client.execute_read.side_effect = unavailable
         configure(client)
-        result = response()
+        result = response(bearer=_TEST_INTERNAL_SECRET)
         assert result.status_code == 200  # Existing monitoring contract.
         assert result.data["status"] == "unhealthy"
         assert "private" not in str(result.data)
@@ -253,11 +259,14 @@ class TestSchemaAwareHealth:
             "routing",
         }
 
-    def test_disconnected_keeps_http_contract_but_reports_unhealthy(self, configure):
+    def test_disconnected_keeps_http_contract_but_reports_unhealthy(
+        self, configure, settings
+    ):
+        settings.INTERNAL_API_SECRET = _TEST_INTERNAL_SECRET
         client = fake_client({})
         client.execute_read.side_effect = ConnectionError("synthetic outage")
         configure(client)
-        result = response()
+        result = response(bearer=_TEST_INTERNAL_SECRET)
         assert result.status_code == 200
         assert result.data["status"] == "unhealthy"
         assert result.data["clickhouse_connected"] is False
@@ -417,6 +426,28 @@ def create_cdc(client, table, *, synced=True):
     )
 
 
+def wait_for_columns(client, table, columns, limit_s=10):
+    """Wait until system.columns, the checker's schema source, lists ``columns``."""
+    deadline = time.monotonic() + limit_s
+    while True:
+        visible = {
+            row[0]
+            for row in client.execute(
+                "SELECT name FROM system.columns "
+                "WHERE database = currentDatabase() AND table = %(table)s",
+                {"table": table},
+            )
+        }
+        if columns <= visible:
+            return
+        if time.monotonic() > deadline:
+            pytest.fail(
+                f"precondition: {table} columns {sorted(columns - visible)} "
+                f"not visible within {limit_s}s"
+            )
+        time.sleep(0.1)
+
+
 def create_native(client):
     # Use the packaged native CREATEs, not a renamed CDC table.
     from pathlib import Path
@@ -488,11 +519,16 @@ class TestRealClickHouseHealth:
         assert "UNKNOWN_IDENTIFIER" not in caplog.text
 
     def test_retired_trace_tables_are_not_queried_and_missing_eval_is_unhealthy(
-        self, configure, real_clients, caplog
+        self, configure, real_clients, caplog, monkeypatch
     ):
+        # Schema outcomes, not timing: a loaded server that answers slowly
+        # (degraded) must not stand in for them. Budgets are tested elsewhere.
+        monkeypatch.setattr(consistency.ConsistencyChecker, "QUERY_TIMEOUT_MS", 20_000)
+        monkeypatch.setattr(consistency.ConsistencyChecker, "CHECK_TIMEOUT_SECONDS", 30)
         legacy, native, clients = real_clients
         create_native(native)
         create_cdc(native, "tracer_eval_logger")
+        wait_for_columns(native, "tracer_eval_logger", CDC_COLUMNS)
         checker = configure(*clients, retired=True)
         health = checker.get_health_status()
         assert health.status == "healthy"
@@ -507,6 +543,7 @@ class TestRealClickHouseHealth:
         )
         assert "UNKNOWN_TABLE" not in caplog.text
         create_cdc(native, "tracer_eval_logger")
+        wait_for_columns(native, "tracer_eval_logger", CDC_COLUMNS)
         assert checker.get_health_status().status == "healthy"
 
     def test_cdc_missing_column_and_recovery(self, configure, real_clients):
@@ -612,10 +649,11 @@ def test_health_openapi_verification_is_optional_and_old_contract_stable():
 @pytest.mark.unit
 @pytest.mark.parametrize("mode", ["fresh", "empty", "disabled", "error"])
 def test_health_api_verification_matches_lag_in_all_response_modes(
-    configure, monkeypatch, mode
+    configure, monkeypatch, settings, mode
 ):
     from tracer.views import clickhouse_health
 
+    settings.INTERNAL_API_SECRET = _TEST_INTERNAL_SECRET
     checker = configure(
         fake_client(VERIFIED_COLUMNS, parts=[] if mode == "empty" else None)
     )
@@ -627,7 +665,7 @@ def test_health_api_verification_matches_lag_in_all_response_modes(
             "ConsistencyChecker",
             Mock(side_effect=RuntimeError("synthetic")),
         )
-    result = response()
+    result = response(bearer=_TEST_INTERNAL_SECRET)
     assert result.status_code == (503 if mode == "error" else 200)
     assert {"clickhouse_connected", "cdc_lag", "routing"} <= result.data.keys()
     assert "status" in result.data
@@ -643,3 +681,65 @@ def test_health_api_verification_matches_lag_in_all_response_modes(
         assert checker.get_health_status().cdc_lag_verified == dict.fromkeys(
             CDC_TABLES, True
         )
+
+
+@pytest.mark.unit
+def test_public_health_response_returns_only_status_without_diagnostics(
+    configure, settings
+):
+    settings.INTERNAL_API_SECRET = _TEST_INTERNAL_SECRET
+    configure(fake_client(VERIFIED_COLUMNS))
+    result = response()
+    assert result.status_code == 200
+    assert result.data == {"status": "healthy"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("configured_secret", [_TEST_INTERNAL_SECRET, ""])
+def test_public_health_rejects_invalid_bearer_and_omits_diagnostics(
+    configure, settings, configured_secret
+):
+    settings.INTERNAL_API_SECRET = configured_secret
+    configure(fake_client(VERIFIED_COLUMNS))
+    result = response(bearer="wrong-secret")
+    assert result.status_code == 200
+    assert result.data == {"status": "healthy"}
+
+
+@pytest.mark.unit
+def test_public_health_error_omits_exception_text_and_diagnostics(
+    monkeypatch, settings
+):
+    from tracer.views import clickhouse_health
+
+    settings.INTERNAL_API_SECRET = _TEST_INTERNAL_SECRET
+    monkeypatch.setattr(
+        clickhouse_health,
+        "ConsistencyChecker",
+        Mock(side_effect=RuntimeError("internal host 10.0.0.5 refused")),
+    )
+    result = response()
+    assert result.status_code == 503
+    assert result.data["health_status"] == "unhealthy"
+    assert "10.0.0.5" not in str(result.data)
+    assert "refused" not in str(result.data)
+    for key in ("clickhouse_connected", "cdc_lag", "cdc_lag_verified", "routing"):
+        assert key not in result.data
+
+
+@pytest.mark.unit
+def test_internal_monitoring_auth_receives_full_diagnostics(configure, settings):
+    settings.INTERNAL_API_SECRET = _TEST_INTERNAL_SECRET
+    configure(fake_client(VERIFIED_COLUMNS))
+    result = response(bearer=_TEST_INTERNAL_SECRET)
+    assert result.status_code == 200
+    assert set(result.data) == {
+        "status",
+        "clickhouse_connected",
+        "cdc_lag",
+        "cdc_lag_verified",
+        "routing",
+    }
+    assert result.data["status"] == "healthy"
+    assert result.data["clickhouse_connected"] is True
+    assert set(result.data["cdc_lag"]) == set(CDC_TABLES)

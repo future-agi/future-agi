@@ -1,7 +1,12 @@
 export const CALL_TRACES_COPY = {
   tab: "Traces",
+  // A read in flight with no answer to show yet.
+  loading: "Loading call traces",
   empty: "No trace for this call",
   error: "Couldn't load this call's traces.",
+  // Over rows already shown, when a later read of them fails.
+  refreshError: "Couldn't refresh this call's traces.",
+  retry: "Retry",
   noRoot: "Root span not stored yet",
 };
 
@@ -130,6 +135,8 @@ export const CALL_WORKERS_COPY = {
 export const TRIAL_PICKER_COPY = {
   label: "Trial",
   tooltip: (n, verdict) => `Trial ${n}, ${verdict}`,
+  plain: (n) => `Trial ${n}`,
+  tooltipOf: (n, whose, verdict) => `Trial ${n}, ${verdict} on ${whose}`,
 };
 
 // A scenario's trials lined up by route, as the trial-routes API serves them.

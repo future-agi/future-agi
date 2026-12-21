@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "inkscape-mcp"
+version: "1.0.0"
+name: "Inkscape Vector Local MCP"
+description: "Manipulate local SVG paths, text layers, and print-ready PDF/EPS exports via Inkscape MCP."
+vendor:
+  name: "Inkscape Project"
+  domains:
+    - "inkscape.org"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "vector-design"
+  - "svg"
+  - "mcp-local"
+tags:
+  - "inkscape"
+  - "svg"
+  - "pdf-export"
+  - "stdio"
+docsUrl: "https://inkscape.org/doc/inkscape-man.html"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://inkscape.org/doc/inkscape-man.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

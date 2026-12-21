@@ -10,6 +10,7 @@ context propagation, mirroring ``tfc/temporal/evaluations/activities.py``.
 import asyncio
 import time
 from contextlib import nullcontext
+from typing import Any
 
 import structlog
 from django.db import close_old_connections, connection, transaction
@@ -156,6 +157,156 @@ def _reconcile_sync(task_id: str, *, require_running: bool = False) -> dict:
         }
     finally:
         close_old_connections()
+
+
+# Row selection that cannot read span content for now (replica lag, the read
+# kill switch, a failed items query or schema probe) ends the reconcile with
+# this retryable error type. Both workflows wait and select again on it
+# (``workflows._SELECTION_DEFERRED_TYPE`` names the same type); neither fails
+# the task.
+SELECTION_DEFERRED_TYPE = "EvalTaskSelectionDeferred"
+_SELECTION_DEFERRED_MESSAGE = (
+    "Evaluation task row selection is waiting for span content to become "
+    "readable ({code}). It is retried automatically."
+)
+_SELECTION_PAUSED_MESSAGE = (
+    "Row selection paused: the task's filters or sampling settings need span "
+    "content that cannot be read exactly ({code}). Change the filters or the "
+    "sampling settings, then resume the task."
+)
+# The code recorded for content that is gone (a missing item, a checksum
+# mismatch), which carries no code of its own.
+_CONTENT_UNAVAILABLE_CODE = "content_unavailable"
+
+
+def _selection_refusal(exc: BaseException) -> Exception | None:
+    """The trajectory refusal that ended a row selection, or None.
+
+    The two typed trajectory errors are returned as they are. A ClickHouse
+    statement failed by a logical-content marker that reached here untyped is
+    typed here, with the code the marker names."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+    )
+    from tracer.services.clickhouse.v2.trajectory_sql import logical_content_error
+
+    if isinstance(exc, (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable)):
+        return exc
+    return logical_content_error(exc)
+
+
+def _selection_refusal_retryable(refusal: Exception, read_state=None) -> bool:
+    """Whether selecting again later can succeed.
+
+    A ``TrajectoryHydrationUnavailable`` says so itself (``retryable``: lag,
+    the read kill switch, a failed items query or schema probe). Content
+    reported gone while the kill switch is on comes back when the switch is
+    lifted, so it is retryable then; otherwise it is not.
+
+    ``read_state`` is the state the refused selection read its content
+    under. It decides, so a switch lifted after the refusal still defers
+    (the next selection reads the content). Only a selection that read no
+    state (None) is decided by the state read now."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+        TrajectoryReadState,
+        trajectory_read_state,
+    )
+
+    if isinstance(refusal, TrajectoryHydrationUnavailable):
+        return refusal.retryable
+    if read_state is not None:
+        return read_state is TrajectoryReadState.KILLED
+    try:
+        return trajectory_read_state() is TrajectoryReadState.KILLED
+    except TrajectoryHydrationUnavailable:
+        # The read state cannot be resolved right now: wait, never pause.
+        return True
+
+
+def _pause_unreadable_selection_sync(task_id: str, code: str) -> dict:
+    """Pause a task whose row selection cannot be answered exactly, and say why.
+
+    Called when selection refuses for good: the task's filters or sampling
+    settings need span content that cannot be read exactly (a deterministic
+    trajectory refusal, or content that is gone). Selecting again returns the
+    same refusal, so the task is paused rather than failed. The transition is
+    taken under the task's row lock and only from an active status: a task
+    that is already paused, removed, completed or failed keeps its status.
+    One task-level ``failed_spans`` entry names the reason, recorded once
+    however many times the selection is refused. Resume selects again.
+
+    Returns the reconcile activity's result with no work done and
+    ``inactive_status`` set to the task's status, so the workflow stops
+    without claiming anything.
+    """
+    close_old_connections()
+    try:
+        from tracer.models.eval_task import EvalTaskStatus
+        from tracer.services.eval_tasks.running_task import (
+            InactiveTask,
+            locked_running_task,
+        )
+
+        reason = {
+            "observation_span_id": None,
+            "custom_eval_config_id": None,
+            "error": _SELECTION_PAUSED_MESSAGE.format(code=code),
+        }
+        with transaction.atomic():
+            try:
+                task = locked_running_task(task_id)
+            except InactiveTask as exc:
+                status = exc.status
+            else:
+                failed = list(task.failed_spans or [])
+                if reason not in failed:
+                    failed.append(reason)
+                task.status = EvalTaskStatus.PAUSED
+                task.failed_spans = failed
+                task.save(update_fields=["status", "failed_spans", "updated_at"])
+                status = str(EvalTaskStatus.PAUSED)
+        logger.warning(
+            "eval_task_selection_paused",
+            task_id=str(task_id),
+            code=code,
+            status=status,
+        )
+        return {
+            "task_id": str(task_id),
+            "created": 0,
+            "requeued": 0,
+            "dropped": 0,
+            "inactive_status": status,
+        }
+    finally:
+        close_old_connections()
+
+
+def _unreadable_selection_sync(
+    task_id: str, refusal: Exception, read_state=None
+) -> dict:
+    """Answer a row selection that span content refused.
+
+    A refusal that can clear raises the retryable ``EvalTaskSelectionDeferred``
+    (the message names the refusal's code, never any content): the activity's
+    retry policy selects again with backoff, then the workflow waits and
+    selects again, and the task is never failed for it. A refusal that cannot
+    clear pauses the task with its reason (``_pause_unreadable_selection_sync``)
+    and returns that result. ``read_state`` is the trajectory read state the
+    refused selection used (None when it read none), see
+    ``_selection_refusal_retryable``.
+    """
+    code = str(getattr(refusal, "code", "") or _CONTENT_UNAVAILABLE_CODE)
+    if _selection_refusal_retryable(refusal, read_state):
+        logger.warning("eval_task_selection_deferred", task_id=str(task_id), code=code)
+        raise ApplicationError(
+            _SELECTION_DEFERRED_MESSAGE.format(code=code),
+            type=SELECTION_DEFERRED_TYPE,
+            non_retryable=False,
+        ) from None
+    return _pause_unreadable_selection_sync(task_id, code)
 
 
 def _claim_batch_sync(task_id: str, n: int) -> dict:
@@ -364,6 +515,8 @@ def _reap_sync(
     workflow_confirmed_stopped: bool = False,
     *,
     require_running: bool = False,
+    no_dispatch_in_flight: bool = False,
+    own_claims_since: str | None = None,
 ) -> dict:
     """Reclaim entries stuck running past ``older_than_seconds`` (e.g. a worker
     crashed mid-eval).
@@ -384,12 +537,20 @@ def _reap_sync(
     ``effective_stale_seconds``, and applying it here rather than in the
     workflow keeps the threshold out of the replayed command stream.
 
+    A continuous run's periodic reap sends ``no_dispatch_in_flight`` with
+    ``own_claims_since``, its start. Rows last stamped at or after that start
+    get the requested threshold (``effective_stale_seconds``); older rows keep
+    the floor, and so does every row when ``own_claims_since`` is missing.
+
     Returns ``{"requeued", "failed", "older_than_seconds"}``, the last being the
     threshold actually applied so the activity logs what it did, not what it
-    was asked for.
+    was asked for. A periodic reap adds ``own_claims_older_than_seconds``, the
+    threshold applied to the run's own rows.
     """
     close_old_connections()
     try:
+        from datetime import datetime
+
         from tracer.models.eval_task import EvalTask
         from tracer.services.eval_tasks.reaper import (
             effective_stale_seconds,
@@ -400,6 +561,16 @@ def _reap_sync(
             older_than_seconds,
             workflow_confirmed_stopped=workflow_confirmed_stopped,
         )
+        own_since = own_seconds = None
+        if (
+            no_dispatch_in_flight
+            and own_claims_since
+            and not workflow_confirmed_stopped
+        ):
+            own_since = datetime.fromisoformat(own_claims_since)
+            own_seconds = effective_stale_seconds(
+                older_than_seconds, no_dispatch_in_flight=True
+            )
         with transaction.atomic() if require_running else nullcontext():
             if require_running:
                 from tracer.services.eval_tasks.running_task import (
@@ -419,13 +590,20 @@ def _reap_sync(
             else:
                 task = EvalTask.objects.get(id=task_id)
             requeued, failed = reap_stale_running(
-                task, older_than_seconds=stale_seconds, max_attempts=max_attempts
+                task,
+                older_than_seconds=stale_seconds,
+                max_attempts=max_attempts,
+                own_claims_since=own_since,
+                own_older_than_seconds=own_seconds,
             )
-        return {
+        result = {
             "requeued": requeued,
             "failed": failed,
             "older_than_seconds": stale_seconds,
         }
+        if own_seconds is not None:
+            result["own_claims_older_than_seconds"] = own_seconds
+        return result
     finally:
         close_old_connections()
 
@@ -515,7 +693,10 @@ def _requeue_entries_sync(task_id: str, entry_ids: list[str]) -> dict:
 
 
 def _set_task_status_sync(
-    task_id: str, status: str, expected_status: str | None = None
+    task_id: str,
+    status: str,
+    expected_status: str | None = None,
+    failure_reason: str | None = None,
 ) -> dict:
     """Set the task's DB ``status`` (the UI's source of truth), optionally only
     when it is currently ``expected_status``.
@@ -537,7 +718,12 @@ def _set_task_status_sync(
         from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 
         now = timezone.now()
-        fields: dict = {"status": status}
+        fields: dict = {
+            "status": status,
+            "failure_reason": failure_reason
+            if status == EvalTaskStatus.FAILED
+            else None,
+        }
         if status == EvalTaskStatus.RUNNING:
             # Continuous start_time is its acceptance/activation floor, not
             # worker startup time. Creation falls back to created_at; a
@@ -569,6 +755,12 @@ def _set_task_status_sync(
         qs = EvalTask.objects.filter(id=task_id)
         if expected_status is not None:
             qs = qs.filter(status=expected_status)
+        elif status == EvalTaskStatus.FAILED:
+            # The fail path is unguarded so it can overwrite any running
+            # state, but a user's pause or delete is a decision, not a run
+            # state: a failure that lands after it (for example a FAILED write
+            # still retrying through a database outage) must not replace it.
+            qs = qs.exclude(status__in=(EvalTaskStatus.PAUSED, EvalTaskStatus.DELETED))
         changed = qs.update(**fields)
 
         starting = (
@@ -633,8 +825,9 @@ def _finalize_task_sync(task_id: str) -> dict:
                 "status": task.status or "",
             }
         task.status = EvalTaskStatus.COMPLETED
+        task.failure_reason = None
         task.end_time = timezone.now()
-        task.save(update_fields=["status", "end_time"])
+        task.save(update_fields=["status", "failure_reason", "end_time"])
         _prewarm_instant_summary(task_id)
         return {
             "task_id": str(task_id),
@@ -686,9 +879,17 @@ async def reconcile_eval_task_activity(
         EvalTaskReadBudgetExceeded,
         EvalTaskSelectionRejected,
     )
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        ReadStateSnapshot,
+        lazy_read_state_snapshot,
+    )
     from tracer.services.eval_tasks.sampling.errors import SamplingReconcileBusy
     from tracer.services.eval_tasks.sampling.service import reconcile_lease_duration
 
+    # The trajectory read state the last selection used: its first read is
+    # kept for the rest of that selection, so a refusal is classified by the
+    # state it was read under (``_unreadable_selection_sync``).
+    selection_read_state = ReadStateSnapshot()
     try:
         async with Heartbeater():
             # A reconcile that was killed or cancelled (deploy, pause + rerun)
@@ -708,10 +909,12 @@ async def reconcile_eval_task_activity(
                 else {}
             )
             while True:
+                selection_read_state = ReadStateSnapshot()
                 try:
-                    result = await otel_sync_to_async(
-                        _reconcile_sync, thread_sensitive=False
-                    )(input.task_id, **guard)
+                    with lazy_read_state_snapshot(selection_read_state):
+                        result = await otel_sync_to_async(
+                            _reconcile_sync, thread_sensitive=False
+                        )(input.task_id, **guard)
                     break
                 except SamplingReconcileBusy:
                     if _busy_clock() >= busy_deadline:
@@ -742,6 +945,17 @@ async def reconcile_eval_task_activity(
             type="EvalTaskReadBudgetExceeded",
             non_retryable=False,
         ) from None
+    except Exception as exc:  # noqa: BLE001 - only trajectory refusals are kept
+        # Span content that row selection could not read exactly: a temporary
+        # refusal is deferred, one that cannot clear pauses the task with its
+        # reason (``_unreadable_selection_sync``). Anything else is re-raised
+        # unchanged.
+        refusal = _selection_refusal(exc)
+        if refusal is None:
+            raise
+        result = await otel_sync_to_async(
+            _unreadable_selection_sync, thread_sensitive=False
+        )(input.task_id, refusal, selection_read_state.state)
     return ReconcileActivityOutput(
         task_id=result["task_id"],
         created=result["created"],
@@ -802,9 +1016,13 @@ async def requeue_lost_eval_entry_activity(input: RunEntryInput) -> RunEntryOutp
 @activity.defn
 @database_control_activity()
 async def reap_stale_running_activity(input: CheckedReapInput) -> ReapOutput:
-    guard = (
+    guard: dict[str, Any] = (
         {"require_running": True} if getattr(input, "require_running", False) else {}
     )
+    if getattr(input, "no_dispatch_in_flight", False):
+        guard["no_dispatch_in_flight"] = True
+        if getattr(input, "own_claims_since", None):
+            guard["own_claims_since"] = input.own_claims_since
     async with Heartbeater():
         result = await otel_sync_to_async(_reap_sync, thread_sensitive=False)(
             input.task_id,
@@ -819,6 +1037,7 @@ async def reap_stale_running_activity(input: CheckedReapInput) -> ReapOutput:
         requeued=result["requeued"],
         failed=result["failed"],
         older_than_seconds=result["older_than_seconds"],
+        own_claims_older_than_seconds=result.get("own_claims_older_than_seconds"),
     )
     return ReapOutput(
         requeued=result["requeued"],
@@ -872,7 +1091,7 @@ async def set_eval_task_status_activity(input: SetStatusInput) -> SetStatusOutpu
     async with Heartbeater():
         result = await otel_sync_to_async(
             _set_task_status_sync, thread_sensitive=False
-        )(input.task_id, input.status, input.expected_status)
+        )(input.task_id, input.status, input.expected_status, input.failure_reason)
     if result["failed_continuous"]:
         info = activity.info()
         # Always set here: this activity only runs inside the eval-task workflow.

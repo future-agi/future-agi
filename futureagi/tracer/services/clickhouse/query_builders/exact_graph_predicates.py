@@ -35,6 +35,8 @@ from tracer.services.clickhouse.query_builders.filters import (
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
     compile_span_attribute_row_predicate,
+    internal_boolean_filter_value,
+    is_internal_simulation_marked_filter,
     is_internal_simulator_call_filter,
     is_internal_trace_root_filter,
     simulator_call_root_predicate,
@@ -620,6 +622,31 @@ def _compile_end_user_filter(
     return membership, True, params
 
 
+def _refuse_logical_content_predicate(predicate: str) -> None:
+    """Refuse a text filter over compacted trace content with a typed error.
+
+    While the trajectory store is readable, an Input/Output text filter in a
+    project scope with compacted rows compiles to the logical-content
+    predicate, which rebuilds each compacted side from its own ``spans``
+    read. That read cannot join this single-scan plan, and the request keeps
+    failing the same way until the data or the code changes. The refusal is
+    therefore a non-retryable ``TrajectoryHydrationUnavailable``, which the
+    global handler answers with 503 and no Retry-After, not an invalid
+    filter configuration. ``predicate`` is one that needs a second ``spans``
+    read; of those only the logical-content predicate carries the marker, so
+    any other one returns and keeps the caller's invalid-filter error.
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        LOGICAL_CONTENT_UNAVAILABLE,
+    )
+
+    if LOGICAL_CONTENT_UNAVAILABLE in predicate:
+        raise TrajectoryHydrationUnavailable("logical_graph_filter_unsupported")
+
+
 def compile_exact_graph_row_predicates(
     filters: list[dict[str, Any]],
     *,
@@ -710,10 +737,17 @@ def compile_exact_graph_row_predicates(
                 raise UnsupportedFilterShapeError(
                     "the simulator-call leaf requires a trace graph"
                 )
-            # The Voice list's simulator toggle: no live root of the trace is
-            # a simulator call, a negative any-sibling requirement.
+            # The Voice list's simulation filter: False excludes simulator
+            # roots; True isolates only simulator roots.
+            want_simulated = internal_boolean_filter_value(original_item)
             simulator_root, simulator_params = simulator_call_root_predicate()
-            relation_requirements = [(simulator_root, False, simulator_params)]
+            relation_requirements = [(simulator_root, want_simulated, simulator_params)]
+        elif is_internal_simulation_marked_filter(original_item):
+            from tracer.services.simulation_visibility import marked_row_sql
+
+            want_simulated = internal_boolean_filter_value(original_item)
+            marked_span = marked_row_sql(map_column="attrs_string")
+            relation_requirements = [(marked_span, want_simulated, {})]
         elif not is_raw_attribute and column_id == "has_eval":
             relation_predicate, required, relation_params = _compile_has_eval_filter(
                 config=config,
@@ -827,6 +861,7 @@ def compile_exact_graph_row_predicates(
             predicate, predicate_params = compile_span_attribute_row_predicate(
                 item,
                 index=filter_index,
+                project_ids=project_id,
             )
             predicate = rewrite_v1_sql_to_v2(predicate)
             builder = None
@@ -855,6 +890,7 @@ def compile_exact_graph_row_predicates(
         if _OUTER_SOURCE_SENTINEL in predicate or _SPANS_SOURCE_PATTERN.search(
             predicate
         ):
+            _refuse_logical_content_predicate(predicate)
             raise UnsupportedFilterShapeError(
                 f"graph filter {column_id!r} requires another spans read"
             )

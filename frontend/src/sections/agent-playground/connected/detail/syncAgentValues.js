@@ -1,4 +1,5 @@
 import { simulateAgentDefinitionsVersionsChangeCreateBodyPromptMax as PROMPT_MAX } from "src/generated/api-contracts/api.zod";
+import { promptLength } from "src/sections/agents/constants";
 import { phoneNumberError } from "src/sections/simulate/environments/components/phoneNumber";
 
 export { PROMPT_MAX };
@@ -14,7 +15,8 @@ export const PROMPT_HELP = {
 
 export const promptProblem = (prompt) => {
   if (!prompt.trim()) return "Enter the prompt your agent runs with";
-  if (prompt.length > PROMPT_MAX)
+  // Counted the way the server counts: trimmed, one per character.
+  if (promptLength(prompt.trim()) > PROMPT_MAX)
     return `Keep it under ${PROMPT_MAX.toLocaleString()} characters`;
   return null;
 };

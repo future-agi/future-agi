@@ -26,7 +26,7 @@ const inFolder = (path, folder) => {
   return path === name || path.startsWith(`${name}/`);
 };
 
-export default function FileTree({ files, selectedPath, onSelect, onCreate, onRename, onDelete, pinned = DEFAULT_PINNED, protectedPaths = DEFAULT_PINNED, isPathReadOnly = () => false, readOnly = true, generatedFolders = [], collapsedFolders }) {
+export default function FileTree({ files, selectedPath, onSelect, onCreate, onRename, onDelete, pinned = DEFAULT_PINNED, protectedPaths = DEFAULT_PINNED, isPathReadOnly = () => false, readOnly = true, generatedFolders = [], collapsedFolders, maxFiles = LIMITS.MAX_FILES }) {
   const noteId = useId();
   // Read view: every file carries its origin. Draft editor: no origin, so the
   // generated folders alone form the "Other files" group.
@@ -155,7 +155,7 @@ export default function FileTree({ files, selectedPath, onSelect, onCreate, onRe
   };
   return <Stack spacing={1} sx={{ minWidth: 0 }}>
     {!readOnly && <Stack direction="row" spacing={0.5} useFlexGap role="group" aria-label="File actions" sx={{ flexWrap: 'nowrap', '& > span': { display: 'inline-flex', flexShrink: 0 } }}>
-      <Tooltip title={files.length >= LIMITS.MAX_FILES ? 'File limit reached.' : 'Add file'}><span><IconButton size="small" color="inherit" aria-label="Add file" onClick={() => openDialog('create')} disabled={!onCreate || files.length >= LIMITS.MAX_FILES}><Iconify icon="solar:file-add-linear" /></IconButton></span></Tooltip>
+      <Tooltip title={files.length >= maxFiles ? 'File limit reached.' : 'Add file'}><span><IconButton size="small" color="inherit" aria-label="Add file" onClick={() => openDialog('create')} disabled={!onCreate || files.length >= maxFiles}><Iconify icon="solar:file-add-linear" /></IconButton></span></Tooltip>
       <Tooltip title={cannotChangeSelected ? protectedReason : 'Rename file'}><span><IconButton size="small" color="inherit" aria-label="Rename file" disabled={!selectedFile || !onRename || cannotChangeSelected} onClick={() => openDialog('rename')}><Iconify icon="solar:pen-linear" /></IconButton></span></Tooltip>
       <Tooltip title={cannotChangeSelected ? protectedReason : 'Delete file'}><span><IconButton size="small" color="inherit" aria-label="Delete file" disabled={!selectedFile || !onDelete || cannotChangeSelected} onClick={() => setDialog('delete')}><Iconify icon="solar:trash-bin-trash-linear" /></IconButton></span></Tooltip>
     </Stack>}
@@ -168,7 +168,7 @@ export default function FileTree({ files, selectedPath, onSelect, onCreate, onRe
         aria-selected={row.path === selectedPath} aria-expanded={row.type === 'folder' ? !collapsed.has(row.path) : undefined}
         onFocus={() => setFocused(row.path)} onKeyDown={(event) => onKeyDown(event, row, index)} onClick={() => activate(row)}
         sx={{ display: 'flex', justifyContent: 'flex-start', gap: 1, width: '100%', minHeight: 32, pl: 1 + (row.level - 1) * 1.5, pr: 1, borderRadius: 1, bgcolor: row.path === selectedPath ? 'action.selected' : 'transparent', '&:hover': { bgcolor: 'action.hover' }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 } }}>
-        <Box sx={{ width: 16, flexShrink: 0, display: 'flex' }}>{row.type === 'folder' && <Iconify width={16} icon={collapsed.has(row.path) ? 'solar:alt-arrow-right-linear' : 'solar:alt-arrow-down-linear'} />}</Box>
+        <Box sx={{ width: 16, flexShrink: 0, display: 'flex' }}>{row.type === 'folder' && <Iconify width={14} icon={collapsed.has(row.path) ? 'solar:alt-arrow-right-linear' : 'solar:alt-arrow-down-linear'} />}</Box>
         {row.path === 'group:generated'
           ? <Box sx={{ flex: 1, minWidth: 0, textAlign: 'left', py: 0.5 }}>
             <Typography variant="s1" sx={{ display: 'block', overflowWrap: 'anywhere' }}>{row.name}</Typography>
@@ -196,4 +196,5 @@ FileTree.propTypes = {
   generatedFolders: PropTypes.arrayOf(PropTypes.string), collapsedFolders: PropTypes.arrayOf(PropTypes.string),
   selectedPath: PropTypes.string, onSelect: PropTypes.func.isRequired, onCreate: PropTypes.func, onRename: PropTypes.func,
   onDelete: PropTypes.func, pinned: PropTypes.arrayOf(PropTypes.string), protectedPaths: PropTypes.arrayOf(PropTypes.string), isPathReadOnly: PropTypes.func, readOnly: PropTypes.bool,
+  maxFiles: PropTypes.number,
 };

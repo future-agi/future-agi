@@ -4,6 +4,8 @@ Required: the fixed list given with --require, plus every
 TestClickHouseTrajectory*, TestLiveTrajectory* and TestClickHouseDeadLetter*
 function defined in the *_test.go files of the given package directories, so
 a new trajectory integration test is required without editing the workflow.
+Checking pkg/auth also requires its duplicate-name and replica-lag PostgreSQL
+routing proofs.
 A skipped, failed or absent test fails the check.
 Usage: check_integration_proofs.py EVENTS.jsonl --packages DIR... --require NAME...
 """
@@ -35,6 +37,9 @@ def main(argv):
     parser.add_argument("--require", nargs="*", default=[])
     args = parser.parse_args(argv)
     required = set(args.require) | discovered(args.packages)
+    if any(Path(pkg).parts[-2:] == ("pkg", "auth") for pkg in args.packages):
+        required.add("TestPostgresResolveProjectsPrefersObserveForDuplicateName")
+        required.add("TestPostgresStampConfirmsExperimentOnPrimaryWhenReadPoolLags")
     passed = set()
     for line in Path(args.events).read_text().splitlines():
         if not line.strip():

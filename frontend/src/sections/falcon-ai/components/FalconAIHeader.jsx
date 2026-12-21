@@ -15,9 +15,16 @@ import InputAdornment from "@mui/material/InputAdornment";
 import ListItemButton from "@mui/material/ListItemButton";
 import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
+import { enqueueSnackbar } from "src/components/snackbar";
+import { importWithRecovery } from "src/utils/chunkRecovery";
 import useFalconStore from "../store/useFalconStore";
+import { captureFalconRequest } from "../store/falconRequestGuard";
 import { useFalconContext } from "../hooks/useFalconContext";
-import { fetchConversations, getConversation } from "../hooks/useFalconAPI";
+import {
+  checkStreamStatus,
+  fetchConversations,
+  getConversation,
+} from "../hooks/useFalconAPI";
 import SkillEditorDialog from "./SkillEditorDialog";
 
 const CONTEXT_ICONS = {
@@ -40,6 +47,10 @@ const CONTEXT_LABELS = {
   general: null,
 };
 
+// A chat deleted elsewhere, or kept in another workspace, answers "not found".
+const CHAT_UNAVAILABLE =
+  "This chat isn't available. It may have been deleted, or it may be in another workspace.";
+
 export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
   const theme = useTheme();
   const context = useFalconContext();
@@ -48,16 +59,24 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
   const setCurrentConversation = useFalconStore(
     (s) => s.setCurrentConversation,
   );
+  const setStreaming = useFalconStore((s) => s.setStreaming);
   const currentConversationId = useFalconStore((s) => s.currentConversationId);
   const conversations = useFalconStore((s) => s.conversations);
   const skills = useFalconStore((s) => s.skills);
 
-  // Get current conversation title
+  // Get current conversation title. Before one exists, the full page is the
+  // Chat page from the left menu (Falcon AI is the assistant on it); the
+  // sidebar is opened as Falcon AI, so it keeps that name.
   const currentConv = conversations.find((c) => c.id === currentConversationId);
-  const headerTitle =
-    currentConv?.title && currentConv.title !== "New conversation"
-      ? currentConv.title
-      : "Chat";
+  const hasConvTitle = Boolean(
+    currentConv?.title && currentConv.title !== "New conversation",
+  );
+  const showChatTitle = mode === "fullpage" && !hasConvTitle;
+  const headerTitle = hasConvTitle
+    ? currentConv.title
+    : showChatTitle
+      ? "Chat"
+      : "Falcon AI";
   const setPendingPrompt = useFalconStore((s) => s.setPendingPrompt);
   const skillsMenuTrigger = useFalconStore((s) => s.skillsMenuTrigger);
 
@@ -74,9 +93,27 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
   const skillsMenuOpen = Boolean(skillsAnchor);
   const historyOpen = Boolean(historyAnchor);
 
+  const historyRequestRef = useRef(null);
+
+  useEffect(
+    () =>
+      useFalconStore.subscribe((state, previous) => {
+        if (state.resetGeneration === previous.resetGeneration) return;
+        historyRequestRef.current = null;
+        setHistoryAnchor(null);
+        setHistoryItems([]);
+        setHistorySearch("");
+        setHistoryHasMore(true);
+        setHistoryLoading(false);
+      }),
+    [],
+  );
+
   const PAGE_SIZE = 20;
 
   const loadHistory = useCallback(async (offset = 0, search = "") => {
+    const isCurrent = captureFalconRequest();
+    historyRequestRef.current = isCurrent;
     setHistoryLoading(true);
     try {
       const data = await fetchConversations({
@@ -84,6 +121,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
         offset,
         search,
       });
+      if (!isCurrent() || historyRequestRef.current !== isCurrent) return;
       const results = data.results || [];
       if (offset === 0) {
         setHistoryItems(results);
@@ -94,7 +132,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
     } catch {
       // silent
     } finally {
-      setHistoryLoading(false);
+      if (historyRequestRef.current === isCurrent) setHistoryLoading(false);
     }
   }, []);
 
@@ -107,9 +145,28 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
 
   const handleHistorySelect = async (conv) => {
     setHistoryAnchor(null);
-    setCurrentConversation(conv.id);
+    // An answer may still be written in the chat being left. It does not
+    // show in another chat, and Stop would cancel it there, so the chosen
+    // chat starts with its message box usable.
+    setStreaming(false);
+    const isSelectionCurrent = setCurrentConversation(conv.id);
+    const isRequestCurrent = captureFalconRequest({ conversation: true });
+    const isCurrent = () => isSelectionCurrent() && isRequestCurrent();
+    // Returning to a chat whose reply is still being written locks its
+    // message box behind Stop again, the same as the chat list does. Applied
+    // on its own so a slow or failed history lookup cannot hide it.
+    checkStreamStatus(conv.id)
+      .then((s) => {
+        if (!isCurrent()) return;
+        // Only "running" locks the box; any other status leaves it usable.
+        setStreaming(s.result?.stream_status === "running", null);
+      })
+      .catch(() => {
+        // Non-critical: the chat stays usable.
+      });
     try {
       const data = await getConversation(conv.id);
+      if (!isCurrent()) return;
       const c = data.result || data;
       const msgs = (c.messages || []).map((m) => ({
         ...m,
@@ -118,8 +175,13 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
         created_at: m.created_at,
       }));
       useFalconStore.getState().setMessages(msgs);
-    } catch {
-      // silent
+    } catch (error) {
+      // Not found: the chat was deleted (or is in another workspace). Say so
+      // and start a new chat, so the next message is not sent to it.
+      if (!isCurrent() || error?.statusCode !== 404) return;
+      enqueueSnackbar(CHAT_UNAVAILABLE, { variant: "error" });
+      resetChat();
+      setCurrentConversation(null);
     }
   };
 
@@ -134,7 +196,10 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
   // Debounced search for history
   useEffect(() => {
     if (!historyOpen) return undefined;
-    const t = setTimeout(() => loadHistory(0, historySearch), 300);
+    const isCurrent = captureFalconRequest();
+    const t = setTimeout(() => {
+      if (isCurrent()) loadHistory(0, historySearch);
+    }, 300);
     return () => clearTimeout(t);
   }, [historySearch, historyOpen, loadHistory]);
 
@@ -181,13 +246,18 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
             variant="subtitle1"
             sx={{
               fontWeight: 600,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               letterSpacing: "-0.01em",
             }}
           >
             {headerTitle}
           </Typography>
+          {showChatTitle && (
+            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+              with Falcon AI
+            </Typography>
+          )}
           {mode === "sidebar" &&
             context.page !== "general" &&
             CONTEXT_LABELS[context.page] && (
@@ -195,7 +265,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
                 size="small"
                 icon={
                   CONTEXT_ICONS[context.page] ? (
-                    <Iconify icon={CONTEXT_ICONS[context.page]} width={14} />
+                    <Iconify icon={CONTEXT_ICONS[context.page]} width={13} />
                   ) : undefined
                 }
                 label={CONTEXT_LABELS[context.page]}
@@ -223,7 +293,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
               "&:hover": { color: "text.primary" },
             }}
           >
-            <Iconify icon="solar:widget-linear" width={20} />
+            <Iconify icon="solar:widget-linear" width={18} />
           </IconButton>
           <IconButton
             size="small"
@@ -234,7 +304,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
               "&:hover": { color: "text.primary" },
             }}
           >
-            <Iconify icon="solar:history-linear" width={20} />
+            <Iconify icon="solar:history-linear" width={18} />
           </IconButton>
           <IconButton
             size="small"
@@ -245,7 +315,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
               "&:hover": { color: "text.primary" },
             }}
           >
-            <Iconify icon="solar:pen-new-square-linear" width={20} />
+            <Iconify icon="solar:pen-new-square-linear" width={18} />
           </IconButton>
           {onClose && (
             <IconButton
@@ -257,7 +327,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
                 "&:hover": { color: "text.primary" },
               }}
             >
-              <Iconify icon="solar:close-linear" width={20} />
+              <Iconify icon="solar:close-linear" width={18} />
             </IconButton>
           )}
         </Box>
@@ -288,7 +358,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
             sx={{
               color: "text.disabled",
               fontWeight: 600,
-              fontSize: 12,
+              fontSize: 11,
               textTransform: "none",
               letterSpacing: 0,
             }}
@@ -299,7 +369,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
 
         {(!skills || skills.length === 0) && (
           <Box sx={{ px: 2, py: 1.5 }}>
-            <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+            <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
               No skills configured yet
             </Typography>
           </Box>
@@ -314,15 +384,15 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
             <ListItemIcon sx={{ minWidth: 28 }}>
               <Iconify
                 icon={skill.icon || "solar:star-linear"}
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             </ListItemIcon>
             <ListItemText
               primary={skill.name}
               secondary={skill.description || null}
-              primaryTypographyProps={{ fontSize: 12 }}
-              secondaryTypographyProps={{ fontSize: 12, noWrap: true }}
+              primaryTypographyProps={{ fontSize: 11 }}
+              secondaryTypographyProps={{ fontSize: 11, noWrap: true }}
             />
           </MenuItem>
         ))}
@@ -342,14 +412,14 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
           <ListItemIcon sx={{ minWidth: 28 }}>
             <Iconify
               icon="solar:add-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.disabled" }}
             />
           </ListItemIcon>
           <ListItemText
             primary="Create Skill"
             primaryTypographyProps={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
             }}
           />
@@ -390,7 +460,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>
@@ -398,7 +468,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
             }}
             sx={{
               "& .MuiInputBase-root": {
-                fontSize: 12,
+                fontSize: 11,
                 height: 34,
                 borderRadius: "8px",
               },
@@ -418,7 +488,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
                 textAlign: "center",
                 py: 3,
                 color: "text.disabled",
-                fontSize: 12,
+                fontSize: 11,
               }}
             >
               {historySearch ? "No matching chats" : "No chat history"}
@@ -444,7 +514,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
                 primary={conv.title || "Untitled"}
                 primaryTypographyProps={{
                   noWrap: true,
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: conv.id === currentConversationId ? 500 : 400,
                 }}
               />
@@ -456,7 +526,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
                 textAlign: "center",
                 py: 1,
                 color: "text.disabled",
-                fontSize: 12,
+                fontSize: 11,
               }}
             >
               Loading...
@@ -470,9 +540,14 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
         skill={null}
         onClose={() => setEditorOpen(false)}
         onSaved={async () => {
+          const isCurrent = captureFalconRequest();
           try {
-            const { listSkills } = await import("../hooks/useFalconAPI");
+            const { listSkills } = await importWithRecovery(
+              () => import("../hooks/useFalconAPI"),
+            );
+            if (!isCurrent()) return;
             const data = await listSkills();
+            if (!isCurrent()) return;
             const results = data.results || data || [];
             const skillList = Array.isArray(results) ? results : [];
             useFalconStore.getState().setSkills(skillList);

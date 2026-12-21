@@ -161,6 +161,54 @@ def test_failed_query_preserves_status_and_resets_candidate(legacy_issue, monkey
     assert cluster.escalation_state["reason"]["current_count"] == 20
 
 
+@pytest.mark.parametrize(
+    "driver_error",
+    [
+        "QueryCanceled",  # statement_timeout
+        "LockNotAvailable",  # lock_timeout
+    ],
+)
+def test_count_past_its_limit_is_recorded_as_a_timeout(
+    legacy_issue, monkeypatch, driver_error
+):
+    import psycopg
+    from django.db import OperationalError
+
+    cluster, scan = legacy_issue
+    for _ in range(20):
+        add_scan_finding(cluster, scan, T - timedelta(minutes=20))
+    tick(cluster)
+
+    def timed_out(*args, **kwargs):
+        error = OperationalError("limit reached")
+        error.__cause__ = getattr(psycopg.errors, driver_error)("limit reached")
+        raise error
+
+    monkeypatch.setattr("tracer.services.feed_escalation.count_occurrences", timed_out)
+    assert tick(cluster, 5) == "error"
+    assert cluster.status == "for_review"
+    # Told apart from a failed count, and retried at the next cadence.
+    assert cluster.escalation_state["evaluation_error"] == "CountTimedOut"
+    assert cluster.escalation_next_evaluation_at == T + timedelta(minutes=20)
+    assert cluster.escalation_state["reason"]["current_count"] == 20
+
+
+def test_other_database_errors_keep_their_own_name(legacy_issue, monkeypatch):
+    from django.db import OperationalError
+
+    cluster, scan = legacy_issue
+    for _ in range(20):
+        add_scan_finding(cluster, scan, T - timedelta(minutes=20))
+    tick(cluster)
+
+    def refused(*args, **kwargs):
+        raise OperationalError("connection refused")
+
+    monkeypatch.setattr("tracer.services.feed_escalation.count_occurrences", refused)
+    assert tick(cluster, 5) == "error"
+    assert cluster.escalation_state["evaluation_error"] == "OperationalError"
+
+
 def test_structural_change_requires_fresh_confirmation(legacy_issue):
     cluster, scan = legacy_issue
     for _ in range(20):
@@ -283,6 +331,108 @@ def test_scheduled_sweep_drains_more_than_one_batch(legacy_issue, monkeypatch):
     )
     assert result["evaluated"] == 502
     assert len(set(visited)) == 502
+
+
+def _due_siblings(cluster, count):
+    TraceErrorGroup.no_workspace_objects.bulk_create(
+        TraceErrorGroup(
+            project=cluster.project,
+            source="scanner",
+            target_type="error_feed",
+            cluster_id=f"due-{index}",
+            status="for_review",
+            status_origin="system",
+        )
+        for index in range(count)
+    )
+
+
+@pytest.fixture
+def sweep(monkeypatch):
+    """The sweep body, with re-enqueueing turned into a failure."""
+    from tracer.services.feed_escalation import sweep_feed_escalations
+
+    def no_continuation(*args, **kwargs):
+        raise AssertionError("the sweep must not re-enqueue itself")
+
+    monkeypatch.setattr(sweep_feed_escalations, "delay", no_continuation)
+    monkeypatch.setattr(sweep_feed_escalations, "apply_async", no_continuation)
+    return lambda cluster: sweep_feed_escalations._original_func(
+        workspace_id=str(cluster.project.workspace_id)
+    )
+
+
+def test_sweep_stops_at_its_budget_without_a_continuation(
+    legacy_issue, monkeypatch, sweep
+):
+    cluster, _scan = legacy_issue
+    _due_siblings(cluster, 3)
+    clock = [0.0]
+
+    def evaluate_and_spend_budget(key, **kwargs):
+        clock[0] = 1000.0
+        return "evaluated"
+
+    monkeypatch.setattr("tracer.services.feed_escalation.monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        "tracer.services.feed_escalation.evaluate_issue", evaluate_and_spend_budget
+    )
+    assert sweep(cluster)["evaluated"] == 1
+
+
+def test_sweep_that_waited_past_its_budget_evaluates_nothing(
+    legacy_issue, monkeypatch, sweep
+):
+    cluster, _scan = legacy_issue
+    visited = []
+    monkeypatch.setattr(
+        "tracer.services.feed_escalation._activity_seconds_left", lambda default: 40
+    )
+    monkeypatch.setattr(
+        "tracer.services.feed_escalation.evaluate_issue",
+        lambda key, **kwargs: visited.append(key) or "evaluated",
+    )
+    assert sweep(cluster) == {"evaluated": 0, "error": 0, "stale": 0, "skipped": 0}
+    assert visited == []
+
+
+def test_cancelled_sweep_returns_after_the_issue_in_hand(
+    legacy_issue, monkeypatch, sweep
+):
+    cluster, _scan = legacy_issue
+    _due_siblings(cluster, 3)
+    visited = []
+    monkeypatch.setattr(
+        "tracer.services.feed_escalation._activity_cancelled", lambda: bool(visited)
+    )
+    monkeypatch.setattr(
+        "tracer.services.feed_escalation.evaluate_issue",
+        lambda key, **kwargs: visited.append(key) or "evaluated",
+    )
+    assert sweep(cluster)["evaluated"] == 1
+    assert len(visited) == 1
+
+
+def test_database_error_on_one_issue_does_not_end_the_sweep(
+    legacy_issue, monkeypatch, sweep
+):
+    from django.db import DatabaseError
+
+    cluster, _scan = legacy_issue
+    _due_siblings(cluster, 3)
+    visited = []
+
+    def fail_first(key, **kwargs):
+        visited.append(key)
+        if len(visited) == 1:
+            raise DatabaseError("canceling statement due to lock timeout")
+        return "evaluated"
+
+    monkeypatch.setattr("tracer.services.feed_escalation.evaluate_issue", fail_first)
+    result = sweep(cluster)
+    assert result["error"] == 1
+    assert result["evaluated"] == 3
+    assert len(set(visited)) == 4
 
 
 def _legacy(cluster, status):
@@ -435,3 +585,31 @@ def test_live_transition_records_alert_event_once(
     assert event.after["status"] == "escalating"
     assert event.source_key == f"escalation:{cluster.pk}:1"
     assert _matches(rule, event)
+
+
+def test_evaluation_reads_and_writes_run_under_transaction_limits(
+    legacy_issue, monkeypatch, settings
+):
+    from contextlib import contextmanager
+
+    from tracer.services import feed_escalation
+
+    settings.ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS = 4_000
+    settings.ERROR_FEED_ESCALATION_READ_TIMEOUT_MS = 9_000
+    settings.ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS = 750
+    applied = []
+    real = feed_escalation.local_limits
+
+    @contextmanager
+    def recording(*, statement_ms, lock_ms, using="default"):
+        applied.append((statement_ms, lock_ms))
+        with real(statement_ms=statement_ms, lock_ms=lock_ms, using=using):
+            yield
+
+    monkeypatch.setattr(feed_escalation, "local_limits", recording)
+    cluster, scan = legacy_issue
+    add_scan_finding(cluster, scan, T - timedelta(minutes=20))
+
+    assert tick(cluster) in {"evaluated", "error"}
+    # The occurrence count read, then the locked write.
+    assert applied == [(9_000, 750), (4_000, 750)]

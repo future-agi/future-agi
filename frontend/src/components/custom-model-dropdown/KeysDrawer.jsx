@@ -99,8 +99,11 @@ const KeyConfigDrawerChild = ({
 
   const filteredCustomModels = useMemo(() => {
     const search = searchDebounce.toLowerCase();
+    // The list answers snake_case (`user_model_id`), like Settings reads it.
     return (customModalsData?.results || []).filter((model) =>
-      model.userModelId?.toLowerCase().includes(search),
+      String(model.userModelId ?? model.user_model_id ?? "")
+        .toLowerCase()
+        .includes(search),
     );
   }, [searchDebounce, customModalsData]);
 
@@ -184,7 +187,7 @@ const KeyConfigDrawerChild = ({
               fontWeight={"fontWeightRegular"}
               color="text.secondary"
             >
-              Configure your LLM API keys to run evals and prompts, All keys are
+              Configure your LLM API keys to run evals and prompts. All keys are
               encrypted and securely stored.
             </Typography>
           </Box>
@@ -227,7 +230,7 @@ const KeyConfigDrawerChild = ({
                     <InputAdornment position="start">
                       <Iconify
                         icon="solar:magnifier-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.disabled" }}
                       />
                     </InputAdornment>
@@ -238,7 +241,7 @@ const KeyConfigDrawerChild = ({
                       lineHeight: "normal !important",
                     },
                     "& input::placeholder": {
-                      fontSize: "12px",
+                      fontSize: "11px",
                     },
                   },
                 }}
@@ -255,7 +258,7 @@ const KeyConfigDrawerChild = ({
                 }}
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     sx={{ color: "text.primary" }}
                     src={"/assets/icons/ic_add.svg"}
                   />

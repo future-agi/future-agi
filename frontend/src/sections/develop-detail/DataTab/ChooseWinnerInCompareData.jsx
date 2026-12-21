@@ -1,12 +1,12 @@
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Stack,
   Typography,
   useTheme,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import React from "react";
 import Iconify from "src/components/iconify";
@@ -17,8 +17,6 @@ import { LoadingButton } from "@mui/lab";
 import WeightSlider from "src/sections/project/ChooseWinner/WeightSlider";
 import WeightSliderSection from "src/sections/project/ChooseWinner/WeightSliderSection";
 import { enqueueSnackbar } from "notistack";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const ChooseProjectExperimentWinnerDrawerChild = ({
   onClose,
   evalsData,
@@ -83,7 +81,7 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
           padding: theme.spacing(2, 2.5, 0),
         }}
       >
-        <Typography fontWeight={600} fontSize="16px" color="text.primary">
+        <Typography fontWeight={600} fontSize="14px" color="text.primary">
           Winner Settings
         </Typography>
         <IconButton size="small" onClick={onClose}>
@@ -94,7 +92,7 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
         variant="caption"
         sx={{ marginTop: 0, padding: theme.spacing(0, 2.5, 0) }}
         color="text.secondary"
-        fontSize="12px"
+        fontSize="11px"
         fontWeight={400}
       >
         Choose the overall importance value of the given variable below to
@@ -108,7 +106,7 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
       >
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 500,
             color: "text.primary",
             padding: theme.spacing(2, 2.5, 0),
@@ -191,20 +189,16 @@ const ChooseWinnerInCompareData = ({
   setIsChooseWinnerSelected,
   setDataAfterChooseWinner,
 }) => {
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       // onClose={onClose}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 99,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -225,7 +219,7 @@ const ChooseWinnerInCompareData = ({
         setDataAfterChooseWinner={setDataAfterChooseWinner}
         setIsChooseWinnerSelected={setIsChooseWinnerSelected}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

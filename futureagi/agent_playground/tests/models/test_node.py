@@ -2,6 +2,8 @@
 Tests for the Node model.
 """
 
+from typing import Any
+
 import pytest
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models
@@ -12,6 +14,36 @@ from agent_playground.models.choices import (
     NodeType,
     PortMode,
 )
+from agent_playground.models.node import _strip_required
+
+_LIMITS = {
+    "type": "object",
+    "properties": {"max": {"type": "integer"}},
+    "required": ["max"],
+}
+
+
+def _node_with_schema(
+    graph_version: GraphVersion, config_schema: dict[str, Any], config: dict[str, Any]
+) -> Node:
+    template = NodeTemplate.no_workspace_objects.create(
+        name="schema_case_template",
+        display_name="Schema Case Template",
+        description="Template for partial validation cases",
+        categories=["test"],
+        input_definition=[],
+        output_definition=[],
+        input_mode=PortMode.DYNAMIC,
+        output_mode=PortMode.DYNAMIC,
+        config_schema=config_schema,
+    )
+    return Node(
+        graph_version=graph_version,
+        node_template=template,
+        type=NodeType.ATOMIC,
+        name="Schema Case",
+        config=config,
+    )
 
 
 @pytest.mark.unit
@@ -126,6 +158,278 @@ class TestAtomicNodeConfigValidation:
         )
         with pytest.raises(ValidationError, match="Invalid config"):
             node.clean()
+
+    def test_partial_validation_ignores_required(
+        self, db, graph_version, required_config_template
+    ):
+        """Partial validation allows missing required keys; full rejects them."""
+        node = Node(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="N",
+            config={},
+        )
+        node._validate_config_schema(partial=True)
+        with pytest.raises(ValidationError, match="Invalid config"):
+            node._validate_config_schema(partial=False)
+
+    def test_partial_validation_checks_present_key_type(
+        self, db, graph_version, required_config_template
+    ):
+        """Partial validation rejects a present key with the wrong type."""
+        node = Node(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="N",
+            config={"mode": 1},
+        )
+        with pytest.raises(ValidationError, match="Invalid config"):
+            node._validate_config_schema(partial=True)
+
+    def test_partial_validation_checks_enum_and_additional_properties(
+        self, db, graph_version, required_config_template
+    ):
+        """Partial validation enforces enum values and additionalProperties: false."""
+        bad_enum = Node(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="N",
+            config={"mode": "slow"},
+        )
+        with pytest.raises(ValidationError, match="Invalid config"):
+            bad_enum._validate_config_schema(partial=True)
+
+        extra_key = Node(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="N",
+            config={"extra": 1},
+        )
+        with pytest.raises(ValidationError, match="Invalid config"):
+            extra_key._validate_config_schema(partial=True)
+
+    def test_partial_validation_ignores_nested_required(
+        self, db, graph_version, required_config_template
+    ):
+        """Partial validation ignores nested required keys but checks nested types."""
+        empty_nested = Node(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="N",
+            config={"limits": {}},
+        )
+        empty_nested._validate_config_schema(partial=True)
+
+        bad_nested = Node(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="N",
+            config={"limits": {"max": "x"}},
+        )
+        with pytest.raises(ValidationError, match="Invalid config"):
+            bad_nested._validate_config_schema(partial=True)
+
+    def test_partial_validation_keeps_property_named_required(
+        self, db, graph_version, required_config_template
+    ):
+        """A property literally named 'required' is still type-checked on drafts."""
+        node = Node(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="N",
+            config={"required": "yes"},
+        )
+        with pytest.raises(ValidationError, match="Invalid config"):
+            node._validate_config_schema(partial=True)
+
+    def test_partial_validation_does_not_mutate_template_schema(
+        self, db, graph_version, required_config_template
+    ):
+        """Partial validation does not mutate the template's stored config_schema."""
+        node = Node(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="N",
+            config={},
+        )
+        node._validate_config_schema(partial=True)
+        assert required_config_template.config_schema["required"] == ["mode", "limits"]
+        assert required_config_template.config_schema["properties"]["limits"][
+            "required"
+        ] == ["max"]
+
+    def test_partial_validation_preserves_one_of_required(self, db, graph_version):
+        """Partial validation keeps required inside oneOf branches unchanged."""
+        one_of_branches = [{"required": ["a"]}, {"required": ["b"]}]
+        template = NodeTemplate.no_workspace_objects.create(
+            name="one_of_required_template",
+            display_name="OneOf Required Template",
+            description="Template with oneOf required branches",
+            categories=["test"],
+            input_definition=[],
+            output_definition=[],
+            input_mode=PortMode.DYNAMIC,
+            output_mode=PortMode.DYNAMIC,
+            config_schema={
+                "type": "object",
+                "properties": {
+                    "mode": {"type": "string"},
+                    "a": {"type": "string"},
+                    "b": {"type": "string"},
+                },
+                "required": ["mode"],
+                "oneOf": one_of_branches,
+            },
+        )
+        stripped = _strip_required(template.config_schema)
+        assert "required" not in stripped
+        assert stripped["oneOf"] == one_of_branches
+
+        partial_node = Node(
+            graph_version=graph_version,
+            node_template=template,
+            type=NodeType.ATOMIC,
+            name="Partial OneOf",
+            config={"a": "ok"},
+        )
+        partial_node._validate_config_schema(partial=True)
+        with pytest.raises(ValidationError, match="Invalid config"):
+            partial_node._validate_config_schema(partial=False)
+
+        both_branches = Node(
+            graph_version=graph_version,
+            node_template=template,
+            type=NodeType.ATOMIC,
+            name="Both OneOf",
+            config={"a": "x", "b": "y"},
+        )
+        with pytest.raises(ValidationError, match="Invalid config"):
+            both_branches._validate_config_schema(partial=True)
+
+        assert template.config_schema["oneOf"] == one_of_branches
+
+    def test_partial_validation_preserves_not_required(self, db, graph_version):
+        """Partial validation keeps the not clause intact when it uses required."""
+        template = NodeTemplate.no_workspace_objects.create(
+            name="not_required_template",
+            display_name="Not Required Template",
+            description="Template with not required clause",
+            categories=["test"],
+            input_definition=[],
+            output_definition=[],
+            input_mode=PortMode.DYNAMIC,
+            output_mode=PortMode.DYNAMIC,
+            config_schema={
+                "type": "object",
+                "properties": {
+                    "mode": {"type": "string"},
+                    "forbidden": {"type": "string"},
+                },
+                "required": ["mode"],
+                "not": {"required": ["forbidden"]},
+            },
+        )
+        stripped = _strip_required(template.config_schema)
+        assert stripped["not"] == {"required": ["forbidden"]}
+
+        allowed = Node(
+            graph_version=graph_version,
+            node_template=template,
+            type=NodeType.ATOMIC,
+            name="Allowed Draft",
+            config={},
+        )
+        allowed._validate_config_schema(partial=True)
+
+        blocked = Node(
+            graph_version=graph_version,
+            node_template=template,
+            type=NodeType.ATOMIC,
+            name="Blocked Draft",
+            config={"forbidden": "x"},
+        )
+        with pytest.raises(ValidationError, match="Invalid config"):
+            blocked._validate_config_schema(partial=True)
+
+    @pytest.mark.parametrize(
+        ("config_schema", "config"),
+        [
+            pytest.param(
+                {
+                    "type": "object",
+                    "properties": {"rows": {"type": "array", "items": _LIMITS}},
+                },
+                {"rows": [{}]},
+                id="items",
+            ),
+            pytest.param(
+                {"type": "object", "patternProperties": {"^limit_": _LIMITS}},
+                {"limit_a": {}},
+                id="patternProperties",
+            ),
+            pytest.param(
+                {
+                    "type": "object",
+                    "$defs": {"limits": _LIMITS},
+                    "properties": {"limits": {"$ref": "#/$defs/limits"}},
+                },
+                {"limits": {}},
+                id="defs_ref",
+            ),
+        ],
+    )
+    def test_partial_validation_ignores_required_in_subschemas(
+        self, db, graph_version, config_schema, config
+    ):
+        node = _node_with_schema(graph_version, config_schema, config)
+        node._validate_config_schema(partial=True)
+        with pytest.raises(ValidationError, match="Invalid config"):
+            node._validate_config_schema(partial=False)
+
+    @pytest.mark.parametrize(
+        ("config_schema", "config"),
+        [
+            pytest.param(
+                {
+                    "type": "object",
+                    "properties": {"mode": {"type": "string"}},
+                    "allOf": [{"required": ["mode"]}],
+                },
+                {},
+                id="allOf",
+            ),
+            pytest.param(
+                {
+                    "type": "object",
+                    "properties": {
+                        "mode": {"type": "string"},
+                        "key": {"type": "string"},
+                    },
+                    "if": {
+                        "properties": {"mode": {"const": "api"}},
+                        "required": ["mode"],
+                    },
+                    "then": {"required": ["key"]},
+                },
+                {"mode": "api"},
+                id="if_then",
+            ),
+        ],
+    )
+    def test_partial_validation_keeps_combinator_required(
+        self, db, graph_version, config_schema, config
+    ):
+        node = _node_with_schema(graph_version, config_schema, config)
+        with pytest.raises(ValidationError, match="Invalid config"):
+            node._validate_config_schema(partial=True)
 
 
 @pytest.mark.unit

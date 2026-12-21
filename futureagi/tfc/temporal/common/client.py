@@ -84,6 +84,7 @@ def _get_sync_bridge_loop() -> asyncio.AbstractEventLoop:
 
 def _run_async_in_sync_context(
     async_coro_fn: Callable[[], Coroutine[Any, Any, T]],
+    timeout: float | None = None,
 ) -> T:
     """
     Run an async coroutine on the process-wide synchronous bridge loop.
@@ -96,6 +97,10 @@ def _run_async_in_sync_context(
 
     Args:
         async_coro_fn: A zero-argument function that returns a coroutine
+        timeout: Seconds this thread waits for the result. None waits for as
+            long as the coroutine takes. On expiry it raises TimeoutError and
+            cancels the work queued on the bridge, so a wedged bridge loop
+            cannot hold the calling thread.
 
     Returns:
         The result of the coroutine
@@ -120,7 +125,7 @@ def _run_async_in_sync_context(
         raise
 
     try:
-        return future.result()
+        return future.result(timeout=timeout)
     except BaseException:
         # Propagate caller cancellation/interruption to work queued on the
         # bridge rather than leaving an orphaned Temporal operation behind.
@@ -456,6 +461,18 @@ def signal_workflow_sync(workflow_id: str, signal: str, *args) -> bool:
     )
 
 
+async def query_workflow_async(workflow_id: str, query: str) -> Any:
+    """Query a running workflow."""
+    client = await get_client()
+    handle = client.get_workflow_handle(workflow_id)
+    return await handle.query(query)
+
+
+def query_workflow_sync(workflow_id: str, query: str) -> Any:
+    """Query a running workflow synchronously with OTel context propagation."""
+    return _run_async_in_sync_context(lambda: query_workflow_async(workflow_id, query))
+
+
 async def get_workflow_result_async(workflow_id: str, timeout: float = 3600) -> Any:
     """
     Wait for a workflow to complete and return its result.
@@ -505,6 +522,10 @@ __all__ = [
     "get_workflow_status_sync",
     "cancel_workflow_async",
     "cancel_workflow_sync",
+    "signal_workflow_async",
+    "signal_workflow_sync",
+    "query_workflow_async",
+    "query_workflow_sync",
     "get_workflow_result_async",
     "get_workflow_result_sync",
 ]

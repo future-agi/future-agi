@@ -32,15 +32,18 @@ import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
 import { buildAddEvalsDraft } from "../LLMTracing/buildAddEvalsDraft";
 import SelectAllBanner from "../LLMTracing/SelectAllBanner";
 import { getSelectionCountState } from "../LLMTracing/listTotalMetadata";
-import { singleProjectIdFromFilters } from "../LLMTracing/GraphSection/graphFilterUtils";
+import {
+  isCreatedAtFilter,
+  singleProjectIdFromFilters,
+} from "../LLMTracing/GraphSection/graphFilterUtils";
 import { toBackendFilters } from "../LLMTracing/common";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { SESSION_FILTER_FIELDS } from "../observeFilterConfig";
 import { viewSeed } from "../observeScope";
 
 // Lazy-load graph
-const PrimaryGraph = lazy(
-  () => import("../LLMTracing/GraphSection/PrimaryGraph"),
+const CompareGraphPair = lazy(
+  () => import("../LLMTracing/GraphSection/CompareGraphPair"),
 );
 const AddToQueueDialog = lazy(
   () =>
@@ -48,6 +51,13 @@ const AddToQueueDialog = lazy(
 );
 
 const SESSION_BULK_ACTIONS = [
+  // First, and shown to every organization: an environment-only one builds
+  // its tests through its environments, not the legacy Replay.
+  {
+    id: EVIDENCE_ACTION_ID,
+    label: EVIDENCE_COPY.action,
+    icon: "solar:test-tube-linear",
+  },
   {
     id: REPLAY_ACTION_ID,
     label: "Replay Sessions",
@@ -57,13 +67,6 @@ const SESSION_BULK_ACTIONS = [
     id: "annotation-queue",
     label: "Add to annotation queue",
     icon: "solar:clipboard-list-linear",
-  },
-  // Shown to every organization: an environment-only one builds its tests
-  // through its environments, not the legacy Replay.
-  {
-    id: EVIDENCE_ACTION_ID,
-    label: EVIDENCE_COPY.action,
-    icon: "solar:test-tube-linear",
   },
 ];
 
@@ -78,12 +81,14 @@ import {
 } from "./ReplaySessions/store";
 import { REPLAY_ACTION_ID, REPLAY_TYPES } from "./ReplaySessions/constants";
 import { withoutReplayForRestrictedOrgs } from "./ReplaySessions/replayAccess";
-import CreateEnvironmentTestDialog from "src/sections/simulate/environments/evidence/CreateEnvironmentTestDialog";
+import ObserveHandoff from "src/sections/simulate/environments/evidence/ObserveHandoff";
 import {
   EVIDENCE_ACTION_ID,
   EVIDENCE_COPY,
 } from "src/sections/simulate/environments/evidence/evidence.constants";
-import { MAX_EVIDENCE_SOURCES } from "src/api/simulate-environments/evidenceImports";
+import { HANDOFF_COPY } from "src/sections/simulate/environments/evidence/reviewCopy";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { observeSelection } from "src/api/simulate-environments/evidenceReview";
 import { useCreateReplaySessions } from "src/api/project/replay-sessions";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
@@ -104,6 +109,10 @@ import { useCursorAttributeInventory } from "../LLMTracing/useCursorAttributeInv
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
 import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
+import {
+  startObserveDateRangeTimer,
+  startObserveFilterTimer,
+} from "../LLMTracing/observeActionTimers";
 
 const getLiveSessionGridApi = (gridRef) => {
   const api = gridRef?.current?.api;
@@ -247,6 +256,23 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     "sessionShowCompare",
     false,
   );
+  const [compareDateFilter, setCompareDateFilter] = useState(defaultDateFilter);
+  const [compareExtraFilters, setCompareExtraFilters] = useState([]);
+  const [filterTarget, setFilterTarget] = useState("primary");
+
+  const handleCompareFilterToggle = useCallback(
+    (e, target = "primary") => {
+      if (isFilterOpen && filterTarget === target) {
+        setIsFilterOpen(false);
+        setExternalFilterAnchor(null);
+      } else {
+        setFilterTarget(target);
+        setExternalFilterAnchor(e?.currentTarget || null);
+        setIsFilterOpen(true);
+      }
+    },
+    [filterTarget, isFilterOpen, setIsFilterOpen],
+  );
 
   // In user mode expose an extra "Project" filter so the user can narrow
   // the cross-project session list to a subset of projects.
@@ -293,6 +319,15 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     if (!extraFilters.length) return base;
     return [...base, ...extraFilters];
   }, [userScopeFilter, validatedFilters, extraFilters]);
+
+  const compareFinalFilters = useMemo(() => {
+    const base = [
+      ...userScopeFilter,
+      ...validatedFilters.filter((f) => !isCreatedAtFilter(f)),
+    ];
+    if (!compareExtraFilters.length) return base;
+    return [...base, ...compareExtraFilters];
+  }, [userScopeFilter, validatedFilters, compareExtraFilters]);
 
   // --- Instant eval / Insights ---
   // Both ask about exactly the sessions the grid shows (Session-grid sends
@@ -811,29 +846,20 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   // clicked; reset on select-all clear, project change, or filter change.
   const [sessionFilterSelectionMode, setSessionFilterSelectionMode] =
     useState(false);
-  const [evidenceOpen, setEvidenceOpen] = useState(false);
-  // An import names its sessions one by one: no select-all, and at most the
-  // backend's limit.
+  // The environment test's hand-off, anchored on the bulk action.
+  const [evidenceAnchor, setEvidenceAnchor] = useState(null);
+  const { canEdit: canAddScenarios } = useSimulationAccess();
+  // Any selection goes, select-all included: drafting runs 20 at a time.
   const bulkActions = useMemo(() => {
-    const picked = (toggledNodes || []).filter(Boolean).length;
     let disabledReason = null;
     if (!observeId) disabledReason = EVIDENCE_COPY.actionNoProject;
-    else if (selectAll || sessionFilterSelectionMode)
-      disabledReason = EVIDENCE_COPY.actionAll;
-    else if (picked > MAX_EVIDENCE_SOURCES)
-      disabledReason = EVIDENCE_COPY.actionTooMany;
+    else if (!canAddScenarios) disabledReason = HANDOFF_COPY.viewer;
     return sessionBulkActions.map((one) =>
       one.id === EVIDENCE_ACTION_ID
         ? { ...one, disabled: Boolean(disabledReason), disabledReason }
         : one,
     );
-  }, [
-    sessionBulkActions,
-    toggledNodes,
-    selectAll,
-    sessionFilterSelectionMode,
-    observeId,
-  ]);
+  }, [sessionBulkActions, observeId, canAddScenarios]);
   useEffect(() => {
     if (!selectAll) setSessionFilterSelectionMode(false);
   }, [selectAll]);
@@ -847,7 +873,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   const handleBulkAction = useCallback(
     (action, event) => {
       if (action === EVIDENCE_ACTION_ID) {
-        setEvidenceOpen(true);
+        setEvidenceAnchor(event?.currentTarget || null);
       } else if (action === REPLAY_ACTION_ID) {
         const replayData = {
           project_id: observeId,
@@ -1058,22 +1084,37 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         // Date
         dateLabel={getDateLabel(dateFilter)}
         dateFilter={dateFilter}
-        setDateFilter={setDateFilter}
+        setDateFilter={(update) => {
+          startObserveDateRangeTimer();
+          setDateFilter(update);
+        }}
         // Filter
         hasActiveFilter={hasActiveFilter}
         canSaveView={canSaveViewDeferred}
         onSaveView={handleSaveView}
-        graphFilters={extraFilters}
+        graphFilters={
+          filterTarget === "compare" ? compareExtraFilters : extraFilters
+        }
+        filterTarget={filterTarget}
         isFilterOpen={isFilterOpen}
         externalFilterAnchor={externalFilterAnchor}
         onFilterToggle={() => {
           // Clear any chip-row anchor so the popover re-anchors to the
           // toolbar Filter button on the next open.
+          setFilterTarget("primary");
           setExternalFilterAnchor(null);
           setIsFilterOpen(!isFilterOpen);
         }}
         filterFields={sessionFilterFields}
-        onApplyExtraFilters={setExtraFilters}
+        onApplyExtraFilters={(filters) => {
+          startObserveFilterTimer("panel", filters?.length ?? 0);
+          setExtraFilters(filters);
+        }}
+        onApplyCompareExtraFilters={(filters) => {
+          startObserveFilterTimer("panel", filters?.length ?? 0);
+          setCompareExtraFilters(filters);
+        }}
+        onClearCompareExtraFilters={() => setCompareExtraFilters([])}
         // Columns
         columns={displayColumns}
         onColumnVisibilityChange={(e) => {
@@ -1087,7 +1128,16 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         setCellHeight={setCellHeight}
         // Compare
         isCompareActive={showCompare}
-        onCompareToggle={() => setShowCompare(!showCompare)}
+        onCompareToggle={() => {
+          const next = !showCompare;
+          setShowCompare(next);
+          if (!next) setFilterTarget("primary");
+        }}
+        compareDisabledReason={
+          isUserMode
+            ? "Compare graph is available on a project's sessions page."
+            : undefined
+        }
         // Group
         groupBy="sessions"
         hiddenGroupByOptions={isUserMode ? ["users"] : []}
@@ -1147,13 +1197,24 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onInsights={observeId ? openInsights : undefined}
       />
 
-      {evidenceOpen ? (
-        <CreateEnvironmentTestDialog
-          open
-          onClose={() => setEvidenceOpen(false)}
+      {evidenceAnchor ? (
+        // Header select-all inverts toggledNodes into the rows left out, so
+        // it travels as the grid's filter, as the queue's filter mode does.
+        <ObserveHandoff
+          anchorEl={evidenceAnchor}
+          onClose={() => setEvidenceAnchor(null)}
           projectId={observeId}
-          sourceKind="session"
-          ids={(toggledNodes || []).filter(Boolean)}
+          kind="session"
+          {...(selectAll || sessionFilterSelectionMode
+            ? {
+                selection: observeSelection(
+                  "session",
+                  observeId,
+                  toBackendFilters(finalFilters),
+                  (toggledNodes || []).filter(Boolean),
+                ),
+              }
+            : { ids: (toggledNodes || []).filter(Boolean) })}
         />
       ) : null}
       <Suspense fallback={null}>
@@ -1217,13 +1278,25 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       {!isUserMode && (
         <Box sx={{ px: 2 }}>
           <Suspense fallback={null}>
-            <PrimaryGraph
-              filters={finalFilters}
-              dateFilter={dateFilter}
+            <CompareGraphPair
+              showCompare={showCompare}
+              observeId={observeId}
               graphEndpoint={endpoints.project.getSessionGraphData()}
               defaultMetric="latency"
-              graphLabel="Session Metrics"
+              primaryGraphLabel="Session Metrics"
               trafficLabel="sessions"
+              primaryFilters={finalFilters}
+              primaryExtraFilters={extraFilters}
+              primaryDateFilter={dateFilter}
+              onPrimaryDateFilterChange={(update) => {
+                startObserveDateRangeTimer();
+                setDateFilter(update);
+              }}
+              compareFilters={compareFinalFilters}
+              compareExtraFilters={compareExtraFilters}
+              compareDateFilter={compareDateFilter}
+              onCompareDateFilterChange={setCompareDateFilter}
+              onCompareFilterToggle={handleCompareFilterToggle}
             />
           </Suspense>
         </Box>

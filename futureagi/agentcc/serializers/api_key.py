@@ -1,3 +1,5 @@
+from django.utils import timezone
+from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from agentcc.models import AgentccAPIKey
@@ -10,15 +12,34 @@ from tfc.utils.api_serializers import StrictInputSerializer
 
 
 def _validate_key_metadata(value):
-    # The gateway reads these names as the key's identity and permissions
-    # (organization, key type, access groups, RBAC team and role, guardrail
-    # override), so only the platform sets them.
+    # The gateway reads these names as the key's identity, permissions,
+    # workspace, billing, scope and budget, so only the platform sets them, on
+    # create and on update alike.
     if reserved_key_metadata_names(value):
         raise serializers.ValidationError(RESERVED_KEY_METADATA_MESSAGE)
     return value
 
 
 class AgentccAPIKeySerializer(serializers.ModelSerializer):
+    # Whether the secret the last rotation replaced still authenticates. The
+    # previous secret's hash is never returned.
+    previous_secret_active = serializers.SerializerMethodField()
+
+    def get_previous_secret_active(self, instance):
+        return instance.status == AgentccAPIKey.ACTIVE and (
+            instance.previous_secret_active()
+        )
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if (
+            data.get("status") == "active"
+            and instance.expires_at is not None
+            and instance.expires_at <= timezone.now()
+        ):
+            data["status"] = "expired"
+        return data
+
     class Meta:
         model = AgentccAPIKey
         fields = [
@@ -33,8 +54,13 @@ class AgentccAPIKeySerializer(serializers.ModelSerializer):
             "allowed_models",
             "allowed_providers",
             "metadata",
+            "metadata_enforcement",
             "last_used_at",
             "expires_at",
+            "previous_key_prefix",
+            "previous_key_expires_at",
+            "previous_secret_active",
+            "secret_rotated_at",
             "organization",
             "workspace",
             "created_at",
@@ -44,12 +70,51 @@ class AgentccAPIKeySerializer(serializers.ModelSerializer):
             "id",
             "gateway_key_id",
             "key_prefix",
+            "previous_key_prefix",
+            "previous_key_expires_at",
+            "secret_rotated_at",
             "status",
             "organization",
             "workspace",
             "created_at",
             "updated_at",
         ]
+
+
+class AgentccAPIKeyListItemSerializer(serializers.Serializer):
+    """List response fields are always present, including nullable values."""
+
+    id = serializers.UUIDField()
+    project = serializers.UUIDField(allow_null=True)
+    user = serializers.UUIDField(allow_null=True)
+    gateway_key_id = serializers.CharField(max_length=255)
+    key_prefix = serializers.CharField(max_length=20, allow_blank=True)
+    name = serializers.CharField(max_length=255)
+    owner = serializers.CharField(max_length=255, allow_blank=True)
+    status = serializers.ChoiceField(choices=AgentccAPIKey.STATUS_CHOICES)
+    allowed_models = serializers.ListField(child=serializers.CharField())
+    allowed_providers = serializers.ListField(child=serializers.CharField())
+    metadata = serializers.JSONField()
+    metadata_enforcement = serializers.ChoiceField(
+        choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES
+    )
+    last_used_at = serializers.DateTimeField(allow_null=True)
+    expires_at = serializers.DateTimeField(allow_null=True)
+    # Secret rotation state. The key drawer and the rotate dialog read these
+    # from list rows to show a running grace period.
+    previous_key_prefix = serializers.CharField(max_length=20, allow_blank=True)
+    previous_key_expires_at = serializers.DateTimeField(allow_null=True)
+    previous_secret_active = serializers.BooleanField()
+    secret_rotated_at = serializers.DateTimeField(allow_null=True)
+    organization = serializers.UUIDField()
+    workspace = serializers.UUIDField(allow_null=True)
+    created_at = serializers.DateTimeField()
+    updated_at = serializers.DateTimeField()
+
+
+class AgentccAPIKeyListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccAPIKeyListItemSerializer(many=True)
 
 
 class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
@@ -62,6 +127,9 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
         child=serializers.CharField(), required=False
     )
     metadata = serializers.DictField(required=False)
+    metadata_enforcement = serializers.ChoiceField(
+        choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES, required=False
+    )
 
     def validate_name(self, value):
         try:
@@ -86,6 +154,11 @@ class AgentccAPIKeyCreateSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False, default=list
     )
     metadata = serializers.DictField(required=False, default=dict)
+    metadata_enforcement = serializers.ChoiceField(
+        choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES,
+        required=False,
+        default="off",
+    )
 
     def validate_name(self, value):
         try:
@@ -95,3 +168,112 @@ class AgentccAPIKeyCreateSerializer(serializers.Serializer):
 
     def validate_metadata(self, value):
         return _validate_key_metadata(value)
+
+
+class AgentccAPIKeyRotateSecretSerializer(StrictInputSerializer):
+    """How long the secret a rotation replaces keeps working."""
+
+    grace_period = serializers.ChoiceField(
+        choices=[
+            ("none", "None: the old secret stops within about a minute"),
+            ("1h", "1 hour"),
+            ("24h", "24 hours"),
+            ("7d", "7 days"),
+            ("30d", "30 days"),
+        ],
+        required=False,
+        default="24h",
+    )
+
+
+class AgentccAPIKeyDetailSerializer(AgentccAPIKeySerializer):
+    """A key as its detail page reads it: with the previous secret's use.
+
+    The two usage fields are read from the request logs since the last
+    rotation (``key_rotation.previous_secret_usage``); both are null for a key
+    that was never rotated.
+    """
+
+    previous_secret_last_used_at = serializers.SerializerMethodField()
+    previous_secret_request_count = serializers.SerializerMethodField()
+
+    class Meta(AgentccAPIKeySerializer.Meta):
+        fields = [
+            *AgentccAPIKeySerializer.Meta.fields,
+            "previous_secret_last_used_at",
+            "previous_secret_request_count",
+        ]
+
+    def _previous_secret_usage(self, instance):
+        from agentcc.services.key_rotation import previous_secret_usage
+
+        cache = self.__dict__.setdefault("_usage_by_key", {})
+        if instance.pk not in cache:
+            cache[instance.pk] = previous_secret_usage(instance)
+        return cache[instance.pk]
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.DateTimeField(allow_null=True)
+    )
+    def get_previous_secret_last_used_at(self, instance):
+        value = self._previous_secret_usage(instance).get("last_used_at")
+        return value.isoformat() if value else None
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_previous_secret_request_count(self, instance):
+        return self._previous_secret_usage(instance).get("request_count")
+
+
+class AgentccAPIKeyWithWarningSerializer(AgentccAPIKeySerializer):
+    """A key a secret change returned, with a warning when the gateway missed it."""
+
+    warning = serializers.CharField(read_only=True, required=False)
+
+    class Meta(AgentccAPIKeySerializer.Meta):
+        fields = [*AgentccAPIKeySerializer.Meta.fields, "warning"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        warning = self.context.get("warning")
+        if warning:
+            data["warning"] = warning
+        return data
+
+
+class AgentccAPIKeyRotateSecretResultSerializer(AgentccAPIKeyWithWarningSerializer):
+    """A rotated key, with its new secret: the only response that holds it."""
+
+    key = serializers.SerializerMethodField()
+    grace_period = serializers.SerializerMethodField()
+
+    class Meta(AgentccAPIKeyWithWarningSerializer.Meta):
+        fields = [
+            *AgentccAPIKeyWithWarningSerializer.Meta.fields,
+            "key",
+            "grace_period",
+        ]
+
+    @swagger_serializer_method(serializer_or_field=serializers.CharField())
+    def get_key(self, instance):
+        return self.context["raw_key"]
+
+    @swagger_serializer_method(serializer_or_field=serializers.CharField())
+    def get_grace_period(self, instance):
+        return self.context["grace_period"]
+
+
+class AgentccAPIKeyRotateSecretResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccAPIKeyRotateSecretResultSerializer()
+
+
+class AgentccAPIKeyEndGracePeriodResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccAPIKeyWithWarningSerializer()
+
+
+class AgentccAPIKeyDetailResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccAPIKeyDetailSerializer()

@@ -2,16 +2,18 @@
 # static binary on an empty (scratch) base.
 # Conventions shared by every futureagi/* image: TESTING.md › Image conventions.
 #
-# The builder starts from agentcc-gateway-base (golang + `go mod download`
-# already baked in, see Dockerfile.base), so a source edit never re-downloads
-# modules; republish it (base-image-publish.yml) when go.mod/go.sum change,
-# then bump the tag and digest together.
-# The healthcheck probe keeps the plain toolchain, whose tag floats on the
-# 1.26 minor on purpose: Go patch releases carry standard-library security
-# fixes that are compiled into the binary. Build stages only, never shipped;
-# the runtime is `scratch`, which has no tag or digest to pin.
-ARG BUILDER_IMAGE=futureagi/agentcc-gateway-base:v1.0.0@sha256:8f5de0143555b97bad63f356588dbe44d2b419c95b9cd60a1368822122c28f81
-ARG GO_IMAGE=golang:1.26-alpine
+# Every Go stage compiles with one toolchain: GO_IMAGE, pinned by tag and
+# digest. Dockerfile.base and fi-collector's two Dockerfiles use the same pin,
+# go.mod's `go` line names the same release, and GOTOOLCHAIN=local keeps it,
+# so a build never switches to another Go release. To move to a new Go patch
+# release, change all of them in one pull request
+# (deploy/tests/test_image_standards.py checks that they agree).
+# BUILDER_IMAGE may instead name a published agentcc-gateway-base (modules
+# already downloaded, see Dockerfile.base) built from this pin; a base with an
+# older Go stops at go.mod's `go` line. The runtime is `scratch`, which has no
+# tag or digest to pin; its CA bundle comes from GO_IMAGE whatever the builder.
+ARG GO_IMAGE=golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd
+ARG BUILDER_IMAGE=${GO_IMAGE}
 
 # Cross-compile on the build host ($BUILDPLATFORM) instead of running the Go
 # toolchain under QEMU for linux/arm64: the binary is static, so only CI time
@@ -19,13 +21,32 @@ ARG GO_IMAGE=golang:1.26-alpine
 FROM --platform=$BUILDPLATFORM ${BUILDER_IMAGE} AS builder
 ARG TARGETOS
 ARG TARGETARCH
+ENV GOTOOLCHAIN=local
 
 WORKDIR /build
 
+# Modules in their own layer, so a source edit reuses it (a no-op on a base
+# that has them already).
+COPY go.mod go.sum ./
+RUN go mod download
+
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+# go.mod's toolchain (go1.26.12) compiles the gateway, not the builder image's
+# own Go (go1.26.8 in the pinned base, which sets GOTOOLCHAIN=local): the
+# release binaries (scripts/release/build-reproducible.sh) and the release's
+# tests use go.mod's, so the image ships the toolchain they were tested with.
+# The go command downloads it from the module proxy and checks it against
+# sum.golang.org, as the release workflow's binaries job does, so this step
+# needs both. Move it with go.mod (cmd/agentcc
+# TestImageBuildsTheGatewayWithGoModToolchain fails until it matches).
+RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.12 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o agentcc-gateway ./cmd/agentcc/
+
+# The connectors runtime (hosted REST connectors, :8790 inside the cluster) ships in the same image, built by the same
+# toolchain; the chart runs it as /app/agentcc-connectors with its own --addr.
+RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.12 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" -o agentcc-connectors ./cmd/agentcc-connectors/
 
 # HEALTHCHECK probe: scratch has no shell, curl or wget. Standard library
 # only (~0.8 MB gzip); the same source is in fi-collector/Dockerfile.
@@ -123,8 +144,10 @@ RUN printf '%s\n' \
 
 FROM scratch
 
-COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=healthcheck /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder /build/agentcc-gateway /app/agentcc-gateway
+COPY --from=builder /build/agentcc-connectors /app/agentcc-connectors
+COPY --from=builder /build/catalog/connectors/dist/catalog.json.gz /app/catalog.json.gz
 COPY --from=healthcheck /out/healthcheck /usr/local/bin/healthcheck
 
 EXPOSE 8080

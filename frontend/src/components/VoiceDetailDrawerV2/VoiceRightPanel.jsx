@@ -12,6 +12,7 @@ import {
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import CallAnalyticsView from "./CallAnalyticsView";
+import { apiMetricsOf, simulateAnalyticsProps } from "./formatters";
 import { isLiveKitProvider } from "src/sections/agents/constants";
 import ScoresListSection from "src/components/ScoresListSection/ScoresListSection";
 import { buildVoiceCallScoreSource } from "src/components/voiceAnnotationSources";
@@ -25,6 +26,8 @@ import {
   extractLatencies,
 } from "src/components/CallLogsDetailDrawer/utils";
 import { getSpanAttributes } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import AttributesTable from "./AttributesTable";
 import MessagesView from "./MessagesView";
 import CallDetailsBar from "./CallDetailsBar";
@@ -85,6 +88,18 @@ const VoiceRightPanel = ({
       spans[0]
     );
   }, [data?.observation_span]);
+  // Sides of the call the backend could only serve as a stored preview. Only
+  // the root span's marker counts (child markers are not aggregated); the
+  // call-level marker is read too for older payloads. Informational only.
+  const unavailableSides = useMemo(
+    () => [
+      ...new Set([
+        ...knownUnavailableSides(observationSpan?.content_unavailable),
+        ...knownUnavailableSides(data?.content_unavailable),
+      ]),
+    ],
+    [observationSpan, data?.content_unavailable],
+  );
   // Voice detail can receive the trace-detail tree directly or its legacy
   // flattened root span. Prefer the additive rollup whenever either shape
   // supplies it; scalar eval outputs remain the compatibility fallback.
@@ -93,9 +108,7 @@ const VoiceRightPanel = ({
     const tree = data?.observation_spans || data?.observation_span;
     if (!Array.isArray(tree)) return null;
     const root = tree.find(
-      (entry) =>
-        entry?.eval_rollup &&
-        !entry?.observation_span?.parent_span_id,
+      (entry) => entry?.eval_rollup && !entry?.observation_span?.parent_span_id,
     );
     return root?.eval_rollup || null;
   }, [data?.eval_rollup, data?.observation_span, data?.observation_spans]);
@@ -183,29 +196,7 @@ const VoiceRightPanel = ({
   }, [hasLogs, hasScenarioData, hideAnnotationTab]);
 
   const analyticsProps = useMemo(() => {
-    // API-provided per-call metrics (prefer over client-computed values)
-    const apiMetrics = {
-      turnCount: data?.turn_count,
-      talkRatio: data?.talk_ratio,
-      agentTalkPercentage: data?.agent_talk_percentage,
-      avgAgentLatencyMs: data?.avg_agent_latency_ms ?? data?.avg_agent_latency,
-      userWpm: data?.user_wpm,
-      botWpm: data?.bot_wpm,
-      userInterruptionCount: data?.user_interruption_count,
-      aiInterruptionCount: data?.ai_interruption_count,
-      avgStopTimeAfterInterruptionMs: data?.avg_stop_time_after_interruption,
-    };
-
-    if (isSimulate) {
-      return {
-        transcript: data?.transcript,
-        latencies: data?.customer_latency_metrics?.system_metrics,
-        analysisSummary: data?.call_summary,
-        costBreakdown: data?.customer_cost_breakdown,
-        isLiveKit: isLiveKitProvider(data?.provider),
-        apiMetrics,
-      };
-    }
+    if (isSimulate) return simulateAnalyticsProps(data);
     const rawLog = getSpanAttributes(observationSpan)?.rawLog;
     // Prefer the customer-agent metrics the backend now surfaces
     // (voice_call_detail looks them up from the matching CallExecution).
@@ -223,7 +214,7 @@ const VoiceRightPanel = ({
       costBreakdown:
         customerCost || extractCostBreakdown(rawLog?.costBreakdown),
       isLiveKit: isLiveKitProvider(data?.provider),
-      apiMetrics,
+      apiMetrics: apiMetricsOf(data),
     };
   }, [isSimulate, data, observationSpan]);
 
@@ -397,6 +388,12 @@ const VoiceRightPanel = ({
         hiddenActionIds={hiddenActionIds}
       />
 
+      {unavailableSides.length > 0 && (
+        <Box sx={{ flexShrink: 0, px: 1.25, pb: 0.5 }}>
+          <ContentUnavailableChip sides={unavailableSides} subject="call" />
+        </Box>
+      )}
+
       <Stack
         direction="row"
         alignItems="center"
@@ -431,7 +428,7 @@ const VoiceRightPanel = ({
                 size="small"
                 disabled={data?.status !== TestRunExecutionStatus.COMPLETED}
                 startIcon={
-                  <Iconify icon="solar:transfer-horizontal-linear" width={14} />
+                  <Iconify icon="solar:transfer-horizontal-linear" width={13} />
                 }
                 onClick={() => onCompareBaseline(true)}
                 sx={{
@@ -513,7 +510,7 @@ const VoiceRightPanel = ({
                   },
                 });
               }}
-              />
+            />
           </ShowComponent>
 
           <ShowComponent condition={currentTab === TABS.MESSAGES}>
@@ -547,7 +544,7 @@ const VoiceRightPanel = ({
                   <Button
                     size="small"
                     variant="outlined"
-                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={13} />}
                     onClick={() => onAction("annotate")}
                     sx={{
                       borderColor: "divider",

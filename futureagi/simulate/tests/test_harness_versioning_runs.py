@@ -29,6 +29,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     _scenario_edits,
     create_selected_harness_run,
+    execution_manifest_for_job,
 )
 from simulate.tests.test_harness_amend_archive import NAMES, _key
 from simulate.tests.test_harness_versioning_backfill import (
@@ -409,7 +410,8 @@ class TestPins:
 
         run = _run(environment)
 
-        moved = {"scenario_count", "runtime", "metadata", "job_id", "run_id"}
+        moved = {"scenario_count", "runtime", "metadata", "job_id", "run_id", "seed"}
+        assert run.payload["seed"] != environment.payload["seed"]
         assert {k: v for k, v in run.payload.items() if k not in moved} == {
             k: v for k, v in environment.payload.items() if k not in moved
         }
@@ -463,7 +465,9 @@ class TestManifest:
 
         run = _run(environment, keys, trials=3)
 
-        manifest = run.payload["metadata"]["execution_manifest"]
+        assert "execution_manifest" not in run.payload["metadata"]
+        assert "harness_executions" not in (run.test_execution.execution_metadata or {})
+        manifest = execution_manifest_for_job(run)
         assert run.payload["scenario_count"] == 6
         assert run.scenario_count == 6
         assert len(manifest) == 6
@@ -500,7 +504,7 @@ class TestManifest:
         run = _run(environment, keys, trials=3)
 
         assert (run.payload["scenario_count"], run.scenario_count) == (6, 6)
-        manifest = run.payload["metadata"]["execution_manifest"]
+        manifest = execution_manifest_for_job(run)
         assert sorted(entry["scenario_key"] for entry in manifest) == sorted(keys * 3)
         assert sorted(entry["trial_index"] for entry in manifest) == [1, 1, 2, 2, 3, 3]
         assert HostedHarnessExecution.no_workspace_objects.filter(job=run).count() == 6
@@ -558,10 +562,9 @@ class TestManifest:
             job=environment, scenario_key=dropped
         )
         assert row.scenario_id is not None
-        assert [
-            entry["scenario_id"]
-            for entry in run.payload["metadata"]["execution_manifest"]
-        ] == [str(row.scenario_id)]
+        assert [entry["scenario_id"] for entry in execution_manifest_for_job(run)] == [
+            str(row.scenario_id)
+        ]
         unrelated.refresh_from_db()
         assert unrelated.scenario_id is None
 

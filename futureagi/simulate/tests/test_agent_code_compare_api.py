@@ -1,17 +1,21 @@
+import hashlib
 import time
 from contextlib import contextmanager
 from itertools import chain, repeat
 from unittest.mock import patch
 
 import pytest
+from django.core.cache import cache
 from rest_framework import status
 
 from simulate.models import HarnessAgentVersionRuntime
 from simulate.services import agent_code_compare
+from simulate.services.agent_code import _SNIFF_BYTES
 from simulate.services.agent_code_compare import (
     AUTO_LOAD_LINES,
     DIFF_BUDGET_SECONDS,
     MAX_COMPARE_FILES,
+    MAX_DIFF_BYTES,
     MAX_DIFF_LINES,
     MAX_PATCH_BATCH,
 )
@@ -170,6 +174,124 @@ def test_binary_and_oversized_files_carry_their_kind_and_no_counts(
     ]
 
 
+def _patch_cache_key(
+    before: bytes, after: bytes, *, prefix: str = "agent-code:patch:v2:"
+) -> str:
+    return (
+        f"{prefix}{hashlib.sha256(before).hexdigest()}"
+        f":{hashlib.sha256(after).hexdigest()}"
+    )
+
+
+def _past_the_sniffed_head(tag: str) -> bytes:
+    """ASCII text longer than the head the index sniffs, under the line cap.
+
+    Patches are cached by blob across tests, so each caller passes its own tag.
+    """
+    lines = [
+        f"setting_{n:04} = '{tag} past the sniffed head, value {n:04}'\n"
+        for n in range(1400)
+    ]
+    text = "".join(lines).encode("ascii")
+    assert len(text) > _SNIFF_BYTES
+    assert len(lines) < MAX_DIFF_LINES
+    return text
+
+
+@pytest.mark.parametrize("bad_side", ["after", "before", "both"])
+def test_a_file_undecodable_past_the_sniffed_head_is_binary_and_not_cached(
+    auth_client,
+    storage,
+    agent,  # noqa: F811
+    bad_side,
+):
+    lines = [
+        f"setting_{n:04} = 'undecodable tail fixture value {n:04}'\n"
+        for n in range(1400)
+    ]
+    clean = "".join(lines).encode("ascii")
+    bad = clean + b"# caf\xe9 au lait\n"
+    # The bad byte sits past the head the index sniffs, and the file stays under
+    # the line cap, so the old code diffed it against an empty string.
+    assert len(clean) > _SNIFF_BYTES
+    assert len(lines) < MAX_DIFF_LINES
+    old_app, new_app = {
+        "after": (clean, bad),
+        "before": (bad, clean),
+        "both": (bad, bad + b"more = 1\n"),
+    }[bad_side]
+    old_note = b"undecodable fixture note 1\n"
+    new_note = b"undecodable fixture note 2\n"
+    older, newer = _pair(
+        agent,
+        {"agents/support/app.py": old_app, "agents/support/notes.md": old_note},
+        {"agents/support/app.py": new_app, "agents/support/notes.md": new_note},
+    )
+
+    body = _compare(auth_client, agent, newer, older)
+    with patch.object(
+        agent_code_compare, "_texts", wraps=agent_code_compare._texts
+    ) as read:
+        again = _compare(auth_client, agent, newer, older)
+    [one] = _patches(
+        auth_client, agent, newer, older, ["agents/support/app.py"]
+    ).json()["files"]
+
+    files = {row["path"]: row for row in body["files"]}
+    assert files["agents/support/app.py"] == {
+        "path": "agents/support/app.py",
+        "previous_path": None,
+        "status": "modified",
+        "kind": "binary",
+        "additions": None,
+        "deletions": None,
+        "collapsed": False,
+    }
+    assert (body["additions"], body["deletions"]) == (1, 1)
+    assert again["files"] == body["files"]
+    read.assert_called()
+    assert (one["kind"], one["hunks"]) == ("binary", [])
+    assert cache.get(_patch_cache_key(old_app, new_app)) is None
+    assert cache.get(_patch_cache_key(old_note, new_note)) is not None
+
+
+def test_hunks_cached_under_the_earlier_patch_key_are_never_served(
+    auth_client,
+    storage,
+    agent,  # noqa: F811
+):
+    clean = _past_the_sniffed_head("earlier key")
+    bad = clean + b"# na\xefve\n"
+    older, newer = _pair(
+        agent,
+        {"agents/support/app.py": clean},
+        {"agents/support/app.py": bad},
+    )
+    # What the earlier code cached for this blob pair: the undecodable side
+    # diffed as an empty string.
+    cache.set(
+        _patch_cache_key(clean, bad, prefix="agent-code:patch:"),
+        [
+            {
+                "old_start": 1,
+                "old_lines": 1,
+                "new_start": 0,
+                "new_lines": 0,
+                "lines": ["-setting_0000"],
+            }
+        ],
+        60,
+    )
+
+    [row] = _compare(auth_client, agent, newer, older)["files"]
+    [one] = _patches(
+        auth_client, agent, newer, older, ["agents/support/app.py"]
+    ).json()["files"]
+
+    assert (row["kind"], row["additions"], row["deletions"]) == ("binary", None, None)
+    assert (one["kind"], one["hunks"]) == ("binary", [])
+
+
 def test_a_big_diff_is_collapsed_and_a_huge_one_is_too_large(
     auth_client,
     storage,
@@ -225,6 +347,152 @@ def test_a_file_past_the_line_cap_is_too_large_without_being_diffed(
         [row] = _compare(auth_client, agent, newer, older)["files"]
         [one] = _patches(
             auth_client, agent, newer, older, ["agents/support/huge.py"]
+        ).json()["files"]
+
+    assert (row["kind"], row["additions"], row["deletions"]) == (
+        "too_large",
+        None,
+        None,
+    )
+    assert (one["kind"], one["hunks"]) == ("too_large", [])
+    matcher.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "sep",
+    [
+        pytest.param("\r", id="cr"),
+        pytest.param("\x0b", id="vt"),
+        pytest.param("\x0c", id="ff"),
+        pytest.param("\x1c", id="fs"),
+        pytest.param("\x1d", id="gs"),
+        pytest.param("\x1e", id="rs"),
+        pytest.param("\x85", id="nel"),
+        pytest.param("\u2028", id="line_sep"),
+        pytest.param("\u2029", id="para_sep"),
+    ],
+)
+def test_non_lf_line_breaks_past_the_line_cap_are_too_large_without_being_diffed(
+    auth_client,
+    storage,
+    agent,  # noqa: F811
+    sep,
+):
+    body = "".join(f"line-{n}{sep}" for n in range(MAX_DIFF_LINES + 1))
+    after = body + f"extra{sep}"
+    assert len(after.encode("utf-8")) <= MAX_DIFF_BYTES
+    older, newer = _pair(
+        agent,
+        {"agents/support/breaks.py": body},
+        {"agents/support/breaks.py": after},
+    )
+
+    with patch.object(
+        agent_code_compare.difflib,
+        "SequenceMatcher",
+        wraps=agent_code_compare.difflib.SequenceMatcher,
+    ) as matcher:
+        [row] = _compare(auth_client, agent, newer, older)["files"]
+        [one] = _patches(
+            auth_client, agent, newer, older, ["agents/support/breaks.py"]
+        ).json()["files"]
+
+    assert (row["kind"], row["additions"], row["deletions"]) == (
+        "too_large",
+        None,
+        None,
+    )
+    assert (one["kind"], one["hunks"]) == ("too_large", [])
+    matcher.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("tag", "sep"),
+    [
+        pytest.param("lf", "\n", id="lf"),
+        pytest.param("cr", "\r", id="cr"),
+        pytest.param("crlf", "\r\n", id="crlf"),
+    ],
+)
+def test_a_file_at_the_exact_line_cap_is_still_diffed(
+    auth_client,
+    storage,
+    agent,  # noqa: F811
+    tag,
+    sep,
+):
+    lines = [f"cap-{tag}-{n}" for n in range(MAX_DIFF_LINES)]
+    before = sep.join(lines) + sep
+    after = sep.join([f"cap-{tag}-edited", *lines[1:]]) + sep
+    assert len(before.splitlines()) == MAX_DIFF_LINES
+    assert len(after.splitlines()) == MAX_DIFF_LINES
+    assert len(after.encode("utf-8")) <= MAX_DIFF_BYTES
+    older, newer = _pair(
+        agent,
+        {"agents/support/at_cap.py": before},
+        {"agents/support/at_cap.py": after},
+    )
+
+    with patch.object(
+        agent_code_compare.difflib,
+        "SequenceMatcher",
+        wraps=agent_code_compare.difflib.SequenceMatcher,
+    ) as matcher:
+        [row] = _compare(auth_client, agent, newer, older)["files"]
+        [one] = _patches(
+            auth_client, agent, newer, older, ["agents/support/at_cap.py"]
+        ).json()["files"]
+
+    assert (row["kind"], row["additions"], row["deletions"]) == ("text", 1, 1)
+    assert one["kind"] == "text" and len(one["hunks"]) == 1
+    assert matcher.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param(
+            "".join(f"before-{n}\r" for n in range(MAX_DIFF_LINES)) + "before-last",
+            "small\r",
+            id="before_over_without_trailing_cr",
+        ),
+        pytest.param(
+            "",
+            "".join(f"after-{n}\r" for n in range(MAX_DIFF_LINES + 1)),
+            id="after_over_from_empty",
+        ),
+        pytest.param(
+            "".join(f"crlf-{n}\r\n" for n in range(MAX_DIFF_LINES)),
+            "".join(f"crlf-{n}\r\n" for n in range(MAX_DIFF_LINES)) + "crlf-last",
+            id="after_over_crlf_without_trailing_break",
+        ),
+    ],
+)
+def test_one_line_past_the_cap_on_either_side_is_too_large_without_being_diffed(
+    auth_client,
+    storage,
+    agent,  # noqa: F811
+    before,
+    after,
+):
+    assert max(len(before.splitlines()), len(after.splitlines())) == MAX_DIFF_LINES + 1
+    assert (
+        max(len(before.encode("utf-8")), len(after.encode("utf-8"))) <= MAX_DIFF_BYTES
+    )
+    older, newer = _pair(
+        agent,
+        {"agents/support/boundary.py": before},
+        {"agents/support/boundary.py": after},
+    )
+
+    with patch.object(
+        agent_code_compare.difflib,
+        "SequenceMatcher",
+        wraps=agent_code_compare.difflib.SequenceMatcher,
+    ) as matcher:
+        [row] = _compare(auth_client, agent, newer, older)["files"]
+        [one] = _patches(
+            auth_client, agent, newer, older, ["agents/support/boundary.py"]
         ).json()["files"]
 
     assert (row["kind"], row["additions"], row["deletions"]) == (
@@ -322,6 +590,49 @@ def test_a_patch_batch_past_the_time_budget_stops_diffing(
 
     assert files[0]["kind"] == "text" and files[0]["hunks"]
     assert (files[1]["kind"], files[1]["hunks"]) == ("too_large", [])
+
+
+def test_an_undecodable_first_file_does_not_take_the_diff_past_the_budget(
+    auth_client,
+    storage,
+    agent,  # noqa: F811
+):
+    clean = _past_the_sniffed_head("budget first")
+    older, newer = _pair(
+        agent,
+        {
+            "agents/support/a_data.py": clean,
+            "agents/support/b.py": "b = 5\n",
+            "agents/support/c.py": "c = 5\n",
+        },
+        {
+            "agents/support/a_data.py": clean + b"# r\xe9sum\xe9\n",
+            "agents/support/b.py": "b = 6\n",
+            "agents/support/c.py": "c = 6\n",
+        },
+    )
+
+    with _past_the_budget_after_the_first_file():
+        files = {
+            one["path"]: one
+            for one in _compare(auth_client, agent, newer, older)["files"]
+        }
+
+    # The undecodable file sorts first and is never diffed, so the first file
+    # actually diffed still runs past the budget; the budget stops the next one.
+    assert (
+        files["agents/support/a_data.py"]["kind"],
+        files["agents/support/a_data.py"]["additions"],
+    ) == ("binary", None)
+    assert (
+        files["agents/support/b.py"]["additions"],
+        files["agents/support/b.py"]["deletions"],
+        files["agents/support/b.py"]["collapsed"],
+    ) == (1, 1, False)
+    assert (
+        files["agents/support/c.py"]["additions"],
+        files["agents/support/c.py"]["collapsed"],
+    ) == (None, True)
 
 
 def test_past_the_file_cap_the_summary_says_it_is_truncated(

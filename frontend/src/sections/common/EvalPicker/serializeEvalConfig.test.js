@@ -114,6 +114,62 @@ describe("serializeEvalConfig", () => {
       }).filters,
     ).toBe(filters);
   });
+
+  it("preserves explicit saved version pins in config and config.run_config while omitting them when unpinned", () => {
+    const pinned = serializeEvalConfig({
+      templateId: "template-1",
+      name: "groundedness",
+      model: "turing_large",
+      versionId: "ver-1",
+      pinned_version_id: "ver-1",
+      versionPin: "v1",
+      config: { version_pin: "v1" },
+    });
+    expect(pinned.config.version_pin).toBe("v1");
+    expect(pinned.config.run_config.version_pin).toBe("v1");
+    expect(pinned.config.run_config.pinned_version_id).toBe("ver-1");
+
+    const unpinned = serializeEvalConfig({
+      templateId: "template-1",
+      name: "groundedness",
+      model: "turing_large",
+      versionId: null,
+      config: {},
+    });
+    expect(unpinned.config).not.toHaveProperty("version_pin");
+    expect(unpinned.config.run_config).not.toHaveProperty("version_pin");
+    expect(unpinned.config.run_config).not.toHaveProperty("pinned_version_id");
+  });
+});
+
+describe("serializeEvalConfig judge model params", () => {
+  it("emits model_params inside config.run_config only", () => {
+    const payload = serializeEvalConfig({
+      templateId: "template-1",
+      name: "judge",
+      model: "gpt-4o-mini",
+      mapping: {},
+      model_params: { temperature: 0, max_tokens: 128 },
+    });
+    expect(payload.config.run_config.model_params).toEqual({
+      temperature: 0,
+      max_tokens: 128,
+    });
+    expect(payload).not.toHaveProperty("model_params");
+  });
+
+  it("never copies stale model_params into a decision model's overrides", () => {
+    const evalConfig = {
+      templateId: "template-1",
+      name: "judge",
+      model: "decision/openrouter/x",
+      mapping: {},
+      config: { model_params: { temperature: 0 } },
+    };
+    expect(getDecisionRunConfigOverrides(evalConfig)).not.toHaveProperty(
+      "model_params",
+    );
+  });
 });
 
 describe("getDecisionRunConfigOverrides", () => {

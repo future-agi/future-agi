@@ -1,0 +1,723 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.canvasmedical.com/api/",
+    "sha256": "3d2c6499353e5d20a66515a23307ab88693da7f88070190c367661c6616b62a1"
+  },
+  "tools": [
+    {
+      "name": "list_chart_commands",
+      "title": "List Canvas Medical chart commands",
+      "description": "Retrieve a paginated list of chart commands from Canvas Medical.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/commands"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chart commands per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chart_command",
+      "title": "Get Canvas Medical chart command",
+      "description": "Fetch full details for one Canvas Medical chart command by command_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/commands/{command_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "description": "Canvas Medical chart command identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "command_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chart_command",
+      "title": "Create Canvas Medical chart command",
+      "description": "Create a new chart command record in Canvas Medical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/commands"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_uuid": {
+            "type": "string",
+            "description": "Encounter note UUID"
+          },
+          "command_type": {
+            "type": "string",
+            "description": "diagnose, prescribe, or plan"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "note_uuid",
+          "command_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_chart_command",
+      "title": "Update Canvas Medical chart command",
+      "description": "Update fields on an existing Canvas Medical chart command.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/commands/{command_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "description": "Canvas Medical chart command identifier"
+          },
+          "note_uuid": {
+            "type": "string",
+            "description": "Encounter note UUID"
+          },
+          "command_type": {
+            "type": "string",
+            "description": "diagnose, prescribe, or plan"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "command_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_chart_command",
+      "title": "Delete Canvas Medical chart command",
+      "description": "Permanently delete a chart command from Canvas Medical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/commands/{command_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "description": "Canvas Medical chart command identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "command_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_care_protocols",
+      "title": "List Canvas Medical care protocols",
+      "description": "Retrieve a paginated list of care protocols from Canvas Medical.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/protocols"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum care protocols per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_care_protocol",
+      "title": "Get Canvas Medical care protocol",
+      "description": "Fetch full details for one Canvas Medical care protocol by protocol_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/protocols/{protocol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "protocol_id": {
+            "type": "string",
+            "description": "Canvas Medical care protocol identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "protocol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_care_protocol",
+      "title": "Create Canvas Medical care protocol",
+      "description": "Create a new care protocol record in Canvas Medical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/protocols"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Clinical CDS protocol title"
+          },
+          "conditions": {
+            "type": "array",
+            "description": "Triggering ICD-10 criteria",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "title",
+          "conditions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_care_protocol",
+      "title": "Update Canvas Medical care protocol",
+      "description": "Update fields on an existing Canvas Medical care protocol.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/protocols/{protocol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "protocol_id": {
+            "type": "string",
+            "description": "Canvas Medical care protocol identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Clinical CDS protocol title"
+          },
+          "conditions": {
+            "type": "array",
+            "description": "Triggering ICD-10 criteria",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "protocol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_care_protocol",
+      "title": "Delete Canvas Medical care protocol",
+      "description": "Permanently delete a care protocol from Canvas Medical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/protocols/{protocol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "protocol_id": {
+            "type": "string",
+            "description": "Canvas Medical care protocol identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "protocol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_canvas_coverages",
+      "title": "List Canvas Medical canvas coverages",
+      "description": "Retrieve a paginated list of canvas coverages from Canvas Medical.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Coverage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum canvas coverages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canvas_coverage",
+      "title": "Get Canvas Medical canvas coverage",
+      "description": "Fetch full details for one Canvas Medical canvas coverage by coverage_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Coverage/{coverage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coverage_id": {
+            "type": "string",
+            "description": "Canvas Medical canvas coverage identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "coverage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_canvas_coverage",
+      "title": "Create Canvas Medical canvas coverage",
+      "description": "Create a new canvas coverage record in Canvas Medical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Coverage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Insurance member ID"
+          },
+          "payor_name": {
+            "type": "string",
+            "description": "Health plan payer name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "subscriber_id",
+          "payor_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_canvas_coverage",
+      "title": "Update Canvas Medical canvas coverage",
+      "description": "Update fields on an existing Canvas Medical canvas coverage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/Coverage/{coverage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coverage_id": {
+            "type": "string",
+            "description": "Canvas Medical canvas coverage identifier"
+          },
+          "subscriber_id": {
+            "type": "string",
+            "description": "Insurance member ID"
+          },
+          "payor_name": {
+            "type": "string",
+            "description": "Health plan payer name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "coverage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_canvas_goals",
+      "title": "List Canvas Medical canvas goals",
+      "description": "Retrieve a paginated list of canvas goals from Canvas Medical.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Goal"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum canvas goals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canvas_goal",
+      "title": "Get Canvas Medical canvas goal",
+      "description": "Fetch full details for one Canvas Medical canvas goal by goal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Goal/{goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "goal_id": {
+            "type": "string",
+            "description": "Canvas Medical canvas goal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_canvas_goal",
+      "title": "Create Canvas Medical canvas goal",
+      "description": "Create a new canvas goal record in Canvas Medical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Goal"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "Canvas patient key"
+          },
+          "description": {
+            "type": "string",
+            "description": "Clinical health outcome goal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "patient_id",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_canvas_goal",
+      "title": "Update Canvas Medical canvas goal",
+      "description": "Update fields on an existing Canvas Medical canvas goal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/Goal/{goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "goal_id": {
+            "type": "string",
+            "description": "Canvas Medical canvas goal identifier"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "Canvas patient key"
+          },
+          "description": {
+            "type": "string",
+            "description": "Clinical health outcome goal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "commit_chart_command",
+      "title": "Commit Canvas charting command",
+      "description": "Finalize and commit a staged clinical charting command to the chart.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/commands/{command_id}/commit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "description": "Canvas command UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "command_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "evaluate_cds_protocols",
+      "title": "Evaluate Canvas patient protocols",
+      "description": "Return active evidence-based care gap recommendations for a patient.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/patients/{patient_key}/protocols"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_key": {
+            "type": "string",
+            "description": "Canvas patient key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canvasmedical.com",
+        "required": [
+          "patient_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

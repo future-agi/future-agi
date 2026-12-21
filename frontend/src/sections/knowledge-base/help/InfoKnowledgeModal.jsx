@@ -1,49 +1,29 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import React from "react";
 import HelpKnowledgeBase from "./HelpKnowledgeBase";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Dialog,
-  DialogTitle,
-  IconButton,
-  Typography,
-} from "@mui/material";
-import Iconify from "src/components/iconify";
+import { Box, DialogTitle, Typography } from "@mui/material";
 
 const InfoKnowledgeModal = ({ open, onClose, onCreateKnowledge }) => {
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      fullWidth
-      maxWidth={false}
-      PaperProps={{
-        width: "720px",
-        maxWidth: "none",
-      }}
-    >
+    <ClosableDialog open={open} onClose={onClose} fullWidth maxWidth="sm">
       <Box sx={{ padding: 2 }}>
         <DialogTitle sx={{ padding: 0, margin: 0 }}>
-          <Box display="flex" justifyContent={"space-between"}>
-            <Typography
-              // @ts-ignore
-              variant="m1"
-              fontWeight={"fontWeightSemiBold"}
-              color="text.primary"
-            >
-              Steps to create knowledge base
-            </Typography>
-            <IconButton onClick={onClose}>
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
-          </Box>
+          <Typography
+            // @ts-ignore
+            variant="m1"
+            fontWeight={"fontWeightSemiBold"}
+            color="text.primary"
+          >
+            Steps to create knowledge base
+          </Typography>
         </DialogTitle>
         <HelpKnowledgeBase
           helpIcon={true}
           onCreateKnowledge={onCreateKnowledge}
         />
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

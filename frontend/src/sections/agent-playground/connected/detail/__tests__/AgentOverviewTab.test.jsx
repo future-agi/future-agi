@@ -149,27 +149,30 @@ describe("AgentOverviewTab", () => {
     expect(screen.getByText("agent v3 × environment v7")).toBeInTheDocument();
     expect(
       screen.getByTestId("pass-rate-68dedb99-42b6-46e7-8e94-b511041fa2cb"),
-    ).toHaveTextContent("33.33% 3/9 · 1 inconclusive, not in the rate");
+    ).toHaveTextContent(/^30% 3\/10$/);
   });
 
-  it("reads the run's trial pass and says which trials are not in it", () => {
+  it("reads the run page's graded pass rate, not the trial pass", () => {
     runsState.current = loaded([
       {
         ...ENVIRONMENT_RUN,
         pass_rate: 10,
+        graded_passed: 1,
+        graded_measured: 4,
+        graded_pass_rate: 25,
         trials_passed: 1,
-        trials_evaluated: 4,
+        trials_evaluated: 2,
         trials_inconclusive: 9,
         trials_excluded_not_comparable: 2,
-        trial_pass_rate: 25,
+        trial_pass_rate: 50,
       },
     ]);
     renderTab();
-    expect(
-      screen.getByTestId("pass-rate-68dedb99-42b6-46e7-8e94-b511041fa2cb"),
-    ).toHaveTextContent(
-      "25% 1/4 · 9 inconclusive, 2 not comparable, not in the rate",
+    const cell = screen.getByTestId(
+      "pass-rate-68dedb99-42b6-46e7-8e94-b511041fa2cb",
     );
+    expect(cell).toHaveTextContent(/^25% 1\/4$/);
+    expect(cell).not.toHaveTextContent("not in the rate");
   });
 
   it("marks a running Simulate run and gives it no pass rate", () => {

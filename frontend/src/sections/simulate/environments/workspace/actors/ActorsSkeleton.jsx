@@ -1,9 +1,12 @@
 import PropTypes from "prop-types";
 import { Box, Skeleton, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import SectionCard from "../../components/SectionCard";
 import { ACTORS_COPY } from "./actors.constants";
+import { withClassicDensity } from "src/theme/classic-density";
 
 const C = ACTORS_COPY.worldActors;
+const L = ACTORS_COPY.limits;
 
 const VISUALLY_HIDDEN = {
   position: "absolute",
@@ -107,7 +110,53 @@ GroupSkeleton.propTypes = {
   children: PropTypes.node,
 };
 
-export default function ActorsSkeleton({ locked = false }) {
+// The Limits panel as it first shows, closed, so it doesn't pop in under the cast.
+function LimitsSkeleton() {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1}
+      sx={{
+        px: 1.5,
+        py: 0.75,
+        minHeight: 36,
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: "8px",
+        bgcolor: "background.paper",
+      }}
+    >
+      <Iconify
+        icon="solar:alt-arrow-right-linear"
+        width={16}
+        sx={{ flexShrink: 0, color: "text.tertiary" }}
+      />
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography
+          component="div"
+          sx={{ typography: "s1_2", fontWeight: "fontWeightMedium" }}
+        >
+          {L.title}
+        </Typography>
+        <Typography
+          component="div"
+          sx={{ typography: "s3", color: "text.secondary" }}
+        >
+          {L.subtitle}
+        </Typography>
+      </Box>
+      <Skeleton
+        variant="rounded"
+        width={64}
+        height={10}
+        sx={{ flexShrink: 0 }}
+      />
+    </Stack>
+  );
+}
+
+function ActorsSkeleton({ locked = false }) {
   return (
     <Box aria-busy="true" sx={{ p: 2 }}>
       <Box role="status" sx={VISUALLY_HIDDEN}>
@@ -127,6 +176,7 @@ export default function ActorsSkeleton({ locked = false }) {
         <RowSkeleton locked={locked} />
         <RowSkeleton locked={locked} />
       </GroupSkeleton>
+      <LimitsSkeleton />
     </Box>
   );
 }
@@ -134,3 +184,6 @@ export default function ActorsSkeleton({ locked = false }) {
 ActorsSkeleton.propTypes = {
   locked: PropTypes.bool,
 };
+
+// Loading states keep their pre-density look (8px spacing).
+export default withClassicDensity(ActorsSkeleton);

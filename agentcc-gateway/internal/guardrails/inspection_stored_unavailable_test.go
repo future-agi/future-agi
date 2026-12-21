@@ -50,7 +50,7 @@ func storedUnavailablePlugin(kind, mode, pipelineMode string, failOpen bool) *Gu
 	case "invalid-stage":
 		registry = map[string]Guardrail{"secret": &runtimeAdmissionCheck{name: "secret", stage: Stage(99)}}
 	}
-	return keyTestPlugin(&tenant.GuardrailConfig{FailOpen: failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{pol}}, registry)
+	return keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{pol}}, registry)
 }
 
 func TestStoredReadUnavailableChecksCannotDisappearIntoInputNA(t *testing.T) {
@@ -124,6 +124,7 @@ func TestStoredReadRechecksUnavailablePolicyAfterCreation(t *testing.T) {
 	first.Release()
 	pol.Checks["secret"].ConfigurationError = "invalid_config"
 	p.tenantStore.Set("org", &tenant.OrgConfig{Guardrails: cfg})
+	p.InvalidateDynamicCache("org") // the change callback every store writer fires
 	second := storedInspectionContext(false, true)
 	defer second.Release()
 	if err := p.AdmitSelectedOutput(context.Background(), second); err == nil || err.Code != "guardrail_unavailable" || g.calls != 1 {

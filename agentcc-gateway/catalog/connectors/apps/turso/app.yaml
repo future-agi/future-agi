@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: turso
+version: 1.0.0
+name: Turso
+description: "Manage Turso Cloud databases, groups and organizations and run SQL."
+vendor:
+  name: Turso
+  domains: [turso.tech]
+eeCategory: data
+group: other
+categories: [developer, database]
+tags: [sqlite, sql, database]
+docsUrl: https://docs.turso.tech/integrations/mcp.md
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.turso.tech/integrations/mcp.md
+    fetchedAt: 2026-11-21

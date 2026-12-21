@@ -1,0 +1,748 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.alloy.com/",
+    "sha256": "934697043c7801b014aeb2ee501f3fae19764c7714c7baac6c64f7cd99aa8797"
+  },
+  "tools": [
+    {
+      "name": "list_alloy_evaluations",
+      "title": "List Alloy alloy evaluations",
+      "description": "Retrieve a paginated list of alloy evaluations from Alloy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/evaluations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "description": "Approved/Manual Review/Denied"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alloy evaluations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alloy_evaluation",
+      "title": "Get Alloy alloy evaluation",
+      "description": "Fetch full details for one Alloy alloy evaluation by alloy_evaluation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/evaluations/{alloy_evaluation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "description": "Approved/Manual Review/Denied"
+          },
+          "alloy_evaluation_id": {
+            "type": "string",
+            "description": "Alloy alloy evaluation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "alloy_evaluation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alloy_evaluation",
+      "title": "Create Alloy alloy evaluation",
+      "description": "Create a new alloy evaluation record in Alloy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/evaluations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "description": "Approved/Manual Review/Denied"
+          },
+          "name_first": {
+            "type": "string",
+            "description": "Applicant first name"
+          },
+          "name_last": {
+            "type": "string",
+            "description": "Applicant last name"
+          },
+          "email_address": {
+            "type": "string",
+            "description": "Applicant email"
+          },
+          "workflow_token": {
+            "type": "string",
+            "description": "Decision workflow token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "name_first",
+          "name_last",
+          "email_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alloy_evaluation",
+      "title": "Update Alloy alloy evaluation",
+      "description": "Update fields on an existing Alloy alloy evaluation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/evaluations/{alloy_evaluation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "description": "Approved/Manual Review/Denied"
+          },
+          "alloy_evaluation_id": {
+            "type": "string",
+            "description": "Alloy alloy evaluation identifier"
+          },
+          "name_first": {
+            "type": "string",
+            "description": "Applicant first name"
+          },
+          "name_last": {
+            "type": "string",
+            "description": "Applicant last name"
+          },
+          "email_address": {
+            "type": "string",
+            "description": "Applicant email"
+          },
+          "workflow_token": {
+            "type": "string",
+            "description": "Decision workflow token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "alloy_evaluation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alloy_entities",
+      "title": "List Alloy alloy entities",
+      "description": "Retrieve a paginated list of alloy entities from Alloy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alloy entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alloy_entity",
+      "title": "Get Alloy alloy entity",
+      "description": "Fetch full details for one Alloy alloy entity by alloy_entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entities/{alloy_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alloy_entity_id": {
+            "type": "string",
+            "description": "Alloy alloy entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "alloy_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_alloy_entities",
+      "title": "Search Alloy alloy entities",
+      "description": "Search and filter Alloy alloy entities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for alloy entities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alloy_entity",
+      "title": "Create Alloy alloy entity",
+      "description": "Create a new alloy entity record in Alloy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_type": {
+            "type": "string",
+            "description": "person or business"
+          },
+          "name": {
+            "type": "string",
+            "description": "Entity legal name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "entity_type",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alloy_entity",
+      "title": "Update Alloy alloy entity",
+      "description": "Update fields on an existing Alloy alloy entity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/entities/{alloy_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alloy_entity_id": {
+            "type": "string",
+            "description": "Alloy alloy entity identifier"
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "person or business"
+          },
+          "name": {
+            "type": "string",
+            "description": "Entity legal name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "alloy_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alloy_journey_apps",
+      "title": "List Alloy alloy journey apps",
+      "description": "Retrieve a paginated list of alloy journey apps from Alloy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/journeys/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/approved/denied"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alloy journey apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alloy_journey_app",
+      "title": "Get Alloy alloy journey app",
+      "description": "Fetch full details for one Alloy alloy journey app by alloy_journey_app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/journeys/applications/{alloy_journey_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/approved/denied"
+          },
+          "alloy_journey_app_id": {
+            "type": "string",
+            "description": "Alloy alloy journey app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "alloy_journey_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alloy_journey_app",
+      "title": "Create Alloy alloy journey app",
+      "description": "Create a new alloy journey app record in Alloy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/journeys/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/approved/denied"
+          },
+          "journey_token": {
+            "type": "string",
+            "description": "Multi-entity journey token"
+          },
+          "entities": {
+            "type": "array",
+            "description": "Business and beneficial owners",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "journey_token",
+          "entities"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alloy_journey_app",
+      "title": "Update Alloy alloy journey app",
+      "description": "Update fields on an existing Alloy alloy journey app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/journeys/applications/{alloy_journey_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/approved/denied"
+          },
+          "alloy_journey_app_id": {
+            "type": "string",
+            "description": "Alloy alloy journey app identifier"
+          },
+          "journey_token": {
+            "type": "string",
+            "description": "Multi-entity journey token"
+          },
+          "entities": {
+            "type": "array",
+            "description": "Business and beneficial owners",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "alloy_journey_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alloy_alerts",
+      "title": "List Alloy alloy alerts",
+      "description": "Retrieve a paginated list of alloy alerts from Alloy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_type": {
+            "type": "string",
+            "description": "watchlist_hit/transaction_anomaly"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alloy alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alloy_alert",
+      "title": "Get Alloy alloy alert",
+      "description": "Fetch full details for one Alloy alloy alert by alloy_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts/{alloy_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_type": {
+            "type": "string",
+            "description": "watchlist_hit/transaction_anomaly"
+          },
+          "alloy_alert_id": {
+            "type": "string",
+            "description": "Alloy alloy alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "alloy_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_alloy_alerts",
+      "title": "Search Alloy alloy alerts",
+      "description": "Search and filter Alloy alloy alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_type": {
+            "type": "string",
+            "description": "watchlist_hit/transaction_anomaly"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for alloy alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_alloy_review",
+      "title": "Record Alloy Manual Review Decision",
+      "description": "Approve or deny a compliance manual-review evaluation in Alloy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/evaluations/{eval_token}/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eval_token": {
+            "type": "string",
+            "description": "Evaluation token"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "Approved or Denied"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Compliance rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "eval_token",
+          "outcome",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_alloy_recheck",
+      "title": "Run Ongoing Alloy Monitoring Check",
+      "description": "Re-run perpetual KYC and sanctions screening on an existing entity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entities/{entity_token}/evaluations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_token": {
+            "type": "string",
+            "description": "Alloy entity token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "entity_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "suppress_alloy_entity",
+      "title": "Close Alloy Entity Monitoring",
+      "description": "Disable ongoing perpetual AML monitoring for a closed customer account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/entities/{entity_token}/monitoring"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_token": {
+            "type": "string",
+            "description": "Alloy entity token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alloy.co",
+        "required": [
+          "entity_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

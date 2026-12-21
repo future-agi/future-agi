@@ -1,3 +1,5 @@
+import copy
+
 import structlog
 from django.db import IntegrityError, models
 from rest_framework.decorators import action
@@ -21,6 +23,10 @@ from tracer.serializers.saved_view import (
     SavedViewReorderSerializer,
     SavedViewUpdateSerializer,
 )
+from tracer.views.trace_session import (
+    _project_queryset_for_request,
+    _project_workspace_scope_q,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -42,7 +48,10 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
         project_id = self.request.query_params.get("project_id")
         tab_type = self.request.query_params.get("tab_type")
         if project_id:
-            queryset = queryset.filter(project_id=project_id)
+            queryset = queryset.filter(
+                _project_workspace_scope_q(self.request),
+                project_id=project_id,
+            )
         else:
             # Workspace-scoped views (project-null). Only personal visibility
             # is meaningful here since there's no project to share against.
@@ -78,15 +87,12 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
         try:
             project_id = request.query_params.get("project_id")
             if project_id:
-                # Existence check only — does NOT validate workspace/user
-                # access for this project. Workspace/user access is enforced
-                # by `BaseModelViewSetMixin.get_queryset()` below (the actual
-                # SavedView rows it returns are already workspace/user-scoped).
-                # Stays on `default`: Project isn't opted in to replica
-                # routing, and a stale 404 here would be confusing right
-                # after a project create.
+                # The project must belong to the caller's organization and
+                # workspace. Stays on `default`: Project isn't opted in to
+                # replica routing, and a stale 404 here would be confusing
+                # right after a project create.
                 try:
-                    Project.objects.get(id=project_id)
+                    _project_queryset_for_request(request).get(id=project_id)
                 except Project.DoesNotExist:
                     return self._gm.not_found("Project not found.")
 
@@ -144,12 +150,16 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             project = None
             if project_id:
                 try:
-                    project = Project.objects.get(id=project_id)
+                    project = _project_queryset_for_request(request).get(id=project_id)
                 except Project.DoesNotExist:
                     return self._gm.not_found("Project not found.")
             else:
                 # Workspace-scoped saved views are personal-only (no project to share against)
                 data["visibility"] = "personal"
+                if (data.get("config") or {}).get("display_template") is not None:
+                    return self._gm.bad_request(
+                        "Custom display templates are only supported on project-scoped saved trace views."
+                    )
 
             scope_qs = SavedView.scoped(
                 request.user,
@@ -208,6 +218,13 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             data = serializer.validated_data
             if instance.project_id is None and data.get("visibility") == "project":
                 data["visibility"] = "personal"
+            if (
+                instance.project_id is None
+                and (data.get("config") or {}).get("display_template") is not None
+            ):
+                return self._gm.bad_request(
+                    "Custom display templates are only supported on project-scoped saved trace views."
+                )
 
             # Reject renaming onto a name that already exists in the same scope.
             new_name = data.get("name")
@@ -327,7 +344,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                 visibility="personal",
                 position=next_position,
                 icon=original.icon,
-                config=original.config,
+                config=copy.deepcopy(original.config),
             )
             try:
                 new_view.save()
@@ -369,6 +386,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             if project_id:
                 accessible_views = accessible_views.filter(
+                    _project_workspace_scope_q(request),
                     project_id=project_id,
                 ).filter(
                     models.Q(created_by=request.user) | models.Q(visibility="project")

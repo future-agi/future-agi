@@ -5,13 +5,14 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import axios from 'src/utils/axios';
 import { skillsKeys } from './keys';
+import { useExecuteReleaseRequest } from './review-production';
 import {
   camelizeRuntime, normalizeMoveWindow, runtimeErrorKind, runtimeWindow,
-  useContextLinkLoads, useContextRuntime, useLatestLoad, useSkillComparison, useSkillRuntime, useRuntimeAgent, useRuntimeFilterValues,
+  useContextComparison, useContextLinkLoads, useContextRuntime, useLatestLoad, useSkillComparison, useSkillRuntime, useRuntimeAgent, useRuntimeFilterValues,
 } from './runtime';
 
 const routes = vi.hoisted(() => ({ pending: false }));
-vi.mock('src/utils/axios', () => ({ default: { get: vi.fn() } }));
+vi.mock('src/utils/axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('src/auth/hooks', () => ({ useAuthContext: () => ({ authenticated: true, user: { id: 'user-a' } }) }));
 vi.mock('src/contexts/OrganizationContext', () => ({ useOrganization: () => ({ currentOrganizationId: 'org-a', isReady: true }) }));
 vi.mock('src/contexts/WorkspaceContext', () => ({ useWorkspace: () => ({ currentWorkspaceId: 'ws-a', isReady: true }) }));
@@ -65,6 +66,11 @@ describe('runtime response mapping', () => {
 
   it.each([
     [{ response: { status: 403, data: { code: 'project_not_readable' } } }, 'denied'],
+    // src/utils/axios rejects with the response body and its `statusCode`.
+    [{ statusCode: 403 }, 'denied'],
+    [{ statusCode: 401 }, 'denied'],
+    [{ code: 'runtime_read_unavailable', statusCode: 503 }, 'unavailable'],
+    [{ statusCode: 400 }, 'invalid'],
     [{ response: { status: 503, data: { code: 'runtime_read_budget_exceeded' } } }, 'slow'],
     [{ response: { status: 503, data: { code: 'runtime_read_unavailable' } } }, 'unavailable'],
     [{ code: 'runtime_route_pending' }, 'unavailable'],
@@ -124,6 +130,41 @@ describe('runtime hooks', () => {
     expect(axios.get.mock.calls[0][1].params).not.toHaveProperty('project_ids');
   });
 
+  it('reads every version unless versions are chosen', async () => {
+    const { result } = renderHook(() => useSkillRuntime('skill-a', { window: '30d' }), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get.mock.calls[0][1].params).not.toHaveProperty('version_ids');
+  });
+
+  it('breaks the chosen versions down by file, with a separate read per version set', async () => {
+    const files = {
+      rows: [{ version_id: 'v-id', traces: 2, loads: 3, file: { ordinal: 1, path: 'references/setup_guide.md' } }],
+      summary: { files_read: { loads_with_evidence: 3, unmanaged_reads: 1, dropped_reads: 0, unmatched_entries: 0, malformed_loads: 0 } },
+      next_cursor: null,
+    };
+    axios.get.mockResolvedValue({ data: { result: files } });
+    const { result, rerender } = renderHook(({ versionIds }) => useSkillRuntime('skill-a', { groupBy: 'file', versionIds }), { wrapper: wrapper(), initialProps: { versionIds: ['v-id'] } });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const [url, config] = axios.get.mock.calls[0];
+    expect(url).toBe('/model-hub/skills/usage/');
+    expect(config.params).toMatchObject({ resource_id: 'skill-a', group_by: 'file', version_ids: 'v-id' });
+    // File paths are values, so they reach the table exactly as published.
+    expect(result.current.data.rows).toEqual([{ versionId: 'v-id', traces: 2, loads: 3, file: { ordinal: 1, path: 'references/setup_guide.md' } }]);
+    expect(result.current.data.summary.filesRead).toEqual({ loadsWithEvidence: 3, unmanagedReads: 1, droppedReads: 0, unmatchedEntries: 0, malformedLoads: 0 });
+    rerender({ versionIds: ['v-id', 'v-other'] });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    expect(axios.get.mock.calls[1][1].params).toMatchObject({ group_by: 'file', version_ids: 'v-id,v-other' });
+  });
+
+  it('names the skill when it lists file picker values', async () => {
+    axios.get.mockResolvedValue({ data: { result: { values: [], next_cursor: null, truncated: false } } });
+    const { result } = renderHook(() => useRuntimeFilterValues({ projectId: 'project-a', field: 'skill.file', skillId: 'skill-a' }), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const [url, config] = axios.get.mock.calls[0];
+    expect(url).toBe('/model-hub/skills/filter-values/');
+    expect(config.params).toMatchObject({ project_id: 'project-a', field: 'skill.file', skill_id: 'skill-a' });
+  });
+
   it('fails with a typed code, and calls nothing, while the route is not served', async () => {
     routes.pending = true;
     const { result } = renderHook(() => useSkillRuntime('skill-a'), { wrapper: wrapper() });
@@ -169,6 +210,7 @@ describe('runtime paging boundaries', () => {
     ['skill', useSkillRuntime, 'skill-a'],
     ['context', useContextRuntime, 'context-a'],
     ['comparison', useSkillComparison, 'skill-a'],
+    ['context comparison', useContextComparison, 'context-a'],
   ])('keeps the %s bounds unchanged between pages', async (_kind, useRuntime, id) => {
     const { result, rerender } = renderHook(({ cursor }) => useRuntime(id, { cursor }), { initialProps: { cursor: undefined }, wrapper: wrapper() });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -208,5 +250,39 @@ describe('runtime paging boundaries', () => {
     await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
     expect(axios.get.mock.calls.at(-1)[1].params).toMatchObject({ cursor: 'page-two' });
     expect(axios.get.mock.calls.at(-1)[1].params).not.toHaveProperty('as_of');
+  });
+
+  it('reads the latest context release again after an executed release request, on the server clock, without as_of on any page', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
+    const { result, rerender } = renderHook(({ cursor }) => useContextComparison('context-a', { cursor }), { initialProps: { cursor: undefined }, wrapper: wrapper(client) });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toBeDefined();
+    axios.post.mockResolvedValue({ data: { result: { request_id: 'request', revision: 2, decision_id: 'decision', executed_at: '2026-12-02T10:00:00Z', name: 'context', subject_id: 'context-a', subject_kind: 'agent_context', previous_version: 3, currentness_at_action: {}, post_move_state: { label: 'production', version: 4, release_revision: 3, event_id: 'event' } } } });
+    const execute = renderHook(() => useExecuteReleaseRequest(), { wrapper: wrapper(client) });
+    await act(() => execute.result.current.mutateAsync({ requestId: 'request', revision: 2, expectedFingerprint: 'fingerprint', idempotencyKey: '00000000-0000-4000-8000-000000000001' }));
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    axios.get.mock.calls.forEach(([, config]) => {
+      expect(config.params).toMatchObject({ resource_id: 'context-a', kind: 'agent_context' });
+      expect(config.params).not.toHaveProperty('as_of');
+    });
+    rerender({ cursor: 'page-two' });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+    expect(axios.get.mock.calls.at(-1)[1].params).toMatchObject({ cursor: 'page-two' });
+    expect(axios.get.mock.calls.at(-1)[1].params).not.toHaveProperty('as_of');
+  });
+
+  it.each([
+    ['a skill', 'skill', 'context-a'],
+    ['another context', 'agent_context', 'context-b'],
+  ])('leaves this context comparison alone after executing a release request for %s', async (_subject, kind, subjectId) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
+    const { result } = renderHook(() => useContextComparison('context-a'), { wrapper: wrapper(client) });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    axios.post.mockResolvedValue({ data: { result: { request_id: 'request', revision: 2, decision_id: 'decision', executed_at: '2026-12-02T10:00:00Z', name: 'subject', subject_id: subjectId, subject_kind: kind, previous_version: 3, currentness_at_action: {}, post_move_state: { label: 'production', version: 4, release_revision: 3, event_id: 'event' } } } });
+    const execute = renderHook(() => useExecuteReleaseRequest(), { wrapper: wrapper(client) });
+    await act(() => execute.result.current.mutateAsync({ requestId: 'request', revision: 2, expectedFingerprint: 'fingerprint', idempotencyKey: '00000000-0000-4000-8000-000000000001' }));
+    // Give a would-be refetch the same chance to start as in the positive case.
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 50); }));
+    expect(axios.get).toHaveBeenCalledTimes(1);
   });
 });

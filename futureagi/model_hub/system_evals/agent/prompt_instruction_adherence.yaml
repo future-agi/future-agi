@@ -1,5 +1,6 @@
 eval_id: 21
 name: prompt_instruction_adherence
+display_name: "Prompt Instruction Adherence"
 description: Evaluates whether the output follows the prompt’s instructions and required format.
 criteria: "You are evaluating how well the output follows the specific instructions and format requirements in the prompt.\n\
   \n## Criteria\n\n1. Content requirements: Every topic, element, or section specified in the prompt must appear in the output.\n\

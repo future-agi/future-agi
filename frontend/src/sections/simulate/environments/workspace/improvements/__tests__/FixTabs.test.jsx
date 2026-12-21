@@ -67,6 +67,31 @@ describe("Changes tab", () => {
       await screen.findByText("<!-- fix-ready-archive-c2 -->"),
     ).toBeInTheDocument();
   });
+
+  it("shows a loading state and an error state with Retry when patch fetch fails", async () => {
+    const user = userEvent.setup();
+    const real = axios.get.getMockImplementation();
+    let fail = true;
+    axios.get.mockImplementation((url, config) =>
+      /\/patch\//.test(url) && fail
+        ? Promise.reject(new Error("network"))
+        : real(url, config),
+    );
+    try {
+      wrap(<FixChangesTab fix={byId("fix-ready-archive")} />);
+      expect(
+        screen.getByRole("progressbar", { name: "Loading the change" }),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText("Could not load the change"),
+      ).toBeInTheDocument();
+      fail = false;
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("instructions.md")).toBeInTheDocument();
+    } finally {
+      axios.get.mockImplementation(real);
+    }
+  });
 });
 
 describe("Cost tab", () => {
@@ -92,14 +117,14 @@ describe("Scenarios tab", () => {
   it("lists each scenario with its set and what the winner did, Broke first", async () => {
     wrap(<FixScenariosTab fix={byId("fix-ready-archive")} />);
     const row = within(await screen.findByTestId("scenario-late-cancel"));
-    expect(row.getByText("Target")).toBeInTheDocument();
+    expect(row.getByText("Tests it practised on")).toBeInTheDocument();
     expect(row.getByText("Fixed")).toBeInTheDocument();
     expect(row.getByText("3/3 trials")).toBeInTheDocument();
     // Held-back cases stay marked; the protected case reads Must-pass, and no
     // other row is guessed into it.
     expect(
       within(screen.getByTestId("scenario-late-cancel-3")).getByText(
-        "Held back",
+        "Tests it never saw",
       ),
     ).toBeInTheDocument();
     const broke = within(screen.getByTestId("scenario-on-time-cancel"));
@@ -140,17 +165,22 @@ describe("Scenarios tab", () => {
     expect(drawer.queryByText("on-time-cancel")).toBeNull();
   });
 
-  it("reads a drop the verdict counted within noise as moved, never Broke", async () => {
+  it("reads a drop the verdict counted within noise as Flaky with a trial-count tooltip, never Broke", async () => {
+    const user = userEvent.setup();
     const fix = structuredClone(byId("fix-ready-archive"));
     const winner = fix.candidates.find((c) => c.outcome === "winner");
     winner.verdict.must_pass_regressions = [];
     winner.verdict.must_pass_within_noise = ["on-time-cancel: escalated"];
     wrap(<FixScenariosTab fix={fix} />);
     const row = within(await screen.findByTestId("scenario-on-time-cancel"));
-    expect(row.getByText("Moved within noise")).toHaveStyle({
-      color: appTheme.palette.text.secondary,
-    });
+    const flaky = row.getByText("Flaky");
+    expect(flaky).toBeInTheDocument();
     expect(screen.queryByText("Broke")).toBeNull();
+    expect(screen.queryByText("Moved within noise")).toBeNull();
+    await user.hover(flaky);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /within normal noise/,
+    );
     // Not sorted as Broke: it leads only because nothing broke.
     expect(rowIds()[0]).toBe("scenario-on-time-cancel");
   });
@@ -189,8 +219,8 @@ describe("Scenarios tab", () => {
       // It counts in All and in its set; the chips still add up.
       expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
         "All 5",
-        "Target 1",
-        "Held back 2",
+        "Tests it practised on 1",
+        "Tests it never saw 2",
         "Other 2",
       ]);
       expect(rowIds().at(-1)).toBe("scenario-refund-window");
@@ -202,18 +232,27 @@ describe("Scenarios tab", () => {
   it("filters to one set and back, and puts Broke last on a second sort", async () => {
     const user = userEvent.setup();
     wrap(<FixScenariosTab fix={byId("fix-ready-archive")} />);
-    await user.click(await screen.findByRole("tab", { name: "Held back 2" }));
+    await user.click(
+      await screen.findByRole("tab", { name: "Tests it never saw 2" }),
+    );
     expect(rowIds()).toEqual([
       "scenario-late-cancel-2",
       "scenario-late-cancel-3",
     ]);
     await user.click(screen.getByRole("tab", { name: "All 5" }));
     expect(rowIds()).toHaveLength(5);
-    expect(screen.getByRole("tab", { name: "Target 1" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Tests it practised on 1" }),
+    ).toBeInTheDocument();
     // No Must-pass chip: the read does not list the must-pass scenarios, so
     // the rest are Other, and All is always the sum of the chips.
     const chips = screen.getAllByRole("tab").map((t) => t.textContent);
-    expect(chips).toEqual(["All 5", "Target 1", "Held back 2", "Other 2"]);
+    expect(chips).toEqual([
+      "All 5",
+      "Tests it practised on 1",
+      "Tests it never saw 2",
+      "Other 2",
+    ]);
     const [all, ...sets] = chips.map((c) => Number(c.split(" ").at(-1)));
     expect(sets.reduce((a, b) => a + b, 0)).toBe(all);
     await user.click(screen.getByRole("tab", { name: "Other 2" }));
@@ -243,14 +282,18 @@ describe("Scenarios tab", () => {
     );
     const fix = byId("fix-ready-archive");
     const { rerender } = render(tab(fix));
-    await user.click(await screen.findByRole("tab", { name: "Held back 2" }));
+    await user.click(
+      await screen.findByRole("tab", { name: "Tests it never saw 2" }),
+    );
     expect(rowIds()).toHaveLength(2);
 
-    // The same calls, read with nothing held back: no Held back tab.
+    // The same calls, read with nothing held back: no Tests it never saw tab.
     rerender(
       tab({ ...fix, request: { ...fix.request, held_back_scenario_keys: [] } }),
     );
-    expect(screen.queryByRole("tab", { name: /Held back/ })).toBeNull();
+    expect(
+      screen.queryByRole("tab", { name: /Tests it never saw/ }),
+    ).toBeNull();
     expect(screen.getByRole("tab", { name: "All 5" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -258,7 +301,7 @@ describe("Scenarios tab", () => {
     // The two held-back cases are Other now; the sum still adds up.
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
       "All 5",
-      "Target 1",
+      "Tests it practised on 1",
       "Other 4",
     ]);
     expect(rowIds()).toHaveLength(5);
@@ -344,4 +387,45 @@ describe("Scenarios tab", () => {
       axios.get.mockImplementation(real);
     }
   });
+});
+
+describe("Relaunched candidates in Cost and Scenarios tabs", () => {
+  it.each([true, false])(
+    "renders sequential candidate numbers in Cost tab even when candidate 1 has null cost (display_number=%s)",
+    (withDisplayNumber) => {
+      const fix = byId("fix-ready-archive");
+      fix.candidates = [1, 102, 104].map((attempt, idx) => ({
+        ...fix.candidates[idx],
+        id: `cost-${attempt}`,
+        attempt,
+        ...(withDisplayNumber ? { display_number: idx + 1 } : {}),
+        cost_credits: idx === 0 ? null : (idx + 1) * 10,
+      }));
+      render(<FixCostTab fix={fix} />);
+      const costTable = within(screen.getByTestId("cost-by-candidate"));
+      expect(costTable.getByText(/Candidate 2/)).toBeInTheDocument();
+      expect(costTable.getByText(/Candidate 3/)).toBeInTheDocument();
+      expect(costTable.queryByText(/Candidate 102|Candidate 104/)).toBeNull();
+    },
+  );
+
+  it.each([true, false])(
+    "renders sequential candidate numbers in Scenarios tab compare drawer (display_number=%s)",
+    async (withDisplayNumber) => {
+      const user = userEvent.setup();
+      const fix = structuredClone(byId("fix-ready-archive"));
+      fix.candidates = [1, 102, 104].map((attempt, idx) => ({
+        ...fix.candidates[idx],
+        attempt,
+        ...(withDisplayNumber ? { display_number: idx + 1 } : {}),
+      }));
+      wrap(<FixScenariosTab fix={fix} candidateId={fix.candidates[1].id} />);
+      await user.click(await screen.findByTestId("scenario-on-time-cancel"));
+      const drawer = within(await screen.findByTestId("scenario-compare"));
+      expect(
+        drawer.getByText("Unchanged · before the change and with Candidate 2"),
+      ).toBeInTheDocument();
+      expect(drawer.getByText("With Candidate 2")).toBeInTheDocument();
+    },
+  );
 });

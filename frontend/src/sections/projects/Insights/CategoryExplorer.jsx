@@ -5,6 +5,7 @@ import {
   Box,
   Button,
   CircularProgress,
+  Divider,
   IconButton,
   ListItemIcon,
   ListItemText,
@@ -27,11 +28,17 @@ import { useNavigate } from "react-router";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import {
+  HUB_TARGET,
   askLink,
   insightsReportLink,
 } from "src/sections/projects/observeHandoff";
 import { UNITS, unitWord } from "src/sections/projects/observePopulation";
+import {
+  CategoryTracking,
+  TrackCategoryMenuItem,
+} from "src/sections/topics/explore/track/TrackCategoryMenuItem";
 import { CitationChip, EvidenceQuote } from "./Citation";
 import { UNITS_PAGE, collectRunUnits, useRunUnits } from "./insightsApi";
 import { isMutedCategory, sortCategoryTree } from "./insightsDistribution";
@@ -134,7 +141,7 @@ function TreeItem({
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={16}
+                width={14}
               />
             </IconButton>
           )}
@@ -255,7 +262,7 @@ function Kpi({ label, value, compare, tone }) {
         color="text.secondary"
         component="div"
         noWrap
-        sx={{ lineHeight: "16px" }}
+        sx={{ lineHeight: "14px" }}
       >
         {label}
       </Typography>
@@ -266,7 +273,7 @@ function Kpi({ label, value, compare, tone }) {
           fontWeight: 600,
           fontVariantNumeric: "tabular-nums",
           color: tone ? toneColor(theme, tone) : "text.primary",
-          lineHeight: "20px",
+          lineHeight: "18px",
         }}
       >
         {value}
@@ -480,7 +487,7 @@ function NotableSentences({ notes }) {
                 icon={
                   higher ? "solar:arrow-up-linear" : "solar:arrow-down-linear"
                 }
-                width={14}
+                width={13}
                 sx={{
                   mt: "3px",
                   flexShrink: 0,
@@ -608,7 +615,7 @@ function Pager({ offset, count, total, onOffset }) {
         disabled={offset === 0}
         onClick={() => onOffset(Math.max(0, offset - UNITS_PAGE))}
       >
-        <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+        <Iconify icon="solar:alt-arrow-left-linear" width={16} />
       </IconButton>
       <IconButton
         size="small"
@@ -616,7 +623,7 @@ function Pager({ offset, count, total, onOffset }) {
         disabled={last >= total}
         onClick={() => onOffset(offset + UNITS_PAGE)}
       >
-        <Iconify icon="solar:alt-arrow-right-linear" width={18} />
+        <Iconify icon="solar:alt-arrow-right-linear" width={16} />
       </IconButton>
     </Stack>
   );
@@ -854,7 +861,7 @@ function ItemsTable({ units, unit, onOpen }) {
                 <Iconify
                   className="go"
                   icon="solar:arrow-right-up-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled", mt: "10px" }}
                 />
               </TableCell>
@@ -874,8 +881,16 @@ ItemsTable.propTypes = {
 
 // ─── Explorer ───────────────────────────────────────────────────────────────
 
-function MoreMenu({ disabled, busy, onPatterns, onGrid, canGrid }) {
+function MoreMenu({
+  disabled,
+  busy,
+  onPatterns,
+  onGrid,
+  canGrid,
+  track = null,
+}) {
   const [anchor, setAnchor] = useState(null);
+  const close = () => setAnchor(null);
   return (
     <>
       <IconButton
@@ -888,7 +903,7 @@ function MoreMenu({ disabled, busy, onPatterns, onGrid, canGrid }) {
         {busy ? (
           <CircularProgress size={16} thickness={5} />
         ) : (
-          <Iconify icon="solar:menu-dots-bold" width={18} />
+          <Iconify icon="solar:menu-dots-bold" width={16} />
         )}
       </IconButton>
       <Menu
@@ -905,7 +920,7 @@ function MoreMenu({ disabled, busy, onPatterns, onGrid, canGrid }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:structure-linear" width={18} />
+            <Iconify icon="solar:structure-linear" width={16} />
           </ListItemIcon>
           <ListItemText
             primary="Find patterns inside"
@@ -921,7 +936,7 @@ function MoreMenu({ disabled, busy, onPatterns, onGrid, canGrid }) {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:list-linear" width={18} />
+              <Iconify icon="solar:list-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               primary="Open all in grid"
@@ -929,6 +944,22 @@ function MoreMenu({ disabled, busy, onPatterns, onGrid, canGrid }) {
               secondaryTypographyProps={{ variant: "caption" }}
             />
           </MenuItem>
+        )}
+        {track && <Divider />}
+        {track && (
+          <TrackCategoryMenuItem
+            projectId={track.projectId}
+            config={{ id: track.reportId }}
+            run={track.run}
+            category={track.category}
+            lensId={track.tracking.lensId}
+            lensName={track.tracking.lensName}
+            unitOne={track.tracking.unitOne}
+            tracked={
+              track.tracking.byCategory.get(String(track.category.id)) || null
+            }
+            onClose={close}
+          />
         )}
       </Menu>
     </>
@@ -941,6 +972,9 @@ MoreMenu.propTypes = {
   onPatterns: PropTypes.func.isRequired,
   onGrid: PropTypes.func.isRequired,
   canGrid: PropTypes.bool,
+  // Track the category as a topic: {projectId, reportId, run, category,
+  // tracking}, while Topics can take it.
+  track: PropTypes.object,
 };
 
 /**
@@ -950,12 +984,16 @@ MoreMenu.propTypes = {
  */
 export default function CategoryExplorer({
   categoryId,
+  reportId,
   reportName,
   run,
   lens,
+  reportLens,
   onBack,
 }) {
   const navigate = useNavigate();
+  const { inHub } = useInsightsHub();
+  const handoff = inHub ? { target: HUB_TARGET } : undefined;
   const report = useReport();
   const category = report.categoriesById.get(categoryId);
   const parent = category?.parent_id
@@ -984,7 +1022,7 @@ export default function CategoryExplorer({
           size="small"
           color="inherit"
           onClick={onBack}
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
         >
           Back to report
         </Button>
@@ -1005,35 +1043,43 @@ export default function CategoryExplorer({
   // moved to now).
   const measure = () =>
     navigate(
-      askLink(report.projectId, {
-        ...askSeed(run.scope, unit),
-        unit,
-        source: `the report “${reportName}”`,
-        questions: [
-          {
-            question:
-              `Is this an example of “${category.name}”? ${category.description || ""}`.trim(),
-            answerType: "yes_no",
-          },
-        ],
-      }),
+      askLink(
+        report.projectId,
+        {
+          ...askSeed(run.scope, unit),
+          unit,
+          source: `the report “${reportName}”`,
+          questions: [
+            {
+              question:
+                `Is this an example of “${category.name}”? ${category.description || ""}`.trim(),
+              answerType: "yes_no",
+            },
+          ],
+        },
+        handoff,
+      ),
     );
 
   const findPatterns = () =>
     collecting.run(async (signal) => {
       const all = await collectRunUnits(run.id, params, signal);
       navigate(
-        insightsReportLink(report.projectId, {
-          unit,
-          population: all.map((row) => ({
-            id: row.unit_id,
-            time: row.time || "",
-            user_id: row.user_id || "",
-          })),
-          question: `Within “${category.name}”, what distinct patterns are there and what causes them?`,
-          label: `${category.name} · ${reportName}`,
-          source: reportName,
-        }),
+        insightsReportLink(
+          report.projectId,
+          {
+            unit,
+            population: all.map((row) => ({
+              id: row.unit_id,
+              time: row.time || "",
+              user_id: row.user_id || "",
+            })),
+            question: `Within “${category.name}”, what distinct patterns are there and what causes them?`,
+            label: `${category.name} · ${reportName}`,
+            source: reportName,
+          },
+          handoff,
+        ),
       );
       return all.length;
     });
@@ -1071,7 +1117,7 @@ export default function CategoryExplorer({
           size="small"
           color="inherit"
           onClick={onBack}
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
           sx={{ mb: 1.5, color: "text.secondary" }}
         >
           Back to report
@@ -1261,7 +1307,7 @@ export default function CategoryExplorer({
               size="small"
               variant="outlined"
               startIcon={
-                <Iconify icon="solar:magic-stick-3-linear" width={16} />
+                <Iconify icon="solar:magic-stick-3-linear" width={14} />
               }
               endIcon={askDenied ? <EnterpriseMark compact /> : undefined}
               onClick={measure}
@@ -1269,13 +1315,30 @@ export default function CategoryExplorer({
               Measure with Jev
             </Button>
           </Tooltip>
-          <MoreMenu
-            disabled={!stats.count || collecting.state.status === "busy"}
-            busy={collecting.state.status === "busy"}
-            onPatterns={findPatterns}
-            onGrid={openGrid}
-            canGrid={unit !== "users"}
-          />
+          <CategoryTracking
+            projectId={report.projectId}
+            configId={reportId}
+            reportLens={reportLens || lens}
+          >
+            {(tracking) => (
+              <MoreMenu
+                disabled={!stats.count || collecting.state.status === "busy"}
+                busy={collecting.state.status === "busy"}
+                onPatterns={findPatterns}
+                onGrid={openGrid}
+                canGrid={unit !== "users"}
+                track={
+                  tracking && {
+                    projectId: report.projectId,
+                    reportId,
+                    run,
+                    category,
+                    tracking,
+                  }
+                }
+              />
+            )}
+          </CategoryTracking>
         </Stack>
         {collecting.state.status === "error" && (
           <Alert severity="error" onClose={collecting.reset} sx={{ mb: 1.25 }}>
@@ -1336,8 +1399,12 @@ export default function CategoryExplorer({
 
 CategoryExplorer.propTypes = {
   categoryId: PropTypes.string.isRequired,
+  // The report (its config id), whose categories can be tracked as topics.
+  reportId: PropTypes.string,
   reportName: PropTypes.string,
   run: PropTypes.object.isRequired,
   lens: PropTypes.string,
+  // The report's lens: the Topics lens a tracked category goes to.
+  reportLens: PropTypes.string,
   onBack: PropTypes.func.isRequired,
 };

@@ -1,0 +1,729 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.ziphq.com/reference/introduction",
+    "sha256": "57827442c86d3f679383dfc83f1cbe3b842f8ee234afd0b9a077adb3b9831e0a"
+  },
+  "tools": [
+    {
+      "name": "list_zip_requests",
+      "title": "List Zip Procurement zip requests",
+      "description": "Retrieve a paginated list of zip requests from Zip Procurement.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "IN_REVIEW/APPROVED/CANCELLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zip requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zip_request",
+      "title": "Get Zip Procurement zip request",
+      "description": "Fetch full details for one Zip Procurement zip request by zip_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/requests/{zip_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "IN_REVIEW/APPROVED/CANCELLED"
+          },
+          "zip_request_id": {
+            "type": "string",
+            "description": "Zip Procurement zip request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "zip_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_zip_requests",
+      "title": "Search Zip Procurement zip requests",
+      "description": "Search and filter Zip Procurement zip requests by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/requests/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "IN_REVIEW/APPROVED/CANCELLED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for zip requests"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zip_request",
+      "title": "Create Zip Procurement zip request",
+      "description": "Create a new zip request record in Zip Procurement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "IN_REVIEW/APPROVED/CANCELLED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Purchase request title"
+          },
+          "requester_email": {
+            "type": "string",
+            "description": "Employee requester email"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Estimated spend USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "name",
+          "requester_email",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zip_request",
+      "title": "Update Zip Procurement zip request",
+      "description": "Update fields on an existing Zip Procurement zip request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/requests/{zip_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "IN_REVIEW/APPROVED/CANCELLED"
+          },
+          "zip_request_id": {
+            "type": "string",
+            "description": "Zip Procurement zip request identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Purchase request title"
+          },
+          "requester_email": {
+            "type": "string",
+            "description": "Employee requester email"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Estimated spend USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "zip_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zip_vendors",
+      "title": "List Zip Procurement zip vendors",
+      "description": "Retrieve a paginated list of zip vendors from Zip Procurement.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE/PENDING"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zip vendors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zip_vendor",
+      "title": "Get Zip Procurement zip vendor",
+      "description": "Fetch full details for one Zip Procurement zip vendor by zip_vendor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vendors/{zip_vendor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE/PENDING"
+          },
+          "zip_vendor_id": {
+            "type": "string",
+            "description": "Zip Procurement zip vendor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "zip_vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zip_vendor",
+      "title": "Create Zip Procurement zip vendor",
+      "description": "Create a new zip vendor record in Zip Procurement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE/PENDING"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vendor company name"
+          },
+          "website": {
+            "type": "string",
+            "description": "Vendor URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zip_vendor",
+      "title": "Update Zip Procurement zip vendor",
+      "description": "Update fields on an existing Zip Procurement zip vendor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/vendors/{zip_vendor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE/PENDING"
+          },
+          "zip_vendor_id": {
+            "type": "string",
+            "description": "Zip Procurement zip vendor identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vendor company name"
+          },
+          "website": {
+            "type": "string",
+            "description": "Vendor URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "zip_vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zip_agreements",
+      "title": "List Zip Procurement zip agreements",
+      "description": "Retrieve a paginated list of zip agreements from Zip Procurement.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auto_renew": {
+            "type": "boolean",
+            "description": "Filter auto-renewals"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zip agreements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zip_agreement",
+      "title": "Get Zip Procurement zip agreement",
+      "description": "Fetch full details for one Zip Procurement zip agreement by zip_agreement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/agreements/{zip_agreement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auto_renew": {
+            "type": "boolean",
+            "description": "Filter auto-renewals"
+          },
+          "zip_agreement_id": {
+            "type": "string",
+            "description": "Zip Procurement zip agreement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "zip_agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zip_agreement",
+      "title": "Create Zip Procurement zip agreement",
+      "description": "Create a new zip agreement record in Zip Procurement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auto_renew": {
+            "type": "boolean",
+            "description": "Filter auto-renewals"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "Zip vendor UUID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Term start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Renewal end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "vendor_id",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zip_agreement",
+      "title": "Update Zip Procurement zip agreement",
+      "description": "Update fields on an existing Zip Procurement zip agreement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/agreements/{zip_agreement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auto_renew": {
+            "type": "boolean",
+            "description": "Filter auto-renewals"
+          },
+          "zip_agreement_id": {
+            "type": "string",
+            "description": "Zip Procurement zip agreement identifier"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "Zip vendor UUID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Term start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Renewal end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "zip_agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zip_po_records",
+      "title": "List Zip Procurement zip po records",
+      "description": "Retrieve a paginated list of zip po records from Zip Procurement.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/purchase_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zip po records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zip_po_record",
+      "title": "Get Zip Procurement zip po record",
+      "description": "Fetch full details for one Zip Procurement zip po record by zip_po_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/purchase_orders/{zip_po_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "zip_po_record_id": {
+            "type": "string",
+            "description": "Zip Procurement zip po record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "zip_po_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_zip_po_records",
+      "title": "Search Zip Procurement zip po records",
+      "description": "Search and filter Zip Procurement zip po records by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/purchase_orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for zip po records"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_zip_step",
+      "title": "Complete Zip Approval Step",
+      "description": "Approve an assigned security, legal, or finance review task in Zip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/approvals/{approval_id}/complete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "description": "Zip approval UUID"
+          },
+          "decision": {
+            "type": "string",
+            "description": "APPROVED or REJECTED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "approval_id",
+          "decision"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_zip_request",
+      "title": "Cancel Zip Intake Request",
+      "description": "Cancel an open Zip procurement intake workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/requests/{request_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Zip request UUID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Cancellation note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ziphq.com",
+        "required": [
+          "request_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

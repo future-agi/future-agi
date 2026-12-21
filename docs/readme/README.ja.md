@@ -99,11 +99,11 @@ cd future-agi
 <b>2. SDK をインストールし、キーを設定します。</b>
 
 ```bash
-pip install -U fi-instrumentation-otel traceai-openai openai
+pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
 export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
 export OPENAI_API_KEY="<your OpenAI key>"
 # セルフホストの場合のみ：トレースを自分の環境のコレクターに送信
-export FI_BASE_URL="http://localhost:4318"
+export FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"
 ```
 
 <b>3. 自動トレースを有効にしてアプリを実行します。</b> コードにトレース用のインポートは不要です。`fi-instrument` 経由で起動すると、対応する traceAI パッケージがインストールされているライブラリがトレースされます：
@@ -351,7 +351,7 @@ Future AGI はオープンなインターフェースを使うので、既存の
 
 ### テレメトリ
 
-セルフホスト環境では、デプロイに関するテレメトリの送信が<b>デフォルトで有効です</b>。初回登録時に、<b>その環境の所有者、管理者、スタッフの各アカウントのメールアドレスとメールドメイン</b>を 1 回送信し、その後は利用回数を定期的に送信します。<b>トレース、プロンプト、モデルの生成結果、データセット、API キーを送信することはありません。</b> 無効にするには、`./bin/install --no-telemetry` でインストールするか、`.env` に `FUTURE_AGI_TELEMETRY_DISABLED=true` を設定してください（Helm では `config.telemetry=false`）。無効にしても、メールアドレスを含まない登録リクエストを 1 回送信します。何も送信しないようにするには、`api.futureagi.com` をブロックしてください。[テレメトリと外部接続](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)には、送信する正確な内容とすべての外部接続先を記載しています。
+デプロイに関するテレメトリは<b>デフォルトで無効です</b>。セルフホスト環境は何も送信せず、登録リクエストも送りません。有効にするには、`.env` に `FUTURE_AGI_ANALYTICS=true` と `FUTURE_AGI_TELEMETRY_DISABLED=false` を設定してください（Helm では `config.telemetry=true`）。有効にすると、インスタンス ID、バージョン、デプロイの種類を含む登録を 1 回送信し、その後は利用回数と、内容を含まない利用イベント（サインイン、API キーの作成、ルート・メソッド・ステータス・所要時間を含む API リクエストなど）を仮名化した ID で定期的に送信します。<b>所有者、管理者、スタッフの各アカウントのメールアドレスとメールドメイン</b>は、別途 `FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true`（Helm では `config.telemetryShareAdminEmails=true`）を設定した場合にだけ追加されます。<b>トレース、プロンプト、モデルの生成結果、データセット、API キーを送信することはありません。</b> 無効にするには、`./bin/install --no-telemetry` でインストールするか、`.env` に `FUTURE_AGI_TELEMETRY_DISABLED=true` または `DO_NOT_TRACK=1` を設定してください（Helm では `config.telemetry=false`）。このとき何も送信されません。ライセンスはこの設定の対象外です。マネージドモデル（Turing、Falcon AI、Protect）を使うと、ライセンス認証のためにインスタンス ID とバージョンを送信します。Enterprise ライセンスキーを設定した環境は、`FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true` でない限り、毎日ライセンスのハートビートを送信します。[テレメトリと外部接続](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)には、送信する正確な内容とすべての外部接続先を記載しています。
 
 ## サポート
 

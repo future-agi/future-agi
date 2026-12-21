@@ -113,6 +113,7 @@ describe("ConnectedAgentsView", () => {
       "Modality",
       "Source",
       "Versions",
+      "Tracing project",
       "Used in",
       "Last updated",
       "Connected on",
@@ -137,6 +138,10 @@ describe("ConnectedAgentsView", () => {
     );
     expect(screen.getByText("7 environments")).toBeInTheDocument();
     expect(screen.getByText("ride-voice-agent")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "uber-voice-prod" }),
+    ).toHaveAttribute("href", "/dashboard/observe/proj-uber-01/llm-tracing");
+    expect(screen.getAllByText("Not linked").length).toBeGreaterThan(0);
     // One-line rows: the description isn't a second line.
     expect(
       screen.queryByText("Inbound phone support for an online storefront"),
@@ -175,6 +180,17 @@ describe("ConnectedAgentsView", () => {
     renderView();
     fireEvent.click(await screen.findByText("Clinic receptionist"));
     expect(currentLocation.pathname).toBe("/dashboard/agents/connected/ca-03");
+  });
+
+  it("opens the linked tracing project without triggering row navigation", async () => {
+    renderView();
+    const projectLink = await screen.findByRole("link", {
+      name: "uber-voice-prod",
+    });
+    fireEvent.click(projectLink);
+    expect(currentLocation.pathname).toBe(
+      "/dashboard/observe/proj-uber-01/llm-tracing",
+    );
   });
 
   it("asks the server for the next page", async () => {

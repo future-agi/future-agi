@@ -452,6 +452,157 @@ def test_user_numbered_page_carries_no_page_wall():
     assert payload["table"] == []
 
 
+def test_user_numbered_candidate_wall_setting_is_a_generous_runaway_stop():
+    """The cap stops runaways only, never a slow page that returns today.
+
+    A 14-day numbered page on the largest tenant measured 38-41 s and returns
+    today, so the wall cannot be configured below 60 s, defaults to 120 s, and
+    is its own setting rather than the 30 s analytics wall.
+    """
+    from tracer.services.users_list_manager import USER_LIST_NUMBERED_CANDIDATE_WALL_MS
+
+    name = "USER_LIST_NUMBERED_CANDIDATE_WALL_MS"
+    spec = INTERACTIVE_READ_SETTING_SPECS[name]
+    assert (spec.default, spec.minimum, spec.maximum) == (120_000, 60_000, 180_000)
+    assert spec.parse(name) == 120_000
+    assert spec.parse(name, "") == 120_000
+    assert spec.parse(name, "60000") == 60_000
+    assert spec.parse(name, "180000") == 180_000
+    for invalid in ("59999", "180001", "30000", "1.5", True):
+        with pytest.raises(ValueError, match=name):
+            spec.parse(name, invalid)
+    assert USER_LIST_NUMBERED_CANDIDATE_WALL_MS == getattr(settings, name)
+    assert (
+        USER_LIST_NUMBERED_CANDIDATE_WALL_MS
+        > settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+    )
+
+
+def test_user_numbered_candidate_statements_carry_their_own_wall_as_a_cap():
+    """A numbered page's whole-window statements are stopped by the server.
+
+    No deadline reaches ``_fetch_rows`` on a numbered page, so its seeded
+    survivor map and its candidate page used to run with
+    ``max_execution_time`` 0: on a large project the candidate page read on
+    for minutes after the client had given up. Both now ask the server to
+    stop at what is left of the Users numbered-candidate wall, which leaves
+    a statement that finishes in 41 s untouched. The presence probe carries
+    no cap, and every statement keeps its ``timeout_ms`` and settings.
+    """
+    from tracer.services import users_list_manager
+    from tracer.services.clickhouse.query_builders.user_list import (
+        SEEDED_REMAP_PAIR_CAP,
+    )
+    from tracer.services.clickhouse.v2.query_builders.user_list import (
+        UserListQueryBuilderV2,
+    )
+    from tracer.services.users_list_manager import (
+        USER_LIST_NUMBERED_CANDIDATE_WALL_MS,
+        _page_read_settings,
+        _read_settings,
+    )
+
+    manager = _manager()
+    sent: list[tuple[str, dict]] = []
+
+    class _Service:
+        def execute_ch_query(self, query, params=None, **kwargs):
+            sent.append((query, kwargs))
+            if "has_physical_user_span" in query:
+                return SimpleNamespace(data=[{"has_physical_user_span": 1}])
+            return SimpleNamespace(data=[])
+
+    with (
+        mock.patch.object(users_list_manager, "V2AnalyticsQueryService", _Service),
+        mock.patch.object(
+            UserListQueryBuilderV2,
+            "format_rows",
+            return_value={"table": [], "total_count": 0},
+        ),
+    ):
+        manager._fetch_rows(limit=25, offset=0, deadline=None)
+
+    wall_ms = settings.USER_LIST_NUMBERED_CANDIDATE_WALL_MS
+    assert USER_LIST_NUMBERED_CANDIDATE_WALL_MS == wall_ms
+    # The presence probe, the seeded survivor map, the candidate page.
+    assert len(sent) == 3
+    (presence_sql, presence), (pairs_sql, pairs), (candidate_sql, candidate) = sent
+    assert "has_physical_user_span" in presence_sql
+    assert "WHERE survivor_id != any_id" in pairs_sql
+    assert "has_physical_user_span" not in candidate_sql
+    assert "server_execution_cap_ms" not in presence
+    assert presence["timeout_ms"] is None
+    assert presence["settings"] == _read_settings(max_result_rows=1)
+    for kwargs in (pairs, candidate):
+        cap = kwargs["server_execution_cap_ms"]
+        assert type(cap) is int
+        assert 0 < cap <= USER_LIST_NUMBERED_CANDIDATE_WALL_MS
+        # A page that finishes in 41 s today is not stopped by the server.
+        assert cap > 41_000
+        assert kwargs["timeout_ms"] is None
+    assert pairs["settings"] == _page_read_settings(
+        max_result_rows=SEEDED_REMAP_PAIR_CAP + 1
+    )
+    assert candidate["settings"] == _read_settings(max_result_rows=25)
+
+
+def test_user_numbered_candidate_server_stop_is_the_typed_read_budget_error(
+    monkeypatch,
+):
+    """ClickHouse code 159 on the candidate page is ``ReadDeadlineExceeded``.
+
+    The cap reaches the native driver as ``max_execution_time`` with
+    ``timeout_overflow_mode=throw`` on the survivor map and the candidate
+    page, not on the presence probe, and the server's stop surfaces as the
+    typed read-budget error the Users view answers with its sanitized 503,
+    never the driver's own exception.
+    """
+    from clickhouse_driver.errors import ErrorCodes, ServerException
+
+    from tracer.services import users_list_manager
+    from tracer.services.clickhouse.client import ClickHouseClient
+    from tracer.services.clickhouse.query_service import AnalyticsQueryService
+    from tracer.services.users_list_manager import USER_LIST_NUMBERED_CANDIDATE_WALL_MS
+
+    client = ClickHouseClient(host="localhost", port=19999, pool_size=1)
+    sent: list[tuple[str, dict]] = []
+
+    def execute(query, *args, **kwargs):
+        sent.append((query, kwargs["settings"]))
+        if "has_physical_user_span" in query:
+            return [(1,)], [("has_physical_user_span", "UInt8")]
+        if "WHERE survivor_id != any_id" in query:
+            return [], [("any_id", "String"), ("survivor_id", "String")]
+        raise ServerException(
+            "private candidate SQL timed out", code=ErrorCodes.TIMEOUT_EXCEEDED
+        )
+
+    native = mock.Mock()
+    native.execute.side_effect = execute
+    monkeypatch.setattr(client, "_get_client", lambda: native)
+    monkeypatch.setattr(client, "_return_client", mock.Mock())
+    monkeypatch.setattr(
+        users_list_manager,
+        "V2AnalyticsQueryService",
+        lambda: AnalyticsQueryService(ch_client=client),
+    )
+
+    with pytest.raises(ReadDeadlineExceeded) as raised:
+        _manager().list_payload(page_size=25, current_page=0)
+
+    assert isinstance(raised.value.__cause__, ServerException)
+    assert "private candidate SQL" not in str(raised.value)
+    assert len(sent) == 3
+    (_, presence), (_, pairs), (_, candidate) = sent
+    assert presence["max_execution_time"] == 0
+    cap_seconds = USER_LIST_NUMBERED_CANDIDATE_WALL_MS / 1000
+    for statement in (pairs, candidate):
+        assert 41 < statement["max_execution_time"] <= cap_seconds
+        assert statement["timeout_overflow_mode"] == "throw"
+    assert client._read_admission.acquire(blocking=False)
+    client._read_admission.release()
+
+
 def test_user_export_opts_out_of_the_page_wall_and_fills_its_page():
     from tracer.services import users_list_manager
     from tracer.services.users_list_manager import USER_EXPORT_PAGE_SIZE
@@ -637,7 +788,8 @@ def test_user_refill_candidate_statements_carry_the_page_wall_as_a_server_cap(
             window_end=END,
         )
 
-    assert len(sent) == 2
+    # The seeded page's survivor map, the candidate statement, its survivors.
+    assert len(sent) == 3
     for kwargs in sent:
         if refill:
             assert 0 < kwargs["timeout_ms"] <= 5_000

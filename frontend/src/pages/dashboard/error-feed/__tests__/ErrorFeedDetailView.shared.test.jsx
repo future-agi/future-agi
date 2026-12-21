@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("src/api/errorFeed/error-feed", () => ({
+  useErrorFeedList: () => ({ data: { data: [] }, isLoading: false }),
   useErrorFeedRedirect: mocks.useErrorFeedRedirect,
   useErrorFeedDetail: mocks.useErrorFeedDetail,
   useUpdateErrorFeedIssue: () => ({ mutate: vi.fn(), isPending: false }),
@@ -114,5 +115,32 @@ describe("ErrorFeedDetailView on a shared issue", () => {
     await userEvent.click(screen.getByRole("tab", { name: /root cause/i }));
 
     expect(screen.getByText("analysis tab")).toBeInTheDocument();
+  });
+
+  it("renders ReopenedBanner read-only without Fix again on a shared reopened issue", () => {
+    render(
+      <SharedIssueContext.Provider
+        value={{
+          ...sharedWith(null),
+          issue: {
+            row: {
+              ...row,
+              project_id: "proj-1",
+              status: "reopened",
+              status_origin: "system",
+              status_changed_at: new Date(
+                Date.now() - 10 * 60_000,
+              ).toISOString(),
+            },
+            rca: null,
+          },
+        }}
+      >
+        <ErrorFeedDetailView />
+      </SharedIssueContext.Provider>,
+    );
+
+    expect(screen.getByTestId("reopened-banner")).toBeInTheDocument();
+    expect(screen.queryByTestId("reopened-fix-again")).not.toBeInTheDocument();
   });
 });

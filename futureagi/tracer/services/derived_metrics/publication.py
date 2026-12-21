@@ -351,12 +351,21 @@ class ClickHousePublicationStore:
         return list(row)
 
     def freeze_select(
-        self, table, sql, params, *, key_columns=(), row_limit=MAX_BATCH_ROWS
+        self,
+        table,
+        sql,
+        params,
+        *,
+        key_columns=(),
+        row_limit=MAX_BATCH_ROWS,
+        byte_paged=False,
     ):
         """Serialize a bounded, deterministically ordered SELECT on this shard.
 
         formatRowNoNewline MUST NOT be used: it removes the final byte of a
         RowBinary record, not just text newlines. formatRow is lossless.
+        ``byte_paged`` also truncates an ordinary page by bytes on the server,
+        to the checkpoint transport size and never above MAX_BATCH_BYTES.
         """
         # Computed SELECTs can infer e.g. Int64 rather than UInt8, empty maps,
         # or DateTime64(9) rather than (6). Serialize the PHYSICAL types exactly.
@@ -374,7 +383,13 @@ class ClickHousePublicationStore:
             f"{table.version_column} AS encoded_version FROM ({sql}) "
             f"ORDER BY {table.version_column} LIMIT %(pub_limit)s"
         )
+        page_bytes = MAX_BATCH_BYTES
         if row_limit == MAX_COMPACTION_ROWS:
+            page_bytes = MAX_COMPACTION_BYTES
+        elif byte_paged:
+            # A full 16 MiB page exceeds the INSERT statement memory cap.
+            page_bytes = min(MAX_COMPACTION_BYTES, MAX_BATCH_BYTES)
+        if row_limit == MAX_COMPACTION_ROWS or byte_paged:
             # Truncate by bytes on the server, BEFORE transporting the payload.
             # Keep an oversized first record so FrozenRows fails closed instead
             # of mistaking an indivisible oversize key for an empty range.
@@ -387,13 +402,7 @@ class ClickHousePublicationStore:
             )
         rows = self.execute(
             f"SELECT encoded{keys} FROM ({encoded}) ORDER BY encoded_version",
-            {
-                **params,
-                "pub_limit": row_limit,
-                "pub_bytes": MAX_COMPACTION_BYTES
-                if row_limit == MAX_COMPACTION_ROWS
-                else MAX_BATCH_BYTES,
-            },
+            {**params, "pub_limit": row_limit, "pub_bytes": page_bytes},
         )
         return FrozenRows(
             tuple(canonical_sketch_row(table, row[0]) for row in rows),

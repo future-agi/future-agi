@@ -7,6 +7,7 @@ from simulate.temporal.utils.async_storage import convert_audio_url_to_s3_sync
 
 def _response(audio_bytes: bytes) -> Mock:
     response = Mock()
+    response.content = audio_bytes
     response.iter_content.return_value = [audio_bytes]
     return response
 
@@ -44,7 +45,7 @@ def test_repeated_rehost_reuses_detected_format_object_and_stored_size():
             ),
         ),
         patch(
-            "simulate.temporal.utils.async_storage.requests.get",
+            "simulate.temporal.utils.async_storage.safe_fetch",
             return_value=_response(audio_bytes),
         ) as get,
         patch(
@@ -95,7 +96,7 @@ def test_rehost_storage_key_isolated_by_provider():
             "tfc.utils.storage_client.get_storage_client", return_value=storage_client
         ),
         patch(
-            "simulate.temporal.utils.async_storage.requests.get",
+            "simulate.temporal.utils.async_storage.safe_fetch",
             return_value=_response(b"recording"),
         ),
         patch(

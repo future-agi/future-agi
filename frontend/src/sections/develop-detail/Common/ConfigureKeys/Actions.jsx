@@ -14,13 +14,14 @@ export default function Actions({ onEditClick, onDeleteClick }) {
           padding: (theme) => theme.spacing(0.625),
         }}
         onClick={onEditClick}
+        aria-label="Edit key"
       >
         <SvgColor
           // @ts-ignore
           src="/assets/icons/ic_edit.svg"
           sx={{
-            height: "20px",
-            width: "20px",
+            height: "18px",
+            width: "18px",
           }}
         />
       </IconButton>
@@ -32,13 +33,14 @@ export default function Actions({ onEditClick, onDeleteClick }) {
           padding: (theme) => theme.spacing(0.625),
         }}
         onClick={onDeleteClick}
+        aria-label="Delete key"
       >
         <SvgColor
           // @ts-ignore
           src="/assets/icons/ic_delete.svg"
           sx={{
-            height: "20px",
-            width: "20px",
+            height: "18px",
+            width: "18px",
           }}
         />
       </IconButton>

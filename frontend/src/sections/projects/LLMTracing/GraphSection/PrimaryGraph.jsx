@@ -45,7 +45,7 @@ import {
   PROPERTY_CATALOG_REQUEST_TIMEOUT_MS,
   usePropertyCatalog,
 } from "src/hooks/useDashboards";
-import { format } from "date-fns";
+import { isValid, parseISO } from "date-fns";
 import _ from "lodash";
 import SkillVersionGraph, { skillVersionSeries } from "./SkillVersionGraph";
 import { hasSkillFilter, OBSERVE_SKILL_COPY } from "../skillFilters";
@@ -76,6 +76,10 @@ import {
 // ---------------------------------------------------------------------------
 // Map dashboard category → graph API type
 // ---------------------------------------------------------------------------
+const ObserveGraphWhy = React.lazy(
+  () => import("src/sections/topics/why/ObserveGraphWhy"),
+);
+
 const CATEGORY_TO_TYPE = {
   system_metric: "SYSTEM_METRIC",
   systemMetric: "SYSTEM_METRIC",
@@ -122,6 +126,39 @@ const EXCLUDED = new Set([
 ]);
 
 const CHART_HEIGHT = 140;
+
+// Bucket timestamps are UTC. One written without an offset, either a bare
+// calendar date or a date followed by a clock time, gets an explicit UTC zone
+// so it is never read as the browser's local time. Any other text, including
+// a timestamp that already names its zone, is returned unchanged.
+const BARE_CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TRAILING_ZONELESS_TIME = /[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+
+function withUtcZone(text) {
+  if (BARE_CALENDAR_DATE.test(text)) return `${text}T00:00:00Z`;
+  if (TRAILING_ZONELESS_TIME.test(text)) return `${text}Z`;
+  return text;
+}
+
+// Epoch milliseconds of a graph bucket, so a point sits at the same instant in
+// every timezone. Null when the bucket is missing or cannot be read.
+function bucketEpochMs(bucket) {
+  if (bucket == null) return null;
+  const instant =
+    typeof bucket === "string"
+      ? parseISO(withUtcZone(bucket))
+      : new Date(bucket);
+  return isValid(instant) ? instant.getTime() : null;
+}
+
+// Whether a plotted bucket holds anything: traffic, a cost the bucket could
+// not fully price, or a reading. With no traffic, a zero reading counts only
+// where the bucket does not report its traffic at all. A range whose every
+// bucket is empty (no traces in it) shows the empty state, not a flat line.
+function bucketHasData(point, traffic) {
+  if (traffic > 0 || isIncompleteCost(point.cost_coverage)) return true;
+  return point.y != null && (point.y !== 0 || traffic == null);
+}
 
 const graphMetricIdentity = (metric) =>
   metric?.propertyId || metric?.property_id || metric?.id || "";
@@ -433,7 +470,7 @@ const PrimaryGraph = ({
   const pillSx = {
     textTransform: "none",
     fontWeight: 500,
-    fontSize: 12,
+    fontSize: 11,
     fontFamily: "'IBM Plex Sans', sans-serif",
     height: 26,
     border: "1px solid",
@@ -526,9 +563,18 @@ const PrimaryGraph = ({
   );
 
   const [splitRequested, setSplitRequested] = useState(false);
-  const splitAvailable = allowSkillSplit && hasSkillFilter(combinedFilters) &&
+  const splitAvailable =
+    allowSkillSplit &&
+    hasSkillFilter(combinedFilters) &&
     (!metricDef.apiType || metricDef.apiType === "SYSTEM_METRIC") &&
-    ["latency", "cost", "tokens", "total_tokens", "traffic", "error_rate"].includes(metricDef.id);
+    [
+      "latency",
+      "cost",
+      "tokens",
+      "total_tokens",
+      "traffic",
+      "error_rate",
+    ].includes(metricDef.id);
   const splitEnabled = splitAvailable && splitRequested;
 
   // Fetch graph data
@@ -929,15 +975,20 @@ const PrimaryGraph = ({
     const tData = [];
 
     for (const item of items) {
-      if (item.timestamp == null) continue;
-      const ts = item.timestamp.replace(/\+00:00$/, "");
+      // A point with a missing or unreadable bucket has no place on the time
+      // axis. Only that point is left out; the rest of the series still plots.
+      const x = bucketEpochMs(item.timestamp);
+      if (x === null) continue;
       mData.push({
-        x: new Date(ts).getTime(),
-        y: isIncompleteCost(item.cost_coverage) || item.value == null ? null : Number(item.value),
+        x,
+        y:
+          isIncompleteCost(item.cost_coverage) || item.value == null
+            ? null
+            : Number(item.value),
         cost_coverage: item.cost_coverage,
       });
       tData.push({
-        x: new Date(ts).getTime(),
+        x,
         y: item.primary_traffic == null ? null : Number(item.primary_traffic),
       });
     }
@@ -971,7 +1022,9 @@ const PrimaryGraph = ({
   const metricSeriesName = metricSeriesQualifiers.length
     ? `${metricDef.label} (${metricSeriesQualifiers.join(", ")})`
     : metricDef.label;
-  const lineSeriesName = metricData.some((point) => isIncompleteCost(point.cost_coverage))
+  const lineSeriesName = metricData.some((point) =>
+    isIncompleteCost(point.cost_coverage),
+  )
     ? `${metricSeriesName} · Cost coverage incomplete`
     : metricSeriesName;
   const trafficSeriesName = "Traffic";
@@ -989,15 +1042,15 @@ const PrimaryGraph = ({
     [lineSeriesName, metricData, trafficData, trafficSeriesName],
   );
 
-  // Drag-to-zoom → apply as date filter
+  // A drag across the chart applies the selected span as a custom range. Its
+  // bounds are written as UTC ISO strings, so the range covers the same
+  // instants in every timezone.
   const handleZoomed = useCallback(
     (_, { xaxis }) => {
-      if (!setDateFilter || !xaxis?.min || !xaxis?.max) return;
+      const span = [xaxis?.min, xaxis?.max];
+      if (!setDateFilter || !span.every(Number.isFinite)) return;
       setDateFilter({
-        dateFilter: [
-          format(new Date(xaxis.min), "yyyy-MM-dd HH:mm:ss"),
-          format(new Date(xaxis.max), "yyyy-MM-dd HH:mm:ss"),
-        ],
+        dateFilter: span.map((ms) => new Date(ms).toISOString()),
         dateOption: "Custom",
       });
     },
@@ -1049,7 +1102,7 @@ const PrimaryGraph = ({
         type: "datetime",
         labels: {
           datetimeUTC: false,
-          style: { fontSize: "12px", colors: theme.palette.text.disabled },
+          style: { fontSize: "11px", colors: theme.palette.text.disabled },
           datetimeFormatter: {
             year: "yyyy",
             month: "MMM 'yy",
@@ -1070,7 +1123,7 @@ const PrimaryGraph = ({
           opposite: false,
           title: { text: undefined },
           labels: {
-            style: { fontSize: "12px", colors: theme.palette.text.disabled },
+            style: { fontSize: "11px", colors: theme.palette.text.disabled },
             formatter: (v) => {
               if (v == null) return "";
               if (v >= 1000000) return `${(v / 1000000).toFixed(1)}M`;
@@ -1088,7 +1141,7 @@ const PrimaryGraph = ({
           opposite: true,
           title: { text: undefined },
           labels: {
-            style: { fontSize: "12px", colors: theme.palette.text.disabled },
+            style: { fontSize: "11px", colors: theme.palette.text.disabled },
             formatter: (v) => (v != null ? Math.round(v).toLocaleString() : ""),
             offsetX: 4,
           },
@@ -1109,11 +1162,12 @@ const PrimaryGraph = ({
         shared: true,
         intersect: false,
         theme: theme.palette.mode,
-        x: { format: "dd MMM yyyy" },
+        x: { format: "dd MMM yyyy HH:mm" },
         y: {
           formatter: (v, { seriesIndex, dataPointIndex }) => {
             const coverage = metricData[dataPointIndex]?.cost_coverage;
-            if (seriesIndex === 0 && isIncompleteCost(coverage)) return monetaryCostLabel(null, coverage);
+            if (seriesIndex === 0 && isIncompleteCost(coverage))
+              return monetaryCostLabel(null, coverage);
             if (v == null) return "-";
             if (seriesIndex === 0) {
               return metricDef.unit
@@ -1139,7 +1193,9 @@ const PrimaryGraph = ({
     ],
   );
 
-  const hasData = metricData.length > 0;
+  const hasData = metricData.some((point, index) =>
+    bucketHasData(point, trafficData[index]?.y),
+  );
 
   // Order of category groups in the dropdown
   const groupOrder = ["system_metric", "eval_metric", "annotation_metric"];
@@ -1152,18 +1208,29 @@ const PrimaryGraph = ({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          flexWrap: "wrap",
           mb: 0,
         }}
       >
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <Typography
-            sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
+            sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}
           >
             {graphLabel}
           </Typography>
 
-          {splitAvailable && <FormControlLabel label={OBSERVE_SKILL_COPY.splitBySkillVersion}
-            control={<Switch size="small" checked={splitEnabled} onChange={(event) => setSplitRequested(event.target.checked)} />} />}
+          {splitAvailable && (
+            <FormControlLabel
+              label={OBSERVE_SKILL_COPY.splitBySkillVersion}
+              control={
+                <Switch
+                  size="small"
+                  checked={splitEnabled}
+                  onChange={(event) => setSplitRequested(event.target.checked)}
+                />
+              }
+            />
+          )}
           {/* Metric picker trigger */}
           <ButtonBase
             data-testid="graph-metric-picker-trigger"
@@ -1174,18 +1241,18 @@ const PrimaryGraph = ({
               border: "1px solid",
               borderColor: "divider",
               borderRadius: "6px",
-              fontSize: 12,
+              fontSize: 11,
               gap: 0.5,
               maxWidth: 160,
               "&:hover": { borderColor: "text.disabled" },
             }}
           >
-            <Typography noWrap sx={{ fontSize: 12, maxWidth: 120 }}>
+            <Typography noWrap sx={{ fontSize: 11, maxWidth: 120 }}>
               {metricDef.label}
             </Typography>
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={14}
+              width={13}
               sx={{ flexShrink: 0, color: "text.secondary" }}
             />
           </ButtonBase>
@@ -1193,7 +1260,7 @@ const PrimaryGraph = ({
             <Typography
               data-testid="graph-metric-statistic"
               noWrap
-              sx={{ fontSize: 12, color: "text.secondary" }}
+              sx={{ fontSize: 11, color: "text.secondary" }}
             >
               ({statisticLabel})
             </Typography>
@@ -1239,12 +1306,12 @@ const PrimaryGraph = ({
                       <InputAdornment position="start">
                         <Iconify
                           icon="solar:magnifier-linear"
-                          width={16}
+                          width={14}
                           sx={{ color: "text.disabled" }}
                         />
                       </InputAdornment>
                     ),
-                    sx: { fontSize: 12, height: 32 },
+                    sx: { fontSize: 11, height: 32 },
                   },
                 }}
               />
@@ -1259,7 +1326,7 @@ const PrimaryGraph = ({
                   <Box key={groupKey}>
                     <Typography
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                         color: "text.disabled",
                         textTransform: "none",
@@ -1297,14 +1364,14 @@ const PrimaryGraph = ({
                       >
                         <Typography
                           noWrap
-                          sx={{ fontSize: 12, flex: 1, maxWidth: 180 }}
+                          sx={{ fontSize: 11, flex: 1, maxWidth: 180 }}
                         >
                           {m.label}
                         </Typography>
                         {m.unit && (
                           <Typography
                             sx={{
-                              fontSize: 12,
+                              fontSize: 11,
                               color: "text.disabled",
                               flexShrink: 0,
                             }}
@@ -1320,7 +1387,7 @@ const PrimaryGraph = ({
               {Object.keys(filteredGroups).length === 0 && (
                 <Typography
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.disabled",
                     textAlign: "center",
                     py: 2,
@@ -1367,9 +1434,9 @@ const PrimaryGraph = ({
                 ref={dateButtonRef}
                 variant="outlined"
                 size="small"
-                startIcon={<Iconify icon="solar:calendar-linear" width={16} />}
+                startIcon={<Iconify icon="solar:calendar-linear" width={14} />}
                 endIcon={
-                  <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                  <Iconify icon="solar:alt-arrow-down-linear" width={13} />
                 }
                 onClick={(e) => setDateAnchor(e.currentTarget)}
                 sx={pillSx}
@@ -1421,10 +1488,10 @@ const PrimaryGraph = ({
                   startIcon={
                     hasActiveFilter ? (
                       <Badge variant="dot" color="error" overlap="circular">
-                        <Iconify icon="solar:filter-linear" width={16} />
+                        <Iconify icon="solar:filter-linear" width={14} />
                       </Badge>
                     ) : (
-                      <Iconify icon="solar:filter-linear" width={16} />
+                      <Iconify icon="solar:filter-linear" width={14} />
                     )
                   }
                   onClick={(e) => onFilterToggle(e)}
@@ -1438,7 +1505,33 @@ const PrimaryGraph = ({
         </Box>
 
         {/* Legend */}
-        <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 2,
+            flexWrap: "wrap",
+          }}
+        >
+          {hasData &&
+            !graphStatusMessage &&
+            !splitEnabled &&
+            !observeType &&
+            observeId &&
+            observeId === effectiveObserveId &&
+            (metricDef.apiType === "EVAL" ||
+              (trafficLabel === "spans" &&
+                ["error_rate", "traffic"].includes(metricDef.id))) && (
+              <React.Suspense fallback={null}>
+                <ObserveGraphWhy
+                  projectId={effectiveObserveId}
+                  trafficLabel={trafficLabel}
+                  metric={metricDef}
+                  filters={combinedFilters}
+                  interval={selectedInterval}
+                />
+              </React.Suspense>
+            )}
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
             <Box
               sx={{
@@ -1448,7 +1541,7 @@ const PrimaryGraph = ({
                 bgcolor: lineColor,
               }}
             />
-            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
               {lineSeriesName}
             </Typography>
           </Box>
@@ -1461,7 +1554,7 @@ const PrimaryGraph = ({
                 bgcolor: barColor,
               }}
             />
-            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
               Traffic
             </Typography>
           </Box>
@@ -1472,7 +1565,7 @@ const PrimaryGraph = ({
       {graphStatusMessage && displaySnapshot ? (
         <Typography
           role="status"
-          sx={{ px: 1, fontSize: 12, color: "text.secondary" }}
+          sx={{ px: 1, fontSize: 11, color: "text.secondary" }}
         >
           {graphStatusMessage}
         </Typography>
@@ -1507,7 +1600,7 @@ const PrimaryGraph = ({
             justifyContent: "center",
           }}
         >
-          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+          <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
             {graphStatusMessage || "No data available for this time range"}
           </Typography>
         </Box>

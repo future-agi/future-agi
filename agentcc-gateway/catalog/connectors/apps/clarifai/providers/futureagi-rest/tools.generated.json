@@ -1,0 +1,811 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.clarifai.com",
+    "sha256": "df73e8258241522284d79b51641b436a4fbd057f6de6ac32494e9a2366eb3c03"
+  },
+  "tools": [
+    {
+      "name": "list_clarifai_apps",
+      "title": "List Clarifai clarifai apps",
+      "description": "Retrieve a paginated list of clarifai apps from Clarifai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/users/{user_id}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clarifai apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clarifai_app",
+      "title": "Get Clarifai clarifai app",
+      "description": "Fetch full details for one Clarifai clarifai app by clarifai_app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/users/{user_id}/apps/{clarifai_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "clarifai_app_id": {
+            "type": "string",
+            "description": "Clarifai clarifai app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "clarifai_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clarifai_app",
+      "title": "Create Clarifai clarifai app",
+      "description": "Create a new clarifai app record in Clarifai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/users/{user_id}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "default_workflow_id": {
+            "type": "string",
+            "description": "Default indexing workflow"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "id",
+          "default_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_clarifai_app",
+      "title": "Update Clarifai clarifai app",
+      "description": "Update fields on an existing Clarifai clarifai app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/users/{user_id}/apps/{clarifai_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "clarifai_app_id": {
+            "type": "string",
+            "description": "Clarifai clarifai app identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "default_workflow_id": {
+            "type": "string",
+            "description": "Default indexing workflow"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "clarifai_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_clarifai_app",
+      "title": "Delete Clarifai clarifai app",
+      "description": "Permanently delete a clarifai app from Clarifai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/users/{user_id}/apps/{clarifai_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "clarifai_app_id": {
+            "type": "string",
+            "description": "Clarifai clarifai app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "clarifai_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_clarifai_inputs",
+      "title": "List Clarifai clarifai inputs",
+      "description": "Retrieve a paginated list of clarifai inputs from Clarifai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/users/{user_id}/apps/{app_id}/inputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clarifai inputs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clarifai_input",
+      "title": "Get Clarifai clarifai input",
+      "description": "Fetch full details for one Clarifai clarifai input by clarifai_input_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/users/{user_id}/apps/{app_id}/inputs/{clarifai_input_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "clarifai_input_id": {
+            "type": "string",
+            "description": "Clarifai clarifai input identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id",
+          "clarifai_input_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clarifai_input",
+      "title": "Create Clarifai clarifai input",
+      "description": "Create a new clarifai input record in Clarifai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/users/{user_id}/apps/{app_id}/inputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "data_url": {
+            "type": "string",
+            "description": "Image, video, or text URL"
+          },
+          "concepts": {
+            "type": "array",
+            "description": "Labeled concept tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id",
+          "data_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_clarifai_input",
+      "title": "Delete Clarifai clarifai input",
+      "description": "Permanently delete a clarifai input from Clarifai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/users/{user_id}/apps/{app_id}/inputs/{clarifai_input_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "clarifai_input_id": {
+            "type": "string",
+            "description": "Clarifai clarifai input identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id",
+          "clarifai_input_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_clarifai_models",
+      "title": "List Clarifai clarifai models",
+      "description": "Retrieve a paginated list of clarifai models from Clarifai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/users/{user_id}/apps/{app_id}/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clarifai models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clarifai_model",
+      "title": "Get Clarifai clarifai model",
+      "description": "Fetch full details for one Clarifai clarifai model by clarifai_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/users/{user_id}/apps/{app_id}/models/{clarifai_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "clarifai_model_id": {
+            "type": "string",
+            "description": "Clarifai clarifai model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id",
+          "clarifai_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clarifai_model",
+      "title": "Create Clarifai clarifai model",
+      "description": "Create a new clarifai model record in Clarifai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/users/{user_id}/apps/{app_id}/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "model_type_id": {
+            "type": "string",
+            "description": "visual-classifier or text-to-text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id",
+          "id",
+          "model_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_clarifai_model",
+      "title": "Update Clarifai clarifai model",
+      "description": "Update fields on an existing Clarifai clarifai model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/users/{user_id}/apps/{app_id}/models/{clarifai_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "clarifai_model_id": {
+            "type": "string",
+            "description": "Clarifai clarifai model identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "model_type_id": {
+            "type": "string",
+            "description": "visual-classifier or text-to-text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id",
+          "clarifai_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_clarifai_workflows",
+      "title": "List Clarifai clarifai workflows",
+      "description": "Retrieve a paginated list of clarifai workflows from Clarifai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/users/{user_id}/apps/{app_id}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clarifai workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clarifai_workflow",
+      "title": "Get Clarifai clarifai workflow",
+      "description": "Fetch full details for one Clarifai clarifai workflow by clarifai_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/users/{user_id}/apps/{app_id}/workflows/{clarifai_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "clarifai_workflow_id": {
+            "type": "string",
+            "description": "Clarifai clarifai workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id",
+          "clarifai_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clarifai_workflow",
+      "title": "Create Clarifai clarifai workflow",
+      "description": "Create a new clarifai workflow record in Clarifai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/users/{user_id}/apps/{app_id}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "nodes": {
+            "type": "array",
+            "description": "Chained model nodes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id",
+          "id",
+          "nodes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "predict_clarifai_model",
+      "title": "Run Clarifai model prediction",
+      "description": "Execute multimodal classification, detection, or generation inference.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/users/{user_id}/apps/{app_id}/models/{model_id}/outputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "inputs": {
+            "type": "array",
+            "description": "Multimodal inputs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id",
+          "model_id",
+          "inputs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_clarifai_inputs",
+      "title": "Search Clarifai visual inputs",
+      "description": "Perform semantic image or concept similarity search in a Clarifai app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/users/{user_id}/apps/{app_id}/annotations/searches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "query": {
+            "type": "object",
+            "description": "Visual or text search query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clarifai.com",
+        "required": [
+          "user_id",
+          "app_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

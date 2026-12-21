@@ -11,11 +11,10 @@ Parallelism: Uses ThreadPoolExecutor for multi-branch SDA calls (no asyncio).
 
 import copy
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pandas as pd
 import structlog
-
 from django.db import close_old_connections
 
 from ee.agenthub.scenario_graph.services.branch_metadata import (
@@ -27,6 +26,7 @@ from ee.agenthub.scenario_graph.services.case_transformer import (
 from ee.agenthub.scenario_graph.services.payload_builder import (
     build_sda_payload,
 )
+from tfc.constants.api_calls import APICallTypeChoices
 
 logger = structlog.get_logger(__name__)
 
@@ -37,16 +37,16 @@ MAX_SDA_WORKERS = 15
 def generate_cases_for_intent(
     intent_id: str,
     intent_value: str,
-    branches_metadata: List[Dict[str, Any]],
+    branches_metadata: list[dict[str, Any]],
     batch_size: int,
-    agent_context: Dict[str, Any],
+    agent_context: dict[str, Any],
     mode: str = "voice",
-    custom_instruction: Optional[str] = None,
-    configuration_snapshot: Optional[Dict[str, Any]] = None,
-    custom_columns: Optional[List[Dict[str, Any]]] = None,
-    property_list: Optional[List[Dict[str, Any]]] = None,
-    graph_id: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    custom_instruction: str | None = None,
+    configuration_snapshot: dict[str, Any] | None = None,
+    custom_columns: list[dict[str, Any]] | None = None,
+    property_list: list[dict[str, Any]] | None = None,
+    graph_id: str | None = None,
+) -> list[dict[str, Any]]:
     """Generate raw cases for a single intent via SDA.
 
     This replaces ESA.generate_cases_for_single_intent. Unlike ESA, it does NOT
@@ -103,19 +103,18 @@ def generate_cases_for_intent(
     org_id = agent_context.get("organization_id")
     if org_id:
         try:
-            from ee.usage.models.usage import APICallTypeChoices
-        except ImportError:
-            APICallTypeChoices = None
-        try:
             from ee.usage.services.metering import check_usage
         except ImportError:
+            # Usage metering is not installed (OSS build): generate unmetered.
+            logger.info("usage_metering_unavailable", step="case_generation_precheck")
             check_usage = None
 
-        usage_check = check_usage(
-            org_id, APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value
-        )
-        if not usage_check.allowed:
-            raise ValueError(usage_check.reason or "Usage limit exceeded")
+        if check_usage is not None:
+            usage_check = check_usage(
+                org_id, APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value
+            )
+            if not usage_check.allowed:
+                raise ValueError(usage_check.reason or "Usage limit exceeded")
 
     # Generate raw data via SDA
     generated_data, actual_cost = _generate_raw_data_from_sda(
@@ -151,14 +150,14 @@ def generate_cases_for_intent(
 
 
 def _generate_raw_data_from_sda(
-    template_branch: Dict[str, Any],
-    branch_metadata_payloads: List[Dict[str, Any]],
+    template_branch: dict[str, Any],
+    branch_metadata_payloads: list[dict[str, Any]],
     rows: int,
-    agent_context: Dict[str, Any],
+    agent_context: dict[str, Any],
     mode: str,
-    custom_instruction: Optional[str],
-    custom_columns: Optional[List[Dict[str, Any]]],
-    property_list: Optional[List[Dict[str, Any]]],
+    custom_instruction: str | None,
+    custom_columns: list[dict[str, Any]] | None,
+    property_list: list[dict[str, Any]] | None,
 ):
     """Generate raw data from SDA, distributing across branches.
 
@@ -223,10 +222,10 @@ def _generate_raw_data_from_sda(
 
 
 def _sda_worker_sync(
-    payload_template: Dict[str, Any],
-    branch_meta: Dict[str, Any],
+    payload_template: dict[str, Any],
+    branch_meta: dict[str, Any],
     batch_size: int,
-    prop_choice: Optional[Dict],
+    prop_choice: dict | None,
     worker_mode: str,
 ):
     """Sync SDA worker for a single branch. Runs in a thread."""
@@ -262,9 +261,9 @@ def _sda_worker_sync(
 
 
 def _run_parallel_sda_workers(
-    sda_payload: Dict[str, Any],
-    branch_metadata_payloads: List[Dict[str, Any]],
-    batch_sizes: List[int],
+    sda_payload: dict[str, Any],
+    branch_metadata_payloads: list[dict[str, Any]],
+    batch_sizes: list[int],
     property_list_updated: list,
     mode: str,
 ):
@@ -343,22 +342,19 @@ def _run_parallel_sda_workers(
 
 
 def _log_generation_cost(
-    generated_data, agent_context: Dict[str, Any], actual_cost: float = 0.0
+    generated_data, agent_context: dict[str, Any], actual_cost: float = 0.0
 ):
     """Log token usage and deduct cost for the generation."""
     try:
-        try:
-            from ee.usage.models.usage import APICallTypeChoices
-        except ImportError:
-            APICallTypeChoices = None
         try:
             from ee.usage.utils.usage_entries import (
                 count_text_tokens,
                 log_and_deduct_cost_for_api_request,
             )
         except ImportError:
-            count_text_tokens = None
-            log_and_deduct_cost_for_api_request = None
+            # Usage metering is not installed (OSS build): nothing to log.
+            logger.info("usage_metering_unavailable", step="case_generation_cost")
+            return
 
         if not hasattr(generated_data, "columns"):
             return

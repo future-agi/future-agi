@@ -195,7 +195,7 @@ export const TreeNode = ({
           <button className="tree-node__toggle" onClick={handleToggle}>
             <Iconify
               icon="solar:alt-arrow-up-linear"
-              width={16}
+              width={14}
               color="text.primary"
             />
           </button>

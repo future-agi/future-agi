@@ -74,20 +74,22 @@ function Calls({
                 {`Trial ${i + 1}`}
               </Typography>
               <StatusBadge status={callStatus(call)} size="sm" />
-              {call.checkRun && (
-                <Link
-                  component={RouterLink}
-                  href={`${paths.dashboard.simulate.environments.execution(
-                    envId,
-                    call.checkRun.run_id,
-                    call.checkRun.test_execution_id,
-                  )}?rowId=${encodeURIComponent(call.id)}`}
-                  state={{ backTo: location.pathname }}
-                  sx={{ typography: "s3", flexShrink: 0 }}
-                >
-                  Open call
-                </Link>
-              )}
+              {call.checkRun &&
+                call.checkRun.run_id &&
+                call.checkRun.test_execution_id && (
+                  <Link
+                    component={RouterLink}
+                    href={`${paths.dashboard.simulate.environments.execution(
+                      envId,
+                      call.checkRun.run_id,
+                      call.checkRun.test_execution_id,
+                    )}?rowId=${encodeURIComponent(call.id)}`}
+                    state={{ backTo: location.pathname }}
+                    sx={{ typography: "s3", flexShrink: 0 }}
+                  >
+                    Open call
+                  </Link>
+                )}
             </Stack>
             {call.outcomeReason && (
               <Typography

@@ -4,7 +4,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 import axios from "src/utils/axios";
-import { buildTraceFilterProperties } from "../TraceFilterPanel";
+import {
+  buildTraceFilterProperties,
+  filterValueTransportSource,
+} from "../TraceFilterPanel";
 import PrimaryGraph from "../GraphSection/PrimaryGraph";
 
 // Synthetic definitions/responses only. The real picker and wire-contract
@@ -245,4 +248,42 @@ describe.each(["catalog", "legacy"])("Users graph %s metrics", (path) => {
       client.clear();
     },
   );
+
+  it("aligns filter value transport source with the property catalog namespace", () => {
+    expect(
+      filterValueTransportSource(
+        "sessions",
+        "system_metric",
+        "system_attribute:traces:model",
+      ),
+    ).toBe("traces");
+    expect(
+      filterValueTransportSource(
+        "users",
+        "system_metric",
+        "system_attribute:traces:model",
+      ),
+    ).toBe("traces");
+    expect(
+      filterValueTransportSource(
+        "sessions",
+        "system_metric",
+        "system_attribute:sessions:cost",
+      ),
+    ).toBe("sessions");
+    expect(
+      filterValueTransportSource(
+        "sessions",
+        "system_metric",
+        "system_attribute:users:user_id_type",
+      ),
+    ).toBe("sessions");
+    expect(
+      filterValueTransportSource(
+        "users",
+        "custom_attribute",
+        "custom_attribute:env",
+      ),
+    ).toBe("traces");
+  });
 });

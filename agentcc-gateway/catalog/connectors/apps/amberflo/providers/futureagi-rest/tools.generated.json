@@ -1,0 +1,638 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.amberflo.io/reference/introduction",
+    "sha256": "72df5f518853e681cea622aa4e7773a265a4c7c55ba7635206056163689938db"
+  },
+  "tools": [
+    {
+      "name": "list_af_meters",
+      "title": "List Amberflo af meters",
+      "description": "Retrieve a paginated list of af meters from Amberflo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payments/meters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locking_status": {
+            "type": "string",
+            "description": "open/close_to_changes"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum af meters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_af_meter",
+      "title": "Get Amberflo af meter",
+      "description": "Fetch full details for one Amberflo af meter by af_meter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payments/meters/{af_meter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locking_status": {
+            "type": "string",
+            "description": "open/close_to_changes"
+          },
+          "af_meter_id": {
+            "type": "string",
+            "description": "Amberflo af meter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "af_meter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_af_meter",
+      "title": "Create Amberflo af meter",
+      "description": "Create a new af meter record in Amberflo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/payments/meters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locking_status": {
+            "type": "string",
+            "description": "open/close_to_changes"
+          },
+          "label": {
+            "type": "string",
+            "description": "Meter display label"
+          },
+          "meter_api_name": {
+            "type": "string",
+            "description": "Meter event slug"
+          },
+          "meter_type": {
+            "type": "string",
+            "description": "sum_of_all_usage/max_usage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "label",
+          "meter_api_name",
+          "meter_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_af_meter",
+      "title": "Delete Amberflo af meter",
+      "description": "Permanently delete a af meter from Amberflo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/payments/meters/{af_meter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locking_status": {
+            "type": "string",
+            "description": "open/close_to_changes"
+          },
+          "af_meter_id": {
+            "type": "string",
+            "description": "Amberflo af meter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "af_meter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_af_pricing_plans",
+      "title": "List Amberflo af pricing plans",
+      "description": "Retrieve a paginated list of af pricing plans from Amberflo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payments/pricing/amberflo/account-pricing/product-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locking_status": {
+            "type": "string",
+            "description": "Filter by lock status"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum af pricing plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_af_pricing_plan",
+      "title": "Get Amberflo af pricing plan",
+      "description": "Fetch full details for one Amberflo af pricing plan by af_pricing_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payments/pricing/amberflo/account-pricing/product-plans/{af_pricing_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locking_status": {
+            "type": "string",
+            "description": "Filter by lock status"
+          },
+          "af_pricing_plan_id": {
+            "type": "string",
+            "description": "Amberflo af pricing plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "af_pricing_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_af_pricing_plan",
+      "title": "Create Amberflo af pricing plan",
+      "description": "Create a new af pricing plan record in Amberflo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/payments/pricing/amberflo/account-pricing/product-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locking_status": {
+            "type": "string",
+            "description": "Filter by lock status"
+          },
+          "product_plan_name": {
+            "type": "string",
+            "description": "Plan name"
+          },
+          "billing_period": {
+            "type": "object",
+            "description": "Interval config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "product_plan_name",
+          "billing_period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_af_pricing_plan",
+      "title": "Delete Amberflo af pricing plan",
+      "description": "Permanently delete a af pricing plan from Amberflo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/payments/pricing/amberflo/account-pricing/product-plans/{af_pricing_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locking_status": {
+            "type": "string",
+            "description": "Filter by lock status"
+          },
+          "af_pricing_plan_id": {
+            "type": "string",
+            "description": "Amberflo af pricing plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "af_pricing_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_af_prepaid_cards",
+      "title": "List Amberflo af prepaid cards",
+      "description": "Retrieve a paginated list of af prepaid cards from Amberflo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payments/billing/customer-prepaid"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum af prepaid cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_af_prepaid_card",
+      "title": "Get Amberflo af prepaid card",
+      "description": "Fetch full details for one Amberflo af prepaid card by af_prepaid_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payments/billing/customer-prepaid/{af_prepaid_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "af_prepaid_card_id": {
+            "type": "string",
+            "description": "Amberflo af prepaid card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "af_prepaid_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_af_prepaid_card",
+      "title": "Create Amberflo af prepaid card",
+      "description": "Create a new af prepaid card record in Amberflo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/payments/billing/customer-prepaid"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "prepaid_price": {
+            "type": "number",
+            "description": "Prepaid dollar value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "customer_id",
+          "prepaid_price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_af_prepaid_card",
+      "title": "Delete Amberflo af prepaid card",
+      "description": "Permanently delete a af prepaid card from Amberflo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/payments/billing/customer-prepaid/{af_prepaid_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "af_prepaid_card_id": {
+            "type": "string",
+            "description": "Amberflo af prepaid card identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "af_prepaid_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_af_invoices",
+      "title": "List Amberflo af invoices",
+      "description": "Retrieve a paginated list of af invoices from Amberflo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payments/billing/customer-product-invoice"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/GRACE_PERIOD/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum af invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_af_invoice",
+      "title": "Get Amberflo af invoice",
+      "description": "Fetch full details for one Amberflo af invoice by af_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payments/billing/customer-product-invoice/{af_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/GRACE_PERIOD/PAID"
+          },
+          "af_invoice_id": {
+            "type": "string",
+            "description": "Amberflo af invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "af_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_af_invoices",
+      "title": "Search Amberflo af invoices",
+      "description": "Search and filter Amberflo af invoices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payments/billing/customer-product-invoice/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/GRACE_PERIOD/PAID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for af invoices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ingest_af_meter_records",
+      "title": "Ingest Amberflo Meter Records",
+      "description": "Stream usage metering records to Amberflo ingestion API.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/payments/ingest"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "records": {
+            "type": "array",
+            "description": "Meter event records",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "records"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_af_usage_cost",
+      "title": "Query Amberflo Real-Time Cost",
+      "description": "Compute live metered cost and usage breakdown per customer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/payments/usage-cost"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "time_range": {
+            "type": "object",
+            "description": "Start/end epoch seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.amberflo.io",
+        "required": [
+          "customer_id",
+          "time_range"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
