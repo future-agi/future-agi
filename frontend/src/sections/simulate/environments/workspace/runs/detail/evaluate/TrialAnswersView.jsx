@@ -112,7 +112,12 @@ function trialsOf(ask, question, calls) {
       const mark = markOfRow(row);
       const notRead = mark === SKIPPED_ANSWER || leftUnreadRow(row);
       const cannotOpen =
-        !call || row.cause === "calls_gone" || row.cause === "not_found";
+        row.cause === "calls_gone" ||
+        row.cause === "not_found" ||
+        (!call &&
+          Boolean(calls?.complete) &&
+          !calls?.isLoading &&
+          !calls?.error);
       return {
         id: row.call_execution_id,
         row,

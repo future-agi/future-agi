@@ -316,6 +316,9 @@ describe("TrialAnswersView", () => {
             call(r.call_execution_id, r.call_name.split(" · ")[0], i + 1, "passed"),
           ]),
       ),
+      complete: true,
+      isLoading: false,
+      error: null,
     };
     const { onOpenCall } = renderView({ ask, calls });
 
@@ -383,5 +386,19 @@ describe("TrialAnswersView", () => {
     expect(stopTile).not.toHaveAttribute("aria-disabled");
     await user.click(stopTile);
     expect(onOpenCall).toHaveBeenCalledWith("u1");
+  });
+
+  it("still opens answered trials when the call index failed to load or is incomplete", async () => {
+    const user = userEvent.setup();
+    const { onOpenCall } = renderView({
+      calls: {
+        byId: new Map(),
+        complete: false,
+        isLoading: false,
+        error: new Error("network error"),
+      },
+    });
+    await user.click(screen.getByText("Asked for the order number first.").closest("tr"));
+    expect(onOpenCall).toHaveBeenCalledWith("c1");
   });
 });
