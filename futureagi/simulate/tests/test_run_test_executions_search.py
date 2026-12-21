@@ -56,22 +56,16 @@ def test_run_test_executions_search_matches_agent_version_status_and_call_scenar
         agent_version=version,
         status=TestExecution.ExecutionStatus.COMPLETED,
         scenario_ids=[],
-        organization=org,
-        workspace=ws,
     )
     CallExecution.no_workspace_objects.create(
         test_execution=exec_match,
         scenario=scenario,
         status=CallExecution.CallStatus.COMPLETED,
-        organization=org,
-        workspace=ws,
     )
     exec_other = TestExecution.no_workspace_objects.create(
         run_test=run_test,
         status=TestExecution.ExecutionStatus.FAILED,
         scenario_ids=[],
-        organization=org,
-        workspace=ws,
     )
 
     factory = APIRequestFactory()
