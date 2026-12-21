@@ -148,6 +148,7 @@ from simulate.utils.test_execution_utils import (
 )
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.settings import settings as default_settings
+from tfc.utils.private_storage import remove_private_object
 from tracer.services.clickhouse.client import CHError
 from tracer.services.simulation_project import agent_of_run, ensure_simulation_project
 
@@ -445,7 +446,7 @@ def _legacy_objects(candidate, storage, *, missing_source=False):
             stack.enter_context(patch.object(storage_client, "_client", None))
             client = storage_client.get_storage_client()
             for key in (base_key, source_key, candidate.patch_object_key, digest_key):
-                stack.callback(client.remove_object, engine.UPLOAD_BUCKET_NAME, key)
+                stack.callback(remove_private_object, key, client=client)
         engine._put(base_key, _tree(BASE_AGENT), "application/gzip")
         if not missing_source:
             engine._put(source_key, source, "application/gzip")

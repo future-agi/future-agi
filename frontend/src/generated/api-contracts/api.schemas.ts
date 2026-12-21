@@ -2382,6 +2382,8 @@ export interface GraphListApi {
   /** @minLength 1 */
   readonly description?: string;
   readonly is_template?: boolean;
+  /** Maximum number of this agent's nodes that may run at the same time. */
+  readonly max_concurrent_nodes?: number;
   readonly created_at?: string;
   readonly updated_at?: string;
   created_by?: UserBriefApi;
@@ -2398,6 +2400,11 @@ export interface GraphCreateApi {
    */
   name: string;
   description?: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  max_concurrent_nodes?: number;
 }
 
 export interface TraceToGraphRequestApi {
@@ -2424,6 +2431,12 @@ export interface ExecuteRequestApi {
   row_ids?: string[];
   /** @minLength 1 */
   task_queue?: string;
+  /**
+   * Optional override for how many nodes may run at the same time. If omitted, the agent's stored value is used (default 10).
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  max_concurrent_nodes?: number;
 }
 
 export type GraphExecutionListApiStatus =
@@ -2517,6 +2530,8 @@ export interface GraphDetailApi {
   /** @minLength 1 */
   readonly description?: string;
   readonly is_template?: boolean;
+  /** Maximum number of this agent's nodes that may run at the same time. */
+  readonly max_concurrent_nodes?: number;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly active_version?: string;
@@ -2529,6 +2544,11 @@ export interface GraphUpdateApi {
    */
   name?: string;
   description?: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  max_concurrent_nodes?: number;
 }
 
 export interface CreateNodeConnectionApi {
@@ -2547,6 +2567,8 @@ export const CreateNodeApiType = {
 } as const;
 
 export type CreateNodeApiPosition = { [key: string]: unknown };
+
+export type CreateNodeApiConfig = { [key: string]: unknown };
 
 /**
  * Type of content item
@@ -2711,6 +2733,7 @@ export interface CreateNodeApi {
   position?: CreateNodeApiPosition;
   source_node_id?: string;
   prompt_template?: PromptTemplateDataApi;
+  config?: CreateNodeApiConfig;
   ports?: PortCreateApi[];
   /** List of input mappings from port display_name to source reference */
   input_mappings?: InputMappingApi[];
@@ -2789,6 +2812,8 @@ export interface NodeReadApi {
   /** UI coordinates {"x": 0, "y": 0} */
   readonly position?: NodeReadApiPosition;
   readonly node_template_id?: string;
+  /** @minLength 1 */
+  readonly node_template_name?: string;
   readonly ref_graph_version_id?: string;
   /** @minLength 1 */
   readonly ref_graph_name?: string;
@@ -2801,6 +2826,8 @@ export interface NodeReadApi {
 
 export type UpdateNodeApiPosition = { [key: string]: unknown };
 
+export type UpdateNodeApiConfig = { [key: string]: unknown };
+
 export interface UpdateNodeApi {
   /**
    * @minLength 1
@@ -2809,6 +2836,7 @@ export interface UpdateNodeApi {
   name?: string;
   position?: UpdateNodeApiPosition;
   prompt_template?: PromptTemplateDataApi;
+  config?: UpdateNodeApiConfig;
   ref_graph_version_id?: string;
   /** List of input mappings from port display_name to source reference */
   input_mappings?: InputMappingApi[];
@@ -3398,6 +3426,19 @@ export interface AgentccAPIKeyApi {
   readonly updated_at?: string;
 }
 
+/**
+ * The sync_version of each key in result, by its id. The version rises with every change to what the gateway loads of the key; the gateway keeps a key it holds at a higher version rather than load an older row.
+ */
+export type APIKeyBulkResponseApiVersions = { [key: string]: number };
+
+export type APIKeyBulkItemApiKeyType =
+  (typeof APIKeyBulkItemApiKeyType)[keyof typeof APIKeyBulkItemApiKeyType];
+
+export const APIKeyBulkItemApiKeyType = {
+  byok: "byok",
+  internal: "internal",
+} as const;
+
 export type APIKeyBulkItemApiMetadataEnforcement =
   (typeof APIKeyBulkItemApiMetadataEnforcement)[keyof typeof APIKeyBulkItemApiMetadataEnforcement];
 
@@ -3410,6 +3451,7 @@ export const APIKeyBulkItemApiMetadataEnforcement = {
 export type APIKeyBulkItemApiMetadata = { [key: string]: string };
 
 export interface APIKeyBulkItemApi {
+  key_type?: APIKeyBulkItemApiKeyType;
   /** @minLength 1 */
   id: string;
   /** @minLength 1 */
@@ -3436,6 +3478,8 @@ export interface APIKeyBulkResponseApi {
   complete?: boolean;
   /** Primary-key cursor for the next page when limit is provided and more live keys remain. */
   next_after_id?: string;
+  /** The sync_version of each key in result, by its id. The version rises with every change to what the gateway loads of the key; the gateway keeps a key it holds at a higher version rather than load an older row. */
+  versions?: APIKeyBulkResponseApiVersions;
 }
 
 export type AgentccErrorResponseApiType =
@@ -4391,6 +4435,40 @@ export interface AgentccCustomPropertySchemaApi {
   default_value?: AgentccCustomPropertySchemaApiDefaultValue;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+/**
+ * Absent when the gateway has no price for the model.
+ */
+export interface AgentccDecisionModelPricingApi {
+  input_per_mtok: number;
+  output_per_mtok: number;
+}
+
+export interface AgentccDecisionModelApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  object: string;
+  /**
+   * Provider key/name used by the gateway, not a database UUID.
+   * @minLength 1
+   */
+  provider: string;
+  /** @minLength 1 */
+  format: string;
+  pricing?: AgentccDecisionModelPricingApi;
+}
+
+export interface AgentccDecisionModelListApi {
+  /** @minLength 1 */
+  object: string;
+  data: AgentccDecisionModelApi[];
+}
+
+export interface AgentccDecisionModelListResponseApi {
+  status: boolean;
+  result: AgentccDecisionModelListApi;
 }
 
 export type AgentccEmailAlertApiRecipients = { [key: string]: unknown };
@@ -8462,6 +8540,31 @@ export interface AgentccRequestLogMetadataValuesApi {
 export interface AgentccRequestLogMetadataValuesResponseApi {
   status: boolean;
   result: AgentccRequestLogMetadataValuesApi;
+}
+
+export interface AgentccRequestVolumePointApi {
+  bucket: string;
+  request_count: number;
+  /** Errors in the bucket. A request the gateway refused is in refused_count, not here. */
+  error_count: number;
+  /** Requests the gateway refused (error_category denied, budget or rate_limit): their own bucket, never an error. */
+  refused_count: number;
+}
+
+export interface AgentccRequestVolumeApi {
+  /** @minLength 1 */
+  granularity: string;
+  /**
+   * The zone day buckets start in: the tz asked for, or UTC.
+   * @minLength 1
+   */
+  time_zone: string;
+  series: AgentccRequestVolumePointApi[];
+}
+
+export interface AgentccRequestVolumeResponseApi {
+  status: boolean;
+  result: AgentccRequestVolumeApi;
 }
 
 export type AgentccRequestLogDetailApiMetadata = { [key: string]: unknown };
@@ -12863,6 +12966,27 @@ export interface QueueExportFieldsResponseApi {
   result: QueueExportFieldsResultApi;
 }
 
+export interface QueueExportJobResultApi {
+  job_id: string;
+  queue_id: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  export_format: string;
+  item_count: number | null;
+  file_url: string | null;
+  file_name: string | null;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface QueueExportJobResponseApi {
+  status?: boolean;
+  result: QueueExportJobResultApi;
+}
+
 export interface QueueExportColumnMappingApi {
   field?: string;
   id?: string;
@@ -12897,6 +13021,18 @@ export type QueueExportAnnotationsResponseApiResultItem = {
 export interface QueueExportAnnotationsResponseApi {
   status?: boolean;
   result: QueueExportAnnotationsResponseApiResultItem[];
+}
+
+export interface QueueExportScheduledResponseApi {
+  /** @minLength 1 */
+  status: string;
+  job_id: string;
+  /** @minLength 1 */
+  workflow_id: string;
+  /** @minLength 1 */
+  export_format: string;
+  /** @minLength 1 */
+  message: string;
 }
 
 export interface QueueHardDeleteRequestApi {
@@ -24209,6 +24345,8 @@ export type EvalTemplateVersionItemApiConfigSnapshot = {
   [key: string]: unknown;
 };
 
+export type EvalTemplateVersionItemApiTestMapping = { [key: string]: unknown };
+
 export interface EvalTemplateVersionItemApi {
   jev_mapping?: EvalTemplateVersionItemApiJevMapping;
   id: string;
@@ -24219,6 +24357,7 @@ export interface EvalTemplateVersionItemApi {
   config_snapshot?: EvalTemplateVersionItemApiConfigSnapshot;
   created_by_name?: string;
   created_at?: string;
+  test_mapping?: EvalTemplateVersionItemApiTestMapping;
 }
 
 export interface EvalTemplateVersionListResponseResultApi {
@@ -24240,17 +24379,27 @@ export type EvalTemplateVersionCreateRequestApiConfigSnapshot = {
   [key: string]: unknown;
 };
 
+export type EvalTemplateVersionCreateRequestApiTestMapping = {
+  [key: string]: unknown;
+};
+
 export interface EvalTemplateVersionCreateRequestApi {
   jev_mapping?: EvalTemplateVersionCreateRequestApiJevMapping;
   criteria?: string;
   model?: string;
   config_snapshot?: EvalTemplateVersionCreateRequestApiConfigSnapshot;
+  test_mapping?: EvalTemplateVersionCreateRequestApiTestMapping;
 }
+
+export type EvalTemplateVersionResponseResultApiTestMapping = {
+  [key: string]: unknown;
+};
 
 export interface EvalTemplateVersionResponseResultApi {
   id: string;
   version_number: number;
   is_default: boolean;
+  test_mapping?: EvalTemplateVersionResponseResultApiTestMapping;
 }
 
 export interface EvalTemplateVersionResponseApi {
@@ -24258,10 +24407,15 @@ export interface EvalTemplateVersionResponseApi {
   result: EvalTemplateVersionResponseResultApi;
 }
 
+export type EvalTemplateVersionRestoreResponseResultApiTestMapping = {
+  [key: string]: unknown;
+};
+
 export interface EvalTemplateVersionRestoreResponseResultApi {
   id: string;
   version_number: number;
   is_default: boolean;
+  test_mapping?: EvalTemplateVersionRestoreResponseResultApiTestMapping;
   restored_from: number;
 }
 
@@ -34964,9 +35118,23 @@ export const SkillsContextEvidenceRefApiVisibility = {
   workspace: "workspace",
 } as const;
 
+export type SkillsContextTextConfigurationApiJudge = {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  model_id: string;
+  temperature: number;
+  /**
+   * @minimum 1
+   * @maximum 8192
+   */
+  max_output_tokens: number;
+} | null;
+
 export interface SkillsContextTextConfigurationApi {
   model: SkillsHubV11ModelConfigApi;
-  judge: SkillsHubV11ModelConfigApi;
+  judge: SkillsContextTextConfigurationApiJudge;
   /**
    * @minLength 1
    * @maxLength 100
@@ -36463,6 +36631,7 @@ export interface SkillsContextReleasePacketApi {
   candidate_digest: string;
   transition: SkillsContextPointerTransitionApi;
   target: SkillsContextTargetConfigurationApi | null;
+  /** @maxItems 20 */
   evidence: SkillsContextEvidenceRefApi[];
   external_pipeline: SkillsContextExternalPipelineReferenceApi | null;
 }
@@ -36525,6 +36694,7 @@ export interface SkillsContextInspectionInputApi {
   kind: SkillsContextInspectionInputApiKind;
   candidate_version_id: string;
   target?: SkillsContextTargetConfigurationApi | null;
+  /** @maxItems 20 */
   evidence?: SkillsContextEvidenceSelectionApi[];
   external_pipeline?: SkillsContextExternalPipelineReferenceApi | null;
   /**
@@ -36788,6 +36958,7 @@ export interface SkillsContextPreviewApi {
   kind: SkillsContextPreviewApiKind;
   candidate_version_id: string;
   target?: SkillsContextTargetConfigurationApi | null;
+  /** @maxItems 20 */
   evidence?: SkillsContextEvidenceSelectionApi[];
   external_pipeline?: SkillsContextExternalPipelineReferenceApi | null;
   /**
@@ -69589,6 +69760,16 @@ export interface DashboardDetailApi {
   readonly widgets?: string;
 }
 
+export interface DashboardResolveWorkspaceApi {
+  workspace_id: string;
+  workspace_name: string;
+}
+
+export interface DashboardResolveWorkspaceResponseApi {
+  status?: boolean;
+  result: DashboardResolveWorkspaceApi;
+}
+
 export type ObserveDatasetApiModelType =
   (typeof ObserveDatasetApiModelType)[keyof typeof ObserveDatasetApiModelType];
 
@@ -71591,6 +71772,8 @@ export interface EvalTaskApi {
   run_type: EvalTaskApiRunType;
   row_type?: EvalTaskApiRowType;
   status?: EvalTaskApiStatus;
+  /** @minLength 1 */
+  readonly failure_reason?: string | null;
   readonly start_time?: string;
   readonly end_time?: string;
   readonly created_at?: string;
@@ -71925,6 +72108,8 @@ export interface EvalTaskDetailsResultApi {
   project_id: string;
   project_name: string | null;
   status: EvalTaskDetailsResultApiStatus | null;
+  /** @minLength 1 */
+  failure_reason?: string | null;
   filters_applied: EvalTaskDetailsResultApiFiltersApplied | null;
   created_at: string;
   evals_applied: EvalTaskDetailsEvalApi[];
@@ -71939,6 +72124,48 @@ export interface EvalTaskDetailsResultApi {
 export interface EvalTaskDetailsResponseApi {
   status?: boolean;
   result: EvalTaskDetailsResultApi;
+}
+
+export interface EvalTaskLogsErrorGroupApi {
+  /** @minLength 1 */
+  normalized: string;
+  count: number;
+  sample: string;
+}
+
+export interface EvalTaskLogsWarningGroupApi {
+  /** @minLength 1 */
+  type: string;
+  empty_keys: string[];
+  filled_keys: string[];
+  message: string;
+  count: number;
+}
+
+export interface EvalTaskLogsResultApi {
+  start_time: string | null;
+  end_time: string | null;
+  status: string | null;
+  /** @minLength 1 */
+  failure_reason?: string | null;
+  run_type: string | null;
+  errors_count: number;
+  success_count: number;
+  skipped_count: number;
+  warnings_count: number;
+  total_count: number;
+  target_count: number;
+  error_groups: EvalTaskLogsErrorGroupApi[];
+  warning_groups: EvalTaskLogsWarningGroupApi[];
+  error_groups_truncated: boolean;
+  warning_groups_truncated: boolean;
+  /** @minLength 1 */
+  row_type: string;
+}
+
+export interface EvalTaskLogsResponseApi {
+  status?: boolean;
+  result: EvalTaskLogsResultApi;
 }
 
 export interface EvalTaskUsageStatsApi {
@@ -72169,6 +72396,8 @@ export interface _EvalTaskListRowResponseApi {
   project_name?: string;
   /** @minLength 1 */
   status: string;
+  /** @minLength 1 */
+  failure_reason?: string | null;
   /** @minLength 1 */
   run_type: string;
   /** @minLength 1 */
@@ -93435,6 +93664,107 @@ export type AgentccRequestLogsSessionDetail200 = {
   results: AgentccRequestLogApi[];
 };
 
+export type AgentccRequestLogsVolumeParams = {
+  /**
+   * Comma-separated HTTP status codes from 100 to 599.
+   * @minLength 1
+   */
+  status_code?: string;
+  /**
+   * Filter requests with (true) or without (false) a metadata validation warning or rejection.
+   */
+  metadata_error?: boolean;
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   */
+  limit?: number;
+  user_id?: string;
+  session_id?: string;
+  /**
+   * Gateway key id (not the API key's UUID primary key).
+   * @maxLength 255
+   */
+  api_key_id?: string;
+  /**
+   * Comma-separated connected account pool IDs.
+   */
+  account_pool_id?: string;
+  /**
+   * Comma-separated billing modes (managed, byok).
+   */
+  billing_mode?: string;
+  request_id?: string;
+  /**
+   * Comma-separated model names.
+   * @minLength 1
+   */
+  model?: string;
+  /**
+   * Comma-separated provider names.
+   * @minLength 1
+   */
+  provider?: string;
+  min_status_code?: number;
+  max_status_code?: number;
+  is_error?: boolean;
+  cache_hit?: boolean;
+  fallback_used?: boolean;
+  guardrail_triggered?: boolean;
+  is_stream?: boolean;
+  started_after?: string;
+  started_before?: string;
+  min_latency?: number;
+  max_latency?: number;
+  min_cost?: number;
+  max_cost?: number;
+  min_tokens?: number;
+  max_tokens?: number;
+  q?: string;
+  search?: string;
+  /**
+   * @minLength 1
+   */
+  ordering?: string;
+  /**
+   * Comma-separated error categories to count, as in the Errors view.
+   * @minLength 1
+   */
+  error_category?: string;
+  /**
+   * Window start; 24 hours before end by default.
+   */
+  start?: string;
+  /**
+   * Window end; now by default.
+   */
+  end?: string;
+  /**
+   * Bucket size; hour by default.
+   */
+  granularity?: AgentccRequestLogsVolumeGranularity;
+  /**
+   * IANA zone day buckets start in (the viewer's); UTC by default.
+   * @minLength 1
+   * @maxLength 64
+   */
+  tz?: string;
+};
+
+export type AgentccRequestLogsVolumeGranularity =
+  (typeof AgentccRequestLogsVolumeGranularity)[keyof typeof AgentccRequestLogsVolumeGranularity];
+
+export const AgentccRequestLogsVolumeGranularity = {
+  minute: "minute",
+  hour: "hour",
+  day: "day",
+  week: "week",
+  month: "month",
+} as const;
+
 export type AgentccRoutingPoliciesListParams = {
   /**
    * A page number within the paginated result set.
@@ -93791,6 +94121,10 @@ export const ModelHubAnnotationQueuesForSourceSourceType = {
   trace: "trace",
   trace_session: "trace_session",
 } as const;
+
+export type ModelHubAnnotationQueuesExportJobsExportDownloadParams = {
+  token: string;
+};
 
 export type ModelHubAnnotationQueuesExportAnnotationsParams = {
   export_format?: ModelHubAnnotationQueuesExportAnnotationsExportFormat;
@@ -98891,6 +99225,7 @@ export type SimulateApiCallExecutionsListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -100248,6 +100583,7 @@ export type SimulateApiTestExecutionsListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -100371,6 +100707,7 @@ export type SimulateScenariosListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -100388,6 +100725,7 @@ export type SimulateScenariosGetColumnsListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -100412,6 +100750,7 @@ export type SimulateTestExecutionsReadParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -101196,24 +101535,7 @@ export type TracerEvalTaskGetEvalDetailsParams = {
 };
 
 export type TracerEvalTaskGetEvalTaskLogsParams = {
-  /**
-   * A one-based page number. Deep pages whose offset exceeds 50000 are rejected.
-   * @minimum 1
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
-   * @minimum 1
-   * @maximum 100
-   */
-  limit?: number;
-};
-
-export type TracerEvalTaskGetEvalTaskLogs200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: EvalTaskApi[];
+  eval_task_id: string;
 };
 
 export type TracerEvalTaskGetUsageParams = {

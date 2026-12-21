@@ -1255,6 +1255,9 @@ _VERSION_FIELDS_NOT_COMPARED: dict[str, str] = {
         "The default an automated pass replaced; does not affect grading. The pass "
         "only adds a version after an existing one, never version 1."
     ),
+    "test_mapping": (
+        "Test panel inputs saved with the version; display state only, never read when grading."
+    ),
 }
 
 

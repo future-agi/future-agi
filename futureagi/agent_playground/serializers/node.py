@@ -42,6 +42,9 @@ class NodeReadSerializer(serializers.ModelSerializer):
     node_template_id = serializers.UUIDField(
         source="node_template.id", read_only=True, allow_null=True
     )
+    node_template_name = serializers.CharField(
+        source="node_template.name", read_only=True, allow_null=True, default=None
+    )
     ref_graph_version_id = serializers.UUIDField(
         source="ref_graph_version.id", read_only=True, allow_null=True
     )
@@ -70,6 +73,7 @@ class NodeReadSerializer(serializers.ModelSerializer):
             "config",
             "position",
             "node_template_id",
+            "node_template_name",
             "ref_graph_version_id",
             "ref_graph_name",
             "ref_graph_id",
@@ -556,6 +560,7 @@ class CreateNodeSerializer(serializers.Serializer):
     prompt_template = PromptTemplateDataSerializer(
         required=False, allow_null=True, default=None
     )
+    config = serializers.JSONField(required=False, default=dict)
     ports = PortCreateSerializer(many=True, required=False, default=list)
     input_mappings = InputMappingSerializer(
         many=True,
@@ -569,6 +574,13 @@ class CreateNodeSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Node name cannot contain reserved characters: . [ ] { }"
             )
+        return value
+
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("config must be an object")
         return value
 
     def validate_input_mappings(self, value):
@@ -608,6 +620,7 @@ class UpdateNodeSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, max_length=255)
     position = serializers.JSONField(required=False)
     prompt_template = PromptTemplateDataSerializer(required=False, allow_null=True)
+    config = serializers.JSONField(required=False, allow_null=True)
     ref_graph_version_id = serializers.UUIDField(required=False, allow_null=True)
     input_mappings = InputMappingSerializer(
         many=True,
@@ -625,6 +638,13 @@ class UpdateNodeSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Node name cannot contain reserved characters: . [ ] { }"
             )
+        return value
+
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("config must be an object")
         return value
 
     def validate_input_mappings(self, value):

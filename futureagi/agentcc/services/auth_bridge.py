@@ -334,6 +334,9 @@ def gateway_key_payload(key, *, server_metadata=None):
     created_at = getattr(key, "created_at", None)
     return {
         "id": key.gateway_key_id,
+        # Omit key_type on customer keys: new gateways default missing key_type
+        # to "byok" and older gateways reject unknown fields on /-/keys/sync.
+        # Only registered internal key sources send "key_type": "internal".
         "name": key.name,
         "owner": key.owner,
         "key_hash": key.key_hash,

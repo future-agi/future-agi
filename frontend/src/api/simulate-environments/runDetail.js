@@ -21,7 +21,16 @@ import {
   runStateFor,
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
-import { fetchRunCalls, runSummaryKey } from "./runCalls";
+import {
+  sanitizeToolPayload,
+  sanitizeTranscriptDetailed,
+} from "src/sections/simulate/environments/workspace/runs/detail/transcriptSanitize";
+import {
+  fetchRunCalls,
+  refetchWaitingRunOnMount,
+  runSummaryKey,
+  runUpdateMatches,
+} from "./runCalls";
 import { scenarioCountsOf } from "./runs";
 import {
   ENVIRONMENT_UPDATE_RESOURCE,
@@ -197,10 +206,7 @@ export function useRunDetail(
   const summaryEnabled = !!executionId && !callsShown;
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: summaryEnabled,
-    matches: (event) =>
-      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN ||
-        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
-      event.test_execution_id === String(executionId),
+    matches: (event) => runUpdateMatches(event, queryClient, executionId),
     onInvalidate: () => {
       queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
     },
@@ -215,6 +221,7 @@ export function useRunDetail(
     },
     // The calls table's own polls keep this fresh while it feeds it.
     enabled: summaryEnabled,
+    refetchOnMount: refetchWaitingRunOnMount,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
     // Like the calls table, a finished run is read again while calls are scoring.
@@ -490,8 +497,9 @@ export { useOptimizationRuns, mapOptimizationRuns } from "./optimizer";
  * @property {?string} provider      `provider`.
  * @property {?number} durationS     `duration` (seconds).
  * @property {Array<{ role: "agent"|"customer"|string, text: string,
- *   at: ?number, toolCalls: ?any }>} turns  From `transcript`
- *   (voice `CallTranscriptSerializer`, chat `ChatMessageSerializer`).
+ *   thinking?: string, at: ?number, toolCalls: ?any }>} turns  From
+ *   `transcript` (voice `CallTranscriptSerializer`, chat
+ *   `ChatMessageSerializer`); `thinking` is a message's reasoning, if any.
  * @property {{ turnCount: ?number, latencyMs: ?number, userPct: ?number,
  *   aiPct: ?number, words: number, silenceS: ?number, ttfwMs: ?number,
  *   toolCalls: number }} stats  `silenceS` has no backend field (GAP); `ttfwMs` comes from `ttfw_ms`.
@@ -516,8 +524,9 @@ function normalizeRole(role) {
   return r;
 }
 
-const displayJson = (value) =>
-  typeof value === "string" ? value : JSON.stringify(value);
+// Tool arguments and results, with leaked reasoning signatures and Python
+// message reprs taken out.
+const displayJson = (value) => sanitizeToolPayload(value);
 
 const finiteNumber = (value) => {
   if (typeof value !== "number" && typeof value !== "string") return null;
@@ -592,28 +601,95 @@ export function functionCallTranscriptRows(calls = []) {
   });
 }
 
-/** One stable timeline shared by the chat and voice drawers. */
-export function callTranscript(raw) {
-  const transcript = Array.isArray(raw?.transcript) ? raw.transcript : [];
-  return [
-    ...transcript.map((turn) => ({
-      ...turn,
-      start_time_seconds: relativeTime(turn),
-      end_time_seconds: relativeTime(turn, true),
-    })),
-    ...functionCallTranscriptRows(raw?.function_calls),
-  ].sort((a, b) => {
-    const startA = a.start_time_seconds;
-    const startB = b.start_time_seconds;
-    if (startA == null) return startB == null ? 0 : 1;
-    if (startB == null) return -1;
-    // The agent's tool call carries the start of the turn whose reply reports
-    // its result, so on a tie it goes first.
-    return (
-      startA - startB ||
-      Number(a.speaker_role !== "tool") - Number(b.speaker_role !== "tool")
-    );
+function toolCallSummary(calls = []) {
+  return calls
+    .map((call) => {
+      const name = call?.name || call?.function?.name || "tool";
+      const args = call?.arguments ?? call?.function?.arguments;
+      return args != null
+        ? `Function call · ${name}\n→ args: ${displayJson(args)}`
+        : `Function call · ${name}`;
+    })
+    .join("\n");
+}
+
+const SANITIZED_ROLE = { agent: "assistant", customer: "user" };
+
+// One stored turn as display rows. A turn whose content is a Python message
+// repr or a list of reasoning/text/tool blocks becomes one row per message,
+// with the reasoning kept apart from the reply and its signature dropped. A
+// turn that held only redacted reasoning yields no row, never the ciphertext.
+// Voice rows have no reasoning pane: a reasoning-only message is skipped and
+// a tool-only message reads as its calls.
+function sanitizedTurnRows(turn, { voice }) {
+  const start = relativeTime(turn);
+  const end = relativeTime(turn, true);
+  const { handled, messages } = sanitizeTranscriptDetailed(turn?.content);
+  if (!handled) {
+    return [{ ...turn, start_time_seconds: start, end_time_seconds: end }];
+  }
+  return messages.flatMap((entry, idx) => {
+    const toolCalls = [
+      ...(idx === 0 && Array.isArray(turn.tool_calls) ? turn.tool_calls : []),
+      ...(entry.toolCalls || []),
+    ];
+    let content = entry.text;
+    if (voice && !content) {
+      if (!toolCalls.length) return [];
+      content = toolCallSummary(toolCalls);
+    }
+    return [
+      {
+        ...turn,
+        id: idx === 0 ? turn.id : `${turn.id || "turn"}-${idx}`,
+        speaker_role:
+          SANITIZED_ROLE[entry.role] || entry.role || turn.speaker_role,
+        content,
+        ...(entry.thinking && !voice ? { thinking: entry.thinking } : {}),
+        ...(entry.toolName && !turn.tool_label
+          ? { tool_label: `Tool result · ${entry.toolName}` }
+          : {}),
+        ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+        start_time_seconds: start,
+        end_time_seconds: end,
+      },
+    ];
   });
+}
+
+function transcriptRows(raw, { voice }) {
+  const transcript = Array.isArray(raw?.transcript) ? raw.transcript : [];
+  // A row split out of a stored turn sorts as that turn did, so the rows of
+  // one turn stay together and in their own order.
+  const sortRole = new Map();
+  const turnRows = transcript.flatMap((turn) =>
+    sanitizedTurnRows(turn, { voice }).map((row) => {
+      sortRole.set(row, turn?.speaker_role);
+      return row;
+    }),
+  );
+  const roleOf = (row) =>
+    sortRole.has(row) ? sortRole.get(row) : row.speaker_role;
+  return [...turnRows, ...functionCallTranscriptRows(raw?.function_calls)].sort(
+    (a, b) => {
+      const startA = a.start_time_seconds;
+      const startB = b.start_time_seconds;
+      if (startA == null) return startB == null ? 0 : 1;
+      if (startB == null) return -1;
+      // The agent's tool call carries the start of the turn whose reply reports
+      // its result, so on a tie it goes first.
+      return (
+        startA - startB ||
+        Number(roleOf(a) !== "tool") - Number(roleOf(b) !== "tool")
+      );
+    },
+  );
+}
+
+/** One stable timeline shared by the voice drawer, the voice compare column
+ * and the shared call view. */
+export function callTranscript(raw) {
+  return transcriptRows(raw, { voice: true });
 }
 
 // One eval cell from an `eval_metrics[evalId]` entry, reusing the product's
@@ -764,6 +840,29 @@ function isConversationPart(part) {
   );
 }
 
+// What was said in a stored turn's content: message reprs unwrapped, and
+// reasoning, tool and system parts left out.
+function conversationText(content) {
+  if (content == null) return "";
+  if (typeof content === "string") {
+    const { handled, messages } = sanitizeTranscriptDetailed(content);
+    if (!handled) return content;
+    return messages
+      .filter((entry) => !NON_CONVERSATION_ROLES.has(entry.role || ""))
+      .map((entry) => entry.text)
+      .filter(Boolean)
+      .join("\n");
+  }
+  if (Array.isArray(content)) {
+    return content.map(conversationText).filter(Boolean).join("\n");
+  }
+  if (typeof content === "object") {
+    if (!isConversationPart(content)) return "";
+    return conversationText(content.content ?? content.text ?? "");
+  }
+  return String(content);
+}
+
 /**
  * Maps one raw `call-executions/{id}/` payload → a `CallDetail`. Pure and
  * exported for unit tests.
@@ -774,25 +873,35 @@ export function mapCallDetail(raw) {
   if (!raw) return null;
 
   const isChat = raw.simulation_call_type === "text";
-  const transcriptRows = callTranscript(raw);
-  const turns = transcriptRows.map((row) => ({
+  // The chat rows keep each message's reasoning for the transcript's
+  // "Show reasoning" toggle.
+  const rows = transcriptRows(raw, { voice: false });
+  const turns = rows.map((row) => ({
     role: normalizeRole(row.speaker_role),
     speakerName: row.speaker_name || "",
     actorId: row.actor_id || "",
     actorRole: row.actor_role || "",
     channel: row.channel || "",
     text: messageText(row.content),
+    ...(row.thinking ? { thinking: row.thinking } : {}),
     at: row.start_time_seconds ?? null,
     toolCalls: row.tool_calls ?? null,
     toolLabel: row.tool_label ?? null,
   }));
 
-  const words = transcriptRows.reduce((total, row, index) => {
-    const role = turns[index].role || normalizeRole(row.role);
-    if (NON_CONVERSATION_ROLES.has(role)) return total;
-    const text = messageText(row.content, isConversationPart);
-    return total + (text ? text.trim().split(/\s+/).filter(Boolean).length : 0);
-  }, 0);
+  // Counted from the stored turns, where each part still says whether it is
+  // conversation; the display rows above have lost that.
+  const words = (Array.isArray(raw.transcript) ? raw.transcript : []).reduce(
+    (total, turn) => {
+      const role = normalizeRole(turn?.speaker_role || turn?.role);
+      if (NON_CONVERSATION_ROLES.has(role)) return total;
+      const text = conversationText(turn?.content);
+      return (
+        total + (text ? text.trim().split(/\s+/).filter(Boolean).length : 0)
+      );
+    },
+    0,
+  );
 
   const aiPct = raw.agent_talk_percentage ?? null;
   const evalMetrics = withScoringStatus(
