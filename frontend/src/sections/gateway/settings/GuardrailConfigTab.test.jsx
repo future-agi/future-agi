@@ -563,4 +563,41 @@ describe("GuardrailConfigTab checks carry no top-level provider", () => {
       confidence_threshold: 0.7,
     });
   });
+
+  it("preserves PII config.remediation when toggling a disabled check", () => {
+    const onChange = vi.fn();
+    const saved = {
+      checks: {
+        "pii-detection": {
+          enabled: false,
+          action: "block",
+          confidence_threshold: 0.8,
+          config: { remediation: "redact" },
+        },
+      },
+    };
+    render(
+      <GuardrailConfigTab
+        guardrails={saved}
+        saved={saved}
+        onChange={onChange}
+      />,
+    );
+
+    const toggle = screen.getByRole("checkbox", {
+      name: "Turn PII detection on or off",
+    });
+    fireEvent.click(toggle);
+
+    const draft = onChange.mock.calls.at(-1)[0];
+    expect(draft.checks["pii-detection"]).toMatchObject({
+      enabled: true,
+      config: { remediation: "redact" },
+    });
+    const toSave = guardrailsForSave(draft, saved);
+    expect(toSave.checks["pii-detection"]).toMatchObject({
+      enabled: true,
+      config: { remediation: "redact" },
+    });
+  });
 });
