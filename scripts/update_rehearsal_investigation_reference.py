@@ -81,7 +81,7 @@ from pathlib import Path
 # By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
 # with runpy from futureagi/, where `scripts` is futureagi/scripts.
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
-SHAPE_CHECK, check_shapes = _INVENTORY['SHAPE_CHECK'], _INVENTORY['check_shapes']
+shape_check, check_shapes = _INVENTORY['shape_check'], _INVENTORY['check_shapes']
 
 
 INVESTIGATION_REFERENCE_MODELS = {
@@ -684,7 +684,7 @@ def plain_matching(model,rows):
     assert actual==expected, 'investigation_reference: incompatible existing '+model.__name__
 """
 
-PLAIN_SCHEMA_CHECK = SHAPE_CHECK + ('\nINVENTORY = ' + repr(INVESTIGATION_REFERENCE_INVENTORY) + '\n') + """
+PLAIN_SCHEMA_CHECK = shape_check('investigation') + ('\nINVENTORY = ' + repr(INVESTIGATION_REFERENCE_INVENTORY) + '\n') + """
 # Fail closed before any write, on the source's own models.
 assert connection.vendor=='postgresql', 'investigation_reference: PostgreSQL required'
 for name,model in plain_models():
@@ -697,7 +697,7 @@ for name,model in plain_models():
         assert model._meta.get_field(field).get_internal_type()==kind, (
             'investigation_reference: history field drift')
     # Exactly one reviewed shape; fields outside the shared set are nullable or defaulted.
-    inventory_shape(model,INVENTORY[model.__name__],'investigation')
+    inventory_shape(model,INVENTORY[model.__name__])
 # The chain the chunks write, including the job's current report link.
 for model,name,target in [(Finding,'report',Report),(Report,'job',Job),
         (Report,'attempt',Attempt),(Attempt,'job',Job),(Job,'current_report',Report),
