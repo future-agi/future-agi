@@ -8,8 +8,8 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
 import socket
+import subprocess
 import sys
 import types
 import urllib.error
