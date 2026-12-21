@@ -603,3 +603,82 @@ def test_datadog_export_ignores_row_older_than_trailing_rescan_window(
     )
 
     assert _run(connection, now + timedelta(minutes=2)) == ([], None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_datadog_export_upgrade_cursor_without_seen_key_does_not_resend_old_rows(
+    datadog_connection,
+):
+    from uuid import UUID
+
+    connection = datadog_connection
+    now = datetime.now(UTC)
+    watermark_ts = now - timedelta(minutes=1)
+    _create_log(
+        connection, UUID(int=4001), "dd-pre-a", watermark_ts - timedelta(seconds=30)
+    )
+    _create_log(connection, UUID(int=4002), "dd-pre-b", watermark_ts)
+
+    delivered, requests = _run(connection, now)
+    assert delivered == ["dd-pre-a", "dd-pre-b"]
+    assert requests == 2
+
+    # Simulate a cursor saved before datadog_rescan_seen_ids existed.
+    cursor = dict(connection.sync_cursor)
+    req_cursor = dict(cursor["request_logs"])
+    req_cursor.pop("datadog_rescan_seen_ids", None)
+    cursor["request_logs"] = req_cursor
+    connection.sync_cursor = cursor
+    connection.save(update_fields=["sync_cursor"])
+
+    _create_log(
+        connection, UUID(int=4003), "dd-post-c", watermark_ts + timedelta(seconds=30)
+    )
+    delivered, requests = _run(connection, now + timedelta(minutes=1))
+    assert delivered == ["dd-post-c"]
+    assert requests == 1
+
+    # Next run must not resend pre-upgrade rows inside the trailing window.
+    assert _run(connection, now + timedelta(minutes=2)) == ([], None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_datadog_export_mid_run_commit_inside_bound_is_not_reexported(
+    datadog_connection,
+):
+    from uuid import UUID
+
+    connection = datadog_connection
+    now = datetime.now(UTC)
+    ts = now - timedelta(minutes=1)
+    rows = [
+        AgentccRequestLog(
+            id=UUID(int=2 * i),
+            organization=connection.organization,
+            workspace=connection.workspace,
+            request_id=f"dd-even-{2 * i:04d}",
+            model="synthetic-model",
+            provider="openai",
+            status_code=200,
+            started_at=ts,
+            input_tokens=1,
+        )
+        for i in range(1, 601)
+    ]
+    AgentccRequestLog.no_workspace_objects.bulk_create(rows)
+    AgentccRequestLog.no_workspace_objects.filter(
+        organization=connection.organization
+    ).update(created_at=ts)
+
+    def insert_mid_run_row(call_num, _payload):
+        if call_num == 1:
+            _create_log(connection, UUID(int=1001), "dd-mid-run", ts)
+
+    delivered, requests = _run(connection, now, on_export_logs=insert_mid_run_row)
+    assert len(delivered) == 601
+    assert delivered.count("dd-mid-run") == 1
+    assert requests == 601
+
+    # Trailing rescan on subsequent runs must not export the mid-run row again.
+    assert _run(connection, now + timedelta(minutes=1)) == ([], None)
+    assert _run(connection, now + timedelta(minutes=2)) == ([], None)

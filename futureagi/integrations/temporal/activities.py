@@ -1196,28 +1196,33 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
     # Select new ingestions first; event time only determines whether Datadog
     # will retain the log. A late-completed request can still be within its
     # intake window even though it started before the last export.
-    candidates, watermark = _get_datadog_export_queryset(connection, sync_from, sync_to)
+    prior_cursor = dict(connection.sync_cursor.get("request_logs", {}))
+    candidates, watermark, seed_seen_entries = _get_datadog_export_queryset(
+        connection, sync_from, sync_to
+    )
     window_start = sync_to - DATADOG_LOG_WINDOW
     accepted_age = _within_datadog_window(window_start)
     # Log batches an earlier failed run delivered are not sent again, but their
     # rows stay in this run's series, whatever their age now: the series of
     # that run never reached Datadog. Rows that were already outside the failed
     # run's 18-hour intake window were never sent and stay skipped.
-    acknowledged = connection.sync_cursor.get("request_logs", {}).get(
-        _DATADOG_LOGS_ACKNOWLEDGED
-    )
+    acknowledged = prior_cursor.get(_DATADOG_LOGS_ACKNOWLEDGED)
     if acknowledged:
         logs_delivered = _delivered_datadog_logs_q(acknowledged, window_start)
         unsent_eligible = accepted_age & _after_request_log_watermark(acknowledged)
         counted = candidates.filter(unsent_eligible | logs_delivered)
         qs = candidates.filter(unsent_eligible)
+        skipped_qs = candidates.exclude(unsent_eligible | logs_delivered)
+        delivered_qs = candidates.filter(logs_delivered)
         carried_logs = int(acknowledged.get("count", 0))
-        skipped = candidates.exclude(unsent_eligible | logs_delivered).count()
     else:
         counted = qs = candidates.filter(accepted_age)
+        skipped_qs = candidates.exclude(accepted_age)
+        delivered_qs = None
         carried_logs = 0
-        skipped = candidates.exclude(accepted_age).count()
+    skipped = skipped_qs.count()
 
+    processed_seen = list(seed_seen_entries)
     total_logs_sent = 0
     offset = 0
 
@@ -1228,6 +1233,7 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
 
         dd_logs = []
         for log in batch:
+            processed_seen.append((log.id, log.created_at))
             tags = [
                 f"model:{log.model}",
                 f"provider:{log.provider}",
@@ -1383,6 +1389,30 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
         result = service.export_metrics(credentials, series)
         metrics_sent = result.get("sent", 0)
 
+    if watermark is not None:
+        rescan_cutoff = (
+            datetime.fromisoformat(watermark["created_at"])
+            - DATADOG_LATE_COMMIT_RESCAN_WINDOW
+        )
+        if skipped:
+            processed_seen.extend(
+                skipped_qs.filter(created_at__gte=rescan_cutoff).values_list(
+                    "id", "created_at"
+                )
+            )
+        if delivered_qs is not None:
+            processed_seen.extend(
+                delivered_qs.filter(created_at__gte=rescan_cutoff).values_list(
+                    "id", "created_at"
+                )
+            )
+        watermark = {
+            **watermark,
+            _DATADOG_RESCAN_SEEN_IDS: _updated_datadog_rescan_seen(
+                prior_cursor, processed_seen, watermark
+            ),
+        }
+
     exported = {
         "logs_sent": carried_logs + total_logs_sent,
         "metrics_sent": metrics_sent,
@@ -1532,7 +1562,7 @@ def _get_export_queryset(connection, sync_from, sync_to):
     return qs, watermark
 
 
-def _updated_datadog_rescan_seen(cursor, seen_qs, watermark):
+def _updated_datadog_rescan_seen(cursor, seen_entries, watermark):
     """Build the pruned seen-ID map covering the trailing rescan window."""
     cutoff = (
         datetime.fromisoformat(watermark["created_at"])
@@ -1542,10 +1572,9 @@ def _updated_datadog_rescan_seen(cursor, seen_qs, watermark):
     for row_id, ts_iso in (cursor.get(_DATADOG_RESCAN_SEEN_IDS) or {}).items():
         if datetime.fromisoformat(ts_iso) >= cutoff:
             seen[row_id] = ts_iso
-    for row_id, created_at in seen_qs.filter(created_at__gte=cutoff).values_list(
-        "id", "created_at"
-    ):
-        seen[str(row_id)] = created_at.isoformat()
+    for row_id, created_at in seen_entries:
+        if created_at >= cutoff:
+            seen[str(row_id)] = created_at.isoformat()
     return seen
 
 
@@ -1554,8 +1583,9 @@ def _get_datadog_export_queryset(connection, sync_from, sync_to):
 
     On incremental runs (when a watermark and seen-ID map exist), also inspect
     a short trailing window behind the saved watermark for rows that committed
-    after the previous snapshot. Both the forward upper bound and the trailing
-    ID set are frozen before batches or metrics are read.
+    after the previous snapshot. The forward upper bound and the trailing ID
+    set are frozen here; the caller records every row actually read or skipped
+    during the run so rows committed mid-run are never exported twice.
     """
     from agentcc.models import AgentccRequestLog
 
@@ -1571,21 +1601,26 @@ def _get_datadog_export_queryset(connection, sync_from, sync_to):
     if not cursor.get("created_at"):
         candidates, watermark = _get_export_queryset(connection, sync_from, sync_to)
         if watermark is None:
-            return candidates, None
-        seen_qs = base_qs.filter(~_after_request_log_watermark(watermark))
-        return candidates, {
-            **watermark,
-            _DATADOG_RESCAN_SEEN_IDS: _updated_datadog_rescan_seen(
-                cursor, seen_qs, watermark
-            ),
-        }
+            return candidates, None, []
+        cutoff = (
+            datetime.fromisoformat(watermark["created_at"])
+            - DATADOG_LATE_COMMIT_RESCAN_WINDOW
+        )
+        seed_seen = list(
+            base_qs.filter(
+                ~_after_request_log_watermark(watermark),
+                created_at__gte=cutoff,
+            ).values_list("id", "created_at")
+        )
+        return candidates, watermark, seed_seen
 
     forward_qs, forward_watermark = _bound_export_queryset(
         base_qs.filter(_after_request_log_watermark(cursor))
     )
 
+    has_seen_key = _DATADOG_RESCAN_SEEN_IDS in cursor
     trailing_ids = []
-    if _DATADOG_RESCAN_SEEN_IDS in cursor:
+    if has_seen_key:
         cursor_created_at = datetime.fromisoformat(cursor["created_at"])
         rescan_start = cursor_created_at - DATADOG_LATE_COMMIT_RESCAN_WINDOW
         seen_ids = list((cursor.get(_DATADOG_RESCAN_SEEN_IDS) or {}).keys())
@@ -1616,14 +1651,25 @@ def _get_datadog_export_queryset(connection, sync_from, sync_to):
         effective_watermark = forward_watermark
 
     if effective_watermark is None:
-        return candidates, None
+        return candidates, None, []
 
-    return candidates, {
-        **effective_watermark,
-        _DATADOG_RESCAN_SEEN_IDS: _updated_datadog_rescan_seen(
-            cursor, candidates, effective_watermark
-        ),
-    }
+    seed_seen = []
+    if not has_seen_key:
+        # Upgrade path: a cursor saved before trailing rescan existed has no
+        # seen-ID map yet. Seed it with all rows at or before the prior cursor
+        # inside the trailing window so already-exported rows are not resent.
+        cutoff = (
+            datetime.fromisoformat(effective_watermark["created_at"])
+            - DATADOG_LATE_COMMIT_RESCAN_WINDOW
+        )
+        seed_seen = list(
+            base_qs.filter(
+                ~_after_request_log_watermark(cursor),
+                created_at__gte=cutoff,
+            ).values_list("id", "created_at")
+        )
+
+    return candidates, effective_watermark, seed_seen
 
 
 def _scope_to_connection_workspace(qs, connection):
