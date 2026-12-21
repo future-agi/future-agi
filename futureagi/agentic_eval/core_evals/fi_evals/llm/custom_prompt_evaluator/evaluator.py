@@ -1,7 +1,7 @@
 import hashlib
-import threading
 import json
 import math
+import threading
 import time
 from typing import Any
 
@@ -79,9 +79,9 @@ def _log_template_fallback(template_str: str, part: str, reason: str) -> None:
     Only a digest of the template, the part and a fixed reason are logged:
     template text and field values never belong in this event.
     """
-    digest = hashlib.sha256(
-        template_str.encode("utf-8", "surrogatepass")
-    ).hexdigest()[:16]
+    digest = hashlib.sha256(template_str.encode("utf-8", "surrogatepass")).hexdigest()[
+        :16
+    ]
     key = (digest, part, reason)
     now = time.monotonic()
     with _TEMPLATE_FALLBACK_LOG_LOCK:
