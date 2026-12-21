@@ -24,8 +24,9 @@ def _raising(exc):
 
 @pytest.mark.parametrize("error", [ProgrammingError, OperationalError])
 def test_missing_tables_skip_instead_of_raising(error):
-    with patch.object(stream, "_ledger", return_value=object()), _raising(
-        error(MISSING)
+    with (
+        patch.object(stream, "_ledger", return_value=object()),
+        _raising(error(MISSING)),
     ):
         assert stream.publish_backlogs() == {
             "skipped": True,

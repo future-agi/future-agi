@@ -930,7 +930,7 @@ def _is_missing_relation(exc: Exception) -> bool:
     cause = exc.__cause__ or exc
     state = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
     if state is not None:
-        return state == "42P01"
+        return bool(state == "42P01")
     message = str(exc).lower()
     return "relation" in message and "does not exist" in message
 
