@@ -2325,3 +2325,31 @@ class TestScenariosWriteActionWorkspaceScope:
         ).count()
         assert cols_after == cols_before
         mock_workflow.assert_not_called()
+
+
+def test_get_columns_route_uses_dedicated_view_with_multi_dataset_query_serializer():
+    from django.urls import resolve
+
+    from simulate.serializers.requests.scenarios import (
+        ScenarioFilterSerializer,
+        ScenarioMultiDatasetFilterSerializer,
+    )
+    from simulate.views.scenarios import (
+        ScenarioMultiDatasetColumnsView,
+        ScenariosListView,
+    )
+
+    list_match = resolve("/simulate/scenarios/")
+    columns_match = resolve("/simulate/scenarios/get-columns/")
+
+    assert list_match.func.view_class is ScenariosListView
+    assert columns_match.func.view_class is ScenarioMultiDatasetColumnsView
+
+    list_schema = getattr(ScenariosListView.get, "_swagger_auto_schema", {})
+    columns_schema = getattr(
+        ScenarioMultiDatasetColumnsView.get, "_swagger_auto_schema", {}
+    )
+    assert list_schema.get("query_serializer") is ScenarioFilterSerializer
+    assert (
+        columns_schema.get("query_serializer") is ScenarioMultiDatasetFilterSerializer
+    )

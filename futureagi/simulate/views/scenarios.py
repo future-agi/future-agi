@@ -216,37 +216,6 @@ class ScenariosListView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
-    def dispatch(self, request, *args, **kwargs):
-        # Initialize request properly
-        self.args = args
-        self.kwargs = kwargs
-        request = self.initialize_request(request, *args, **kwargs)
-        self.request = request
-        self.headers = self.default_response_headers
-
-        action = kwargs.get("action")
-
-        try:
-            self.initial(request, *args, **kwargs)
-
-            action_methods = {
-                "multi-dataset": self.get_multi_datasets_column_configs,
-            }
-
-            if action in action_methods:
-                response = action_methods[action](request, *args, **kwargs)
-            else:
-                handler = getattr(
-                    self, request.method.lower(), self.http_method_not_allowed
-                )
-                response = handler(request, *args, **kwargs)
-        except Exception as exc:
-            response = self.handle_exception(exc)
-
-        # CRITICAL: This line fixes the renderer error
-        self.response = self.finalize_response(request, response, *args, **kwargs)
-        return self.response
-
     @validated_request(
         query_serializer=ScenarioFilterSerializer,
         tags=["Scenarios"],
@@ -342,6 +311,13 @@ class ScenariosListView(APIView):
                 f"Failed to retrieve scenarios: {str(e)}"
             )
 
+
+class ScenarioMultiDatasetColumnsView(APIView):
+    """Return column configurations for one or more scenarios."""
+
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
     @validated_request(
         query_serializer=ScenarioMultiDatasetFilterSerializer,
         tags=["Scenarios"],
@@ -353,7 +329,7 @@ class ScenariosListView(APIView):
         },
         reject_unknown_fields=True,
     )
-    def get_multi_datasets_column_configs(self, request, *args, **kwargs):
+    def get(self, request, *args, **kwargs):
         scenario_ids = request.validated_query_data["scenarios"]
 
         try:
