@@ -133,6 +133,12 @@ type pendingUpdater interface {
 
 func isAllowedQwenResourceURL(raw string) bool {
 	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	if !strings.Contains(trimmed, "://") {
+		trimmed = "https://" + strings.TrimLeft(trimmed, "/")
+	}
 	if !isSafeOAuthURL(trimmed) {
 		return false
 	}
@@ -141,9 +147,18 @@ func isAllowedQwenResourceURL(raw string) bool {
 		return false
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	return host == "qwen.ai" || strings.HasSuffix(host, ".qwen.ai") ||
-		host == "dashscope.aliyuncs.com" || strings.HasSuffix(host, ".dashscope.aliyuncs.com") ||
-		host == "aliyuncs.com" || strings.HasSuffix(host, ".aliyuncs.com")
+	if host == "qwen.ai" || strings.HasSuffix(host, ".qwen.ai") {
+		return true
+	}
+	if host == "dashscope.aliyuncs.com" || strings.HasSuffix(host, ".dashscope.aliyuncs.com") {
+		return true
+	}
+	// Regional DashScope hosts such as dashscope-intl.aliyuncs.com or dashscope-us.aliyuncs.com.
+	// Require a single label under .aliyuncs.com so arbitrary OSS bucket hosts are rejected.
+	if strings.HasPrefix(host, "dashscope-") && strings.HasSuffix(host, ".aliyuncs.com") && strings.Count(host, ".") == 2 {
+		return true
+	}
+	return false
 }
 
 // AnthropicOAuthClientID returns the configured Anthropic OAuth client_id
@@ -680,6 +695,8 @@ func (m *OAuthManager) StartAuthorizationWithContext(ctx context.Context, caller
 		if !IsAllowedProviderBaseURL(spec.TargetProvider, AuthTypeOAuth2, provKey, baseURL) {
 			return nil, fmt.Errorf("%w: base_url must use https and an allowed host for provider %s", ErrInvalidInput, provKey)
 		}
+	} else if provKey == "azure-entra" {
+		return nil, fmt.Errorf("%w: base_url is required for provider %s", ErrInvalidInput, provKey)
 	}
 
 	clientID := strings.TrimSpace(req.ClientID)
@@ -933,6 +950,13 @@ func (m *OAuthManager) startDeviceAuthorization(
 	if !isSafeOAuthURL(spec.DeviceAuthURL) || !isSafeOAuthURL(tokenURL) {
 		return nil, fmt.Errorf("%w: oauth urls must use https and a public host", ErrInvalidInput)
 	}
+	// Enforce pending-state quotas before making an outbound device-authorization request.
+	m.mu.Lock()
+	if err := m.checkPendingQuotaLocked(caller, m.now()); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	m.mu.Unlock()
 	form := url.Values{}
 	form.Set("client_id", clientID)
 	if len(scopes) > 0 {
@@ -1076,11 +1100,8 @@ func (m *OAuthManager) startDeviceAuthorization(
 	}, nil
 }
 
-func (m *OAuthManager) savePendingState(caller Caller, pending *oauthPendingState, now time.Time) error {
-	m.mu.Lock()
+func (m *OAuthManager) checkPendingQuotaLocked(caller Caller, now time.Time) error {
 	m.evictExpiredLocked(now)
-	ps := m.pendingStore
-	v := m.vault
 	globalCount := len(m.pending)
 	wsCount := 0
 	userCount := 0
@@ -1092,24 +1113,32 @@ func (m *OAuthManager) savePendingState(caller Caller, pending *oauthPendingStat
 			}
 		}
 	}
-	if ps != nil {
-		g, w, uCount := ps.CountPending(caller.WorkspaceID, caller.UserID, now)
+	if m.pendingStore != nil {
+		g, w, uCount := m.pendingStore.CountPending(caller.WorkspaceID, caller.UserID, now)
 		globalCount += g
 		wsCount += w
 		userCount += uCount
 	}
 	if m.maxPendingGlobal > 0 && globalCount >= m.maxPendingGlobal {
-		m.mu.Unlock()
 		return fmt.Errorf("%w: global pending OAuth state limit reached (%d)", ErrQuotaExceeded, m.maxPendingGlobal)
 	}
 	if m.maxPendingPerWorkspace > 0 && wsCount >= m.maxPendingPerWorkspace {
-		m.mu.Unlock()
 		return fmt.Errorf("%w: workspace pending OAuth state limit reached (%d)", ErrQuotaExceeded, m.maxPendingPerWorkspace)
 	}
 	if m.maxPendingPerUser > 0 && userCount >= m.maxPendingPerUser {
-		m.mu.Unlock()
 		return fmt.Errorf("%w: user pending OAuth state limit reached (%d)", ErrQuotaExceeded, m.maxPendingPerUser)
 	}
+	return nil
+}
+
+func (m *OAuthManager) savePendingState(caller Caller, pending *oauthPendingState, now time.Time) error {
+	m.mu.Lock()
+	if err := m.checkPendingQuotaLocked(caller, now); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	ps := m.pendingStore
+	v := m.vault
 	if ps != nil && v != nil {
 		raw, err := json.Marshal(pending)
 		if err != nil {
@@ -1137,6 +1166,38 @@ func (m *OAuthManager) savePendingState(caller Caller, pending *oauthPendingStat
 	}
 	m.mu.Unlock()
 	return nil
+}
+
+// restorePendingState re-inserts a pending OAuth state that was consumed by a
+// fallback store without PeekPendingOwned support.
+func (m *OAuthManager) restorePendingState(pending *oauthPendingState) error {
+	m.mu.Lock()
+	ps := m.pendingStore
+	v := m.vault
+	if ps == nil || v == nil {
+		cp := *pending
+		m.pending[pending.State] = &cp
+		m.mu.Unlock()
+		return nil
+	}
+	m.mu.Unlock()
+
+	raw, err := json.Marshal(pending)
+	if err != nil {
+		return fmt.Errorf("marshaling pending oauth state: %w", err)
+	}
+	ct, err := v.EncryptRaw(pending.WorkspaceID, "oauth-pending:"+pending.State, raw)
+	ZeroBytes(raw)
+	if err != nil {
+		return err
+	}
+	return ps.PutPending(StoredPendingOAuth{
+		State:       pending.State,
+		WorkspaceID: pending.WorkspaceID,
+		OwnerUserID: pending.OwnerUserID,
+		Ciphertext:  ct,
+		ExpiresAt:   pending.ExpiresAt,
+	})
 }
 
 func (m *OAuthManager) updatePendingState(pending *oauthPendingState) error {
@@ -1351,7 +1412,7 @@ func (m *OAuthManager) ExchangeCallback(ctx context.Context, caller Caller, req 
 			return m.pollDeviceAuthorization(ctx, caller, state, pending, consumedFallback)
 		}
 		if consumedFallback && found {
-			if updErr := m.updatePendingState(pending); updErr != nil {
+			if updErr := m.restorePendingState(pending); updErr != nil {
 				return nil, CredentialMaterial{}, updErr
 			}
 		}
@@ -1381,7 +1442,7 @@ func (m *OAuthManager) ConsumeAndExchange(ctx context.Context, caller Caller, st
 			return m.pollDeviceAuthorization(ctx, caller, state, peeked, consumedFallback)
 		}
 		if consumedFallback && found {
-			if updErr := m.updatePendingState(peeked); updErr != nil {
+			if updErr := m.restorePendingState(peeked); updErr != nil {
 				return nil, CredentialMaterial{}, updErr
 			}
 		}
@@ -1409,6 +1470,35 @@ func (m *OAuthManager) ConsumeAndExchange(ctx context.Context, caller Caller, st
 	m.mu.Unlock()
 
 	if !ok && ps != nil && v != nil {
+		// Peek before consuming when supported so a device_code session is never
+		// destructively consumed even if a request supplies a non-empty code.
+		if peeker, canPeek := ps.(pendingPeeker); canPeek {
+			storedPeek, peekFound, peekErr := peeker.PeekPendingOwned(state, caller.WorkspaceID, caller.UserID, now)
+			if peekErr != nil {
+				if errors.Is(peekErr, ErrForbidden) {
+					return nil, CredentialMaterial{}, ErrForbidden
+				}
+				return nil, CredentialMaterial{}, peekErr
+			}
+			if peekFound {
+				raw, decErr := v.DecryptRaw(storedPeek.WorkspaceID, "oauth-pending:"+state, storedPeek.Ciphertext)
+				if decErr != nil {
+					return nil, CredentialMaterial{}, ErrInvalidOAuthState
+				}
+				var decoded oauthPendingState
+				unmErr := json.Unmarshal(raw, &decoded)
+				ZeroBytes(raw)
+				if unmErr != nil {
+					return nil, CredentialMaterial{}, ErrInvalidOAuthState
+				}
+				if decoded.WorkspaceID != caller.WorkspaceID || (decoded.OwnerUserID != "" && decoded.OwnerUserID != caller.UserID) {
+					return nil, CredentialMaterial{}, ErrForbidden
+				}
+				if decoded.Flow == "device_code" {
+					return m.pollDeviceAuthorization(ctx, caller, state, &decoded, false)
+				}
+			}
+		}
 		stored, found, err := ps.ConsumePendingOwned(state, caller.WorkspaceID, caller.UserID, now)
 		if err != nil {
 			if errors.Is(err, ErrForbidden) {
@@ -1514,7 +1604,7 @@ func (m *OAuthManager) pollDeviceAuthorization(ctx context.Context, caller Calle
 	switch tok.Error {
 	case "authorization_pending":
 		if consumedFallback {
-			if updErr := m.updatePendingState(pending); updErr != nil {
+			if updErr := m.restorePendingState(pending); updErr != nil {
 				return nil, CredentialMaterial{}, updErr
 			}
 		}
@@ -1529,7 +1619,13 @@ func (m *OAuthManager) pollDeviceAuthorization(ctx context.Context, caller Calle
 			nextInterval = 30
 		}
 		pending.Interval = nextInterval
-		if updErr := m.updatePendingState(pending); updErr != nil {
+		var updErr error
+		if consumedFallback {
+			updErr = m.restorePendingState(pending)
+		} else {
+			updErr = m.updatePendingState(pending)
+		}
+		if updErr != nil {
 			return nil, CredentialMaterial{}, updErr
 		}
 		return nil, CredentialMaterial{}, &DevicePollPendingError{
@@ -1559,10 +1655,7 @@ func (m *OAuthManager) pollDeviceAuthorization(ctx context.Context, caller Calle
 		return nil, CredentialMaterial{}, ErrInvalidOAuthState
 	}
 
-	resourceURL := strings.TrimSpace(tok.ResourceURL)
-	if resourceURL != "" && !isAllowedQwenResourceURL(resourceURL) {
-		resourceURL = ""
-	}
+	resourceURL := normalizeQwenResourceURL(tok.ResourceURL)
 	mat := CredentialMaterial{
 		AccessToken:  tok.AccessToken,
 		RefreshToken: tok.RefreshToken,

@@ -163,6 +163,7 @@ export default function AddPoolAccountDialog({
   const deviceIntervalSecRef = useRef(5);
   const devicePollTokenRef = useRef(0);
   const deviceInFlightRef = useRef(false);
+  const deviceRetryCountRef = useRef(0);
   const exchangeMutateRef = useRef(exchangeOAuth.mutateAsync);
   const pollDeviceRef = useRef(null);
   const onDeviceConnectedRef = useRef(null);
@@ -178,6 +179,7 @@ export default function AddPoolAccountDialog({
       deviceTimerRef.current = null;
     }
     deviceInFlightRef.current = false;
+    deviceRetryCountRef.current = 0;
     setDevicePolling(false);
     setDeviceChecking(false);
     setDeviceStatusMsg("");
@@ -299,6 +301,7 @@ export default function AddPoolAccountDialog({
       const res = await exchangeMutateRef.current({ state });
       if (expectedToken !== devicePollTokenRef.current) return;
       if (res?.pending) {
+        deviceRetryCountRef.current = 0;
         const parsedInterval = Number(res.interval);
         let nextInterval = deviceIntervalSecRef.current;
         if (Number.isFinite(parsedInterval) && parsedInterval > 0) {
@@ -323,6 +326,36 @@ export default function AddPoolAccountDialog({
       onDeviceConnectedRef.current?.();
     } catch (err) {
       if (expectedToken !== devicePollTokenRef.current) return;
+      const httpStatus = Number(
+        err?.response?.status ??
+          (typeof err?.status === "number" ? err.status : 0),
+      );
+      const errCode = String(
+        err?.response?.data?.error?.code || err?.error?.code || err?.code || "",
+      );
+      const hasBackendBody = Boolean(
+        err?.response?.data?.error || err?.response?.data?.message,
+      );
+      const isTransient =
+        httpStatus >= 500 ||
+        (!httpStatus &&
+          !hasBackendBody &&
+          (errCode === "ERR_NETWORK" ||
+            errCode === "ECONNABORTED" ||
+            err instanceof TypeError));
+      if (isTransient && deviceRetryCountRef.current < 3) {
+        deviceRetryCountRef.current += 1;
+        const retrySec = Math.max(5, deviceIntervalSecRef.current);
+        setDeviceStatusMsg(
+          `Temporary connection issue — retrying in ${retrySec}s (attempt ${deviceRetryCountRef.current}/3)...`,
+        );
+        deviceInFlightRef.current = false;
+        setDeviceChecking(false);
+        deviceTimerRef.current = setTimeout(() => {
+          pollDeviceRef.current?.(state, expectedToken);
+        }, retrySec * 1000);
+        return;
+      }
       stopDevicePolling();
       setErrorMsg(
         extractPoolError(
@@ -1288,7 +1321,11 @@ export default function AddPoolAccountDialog({
                     selectedProviderMeta.id === "azure") && (
                     <TextField
                       size="small"
-                      label="Inference Base URL (optional)"
+                      label={
+                        selectedProviderMeta.id === "azure"
+                          ? "Inference Base URL (required)"
+                          : "Inference Base URL (optional)"
+                      }
                       placeholder={
                         selectedProviderMeta.id === "azure"
                           ? "https://my-resource.openai.azure.com"

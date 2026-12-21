@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -88,8 +89,7 @@ func TestAccountPoolAllOAuth_GoogleOAuthRoutingAndHeaders(t *testing.T) {
 		}, false)
 		t.Cleanup(orgCache.EvictAll)
 		srv.handlers.orgProviderCache = orgCache
-		testAllowConfigBaseURLForOAuth = true
-		t.Cleanup(func() { testAllowConfigBaseURLForOAuth = false })
+		srv.handlers.allowConfigBaseURLForOAuth = true
 
 		_, key := srv.keyStore.Create("google-user", "alice", nil, nil, map[string]string{
 			"org_id":  "org-google-oauth",
@@ -263,8 +263,7 @@ func TestAccountPoolAllOAuth_OpenRouterFallbackAndTestProbe(t *testing.T) {
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
-	testAllowConfigBaseURLForOAuth = true
-	t.Cleanup(func() { testAllowConfigBaseURLForOAuth = false })
+	srv.handlers.allowConfigBaseURLForOAuth = true
 
 	_, key := srv.keyStore.Create("or-user", "alice", nil, nil, map[string]string{
 		"org_id":  "org-or-oauth",
@@ -296,7 +295,10 @@ func TestAccountPoolAllOAuth_OpenRouterFallbackAndTestProbe(t *testing.T) {
 
 func TestAccountPoolAllOAuth_GitHubCopilotCacheAndEviction(t *testing.T) {
 	srv := newKeyAuthRouteServer(t)
-	cache := copilotPoolCacheFor(srv.accountPoolMgr)
+	cache := srv.copilotPoolCache
+	if cache == nil {
+		t.Fatal("expected srv.copilotPoolCache to be initialized")
+	}
 	t.Cleanup(cache.CloseAll)
 
 	admin := accountpool.Caller{WorkspaceID: "ws-copilot", UserID: "admin", IsAdmin: true}
@@ -478,7 +480,7 @@ func TestAccountPoolAllOAuth_OAuthSpecificUpstreamsAndCustomEndpoints(t *testing
 			skipBuild:  true,
 		},
 		{
-			name: "azure-entra-default-fallback",
+			name: "azure-entra-without-base-url-does-not-fallback-to-github-models",
 			acct: &accountpool.Account{
 				ID:            "acct-azure-default",
 				WorkspaceID:   "ws-oauth",
@@ -488,9 +490,9 @@ func TestAccountPoolAllOAuth_OAuthSpecificUpstreamsAndCustomEndpoints(t *testing
 				Models:        []string{"gpt-4o"},
 			},
 			creds:      accountpool.CredentialMaterial{AccessToken: "az-tok"},
-			wantBase:   "https://models.inference.ai.azure.com",
+			wantBase:   "",
 			wantFormat: "openai",
-			skipBuild:  true, // avoid live DNS dependency for models.inference.ai.azure.com
+			skipBuild:  true,
 		},
 		{
 			name: "azure-entra-explicit-base-url",
@@ -721,16 +723,9 @@ func TestAccountPoolAllOAuth_DeviceFlowHTTPRoutes(t *testing.T) {
 	if err := json.Unmarshal(pw2.Body.Bytes(), &cb); err != nil || cb.Account == nil || cb.Account.Provider != "xai" {
 		t.Fatalf("unexpected callback result: err=%v body=%s", err, pw2.Body.String())
 	}
-	// Ensure cleanup runs cleanly without leaking the cache entry past test lifetime.
-	if cache := copilotPoolCacheFor(mgr); cache != nil {
-		cache.CloseAll()
-	}
 }
 
 func TestBuildAccountPoolTenantConfig_PinsOAuthBaseURLOverOperatorConfig(t *testing.T) {
-	if testAllowConfigBaseURLForOAuth {
-		t.Fatal("testAllowConfigBaseURLForOAuth must be false by default")
-	}
 	const operatorProxy = "https://operator-proxy.example.com"
 	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
 		"anthropic":  {BaseURL: operatorProxy, APIFormat: "anthropic"},
@@ -806,5 +801,58 @@ func TestBuildAccountPoolTenantConfig_PinsOAuthBaseURLOverOperatorConfig(t *test
 				t.Fatalf("buildAccountPoolProvider(%s) = (%v, %v), want non-nil provider", tc.provider, p, err)
 			}
 		})
+	}
+}
+
+func TestBuildAccountPoolProvider_OAuthTimeoutPreservesOperatorOrDefaultsTo300s(t *testing.T) {
+	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
+		"anthropic": {
+			BaseURL:        "https://api.anthropic.com",
+			APIFormat:      "anthropic",
+			DefaultTimeout: 240 * time.Second,
+		},
+	}, false)
+	t.Cleanup(orgCache.EvictAll)
+
+	// Operator-configured timeout (240s) is preserved for pooled OAuth accounts.
+	antSel := &accountpool.SelectedAccount{
+		Account: &accountpool.Account{
+			ID:            "acct-ant-timeout",
+			WorkspaceID:   "ws-timeout",
+			Provider:      "anthropic",
+			OAuthProvider: "anthropic-oauth",
+			AuthType:      accountpool.AuthTypeOAuth2,
+			Scope:         accountpool.ScopeWorkspacePool,
+			Models:        []string{"claude-opus-4-6"},
+		},
+		Credentials: accountpool.CredentialMaterial{AccessToken: "sk-ant-oat01-timeout"},
+	}
+	antProv, err := buildAccountPoolProvider(orgCache, nil, "ws-timeout", antSel, "sk-ant-oat01-timeout")
+	if err != nil {
+		t.Fatalf("buildAccountPoolProvider(anthropic): %v", err)
+	}
+	if r, ok := antProv.(providers.ClientTimeoutReporter); !ok || r.ClientTimeout() != 240*time.Second {
+		t.Fatalf("anthropic ClientTimeout = %v (ok=%v), want 240s", r.ClientTimeout(), ok)
+	}
+
+	// Unconfigured provider defaults to 300s (not 60s) so long streams do not cut off mid-response.
+	gemSel := &accountpool.SelectedAccount{
+		Account: &accountpool.Account{
+			ID:            "acct-gem-timeout",
+			WorkspaceID:   "ws-timeout",
+			Provider:      "google",
+			OAuthProvider: "google-oauth",
+			AuthType:      accountpool.AuthTypeOAuth2,
+			Scope:         accountpool.ScopeWorkspacePool,
+			Models:        []string{"gemini-2.5-pro"},
+		},
+		Credentials: accountpool.CredentialMaterial{AccessToken: "ya29.timeout"},
+	}
+	gemProv, err := buildAccountPoolProvider(orgCache, nil, "ws-timeout", gemSel, "ya29.timeout")
+	if err != nil {
+		t.Fatalf("buildAccountPoolProvider(google): %v", err)
+	}
+	if r, ok := gemProv.(providers.ClientTimeoutReporter); !ok || r.ClientTimeout() != 300*time.Second {
+		t.Fatalf("google ClientTimeout = %v (ok=%v), want 300s", r.ClientTimeout(), ok)
 	}
 }

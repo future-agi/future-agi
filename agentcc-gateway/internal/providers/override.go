@@ -299,7 +299,7 @@ func defaultProviderEndpoint(providerID string) (baseURL, apiFormat string, ok b
 		return "https://api.perplexity.ai", "openai", true
 	case "cohere":
 		return "https://api.cohere.com/compatibility/v1", "openai", true
-	case "github-models", "azure":
+	case "github-models":
 		return "https://models.inference.ai.azure.com", "openai", true
 	case "kimi", "moonshot":
 		return "https://api.moonshot.ai/v1", "openai", true
@@ -363,14 +363,30 @@ func (c *OrgProviderCache) baseConfig(providerID string, tenantCfg *tenant.Provi
 	if apiFormat == "" {
 		apiFormat = inferAPIFormat(providerID)
 	}
+	defaultTimeout := 60 * time.Second
+	if ok && baseCfg.DefaultTimeout > 0 {
+		defaultTimeout = baseCfg.DefaultTimeout
+	}
 	return config.ProviderConfig{
 		BaseURL:        baseURL,
 		APIFormat:      apiFormat,
-		DefaultTimeout: 60 * time.Second,
+		DefaultTimeout: defaultTimeout,
 		// The operator's switch for this provider ID holds for every org's
 		// instance of it. It only ever makes the gateway trust less.
 		IgnoreProviderCost: ok && baseCfg.IgnoreProviderCost,
 	}, true
+}
+
+// BaseDefaultTimeout returns the operator's configured default_timeout for
+// providerID from config.yaml, or 0 when absent or unset.
+func (c *OrgProviderCache) BaseDefaultTimeout(providerID string) time.Duration {
+	if c == nil {
+		return 0
+	}
+	if cfg, ok := c.baseCfgs[providerID]; ok && cfg.DefaultTimeout > 0 {
+		return cfg.DefaultTimeout
+	}
+	return 0
 }
 
 // PriceTableName returns the PriceTableName of the provider

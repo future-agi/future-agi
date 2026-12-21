@@ -403,7 +403,8 @@ func (s *Server) poolTestProvider(workspaceID string, sel *accountpool.SelectedA
 	if secret == "" {
 		return nil, "", errPoolProviderBuild
 	}
-	p, err := buildAccountPoolProvider(s.handlers.orgProviderCache, copilotPoolCacheFor(s.accountPoolMgr), workspaceID, sel, secret)
+	allowCfgBase := s.handlers != nil && s.handlers.allowConfigBaseURLForOAuth
+	p, err := buildAccountPoolProviderWithOptions(s.handlers.orgProviderCache, s.copilotPoolCache, workspaceID, sel, secret, allowCfgBase)
 	if err != nil || p == nil {
 		return nil, "", errPoolProviderBuild
 	}

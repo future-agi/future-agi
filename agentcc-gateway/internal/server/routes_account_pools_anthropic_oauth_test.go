@@ -44,8 +44,7 @@ func TestAccountPoolAnthropicOAuth_SelectAndTestProbe(t *testing.T) {
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
-	testAllowConfigBaseURLForOAuth = true
-	t.Cleanup(func() { testAllowConfigBaseURLForOAuth = false })
+	srv.handlers.allowConfigBaseURLForOAuth = true
 
 	_, adminKey := srv.keyStore.Create("alice-admin", "alice", nil, nil, map[string]string{
 		"org_id":  "org-ant-oauth",

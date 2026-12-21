@@ -2866,18 +2866,6 @@ var (
 	providerCatalogIdx  map[string]map[string]struct{}
 )
 
-// IsAnthropicOAuthAccount reports whether acct/creds represent an Anthropic
-// Claude OAuth credential that must authenticate upstream with Authorization:
-// Bearer and the oauth-2025-04-20 beta header instead of x-api-key.
-func IsAnthropicOAuthAccount(acct *Account, creds CredentialMaterial) bool {
-	if acct != nil && IsOAuthAuthType(acct.AuthType) {
-		if canonicalCatalogProvider(acct.Provider) == "anthropic" || NormalizeOAuthProviderID(acct.OAuthProvider) == "anthropic-oauth" {
-			return true
-		}
-	}
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(creds.ActiveSecret())), "sk-ant-oat")
-}
-
 func canonicalCatalogProvider(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	switch s {

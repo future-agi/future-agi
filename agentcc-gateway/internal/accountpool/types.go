@@ -661,7 +661,13 @@ func xaiClientVersion() string {
 
 func normalizeQwenResourceURL(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || !isAllowedQwenResourceURL(trimmed) {
+	if trimmed == "" {
+		return ""
+	}
+	if !strings.Contains(trimmed, "://") {
+		trimmed = "https://" + strings.TrimLeft(trimmed, "/")
+	}
+	if !isAllowedQwenResourceURL(trimmed) {
 		return ""
 	}
 	u, err := url.Parse(trimmed)
@@ -783,7 +789,7 @@ func ResolveOAuthInferenceConfig(acct *Account, creds CredentialMaterial) OAuthI
 			APIFormat: "openai",
 		}
 	case "azure":
-		baseURL := "https://models.inference.ai.azure.com"
+		baseURL := ""
 		if baseOverride != "" && IsAllowedProviderBaseURL("azure", AuthTypeOAuth2, "azure-entra", baseOverride) {
 			baseURL = baseOverride
 		}
@@ -801,14 +807,6 @@ func ResolveOAuthInferenceConfig(acct *Account, creds CredentialMaterial) OAuthI
 			APIFormat: "openai",
 		}
 	default:
-		for _, entry := range OfficialProviderCatalog() {
-			if strings.EqualFold(entry.ID, prov) {
-				return OAuthInferenceConfig{
-					BaseURL:   strings.TrimRight(strings.TrimSpace(entry.DefaultBase), "/"),
-					APIFormat: "openai",
-				}
-			}
-		}
 		return OAuthInferenceConfig{
 			APIFormat: "openai",
 		}

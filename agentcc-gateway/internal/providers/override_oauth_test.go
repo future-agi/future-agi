@@ -2,6 +2,7 @@ package providers
 
 import (
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -141,7 +142,6 @@ func TestGetOrCreateWithTenantConfig_DefaultProviderEndpointFallback(t *testing.
 		wantFormat string
 	}{
 		{"github-models", "https://models.inference.ai.azure.com", "openai"},
-		{"azure", "https://models.inference.ai.azure.com", "openai"},
 		{"kimi", "https://api.moonshot.ai/v1", "openai"},
 		{"moonshot", "https://api.moonshot.ai/v1", "openai"},
 		{"qwen", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "openai"},
@@ -150,6 +150,10 @@ func TestGetOrCreateWithTenantConfig_DefaultProviderEndpointFallback(t *testing.
 		{"llama", "https://api.llama.com/v1", "openai"},
 		{"devin", "https://api.devin.ai/v1", "openai"},
 		{"gemini", "https://generativelanguage.googleapis.com", "gemini"},
+	}
+
+	if url, format, ok := defaultProviderEndpoint("azure"); ok {
+		t.Fatalf("defaultProviderEndpoint(azure) = (%q, %q, true), want false so API-key Azure orgs without base_url fail closed", url, format)
 	}
 
 	cache := NewOrgProviderCache(nil, false)
@@ -178,5 +182,32 @@ func TestGetOrCreateWithTenantConfig_DefaultProviderEndpointFallback(t *testing.
 					tc.providerID, customBase, ok)
 			}
 		})
+	}
+}
+
+func TestBaseConfig_InheritsOperatorDefaultTimeoutWhenBaseURLSet(t *testing.T) {
+	cache := NewOrgProviderCache(map[string]config.ProviderConfig{
+		"anthropic": {
+			BaseURL:        "https://api.anthropic.com",
+			APIFormat:      "anthropic",
+			DefaultTimeout: 240 * time.Second,
+		},
+	}, false)
+	t.Cleanup(cache.EvictAll)
+
+	if got := cache.BaseDefaultTimeout("anthropic"); got != 240*time.Second {
+		t.Fatalf("BaseDefaultTimeout(anthropic) = %v, want 240s", got)
+	}
+	if got := cache.BaseDefaultTimeout("missing"); got != 0 {
+		t.Fatalf("BaseDefaultTimeout(missing) = %v, want 0", got)
+	}
+	base, ok := cache.baseConfig("anthropic", &tenant.ProviderConfig{
+		Enabled:     true,
+		APIKey:      "tok",
+		BaseURL:     "https://api.anthropic.com",
+		OAuthBearer: true,
+	})
+	if !ok || base.DefaultTimeout != 240*time.Second {
+		t.Fatalf("baseConfig(anthropic with BaseURL) DefaultTimeout = %v, want 240s", base.DefaultTimeout)
 	}
 }

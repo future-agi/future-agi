@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -53,8 +54,8 @@ func TestDeviceFlow_AllProvidersLifecycleAndQwenPKCEResourceURL(t *testing.T) {
 			targetProvider:  "qwen",
 			defaultClientID: DefaultQwenOAuthClientID,
 			usesPKCE:        true,
-			resourceURL:     "https://portal.qwen.ai",
-			wantResourceURL: "https://portal.qwen.ai",
+			resourceURL:     "portal.qwen.ai",
+			wantResourceURL: "https://portal.qwen.ai/v1",
 		},
 	}
 
@@ -467,7 +468,7 @@ func TestResolveOAuthInferenceConfigAndBaseURLAllowlist(t *testing.T) {
 		{
 			name:       "azure-evil-override-ignored",
 			acct:       &Account{Provider: "azure", AuthType: AuthTypeOAuth2, BaseURL: "https://evil.example.com/v1"},
-			wantBase:   "https://models.inference.ai.azure.com",
+			wantBase:   "",
 			wantFormat: "openai",
 		},
 		{
@@ -483,9 +484,9 @@ func TestResolveOAuthInferenceConfigAndBaseURLAllowlist(t *testing.T) {
 			wantFormat: "openai",
 		},
 		{
-			name:       "catalog-fallback-mistral",
+			name:       "non-oauth-catalog-provider-defers-to-org-cache",
 			acct:       &Account{Provider: "mistral", AuthType: AuthTypeOAuth2},
-			wantBase:   "https://api.mistral.ai/v1",
+			wantBase:   "",
 			wantFormat: "openai",
 		},
 	}
@@ -866,7 +867,10 @@ func TestQwenResourceURLAllowlist(t *testing.T) {
 	for _, valid := range []string{
 		"https://dashscope.qwen.ai",
 		"https://portal.qwen.ai/v1",
+		"portal.qwen.ai",
+		"portal.qwen.ai/v1",
 		"https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+		"https://dashscope-us.aliyuncs.com/compatible-mode/v1",
 		"https://dashscope.aliyuncs.com/compatible-mode/v1",
 		"https://qwen.ai.",
 	} {
@@ -879,6 +883,8 @@ func TestQwenResourceURLAllowlist(t *testing.T) {
 		"https://evilqwen.ai",
 		"https://qwen.ai.evil.com",
 		"https://evilaliyuncs.com",
+		"https://attacker-bucket.oss-cn-hangzhou.aliyuncs.com/v1",
+		"https://dashscope-evil.oss.aliyuncs.com/v1",
 		"http://dashscope.qwen.ai",
 		"http://169.254.169.254/latest",
 	} {
@@ -897,5 +903,118 @@ func TestQwenResourceURLAllowlist(t *testing.T) {
 	})
 	if cfgOK.BaseURL != "https://dashscope.qwen.ai/v1" {
 		t.Fatalf("ResolveOAuthInferenceConfig BaseURL = %q, want https://dashscope.qwen.ai/v1", cfgOK.BaseURL)
+	}
+	cfgBare := ResolveOAuthInferenceConfig(&Account{Provider: "qwen", AuthType: AuthTypeOAuth2}, CredentialMaterial{
+		ResourceURL: "portal.qwen.ai",
+	})
+	if cfgBare.BaseURL != "https://portal.qwen.ai/v1" {
+		t.Fatalf("ResolveOAuthInferenceConfig(bare host) BaseURL = %q, want https://portal.qwen.ai/v1", cfgBare.BaseURL)
+	}
+}
+
+func TestAzureEntraOAuthRequiresBaseURL(t *testing.T) {
+	oauthMgr := NewOAuthManager(nil)
+	alice := Caller{WorkspaceID: "ws-az", UserID: "alice", IsAdmin: true}
+	_, err := oauthMgr.StartAuthorizationWithContext(context.Background(), alice, OAuthStartRequest{
+		Provider:    "azure-entra",
+		ClientID:    "entra-client-id",
+		RedirectURI: "https://app.example.com/cb",
+		Scope:       ScopeWorkspacePool,
+	})
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("StartAuthorization(azure-entra without base_url) err=%v, want ErrInvalidInput", err)
+	}
+	start, err := oauthMgr.StartAuthorizationWithContext(context.Background(), alice, OAuthStartRequest{
+		Provider:    "azure-entra",
+		ClientID:    "entra-client-id",
+		RedirectURI: "https://app.example.com/cb",
+		BaseURL:     "https://my-resource.openai.azure.com/openai/v1",
+		Scope:       ScopeWorkspacePool,
+	})
+	if err != nil || start == nil {
+		t.Fatalf("StartAuthorization(azure-entra with base_url) = (%+v, %v), want success", start, err)
+	}
+}
+
+func TestDeviceFlow_QuotaCheckedBeforeUpstreamCallAndCodeDoesNotConsumePending(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(true)
+	t.Cleanup(func() { allowInsecureLoopbackForTest.Store(false) })
+
+	var deviceCalls atomic.Int32
+	var pollCalls atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/device":
+			deviceCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code":      "dev-quota-1",
+				"user_code":        "QUOT-1234",
+				"verification_uri": srv.URL + "/verify",
+				"expires_in":       600,
+				"interval":         5,
+			})
+		case "/token":
+			if pollCalls.Add(1) == 1 {
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "authorization_pending"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "tok-after-code-poll",
+				"token_type":   "bearer",
+			})
+		}
+	}))
+	defer srv.Close()
+
+	vault, err := NewVault("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatalf("NewVault: %v", err)
+	}
+	store, err := NewFileStore(filepath.Join(t.TempDir(), "pool.json"))
+	if err != nil {
+		t.Fatalf("NewFileStore: %v", err)
+	}
+	oauthMgr := NewOAuthManager(srv.Client())
+	oauthMgr.maxPendingPerUser = 1
+	oauthMgr.SetPendingStore(vault, store)
+	spec := BuiltinOAuthProviders()["xai-oauth"]
+	spec.DeviceAuthURL = srv.URL + "/device"
+	spec.TokenURL = srv.URL + "/token"
+	oauthMgr.RegisterProvider(spec)
+
+	alice := Caller{WorkspaceID: "ws-q", UserID: "alice", IsAdmin: true}
+	start, err := oauthMgr.StartAuthorizationWithContext(context.Background(), alice, OAuthStartRequest{
+		Provider: "xai-oauth",
+		Scope:    ScopePersonal,
+	})
+	if err != nil {
+		t.Fatalf("first StartAuthorization: %v", err)
+	}
+	if deviceCalls.Load() != 1 {
+		t.Fatalf("deviceCalls = %d, want 1", deviceCalls.Load())
+	}
+
+	// Second start must hit quota BEFORE calling the upstream device endpoint.
+	if _, err := oauthMgr.StartAuthorizationWithContext(context.Background(), alice, OAuthStartRequest{
+		Provider: "xai-oauth",
+		Scope:    ScopePersonal,
+	}); !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("second StartAuthorization err=%v, want ErrQuotaExceeded", err)
+	}
+	if deviceCalls.Load() != 1 {
+		t.Fatalf("quota check did not run before upstream call: deviceCalls = %d, want 1", deviceCalls.Load())
+	}
+
+	// Polling with an unexpected non-empty code must NOT destructively consume the device_code state.
+	_, _, err = oauthMgr.ConsumeAndExchange(context.Background(), alice, start.State, "unexpected-code")
+	if !errors.Is(err, ErrOAuthAuthorizationPending) {
+		t.Fatalf("first poll with code err=%v, want ErrOAuthAuthorizationPending", err)
+	}
+	// Next poll must still succeed because the pending state stayed intact.
+	_, mat, err := oauthMgr.ConsumeAndExchange(context.Background(), alice, start.State, "")
+	if err != nil || mat.AccessToken != "tok-after-code-poll" {
+		t.Fatalf("second poll after code poll = (%+v, %v), want tok-after-code-poll", mat, err)
 	}
 }

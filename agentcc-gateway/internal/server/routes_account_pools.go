@@ -13,12 +13,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"weak"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
@@ -105,7 +103,8 @@ func (s *Server) initAccountPools(redisClient *redisstate.Client) {
 		return
 	}
 	// Evict orgProviderCache and copilotPoolCache immediately on account key rotation, OAuth refresh, update, or delete (P1-2).
-	copilotCache := copilotPoolCacheFor(mgr)
+	copilotCache := newCopilotPoolCache()
+	s.copilotPoolCache = copilotCache
 	mgr.SetOnAccountChanged(func(workspaceID, accountID string) {
 		cacheOrg := workspaceID + ":pool:" + accountID
 		if s.OrgProviderCache != nil {
@@ -571,7 +570,7 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 		return nil, "", false, nil
 	}
 
-	p, err := buildAccountPoolProvider(h.orgProviderCache, copilotPoolCacheFor(h.accountPoolMgr), caller.WorkspaceID, sel, secret)
+	p, err := buildAccountPoolProviderWithOptions(h.orgProviderCache, h.copilotPoolCache, caller.WorkspaceID, sel, secret, h.allowConfigBaseURLForOAuth)
 	if err != nil || p == nil {
 		return nil, "", false, nil
 	}
@@ -836,37 +835,10 @@ func (c *copilotPoolCache) CloseAll() {
 	}
 }
 
-var (
-	copilotPoolCachesMu sync.Mutex
-	copilotPoolCaches   = make(map[weak.Pointer[accountpool.Manager]]*copilotPoolCache)
-)
-
-// copilotPoolCacheFor returns the Copilot upstream cache bound to mgr's lifetime.
-func copilotPoolCacheFor(mgr *accountpool.Manager) *copilotPoolCache {
-	if mgr == nil {
-		return nil
-	}
-	wp := weak.Make(mgr)
-	copilotPoolCachesMu.Lock()
-	defer copilotPoolCachesMu.Unlock()
-	if c, ok := copilotPoolCaches[wp]; ok {
-		return c
-	}
-	c := newCopilotPoolCache()
-	copilotPoolCaches[wp] = c
-	runtime.AddCleanup(mgr, func(key weak.Pointer[accountpool.Manager]) {
-		copilotPoolCachesMu.Lock()
-		existing, ok := copilotPoolCaches[key]
-		if ok {
-			delete(copilotPoolCaches, key)
-		}
-		copilotPoolCachesMu.Unlock()
-		if ok {
-			existing.CloseAll()
-		}
-	}, wp)
-	return c
-}
+// defaultAccountPoolOAuthTimeoutSeconds keeps pooled OAuth streams (e.g.
+// Claude Opus or Gemini reasoning models) from cutting off at 60 s when the
+// operator did not configure a provider-specific timeout in config.yaml.
+const defaultAccountPoolOAuthTimeoutSeconds = 300
 
 // usesOAuthSpecificBaseURL reports whether the provider's OAuth endpoint differs
 // from its API-key endpoint and must override any config.yaml base_url.
@@ -885,12 +857,11 @@ func usesOAuthSpecificBaseURL(acct *accountpool.Account) bool {
 	return false
 }
 
-// testAllowConfigBaseURLForOAuth lets in-process package server tests route
-// OAuth accounts through a loopback httptest.Server configured in config.yaml.
-// It must always remain false in production.
-var testAllowConfigBaseURLForOAuth bool
-
 func buildAccountPoolTenantConfig(sel *accountpool.SelectedAccount, secret string) (*tenant.ProviderConfig, error) {
+	return buildAccountPoolTenantConfigWithOptions(sel, secret, false)
+}
+
+func buildAccountPoolTenantConfigWithOptions(sel *accountpool.SelectedAccount, secret string, allowConfigBaseURL bool) (*tenant.ProviderConfig, error) {
 	if sel == nil || sel.Account == nil || secret == "" {
 		return nil, accountpool.ErrNoEligibleAccount
 	}
@@ -911,7 +882,7 @@ func buildAccountPoolTenantConfig(sel *accountpool.SelectedAccount, secret strin
 	}
 	inf := accountpool.ResolveOAuthInferenceConfig(sel.Account, sel.Credentials)
 	baseURL := inf.BaseURL
-	if testAllowConfigBaseURLForOAuth && sel.Account.BaseURL == "" && !usesOAuthSpecificBaseURL(sel.Account) {
+	if allowConfigBaseURL && sel.Account.BaseURL == "" && !usesOAuthSpecificBaseURL(sel.Account) {
 		baseURL = ""
 	}
 	return &tenant.ProviderConfig{
@@ -928,6 +899,10 @@ func buildAccountPoolTenantConfig(sel *accountpool.SelectedAccount, secret strin
 // buildAccountPoolProvider builds (or reuses) the upstream provider client for
 // a selected pooled account across Codex, GitHub Copilot, and standard OAuth providers.
 func buildAccountPoolProvider(orgCache *providers.OrgProviderCache, copilotCache *copilotPoolCache, workspaceID string, sel *accountpool.SelectedAccount, secret string) (providers.Provider, error) {
+	return buildAccountPoolProviderWithOptions(orgCache, copilotCache, workspaceID, sel, secret, false)
+}
+
+func buildAccountPoolProviderWithOptions(orgCache *providers.OrgProviderCache, copilotCache *copilotPoolCache, workspaceID string, sel *accountpool.SelectedAccount, secret string, allowConfigBaseURL bool) (providers.Provider, error) {
 	if sel == nil || sel.Account == nil || secret == "" {
 		return nil, accountpool.ErrNoEligibleAccount
 	}
@@ -946,9 +921,14 @@ func buildAccountPoolProvider(orgCache *providers.OrgProviderCache, copilotCache
 	if orgCache == nil {
 		return nil, errors.New("provider cache unavailable")
 	}
-	tcfg, err := buildAccountPoolTenantConfig(sel, secret)
+	tcfg, err := buildAccountPoolTenantConfigWithOptions(sel, secret, allowConfigBaseURL)
 	if err != nil {
 		return nil, err
+	}
+	// Preserve operator default_timeout when configured in config.yaml; when unset,
+	// default pooled OAuth accounts to 300s so long streams are not cut off at 60s.
+	if accountpool.IsOAuthAuthType(sel.Account.AuthType) && tcfg.Timeout == 0 && orgCache.BaseDefaultTimeout(sel.Account.Provider) <= 0 {
+		tcfg.Timeout = defaultAccountPoolOAuthTimeoutSeconds
 	}
 	p, err := orgCache.GetOrCreateWithTenantConfig(cacheOrg, sel.Account.Provider, secret, tcfg)
 	if err != nil {

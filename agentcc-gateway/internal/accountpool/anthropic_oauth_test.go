@@ -418,14 +418,13 @@ func TestAnthropicOAuth_CreateRehydrateAndLiveModelsHeaders(t *testing.T) {
 	if mat.ClientID != DefaultAnthropicOAuthClientID || mat.TokenURL != AnthropicOAuthTokenURL {
 		t.Fatalf("unexpected default client_id/token_url: %+v", mat)
 	}
-	if !IsAnthropicOAuthAccount(storedPool, mat) {
-		t.Fatal("expected IsAnthropicOAuthAccount=true")
+	infPool := ResolveOAuthInferenceConfig(storedPool, mat)
+	if !infPool.OAuthBearer || infPool.APIFormat != "anthropic" || infPool.BaseURL != "https://api.anthropic.com" {
+		t.Fatalf("ResolveOAuthInferenceConfig(pool) = %+v, want anthropic oauth bearer", infPool)
 	}
-	if !IsAnthropicOAuthAccount(nil, CredentialMaterial{AccessToken: "sk-ant-oat01-raw"}) {
-		t.Fatal("expected IsAnthropicOAuthAccount=true for sk-ant-oat token")
-	}
-	if IsAnthropicOAuthAccount(&Account{Provider: "anthropic", AuthType: AuthTypeAPIKey}, CredentialMaterial{APIKey: "sk-ant-api03-key"}) {
-		t.Fatal("expected IsAnthropicOAuthAccount=false for Anthropic API key")
+	infRaw := ResolveOAuthInferenceConfig(nil, CredentialMaterial{AccessToken: "sk-ant-oat01-raw"})
+	if !infRaw.OAuthBearer || infRaw.APIFormat != "anthropic" {
+		t.Fatalf("ResolveOAuthInferenceConfig(sk-ant-oat) = %+v, want anthropic oauth bearer", infRaw)
 	}
 
 	// RehydrateAccount accepts Anthropic OAuth in both scopes.

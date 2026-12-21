@@ -621,6 +621,58 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     }
   });
 
+  it("retries transient 5xx errors during Device Flow polling before completing", async () => {
+    vi.useFakeTimers();
+    mockPost
+      .mockResolvedValueOnce({
+        data: {
+          flow: "device_code",
+          provider: "xai-oauth",
+          state: "dev-state-retry",
+          user_code: "RETRY-42",
+          verification_uri: "https://auth.x.ai/device",
+          interval: 5,
+          expires_in: 300,
+        },
+      })
+      .mockRejectedValueOnce({
+        response: { status: 503, data: { message: "Temporary gateway error" } },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          account: { id: "acc-xai-retry", provider: "xai" },
+        },
+      });
+
+    try {
+      const onClose = vi.fn();
+      renderDialog({ initialProvider: "xai", onClose });
+      fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      // First scheduled poll hits 503 — must keep polling instead of terminating
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(mockPost).toHaveBeenCalledTimes(2);
+      expect(onClose).not.toHaveBeenCalled();
+      expect(
+        screen.getByText(/Temporary connection issue.*attempt 1\/3/),
+      ).toBeInTheDocument();
+
+      // Next scheduled poll succeeds and closes dialog
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(mockPost).toHaveBeenCalledTimes(3);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("passes optional base_url for Azure Entra ID and Custom OIDC start requests", async () => {
     for (const [providerId, oauthProvider, baseUrl] of [
       ["azure", "azure-entra", "https://my-resource.openai.azure.com"],

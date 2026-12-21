@@ -512,7 +512,7 @@ func (f *fakeRedisClient) TxPipelined(ctx context.Context, fn func(redis.Pipelin
 }
 
 func (f *fakeRedisClient) EvalSha(ctx context.Context, sha1 string, keys []string, args ...interface{}) *redis.Cmd {
-	return f.Eval(ctx, "", keys, args...)
+	return f.Eval(ctx, sha1, keys, args...)
 }
 
 func (f *fakeRedisClient) SMembers(ctx context.Context, key string) *redis.StringSliceCmd {
@@ -639,8 +639,11 @@ func (f *fakeRedisClient) Eval(ctx context.Context, script string, keys []string
 	if obj.WorkspaceID != wantWS || (obj.OwnerUserID != "" && obj.OwnerUserID != wantUser) {
 		return redis.NewCmdResult([]any{"forbidden", ""}, nil)
 	}
-	delete(f.kv, pendingKey)
-	delete(f.zsets[indexKey], state)
+	isPeek := script == peekPendingLua.Hash() || (strings.Contains(script, "GET") && !strings.Contains(script, "DEL"))
+	if !isPeek {
+		delete(f.kv, pendingKey)
+		delete(f.zsets[indexKey], state)
+	}
 	return redis.NewCmdResult([]any{"ok", e.val}, nil)
 }
 

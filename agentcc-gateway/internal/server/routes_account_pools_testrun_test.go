@@ -55,8 +55,6 @@ func TestAccountPoolTestRunRoute(t *testing.T) {
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
-	testAllowConfigBaseURLForOAuth = true
-	t.Cleanup(func() { testAllowConfigBaseURLForOAuth = false })
 
 	// Create distinct per-user API keys in the same workspace so Alice and Bob have
 	// verified separate identities (ordinary customer keys ignore X-Account-Pool-User-Id).
