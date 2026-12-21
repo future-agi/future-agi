@@ -184,8 +184,9 @@ def test_the_helper_flags_only_a_cost_that_is_unknown():
 
 
 @pytest.mark.unit
-def test_every_function_that_sends_a_generation_usage_event_uses_the_helper():
-    """No reader may read a cost as ``total_cost or 0`` and skip the flag."""
+def test_every_function_that_sends_a_generation_usage_event_flags_through_the_helper():
+    """No reader may read a cost as ``total_cost or 0`` or leave the flag off its
+    event."""
     source = Path(activities.__file__).read_text(encoding="utf-8")
     tree = ast.parse(source)
     senders = []
@@ -194,8 +195,14 @@ def test_every_function_that_sends_a_generation_usage_event_uses_the_helper():
             continue
         calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)]
         names = {c.func.id for c in calls if isinstance(c.func, ast.Name)}
+        spreads_flag = any(
+            isinstance(n, ast.Name)
+            and isinstance(n.ctx, ast.Load)
+            and n.id.endswith("cost_flag")
+            for n in ast.walk(fn)
+        )
         if "UsageEvent" in names:
-            senders.append((fn.name, "_usage_cost" in names))
+            senders.append((fn.name, "_usage_cost" in names and spreads_flag))
     assert len(senders) >= 10, senders
     assert [name for name, uses in senders if not uses] == []
     assert '"total_cost") or 0' not in source
