@@ -543,7 +543,6 @@ def test_distinct_addresses_stop_at_the_cap(settings, monkeypatch, summary_clock
     ]
 
 
-
 # --- unset: no proxy is listed ---------------------------------------------
 
 
