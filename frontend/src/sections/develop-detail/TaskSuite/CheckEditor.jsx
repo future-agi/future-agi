@@ -68,7 +68,7 @@ const HELP = {
   assertion: "One sentence the final reply must hold to, judged on its own",
 };
 const MONO = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" };
-const MONO_INPUT = { ...MONO, fontSize: 13 };
+const MONO_INPUT = { ...MONO, fontSize: 12 };
 
 /** A field label; `tip` is its info tooltip, `hint` one grey line under it. */
 const Field = ({ label, children, hint, tip }) => (
@@ -81,7 +81,7 @@ const Field = ({ label, children, hint, tip }) => (
         <CustomTooltip show size="small" placement="top" arrow title={tip}>
           <Iconify
             icon="solar:info-circle-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled" }}
           />
         </CustomTooltip>
@@ -371,7 +371,7 @@ const CheckEditor = ({
             </Button>
           )}
           <IconButton size="small" aria-label="Close" onClick={close}>
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
 
@@ -415,7 +415,7 @@ const CheckEditor = ({
                   >
                     <Iconify
                       icon={t.icon}
-                      width={18}
+                      width={16}
                       sx={{ color: on ? "primary.main" : "text.secondary" }}
                     />
                     <Typography typography="s2" fontWeight={600}>
@@ -688,7 +688,7 @@ const CheckEditor = ({
                         typography: "s2",
                       }}
                     >
-                      <Iconify icon="solar:scale-linear" width={14} />
+                      <Iconify icon="solar:scale-linear" width={13} />
                       {draft.judge}
                       <Box
                         component="span"

@@ -812,7 +812,7 @@ function TryToolPanel({
                 InputProps={{
                   sx: {
                     fontFamily: GATEWAY_MONO,
-                    fontSize: 12,
+                    fontSize: 11,
                     "& textarea": { overflowWrap: "anywhere" },
                   },
                 }}

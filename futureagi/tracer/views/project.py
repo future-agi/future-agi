@@ -711,7 +711,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     config_entry["is_visible"] = value
 
             project.config = config
-            project.save()
+            project.save(update_fields=["config", "updated_at"])
 
             return self._gm.success_response({"project_id": project.id})
         except Exception as e:

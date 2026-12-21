@@ -29,6 +29,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     resolve_eval_filter_metadata,
 )
 from tracer.services.clickhouse.query_builders.user_list import (
+    SEEDED_REMAP_PAIR_CAP,
     MatchingActivityWitness,
     UnsupportedBoundedUserListQuery,
 )
@@ -671,6 +672,11 @@ class UsersListManager:
         self._native_filter_values_by_user: dict[str, dict[str, Any]] = {}
         # Per page user, each native leaf's decision keyed by filter index.
         self._native_dimension_matches_by_user: dict[str, dict[int, bool]] = {}
+        # Rows of each seeded survivor-map statement this request already read
+        # (``_seeded_remap_rows``): a cursor's refills share one window's map.
+        self._seeded_remap_rows_by_statement: dict[
+            tuple[str, str], list[dict[str, Any]]
+        ] = {}
         self._unqualified_attribute_fallback_used = False
         exact_text_filters: dict[str, tuple[str, ...]] = {}
         for attribute_key, items in attribute_filter_items.items():
@@ -868,6 +874,21 @@ class UsersListManager:
         )
         if not physical_presence.data:
             return [], 0, builder
+        if hasattr(builder, "build_seeded_remap_pairs_query"):
+            pairs_query, pairs_params = builder.build_seeded_remap_pairs_query()
+            if pairs_query:
+                pairs = self._seeded_remap_rows(
+                    analytics,
+                    pairs_query,
+                    pairs_params,
+                    timeout_ms=(
+                        deadline.remaining_ms(USER_LIST_QUERY_TIMEOUT_MS)
+                        if deadline
+                        else None
+                    ),
+                )
+                if builder.bind_seeded_remap_pairs(pairs):
+                    query, params = builder.build_candidate_page_query()
         result_row_cap = max_rows or limit or 1
         result = analytics.execute_ch_query(
             query,
@@ -879,6 +900,33 @@ class UsersListManager:
         )
         formatted = builder.format_rows(result.data)
         return formatted["table"], formatted["total_count"], builder
+
+    def _seeded_remap_rows(
+        self,
+        analytics: V2AnalyticsQueryService,
+        query: str,
+        params: dict[str, Any],
+        **timeout: Any,
+    ) -> list[dict[str, Any]]:
+        """Rows of a seeded page's survivor-map statement, read once per request.
+
+        The statement returns at most ``SEEDED_REMAP_PAIR_CAP + 1`` rows, so
+        this row cap never throws; the builder declines a full read and its
+        page keeps the seeded map.
+        """
+
+        key = (query, repr(sorted(params.items())))
+        rows = self._seeded_remap_rows_by_statement.get(key)
+        if rows is None:
+            result = analytics.execute_ch_query(
+                query,
+                params,
+                **timeout,
+                settings=_page_read_settings(max_result_rows=SEEDED_REMAP_PAIR_CAP + 1),
+            )
+            rows = list(result.data or [])
+            self._seeded_remap_rows_by_statement[key] = rows
+        return rows
 
     def _read_page_metrics(
         self,
@@ -1669,6 +1717,25 @@ class UsersListManager:
             empty_scope=self.empty_scope,
         )
         self._bind_current_facts(builder)
+        # The seeded page's survivor map, resolved once (refills reuse it), so
+        # the candidate statement below never evaluates the seed itself.
+        if hasattr(builder, "build_dimension_seeded_remap_pairs_query"):
+            pairs_query, pairs_params = (
+                builder.build_dimension_seeded_remap_pairs_query(
+                    window_start=window_start, window_end=window_end
+                )
+            )
+            if pairs_query:
+                builder.bind_dimension_seeded_remap_pairs(
+                    self._seeded_remap_rows(
+                        V2AnalyticsQueryService(),
+                        pairs_query,
+                        pairs_params,
+                        **_candidate_statement_timeout(deadline),
+                    ),
+                    window_start=window_start,
+                    window_end=window_end,
+                )
         query, params = builder.build_dimension_candidate_query(
             limit=limit,
             before_first_seen=before_first_seen,

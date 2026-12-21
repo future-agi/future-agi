@@ -105,7 +105,7 @@ export default function RunFilterRows({ rows, onChange, nextId }) {
               onClick={() => onChange(rows.filter((r) => r.id !== row.id))}
               sx={{ alignSelf: { xs: "flex-end", sm: "center" } }}
             >
-              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
             </IconButton>
           </Stack>
         );
@@ -113,7 +113,7 @@ export default function RunFilterRows({ rows, onChange, nextId }) {
       <Button
         size="small"
         sx={{ alignSelf: "flex-start" }}
-        startIcon={<Iconify icon="solar:add-linear" width={16} />}
+        startIcon={<Iconify icon="solar:add-linear" width={14} />}
         onClick={() => onChange([...rows, newRow(nextId())])}
         data-testid="leaderboard-filter-add"
       >

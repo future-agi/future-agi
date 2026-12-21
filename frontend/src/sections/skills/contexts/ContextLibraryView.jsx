@@ -61,7 +61,7 @@ const SORT_OPTIONS = [
   { value: 'name:desc', label: 'Name Z to A' },
 ];
 // The header sort arrow as a Solar icon; MUI hands it the class that turns it for ascending.
-const SortArrow = (props) => <Iconify icon="solar:arrow-down-linear" width={16} {...props} />;
+const SortArrow = (props) => <Iconify icon="solar:arrow-down-linear" width={14} {...props} />;
 const AuthoringContext = createContext(null);
 export function ContextAuthoringProvider({ scopeKey, bindings, children }) {
   return <AuthoringContext.Provider value={{ scopeKey, bindings }}><Stack key={scopeKey} sx={{ minWidth: 0, flex: 1 }}>{children}</Stack></AuthoringContext.Provider>;
@@ -230,12 +230,12 @@ function Library({ scopeKey, query, filters = {}, onFilterChange, onOpen, import
             {context.updatedBy && <Avatar alt={context.updatedBy.name} sx={(t) => ({ width: dsSize.avatar.md, height: dsSize.avatar.md, typography: 's3', fontWeight: 600, fontFamily: 'inherit', boxShadow: `inset 0 0 0 1px ${t.palette.divider}` })}>{context.updatedBy.name?.split(/\s+/).map((part) => part[0]).slice(0, 2).join('')}</Avatar>}
             <Stack sx={{ minWidth: 0 }}><Typography variant="s3"><When value={context.updatedAt} /></Typography><Typography variant="s3" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{context.updatedBy?.name || 'API'}</Typography></Stack>
           </Stack>}</TableCell>
-          <TableCell data-cell="actions" align="right"><IconButton aria-label={`Actions for ${context.name}`} size="small" onClick={(event) => setMenu({ anchor: event.currentTarget, context })}><Iconify icon="solar:menu-dots-bold" width={16} /></IconButton></TableCell>
+          <TableCell data-cell="actions" align="right"><IconButton aria-label={`Actions for ${context.name}`} size="small" onClick={(event) => setMenu({ anchor: event.currentTarget, context })}><Iconify icon="solar:menu-dots-bold" width={14} /></IconButton></TableCell>
         </TableRow>)}
       </TableBody></Table></TableContainer>
       <Box sx={{ '& > .MuiBox-root': { flexWrap: 'wrap', columnGap: { xs: 1, sm: 2 }, px: { xs: 0, sm: 2 } } }}><DataTablePagination total={data.count} page={(data.page || 1) - 1} pageSize={data.pageSize || 25} pageSizeOptions={[10, 25, 50, 100]} disabled={query.isFetching} onPageChange={(page) => onFilterChange?.({ ...filters, page: page + 1 })} onPageSizeChange={(pageSize) => change('pageSize', pageSize)} /></Box>
     </>}
-    <Menu anchorEl={menu?.anchor} open={Boolean(menu)} onClose={() => setMenu(null)}><MenuItem disabled={!onOpen} onClick={() => { onOpen?.(menu.context); setMenu(null); }}><ListItemIcon><Iconify icon="solar:eye-linear" width={16} /></ListItemIcon>Open context</MenuItem></Menu>
+    <Menu anchorEl={menu?.anchor} open={Boolean(menu)} onClose={() => setMenu(null)}><MenuItem disabled={!onOpen} onClick={() => { onOpen?.(menu.context); setMenu(null); }}><ListItemIcon><Iconify icon="solar:eye-linear" width={14} /></ListItemIcon>Open context</MenuItem></Menu>
     {!importActions && !denied && <CapabilityNotice title="Agent contexts aren't enabled for this workspace." description="You can still read the contexts you have access to." />}
     {importOpen && importActions && canWrite && <ContextImportDialog {...importActions} scopeKey={scopeKey} proposedLinkCount={Array.isArray(proposedLinks) ? proposedLinks.length : 0} open onClose={() => setImportOpen(false)} onCreated={(result) => { setImportOpen(false); importActions.onCreated?.(result); }} />}
   </Stack>;

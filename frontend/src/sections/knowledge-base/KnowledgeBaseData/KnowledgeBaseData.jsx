@@ -167,7 +167,7 @@ const KnowledgeBaseData = React.forwardRef(
           meta: { flex: 1 },
           enableSorting: false,
           cell: ({ getValue }) => (
-            <Typography variant="body2" sx={{ fontSize: 12 }}>
+            <Typography variant="body2" sx={{ fontSize: 11 }}>
               {formatNumberWithCommas(getValue())}
             </Typography>
           ),
@@ -198,7 +198,7 @@ const KnowledgeBaseData = React.forwardRef(
             if (!val) return null;
             try {
               return (
-                <Typography variant="body2" sx={{ fontSize: 12 }}>
+                <Typography variant="body2" sx={{ fontSize: 11 }}>
                   {format(new Date(val), "dd/MM/yyyy, h:mm aaa")}
                 </Typography>
               );
@@ -214,7 +214,7 @@ const KnowledgeBaseData = React.forwardRef(
           meta: { flex: 1 },
           enableSorting: false,
           cell: ({ getValue }) => (
-            <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
               {getValue() || "-"}
             </Typography>
           ),

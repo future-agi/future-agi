@@ -48,7 +48,7 @@ export default function EnvironmentPicker({ projectId }) {
       onChange={(event) => setEnvironment(event.target.value)}
       SelectProps={{ displayEmpty: true }}
       InputLabelProps={{ shrink: true }}
-      sx={{ minWidth: 160, "& .MuiInputBase-root": { fontSize: 13 } }}
+      sx={{ minWidth: 160, "& .MuiInputBase-root": { fontSize: 12 } }}
     >
       <MenuItem value={ALL_ENVIRONMENTS}>{ALL_LABEL}</MenuItem>
       {options.map((value) => (

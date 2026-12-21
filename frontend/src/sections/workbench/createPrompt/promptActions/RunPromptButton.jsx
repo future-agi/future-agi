@@ -13,8 +13,8 @@ const RunPromptButton = ({ children, ...props }) => {
       startIcon={
         <Iconify
           icon="solar:play-linear"
-          width="16px"
-          height="16px"
+          width="14px"
+          height="14px"
           sx={{
             cursor: "pointer",
             marginRight: "-4px",

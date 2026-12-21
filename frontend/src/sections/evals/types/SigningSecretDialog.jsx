@@ -41,7 +41,7 @@ export default function SigningSecretDialog({
       fullWidth
       data-testid="signing-secret-dialog"
     >
-      <DialogTitle sx={{ fontSize: 16 }}>Signing secret</DialogTitle>
+      <DialogTitle sx={{ fontSize: 14 }}>Signing secret</DialogTitle>
       <DialogContent>
         <Typography variant="body2" sx={{ mb: 1.5 }}>
           Copy it now. You won&apos;t see it again.
@@ -50,7 +50,7 @@ export default function SigningSecretDialog({
           data-testid="signing-secret-value"
           sx={{
             fontFamily: "monospace",
-            fontSize: 13,
+            fontSize: 12,
             p: 1.25,
             borderRadius: 1,
             bgcolor: "background.neutral",

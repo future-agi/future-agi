@@ -46,6 +46,11 @@ from simulate.selectors.environment_documents import registration_key
 from simulate.services.harness_releases import composition_of
 from simulate.services.harness_tool_reach import blocked_tools
 from simulate.services.harness_versioning.drafts import require_no_rebuild
+from simulate.services.harness_versioning.pair_exclusions import (
+    pair_excluded_keys,
+    pair_exclusions,
+    refuse_excluded_scenarios,
+)
 from simulate.services.harness_versioning.ready_splits import (
     ready_root,
     release_splits,
@@ -202,6 +207,18 @@ def unservable(job: HostedHarnessJob, pair: Any) -> frozenset[str]:
     return frozenset(
         registration_key(key)
         for key in rl_built.pair_unserved(job, pair.environment, pair.suite)
+    )
+
+
+def pair_excluded(
+    job: HostedHarnessJob, pair: Any, pins: ResolvedPins | None = None
+) -> frozenset[str]:
+    """The normalized keys of scenarios excluded by the pair's sealed exclusions record."""
+    return pair_excluded_keys(
+        job,
+        environment_version=pair.environment,
+        suite_version=pair.suite,
+        pins=pins,
     )
 
 
@@ -525,7 +542,20 @@ def select_split(
         .order_by("number")
         .values_list("scenario_id", "scenario_key", "content__name")
     )
-    blocked = _blocked_members(members, production_bound(environment, pins))
+    exclusions = pair_exclusions(
+        environment,
+        environment_version=environment_version,
+        suite_version=suite_version,
+        pins=pins,
+    )
+    if scenario_keys:
+        refuse_excluded_scenarios(scenario_keys, exclusions)
+    excluded_keys = frozenset(
+        token for key in exclusions for token in (key, registration_key(key)) if token
+    )
+    blocked = _blocked_members(
+        members, production_bound(environment, pins) | excluded_keys
+    )
     keys = [
         key
         for scenario_id, key, _ in members
@@ -801,11 +831,12 @@ def _plan_lock(
         )
     pins = default_run_pins(job)
     blocked = production_bound(job, pins)
+    excluded = pair_excluded(job, pair, pins)
     unserved = unservable(job, pair)
     tasks = scorable_tasks(
         pair.suite.id,
         environment_version_id=pair.environment.id,
-        blocked=blocked | unserved,
+        blocked=blocked | excluded | unserved,
     )
     # How many scenarios the sandbox leaves out, for a refusal that says why so few are left.
     left_out = (
@@ -813,7 +844,7 @@ def _plan_lock(
             scorable_tasks(
                 pair.suite.id,
                 environment_version_id=pair.environment.id,
-                blocked=blocked,
+                blocked=blocked | excluded,
             )
         )
         - len(tasks)
@@ -1352,11 +1383,14 @@ def _board_tasks(
 ) -> list[Task]:
     """The tasks a lock of the pair would split. ``servable_only`` False keeps the ones a
     trainer's sandbox can't serve: a lock made before they were left out still holds them."""
-    blocked = production_bound(job, default_run_pins(job))
+    pins = default_run_pins(job)
+    blocked = production_bound(job, pins)
+    if servable_only:
+        blocked = blocked | pair_excluded(job, pair, pins) | unservable(job, pair)
     return scorable_tasks(
         pair.suite.id,
         environment_version_id=pair.environment.id,
-        blocked=blocked | unservable(job, pair) if servable_only else blocked,
+        blocked=blocked,
     )
 
 

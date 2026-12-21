@@ -96,7 +96,7 @@ function GroupRow({ group, open, onToggle }) {
           >
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={12}
+              width={11}
               sx={{
                 color: "text.tertiary",
                 transform: open ? "none" : "rotate(-90deg)",

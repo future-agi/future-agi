@@ -43,7 +43,7 @@ export default function ObservedUsageValue({ coverage, value }) {
         </Typography>
         <Iconify
           icon="solar:question-circle-linear"
-          width={14}
+          width={13}
           color="text.secondary"
           sx={{ flexShrink: 0 }}
         />

@@ -24,19 +24,19 @@ export const NodeMetadata = ({ duration, tokens, cost }) => {
       <span className="tree-node-metadata__item">
         <Iconify
           icon="solar:clock-circle-linear"
-          width={16}
+          width={14}
           color="text.primary"
         />
         {formatDuration(duration)}
       </span>
       <span className="tree-node-metadata__item">
-        <Iconify icon="solar:hashtag-linear" width={16} color="text.primary" />
+        <Iconify icon="solar:hashtag-linear" width={14} color="text.primary" />
         {tokens}
       </span>
       <span className="tree-node-metadata__item">
         <Iconify
           icon="solar:dollar-minimalistic-linear"
-          width={16}
+          width={14}
           color="text.primary"
         />
         {formatCost(cost)}

@@ -168,7 +168,7 @@ export default function AdmissionPolicyForm({
                         })
                       }
                     >
-                      <Icon icon="solar:trash-bin-trash-linear" width={16} />
+                      <Icon icon="solar:trash-bin-trash-linear" width={14} />
                     </IconButton>
                   </Box>
                   <AmountCaption
