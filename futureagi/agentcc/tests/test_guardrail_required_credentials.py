@@ -213,9 +213,7 @@ def test_partner_providers_reject_missing_required_credentials(
     assert resp.status_code == 400, resp.json()
     body = resp.json()
     assert body["code"] == "missing_guardrail_credentials"
-    assert (
-        body["attr"] == f"guardrails.checks.{check_name}.config.{expected_key}"
-    )
+    assert body["attr"] == f"guardrails.checks.{check_name}.config.{expected_key}"
     push.assert_not_called()
 
 

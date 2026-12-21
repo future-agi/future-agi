@@ -1734,9 +1734,16 @@ def test_allowed_vendor_host_is_accepted(auth_client, user):
     guardrails = {
         "checks": {
             "lakera-guard": _check(
-                {"config": {"endpoint": "https://api.lakera.ai/v2/guard"}}
+                {
+                    "config": {
+                        "endpoint": "https://api.lakera.ai/v2/guard",
+                        "api_key": "test-key",
+                    }
+                }
             ),
-            "azure-content-safety": _check({"config": {"endpoint": CUSTOM_ENDPOINT}}),
+            "azure-content-safety": _check(
+                {"config": {"endpoint": CUSTOM_ENDPOINT, "api_key": "test-key"}}
+            ),
         }
     }
     alerting = _channel(type="slack", url="https://hooks.slack.com/services/a")
@@ -1771,7 +1778,7 @@ def test_allowed_vendor_host_is_accepted(auth_client, user):
 @pytest.mark.api
 def test_port_8443_and_custom_headers_are_saved(auth_client, user):
     endpoint = "https://contoso-guard.example.com:8443/v1/guard"
-    guardrails = _azure({"endpoint": endpoint})
+    guardrails = _azure({"endpoint": endpoint, "api_key": "test-key"})
     alerting = _channel(
         url="https://example.com:8443/hook", headers={"x-synthetic": "synthetic"}
     )
@@ -1798,7 +1805,7 @@ def test_port_8443_and_custom_headers_are_saved(auth_client, user):
 def test_settings_save_looks_each_host_up_once(auth_client, user, looked_up):
     # The guardrails, the alerting channels and the stored org checks of one
     # save share one set of lookups.
-    guardrails = _azure({"endpoint": CUSTOM_ENDPOINT})
+    guardrails = _azure({"endpoint": CUSTOM_ENDPOINT, "api_key": "test-key"})
     alerting = _channel(url=f"{CUSTOM_ENDPOINT}hook")
     with patch(
         "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
@@ -1855,7 +1862,7 @@ def test_save_routes_look_up_in_their_own_organizations_slots(
         ), route
         held.clear()
 
-    guardrails = _azure({"endpoint": CUSTOM_ENDPOINT})
+    guardrails = _azure({"endpoint": CUSTOM_ENDPOINT, "api_key": "test-key"})
     alerting = _channel(url=f"{CUSTOM_ENDPOINT}hook")
     with patch(
         "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
@@ -1893,7 +1900,10 @@ def test_save_routes_look_up_in_their_own_organizations_slots(
         f"{gateway}/update-guardrail/",
         {
             "name": "azure-content-safety",
-            "config": {"enabled": True, "config": {"endpoint": CUSTOM_ENDPOINT}},
+            "config": {
+                "enabled": True,
+                "config": {"endpoint": CUSTOM_ENDPOINT, "api_key": "test-key"},
+            },
         },
         format="json",
     )
@@ -1935,7 +1945,10 @@ def test_update_guardrail_looks_each_host_up_once(push, auth_client, user, looke
         "/agentcc/gateways/default/update-guardrail/",
         {
             "name": "azure-content-safety",
-            "config": {"enabled": True, "config": {"endpoint": CUSTOM_ENDPOINT}},
+            "config": {
+                "enabled": True,
+                "config": {"endpoint": CUSTOM_ENDPOINT, "api_key": "test-key"},
+            },
         },
         format="json",
     )
@@ -2487,7 +2500,13 @@ def test_update_guardrail_lookup_time_starts_after_the_row_lock(
     push, auth_client, user, monkeypatch
 ):
     stored = _check(
-        {"enabled": False, "config": {"endpoint": "https://api.lakera.ai/v2/guard"}}
+        {
+            "enabled": False,
+            "config": {
+                "endpoint": "https://api.lakera.ai/v2/guard",
+                "api_key": "test-key",
+            },
+        }
     )
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,

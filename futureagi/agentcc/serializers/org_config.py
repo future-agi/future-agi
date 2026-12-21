@@ -304,8 +304,6 @@ def _inline_policy_checks(
                 yield (*key, occurrences[key]), check
 
 
-
-
 _PROVIDER_REQUIRED_CREDENTIALS: dict[str, tuple[tuple[str, str], ...]] = {
     "futureagi": (("api_key", "API key"), ("secret_key", "Secret key")),
     "llama_guard": (("endpoint", "Endpoint URL"), ("api_key", "API key")),
@@ -377,9 +375,7 @@ def _check_credential_value(check: _ProviderCheck, key: str) -> bool:
         return _has_credential_value(
             check.config.get(key), allow_sentinel=allow_sentinel
         )
-    return _has_credential_value(
-        check.row.get(key), allow_sentinel=allow_sentinel
-    )
+    return _has_credential_value(check.row.get(key), allow_sentinel=allow_sentinel)
 
 
 def _provider_checks(
@@ -421,9 +417,7 @@ def _provider_checks(
         cfg = row.get("config")
         config = cfg if isinstance(cfg, dict) else {}
         default_provider = _CHECK_NAME_DEFAULT_PROVIDER.get(name)
-        raw_provider = config.get(
-            "provider", row.get("provider", default_provider)
-        )
+        raw_provider = config.get("provider", row.get("provider", default_provider))
         policy_backed = attaching_policy or bool(row.get("_policy"))
         if raw_provider == ENCRYPTED_SENTINEL and policy_backed:
             raw_provider = default_provider
@@ -462,7 +456,7 @@ def _futureagi_targets_local_platform(config: dict[str, Any]) -> bool:
     ) or _urls_match_local(raw_base_url, platform_base)
 
 
-def _org_has_inherited_fi_credentials(organization_id: object) -> bool:
+def _org_has_inherited_fi_credentials(organization_id: Any) -> bool:
     if not organization_id:
         return False
     from accounts.models.user import OrgApiKey
@@ -480,7 +474,7 @@ def _validate_provider_check_map(
     previous_map: dict[str, _ProviderCheck],
     current_map: dict[str, _ProviderCheck],
     *,
-    organization_id: object = None,
+    organization_id: Any = None,
 ) -> None:
     inherited_fi: bool | None = None
     for name, check in current_map.items():
@@ -504,18 +498,14 @@ def _validate_provider_check_map(
                 and _futureagi_targets_local_platform(check.config)
             ):
                 if inherited_fi is None:
-                    inherited_fi = _org_has_inherited_fi_credentials(
-                        organization_id
-                    )
+                    inherited_fi = _org_has_inherited_fi_credentials(organization_id)
                 if inherited_fi:
                     continue
 
         old = previous_map.get(name)
         if old is not None and old.enabled and old.provider == check.provider:
             old_missing = {
-                key
-                for key, _ in required
-                if not _check_credential_value(old, key)
+                key for key, _ in required if not _check_credential_value(old, key)
             }
             new_missing = {key for key, _ in missing}
             if new_missing <= old_missing and all(
@@ -533,7 +523,7 @@ def validate_guardrail_credentials(
     previous: object,
     guardrails: object,
     *,
-    organization_id: object = None,
+    organization_id: Any = None,
     attaching_policy: bool = False,
 ) -> None:
     """Require provider credentials on enabled AI-powered guardrail checks."""
@@ -548,11 +538,8 @@ def validate_guardrail_credentials(
     policies = guardrails.get(field)
     if not isinstance(policies, list):
         return
-    prev_policies_raw = (
-        previous.get(field)
-        if isinstance(previous, dict) and isinstance(previous.get(field), list)
-        else []
-    )
+    raw_prev = previous.get(field) if isinstance(previous, dict) else None
+    prev_policies_raw: list[Any] = raw_prev if isinstance(raw_prev, list) else []
     prev_by_id = {
         p["id"]: p
         for p in prev_policies_raw
@@ -565,11 +552,7 @@ def validate_guardrail_credentials(
         prev_policy = (
             prev_by_id.get(pid)
             if isinstance(pid, str) and pid in prev_by_id
-            else (
-                prev_policies_raw[index]
-                if index < len(prev_policies_raw)
-                else None
-            )
+            else (prev_policies_raw[index] if index < len(prev_policies_raw) else None)
         )
         inline_path = f"guardrails.{field}[{index}]"
         _validate_provider_check_map(
