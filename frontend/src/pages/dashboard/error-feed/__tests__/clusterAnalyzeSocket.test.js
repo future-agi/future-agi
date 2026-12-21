@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
-import { prewarmSocket, runFollowUp, startRun } from "../clusterAnalyzeSocket";
+import {
+  hydrateFromCache,
+  prewarmSocket,
+  runFollowUp,
+  startRun,
+} from "../clusterAnalyzeSocket";
 import { MESSAGE_TYPE, RUN_STATE, STREAM_STATUS } from "../constants";
 import { useErrorFeedStore } from "../store";
 
@@ -179,4 +184,83 @@ describe("a run the server cancels", () => {
       ).toMatchObject({ status: STREAM_STATUS.DONE, answer: shown });
     },
   );
+
+  it("lazily creates a conversation with cached synthesis context for follow-ups", async () => {
+    connect();
+    createConversation.mockResolvedValue({ result: { id: "conv-cached-fu" } });
+    hydrateFromCache({
+      clusterId: run.clusterId,
+      rca: {
+        synthesis: "The retry loop drops the auth header.",
+        fix: "Preserve Authorization across retries.",
+        confidence: "H",
+      },
+    });
+
+    await runFollowUp({ ...run, question: "Which traces show this?" });
+
+    expect(createConversation).toHaveBeenCalledWith(
+      `Cluster ${run.clusterId} analysis`,
+      "error-feed",
+      { hidden: true },
+    );
+    expect(thread().conversationId).toBe("conv-cached-fu");
+    expect(thread().cachedOnly).toBe(false);
+
+    const [socket] = sockets;
+    expect(socket.sent).toHaveLength(1);
+    expect(socket.sent[0]).toMatchObject({
+      type: "chat",
+      conversation_id: "conv-cached-fu",
+    });
+    expect(socket.sent[0].message).toContain(
+      "The retry loop drops the auth header.",
+    );
+    expect(socket.sent[0].message).toContain(
+      "Preserve Authorization across retries.",
+    );
+    expect(socket.sent[0].message).toContain("Which traces show this?");
+
+    // Complete first follow-up and verify a second reuses the same conversation.
+    socket.receive({
+      type: "text_delta",
+      data: { conversation_id: "conv-cached-fu", delta: "Trace t-1." },
+    });
+    socket.receive({
+      type: "done",
+      data: { conversation_id: "conv-cached-fu" },
+    });
+
+    createConversation.mockClear();
+    await runFollowUp({ ...run, question: "Any other endpoints?" });
+    expect(createConversation).not.toHaveBeenCalled();
+    expect(socket.sent[1]).toMatchObject({
+      type: "chat",
+      conversation_id: "conv-cached-fu",
+      message: "Any other endpoints?",
+    });
+  });
+
+  it("surfaces an error cleanly when follow-up conversation creation fails", async () => {
+    connect();
+    createConversation.mockRejectedValue(new Error("boom"));
+    hydrateFromCache({
+      clusterId: run.clusterId,
+      rca: {
+        synthesis: "The retry loop drops the auth header.",
+        fix: "Preserve Authorization across retries.",
+        confidence: "H",
+      },
+    });
+
+    await runFollowUp({ ...run, question: "Which traces show this?" });
+
+    expect(thread().followUpRunState).toBe(RUN_STATE.DONE);
+    expect(
+      thread().messages.find((m) => m.type === MESSAGE_TYPE.SUBAGENT),
+    ).toMatchObject({
+      status: STREAM_STATUS.DONE,
+      answer: "Couldn't start a follow-up conversation. Please ask again.",
+    });
+  });
 });
