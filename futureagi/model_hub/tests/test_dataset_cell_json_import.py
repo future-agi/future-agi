@@ -9,6 +9,7 @@ import pytest
 
 from model_hub.models.choices import DataTypeChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.views.datasets.create import file_upload
 from model_hub.views.datasets.create.file_upload import (
     handle_columns_bulk,
     normalize_cell_value,
@@ -83,8 +84,11 @@ class TestExtractJsonColumnStrictJson:
 @pytest.mark.django_db
 class TestHandleColumnsBulkJsonContainers:
     def test_stores_strict_json_and_marks_non_finite_column_partial(
-        self, organization, workspace
+        self, organization, workspace, monkeypatch
     ):
+        # Keep pytest-django's active test transaction connection open across
+        # handle_columns_bulk's entry/finally connection-cleanup hooks.
+        monkeypatch.setattr(file_upload, "close_old_connections", lambda: None)
         dataset = Dataset.objects.create(
             name="JSON Container Import",
             organization=organization,
