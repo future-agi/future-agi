@@ -6204,12 +6204,12 @@ def _write_preflight_pass(
         finished["required_variable_names"] = required
         if own_payload is not None:
             finished["agent_payload"] = own_payload
-    if required_variable_choices is not None and (
-        required_variable_choices or replacing_parent
+    if required_variable_choices or (
+        replacing_parent and required_variable_names is not None
     ):
         finished["required_variable_choices"] = merged_choices(
             runtime,
-            required_variable_choices,
+            required_variable_choices or (),
             finished.get(
                 "required_variable_names",
                 getattr(runtime, "required_variable_names", None),
@@ -6829,6 +6829,12 @@ def ensure_environment_agent(
         )
     checked_required = getattr(check, "required_variable_names", None)
     if runtime.preflight_status == Status.PENDING and checked_required is not None:
+        mark = (stored or {}).get(REQUIRED_NAMES_FROM_PARENT)
+        replacing_parent = (
+            getattr(runtime, "required_variable_names", None) is None
+            or mark is True
+            or mark is None
+        )
         # A reading may have listed names already: the check adds its own, never erases.
         required, own_payload = merge_required_names(
             getattr(runtime, "required_variable_names", None),
@@ -6840,9 +6846,12 @@ def ensure_environment_agent(
         if own_payload is not None:
             stored = own_payload
             finished["agent_payload"] = stored
-        if check.required_variable_choices:
+        if check.required_variable_choices or replacing_parent:
             finished["required_variable_choices"] = merged_choices(
-                runtime, check.required_variable_choices, required
+                runtime,
+                check.required_variable_choices or (),
+                required,
+                replace=replacing_parent,
             )
     updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         id=runtime.id
