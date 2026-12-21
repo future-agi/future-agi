@@ -159,3 +159,49 @@ class TestConcurrencyLimitCallSurfacing:
         assert (
             call.eval_outputs[str(eval_config.id)]["reason"] == CONCURRENCY_LIMIT_REASON
         )
+
+    def test_python_sql_and_scan_outcomes_agree_for_concurrency_limit_call(
+        self, organization, workspace
+    ):
+        from simulate.services.run_results_v3 import call_outcome
+        from simulate.services.run_results_v3_queries import run_calls_queryset
+        from simulate.services.run_results_v3_scan import _outcome, scan_call_values
+
+        execution, scenario, _eval_config = self._setup_execution(
+            organization, workspace
+        )
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            ended_reason="over-concurrency-limit",
+            error_message="",
+            eval_outputs={},
+        )
+
+        py_outcome = call_outcome(call)
+        sql_outcome = (
+            run_calls_queryset(execution)
+            .filter(id=call.id)
+            .values_list("result_outcome", flat=True)
+            .get()
+        )
+        scan_rows = {
+            row["id"]: row["result_outcome"]
+            for row in scan_call_values(execution, columns=[])
+        }
+        direct_scan_outcome = _outcome(
+            status=call.status,
+            harness_status=None,
+            failed=False,
+            errored=False,
+            passed=False,
+            concurrency_limit_error=is_concurrency_limit_failure(
+                call.ended_reason, call.error_message
+            ),
+        )
+
+        assert py_outcome == "error"
+        assert sql_outcome == "error"
+        assert scan_rows[str(call.id)] == "error"
+        assert direct_scan_outcome == "error"

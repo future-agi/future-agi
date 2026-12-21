@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any, Optional
+from typing import Any
 
 SILENT_AGENT_SKIP_REASON = "The agent never answered."
 CONCURRENCY_LIMIT_REASON = (
@@ -10,15 +10,16 @@ CONCURRENCY_LIMIT_REASON = (
     "Reduce concurrent calls or increase the provider concurrency limit and rerun."
 )
 
-_CONCURRENCY_LIMIT_RE = re.compile(
+CONCURRENCY_LIMIT_REGEX_PATTERN = (
     r"over[-_\s]?concurrency|"
     r"concurrency[-_\s]?limit|"
     r"concurrent[-_\s]?(?:call|session|request)s?[-_\s]?limit|"
     r"too\s+many\s+concurrent|"
     r"max(?:imum)?\s+concurren(?:t|cy)|"
-    r"rate\s+limit\s+exceeded",
-    re.IGNORECASE,
+    r"rate\s+limit\s+exceeded"
 )
+
+_CONCURRENCY_LIMIT_RE = re.compile(CONCURRENCY_LIMIT_REGEX_PATTERN, re.IGNORECASE)
 
 
 def is_concurrency_limit_failure(*values: str | None) -> bool:
@@ -54,10 +55,10 @@ def is_harness_verdict_withheld(call_metadata: Any) -> bool:
 
 
 def set_processing_skip_metadata(
-    call_metadata: Optional[dict],
+    call_metadata: dict | None,
     *,
     skipped: bool,
-    reason: Optional[str] = None,
+    reason: str | None = None,
 ) -> dict:
     """Return call_metadata updated with general processing skip state."""
     metadata = dict(call_metadata or {})
@@ -69,7 +70,7 @@ def set_processing_skip_metadata(
 def build_skipped_eval_output_payload(
     *,
     eval_name: str,
-    reason: Optional[str],
+    reason: str | None,
 ) -> dict:
     """Build a standardized skipped eval output payload for UI rendering."""
     return {
