@@ -40,7 +40,7 @@ def test_update_provider_stores_carries_and_clears_key_hint(auth_client, organiz
         resp = auth_client.post(
             UPDATE_PROVIDER_URL,
             {
-                "provider": "custom-sys1",
+                "name": "custom-sys1",
                 "config": {
                     "api_key": "sk-proj-synthetic-example-key-9876",
                     "api_format": "systemone",
@@ -64,7 +64,7 @@ def test_update_provider_stores_carries_and_clears_key_hint(auth_client, organiz
         resp = auth_client.post(
             UPDATE_PROVIDER_URL,
             {
-                "provider": "custom-sys1",
+                "name": "custom-sys1",
                 "config": {
                     "api_format": "systemone",
                     "base_url": "https://sys1.example.com",
@@ -84,7 +84,7 @@ def test_update_provider_stores_carries_and_clears_key_hint(auth_client, organiz
         resp = auth_client.post(
             UPDATE_PROVIDER_URL,
             {
-                "provider": "custom-sys1",
+                "name": "custom-sys1",
                 "config": {
                     "api_key": "",
                     "api_format": "systemone",
@@ -126,7 +126,7 @@ def test_gateway_config_key_hint_role_gate(organization, workspace):
         resp = admin.post(
             UPDATE_PROVIDER_URL,
             {
-                "provider": "openai",
+                "name": "openai",
                 "config": {
                     "api_key": "sk-proj-role-gate-example-4321",
                     "api_format": "openai",
@@ -168,7 +168,7 @@ def test_short_api_key_stores_no_fragment(auth_client):
         resp = auth_client.post(
             UPDATE_PROVIDER_URL,
             {
-                "provider": "openai",
+                "name": "openai",
                 "config": {
                     "api_key": "short-key-1234",
                     "api_format": "openai",

@@ -185277,6 +185277,30 @@
                 }
             }
         },
+        "GatewayConfigProviderKeyHint": {
+            "required": [
+                "fragment"
+            ],
+            "type": "object",
+            "properties": {
+                "fragment": {
+                    "title": "Fragment",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "added_by_role": {
+                    "title": "Added by role",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "added_at": {
+                    "title": "Added at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
         "GatewayConfigProvider": {
             "required": [
                 "id",
@@ -185347,6 +185371,13 @@
                     "title": "Conn pool size",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "has_api_key": {
+                    "title": "Has api key",
+                    "type": "boolean"
+                },
+                "key_hint": {
+                    "$ref": "#/definitions/GatewayConfigProviderKeyHint"
                 }
             }
         },

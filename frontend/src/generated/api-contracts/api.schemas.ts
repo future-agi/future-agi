@@ -4767,6 +4767,12 @@ export interface GatewayBatchCancelResponseApi {
   result: GatewayBatchCancelResultApi;
 }
 
+export interface GatewayConfigProviderKeyHintApi {
+  fragment: string | null;
+  added_by_role?: string | null;
+  added_at?: string | null;
+}
+
 export type GatewayConfigProviderApiModelsItem = { [key: string]: unknown };
 
 export interface GatewayConfigProviderApi {
@@ -4784,6 +4790,8 @@ export interface GatewayConfigProviderApi {
   default_timeout: number;
   max_concurrent: number;
   conn_pool_size: number;
+  has_api_key?: boolean;
+  key_hint?: GatewayConfigProviderKeyHintApi | null;
 }
 
 export interface GatewayConfigLoggingApi {
