@@ -669,8 +669,8 @@ class ErrorLocalizer:
         run_id: str,
     ) -> list[dict[str, Any]]:
         from ai_tools.base import ToolContext
+        from ee.agent_runtime import AgentLoop
         from ee.evals.llm.agent_evaluator.context.client import EvalLLMClient
-        from ee.falcon_ai.agent import AgentLoop
 
         try:
             rendered_rule_prompt = AgentEvaluator.render_eval_prompt(
@@ -732,7 +732,7 @@ class ErrorLocalizer:
         )
 
         agent = AgentLoop(
-            ToolContext(user=None, organization=None, workspace=None),
+            ToolContext.unauthenticated(),
             _EvalConversation(),
         )
         agent.MAX_ITERATIONS = 1

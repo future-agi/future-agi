@@ -2495,6 +2495,43 @@ def _eval_config_output(custom_eval_config, eval_template=None):
         return "score"
 
 
+def _is_code_eval_template(template) -> bool:
+    """Return True when ``template`` is a custom/system code evaluator."""
+    if template is None:
+        return False
+    if getattr(template, "eval_type", None) == "code":
+        return True
+    cfg = getattr(template, "config", None)
+    if isinstance(cfg, dict):
+        return str(cfg.get("eval_type_id") or "").strip() == "CustomCodeEval"
+    return False
+
+
+def _tracer_eval_api_call_type(
+    model,
+    *,
+    template=None,
+    runtime_config=None,
+    mappings=None,
+) -> str:
+    """Resolve the APICallType used for metering and rate-limiting tracer evals.
+
+    Code evaluators execute in the code-executor rather than on Turing Large,
+    so they are bucketed under ``code_evaluator`` instead of
+    ``turing_large_evaluator``.
+    """
+    if _is_code_eval_template(template):
+        return APICallTypeChoices.CODE_EVALUATOR.value
+    return str(
+        _get_api_call_type(
+            model,
+            template=template,
+            runtime_config=runtime_config,
+            mappings=mappings,
+        )
+    )
+
+
 def _enforce_tracer_routed_usage_limit(
     organization, api_call_type: str, *, api_call_log_row=None
 ) -> None:
@@ -3374,7 +3411,7 @@ def _execute_evaluation(
         source_config["feedback_id"] = str(feedback_id)
     _stamp_eval_version(source_config, eval_model, resolved_version)
 
-    api_call_type = _get_api_call_type(
+    api_call_type = _tracer_eval_api_call_type(
         run_model,
         template=run_template,
         runtime_config=custom_eval_config.config,
@@ -5898,7 +5935,7 @@ def _execute_evaluation_for_trace(
         source_config["feedback_id"] = str(feedback_id)
     _stamp_eval_version(source_config, eval_template, resolved_version)
 
-    api_call_type = _get_api_call_type(
+    api_call_type = _tracer_eval_api_call_type(
         run_model,
         template=run_template,
         runtime_config=custom_eval_config.config,
@@ -6187,7 +6224,7 @@ def _execute_evaluation_for_session(
         source_config["feedback_id"] = str(feedback_id)
     _stamp_eval_version(source_config, eval_template, resolved_version)
 
-    api_call_type = _get_api_call_type(
+    api_call_type = _tracer_eval_api_call_type(
         run_model,
         template=run_template,
         runtime_config=custom_eval_config.config,
