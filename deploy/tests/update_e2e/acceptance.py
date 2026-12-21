@@ -133,8 +133,23 @@ def minio_crossing(source_conf, candidate_conf):
 # it failing until migrate-object-store runs), and the source came back. It
 # is never a pass and never evidence for a proof.
 MANUAL_BY_DESIGN = 'manual_by_design'
-MANUAL_BY_DESIGN_EXIT = MANUAL_BY_DESIGN
+
+
+class ManualByDesign(int):
+    """A refused qualification's own exit code, named as the manual crossing.
+
+    The leg exits with it, non-zero, never 0: a green job reads as a
+    successful update to every reader, and the job's proof steps run on
+    success() without reading summary.json. Red with this name, they skip.
+    """
+
+    def __new__(cls, code):
+        return super().__new__(cls, code if code else 1)
+
+
 MANUAL_CROSSING_GUIDE = 'INSTALLATION.md \u203a Upgrading'
+# A workflow-command title: no ':' or ','.
+MANUAL_BY_DESIGN_TITLE = 'Manual by design (expected while the source bundles MinIO)'
 # The app's health check also probes these; while the launcher alone keeps it
 # failing, a fault in any of them cannot be seen.
 HIDDEN_PROBES = ('api', 'collector', 'gateway', 'ui')
@@ -142,12 +157,14 @@ STANDALONE_SERVICES = frozenset({'app', 'postgres', 'clickhouse'})
 # The refusal comes after the source snapshot, before any other suite ran.
 SOURCE_ONLY_SUITES = {'source_snapshot': 'passed', 'migration_forward': 'unrun', 'target_readiness': 'unrun',
                       'backup_integrity': 'unrun', 'failure_restore': 'unrun', 'interruption_restore': 'unrun'}
-# The readiness wait is 600 s (restore_policy, update_rehearsal_milestone.py)
-# and the producer samples every 30 s; the candidate's samples from its first
-# post-migration phase on must cover most of that wait, so a leg cut short or
-# a crash right after one "ready" sample stays red.
-CANDIDATE_WATCH_SECONDS = 450
-POST_MIGRATION_PHASES = ('api', 'ready')
+# The candidate's samples from its first post-migration phase on must span
+# the producer's readiness wait (restore_policy, update_rehearsal_milestone.py)
+# less one gap between samples at each end: the producer samples every 30 s
+# and one sample takes at most 15 s. A leg cut short or a crash right after
+# one "ready" sample stays red. A fault in the last gap before the refusal
+# can still carry the name; the leg is red either way.
+SAMPLE_GAP_SECONDS = 45
+POST_MIGRATION_PHASES = ('clickhouse', 'schedules', 'cdc', 'api', 'ready')
 
 
 def _sample_ids(sample):
@@ -168,6 +185,16 @@ def _sample_containers(sample):
             or not all(isinstance(row, dict) for row in containers.values())):
         return None
     return containers
+
+
+def _readiness_wait_seconds():
+    """The producer's readiness wait for the candidate, or None."""
+    try:
+        from scripts.update_rehearsal_milestone import restore_policy
+        wait = restore_policy().wait_timeout_seconds
+    except (ImportError, AttributeError, TypeError):
+        return None
+    return wait if type(wait) in (int, float) and math.isfinite(wait) and wait > 0 else None
 
 
 def _phase(sample):
@@ -199,8 +226,8 @@ def manual_by_design(diagnostic):
     1. the refusal is readiness_failed at migration readiness, with no failed
        assertion and only the source snapshot run;
     2. the candidate's boot status reached "ready" and every later sample
-       still read it, over at least CANDIDATE_WATCH_SECONDS from its first
-       post-migration sample;
+       still read it, over the producer's readiness wait less two sample
+       gaps (SAMPLE_GAP_SECONDS) from its first post-migration sample;
     3. under the candidate the app kept running without a restart, exit or
        OOM kill and with its health check still "starting", and Postgres and
        ClickHouse stayed healthy;
@@ -260,7 +287,8 @@ def manual_by_design(diagnostic):
         if 'ready' not in phases or any(phase != 'ready' for phase in phases[phases.index('ready'):]):
             return False
         watched = next(sample for sample in candidate if _phase(sample) in POST_MIGRATION_PHASES)
-        if candidate[-1]['monotonic'] - watched['monotonic'] < CANDIDATE_WATCH_SECONDS:
+        wait = _readiness_wait_seconds()
+        if wait is None or candidate[-1]['monotonic'] - watched['monotonic'] < wait - 2*SAMPLE_GAP_SECONDS:
             return False
         for sample in candidate:
             containers = _sample_containers(sample)
@@ -305,13 +333,21 @@ def report_qualification_refusal(out, returncode, *, crossing):
             summary.update(status=MANUAL_BY_DESIGN, automatic_case_ran=False,
                            guide=MANUAL_CROSSING_GUIDE, hidden_probes=list(HIDDEN_PROBES))
             (out/'failure.json').write_bytes(canonical_json(summary))
-            print('::warning title=Manual MinIO crossing::real automatic acceptance: manual by design. '
-                  'The source runs MinIO and the '
-                  'candidate the new object store, which serves only after deploy/standalone/migrate-object-store '
-                  '(' + MANUAL_CROSSING_GUIDE + '); no automatic update runs it. The candidate migrated, stayed up '
-                  'and the source was restored; the automatic case did not run. Its other health probes ('
-                  + ', '.join(HIDDEN_PROBES) + ') are hidden while this holds.', flush=True)
-            return MANUAL_BY_DESIGN_EXIT
+            text = ('The source runs MinIO and the candidate the new object store, which serves only after '
+                    'deploy/standalone/migrate-object-store (' + MANUAL_CROSSING_GUIDE + '); no automatic update '
+                    'runs it. The candidate migrated, stayed up and the source was restored; the automatic case '
+                    'did not run. Its other health probes (' + ', '.join(HIDDEN_PROBES) + ') are hidden while this '
+                    'holds. The leg is red by design, never a pass.')
+            print('::warning title=' + MANUAL_BY_DESIGN_TITLE + '::' + text, flush=True)
+            step_summary = os.environ.get('GITHUB_STEP_SUMMARY')
+            if step_summary:
+                try:
+                    with open(step_summary, 'a', encoding='utf-8') as job_summary:
+                        job_summary.write('### ' + MANUAL_BY_DESIGN_TITLE + '\n\nReal automatic acceptance: '
+                                          'manual by design. ' + text + '\n')
+                except OSError:
+                    pass
+            return ManualByDesign(returncode)
         (out/'failure.json').write_bytes(canonical_json(summary))
         print('real automatic acceptance refused by qualification: '+code, file=sys.stderr)
         break
@@ -1189,15 +1225,17 @@ def main(argv=None):
             file=sys.stderr,
         )
     finally:
-        manual = status == MANUAL_BY_DESIGN_EXIT
+        manual = isinstance(status, ManualByDesign)
         (out/'summary.json').write_bytes(canonical_json(dict(schema_version=1,mode=args.mode,
             status=MANUAL_BY_DESIGN if manual else 'passed' if status == 0 else 'failed',
             product_acceptance_passed=status == 0,
             phase_1_complete=False,**({'scenario':args.scenario} if args.scenario is not None else {}),
             **({'automatic_case_ran':False,'guide':MANUAL_CROSSING_GUIDE,'hidden_probes':list(HIDDEN_PROBES)}
                if manual else {}))))
-    # Not red, never a pass: summary.json and the ::warning:: name it.
-    return 0 if status == MANUAL_BY_DESIGN_EXIT else status
+    # The named outcome exits with the refusal's own non-zero code: a green job
+    # would read as a successful update and would run the proof steps.
+    # summary.json and the titled warning carry the name.
+    return int(status) if manual else status
 
 
 if __name__ == '__main__':

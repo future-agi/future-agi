@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -2143,12 +2144,40 @@ class ManualByDesignTests(unittest.TestCase):
         return diagnostic
 
     def test_a_candidate_watched_for_less_than_the_readiness_wait_stays_red(self):
-        # From the first post-migration sample (api, 7462.2), not at least
-        # 450 s of candidate samples: a leg cut short after one "ready"
-        # sample, or a crash between two samples, cannot pass.
+        # The producer's readiness wait is 600 s (restore_policy); less two
+        # sample gaps of 45 s, the candidate's samples from the first
+        # post-migration one (api, 7462.2) must span 510 s. A leg cut short
+        # after one "ready" sample, or a crash between two samples, is red.
         self.assertRed(self.cut_candidate(6))  # 7462.2..7504.6, one ready
-        self.assertRed(self.cut_candidate(16))  # 7462.2..7898.1, 435.9 s
-        self.assertTrue(acceptance.manual_by_design(self.cut_candidate(17)))  # 475.5 s
+        self.assertRed(self.cut_candidate(17))  # 7462.2..7937.7, 475.5 s
+        self.assertTrue(acceptance.manual_by_design(self.cut_candidate(18)))  # 516.0 s
+
+    def test_the_span_follows_the_producers_readiness_wait(self):
+        from dataclasses import replace
+
+        from scripts import update_rehearsal_milestone as milestone
+
+        policy = milestone.restore_policy()
+        self.assertEqual(policy.wait_timeout_seconds, 600)
+        # The observed refusal spans 555 s: named under a 600 s wait, red
+        # under a 700 s one, and red when the wait cannot be read.
+        for wait, named in ((600, True), (640, True), (650, False), (700, False)):
+            with self.subTest(wait=wait), patch.object(
+                milestone,
+                "restore_policy",
+                return_value=replace(policy, wait_timeout_seconds=wait),
+            ):
+                self.assertIs(acceptance.manual_by_design(refusal()), named)
+        for broken in (
+            {"side_effect": ImportError("no producer")},
+            {"return_value": SimpleNamespace(wait_timeout_seconds=None)},
+            {"return_value": SimpleNamespace(wait_timeout_seconds=True)},
+            {"return_value": SimpleNamespace()},
+        ):
+            with self.subTest(broken=broken), patch.object(
+                milestone, "restore_policy", **broken
+            ):
+                self.assertRed(refusal())
 
     def test_samples_out_of_time_order_stay_red(self):
         for value in (
@@ -2352,12 +2381,19 @@ class FlushedOutput(io.StringIO):
 
 
 class RefusalOutcomeTests(unittest.TestCase):
-    def report(self, diagnostic, crossing, returncode=1):
+    def report(self, diagnostic, crossing, returncode=1, step_summary=None):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)
             write_refusal(out, diagnostic)
             stdout, stderr = FlushedOutput(), io.StringIO()
-            with redirect_stdout(stdout), redirect_stderr(stderr):
+            environment = {} if step_summary is None else {
+                "GITHUB_STEP_SUMMARY": str(step_summary)
+            }
+            with redirect_stdout(stdout), redirect_stderr(stderr), patch.dict(
+                os.environ, environment
+            ):
+                if step_summary is None:
+                    os.environ.pop("GITHUB_STEP_SUMMARY", None)
                 status = acceptance.report_qualification_refusal(
                     out, returncode, crossing=crossing
                 )
@@ -2371,7 +2407,9 @@ class RefusalOutcomeTests(unittest.TestCase):
 
     def test_while_the_switch_holds_the_observed_refusal_is_named(self):
         status, failure, stdout, stderr = self.report(refusal(), crossing=True)
-        self.assertEqual(status, acceptance.MANUAL_BY_DESIGN_EXIT)
+        # Red with the refusal's own code, never 0 and never the name itself.
+        self.assertEqual(status, 1)
+        self.assertIsInstance(status, acceptance.ManualByDesign)
         self.assertEqual(failure["status"], "manual_by_design")
         self.assertEqual(failure["reason"], "readiness_failed")
         self.assertIs(failure["qualification_evidence"], False)
@@ -2381,16 +2419,55 @@ class RefusalOutcomeTests(unittest.TestCase):
             failure["hidden_probes"], ["api", "collector", "gateway", "ui"]
         )
         # A workflow command on stdout, flushed, titled as the driver's others are.
-        self.assertTrue(stdout.startswith("::warning title=Manual MinIO crossing::"))
+        self.assertTrue(
+            stdout.startswith(
+                "::warning title=Manual by design (expected while the source "
+                "bundles MinIO)::"
+            )
+        )
         self.assertEqual(stdout.count("\n"), 1)
-        self.assertIn("manual by design", stdout)
         self.assertIn("INSTALLATION.md \u203a Upgrading", stdout)
+        self.assertIn("api, collector, gateway, ui", stdout)
         self.assertIn("did not run", stdout)
         self.assertEqual(stderr, "")
 
+    def test_any_refusal_code_is_kept(self):
+        status, _, _, _ = self.report(refusal(), crossing=True, returncode=3)
+        self.assertEqual(status, 3)
+        self.assertIsInstance(status, acceptance.ManualByDesign)
+
+    def test_the_named_refusal_is_added_to_the_job_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "step-summary.md"
+            summary.write_text("earlier step\n")
+            self.report(refusal(), crossing=True, step_summary=summary)
+            text = summary.read_text()
+        self.assertTrue(text.startswith("earlier step\n"))
+        for words in (
+            "manual by design",
+            "expected while the source bundles MinIO",
+            "INSTALLATION.md \u203a Upgrading",
+            "api, collector, gateway, ui",
+            "did not run",
+        ):
+            self.assertIn(words, text)
+
+    def test_a_job_summary_it_cannot_write_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            status, failure, _, _ = self.report(
+                refusal(), crossing=True, step_summary=Path(directory)
+            )
+        self.assertEqual((status, failure["status"]), (1, "manual_by_design"))
+
     def test_without_the_switch_the_same_refusal_stays_red(self):
-        status, failure, stdout, stderr = self.report(refusal(), crossing=False)
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "step-summary.md"
+            status, failure, stdout, stderr = self.report(
+                refusal(), crossing=False, step_summary=summary
+            )
+            self.assertFalse(summary.exists())
         self.assertEqual(status, 1)
+        self.assertNotIsInstance(status, acceptance.ManualByDesign)
         self.assertEqual(failure["status"], "failed")
         self.assertNotIn("guide", failure)
         self.assertIn("refused by qualification: readiness_failed", stderr)
@@ -2403,9 +2480,35 @@ class RefusalOutcomeTests(unittest.TestCase):
             diagnostic, crossing=True, returncode=3
         )
         self.assertEqual(status, 3)
+        self.assertNotIsInstance(status, acceptance.ManualByDesign)
         self.assertEqual(failure["status"], "failed")
         self.assertIn("refused by qualification: migration_stalled", stderr)
         self.assertNotIn("::warning", stdout + stderr)
+
+
+class ProofStepTests(unittest.TestCase):
+    """A red leg never records or retains a proof (green today; a pin)."""
+
+    def test_the_upgrade_legs_proof_steps_run_only_on_success(self):
+        text = (ROOT / ".github/workflows/update-ci.yml").read_text()
+        job = text.split("\n  automatic-upgrade:\n", 1)[1]
+        job = re.split(r"\n  [a-z][a-z0-9-]*:\n", job, maxsplit=1)[0]
+        self.assertNotIn("continue-on-error", job)
+        steps = {}
+        for step in job.split("\n      - ")[1:]:
+            name = re.match(r"name: (.+)", step)
+            if name:
+                steps[name[1].strip()] = step
+        acceptance_step = next(
+            name for name, step in steps.items()
+            if "deploy/tests/update_e2e/acceptance.py --mode upgrade" in step
+        )
+        names = list(steps)
+        for proof in ("Record the rehearsal this run proved", "Retain the proof marker"):
+            with self.subTest(proof=proof):
+                self.assertGreater(names.index(proof), names.index(acceptance_step))
+                conditions = re.findall(r"\n        if: (.+)", steps[proof])
+                self.assertEqual(conditions, ["success()"])
 
 
 class SummaryTests(unittest.TestCase):
@@ -2435,9 +2538,30 @@ class SummaryTests(unittest.TestCase):
                 )
             return rc, json.loads((out / "summary.json").read_text())
 
+    def named(self, returncode):
+        """What the leg's run_tests returns for the observed refusal."""
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            write_refusal(out, refusal())
+            with redirect_stdout(io.StringIO()), patch.dict(os.environ, {}):
+                os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                return acceptance.report_qualification_refusal(
+                    out, returncode, crossing=True
+                )
+
+    def test_manual_by_design_exits_with_the_refusals_code(self):
+        # Red, so the job's proof steps (if: success()) never run for it.
+        for returncode in (1, 3):
+            with self.subTest(returncode=returncode):
+                rc, summary = self.summary(self.named(returncode))
+                self.assertIs(type(rc), int)
+                self.assertEqual(rc, returncode)
+                self.assertEqual(summary["status"], "manual_by_design")
+                self.assertIs(summary["product_acceptance_passed"], False)
+
     def test_manual_by_design_is_its_own_outcome_never_a_pass(self):
-        rc, summary = self.summary(acceptance.MANUAL_BY_DESIGN_EXIT)
-        self.assertEqual(rc, 0)
+        rc, summary = self.summary(self.named(1))
+        self.assertNotEqual(rc, 0)
         self.assertEqual(summary["status"], "manual_by_design")
         self.assertIs(summary["product_acceptance_passed"], False)
         self.assertEqual(summary["guide"], "INSTALLATION.md \u203a Upgrading")
