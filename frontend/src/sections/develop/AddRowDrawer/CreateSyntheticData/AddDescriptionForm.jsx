@@ -92,7 +92,7 @@ const AddDescriptionForm = ({
               type="button"
               onClick={onStop}
             >
-              Stop generation
+              Cancel request
             </Button>
           )}
           <LoadingButton

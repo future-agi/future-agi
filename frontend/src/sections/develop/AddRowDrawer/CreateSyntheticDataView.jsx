@@ -32,6 +32,7 @@ import {
   getSyntheticDefaultValues,
   isSyntheticGenerationCanceled,
   sanitizeSyntheticColumn,
+  SYNTHETIC_REQUEST_CANCELED_MESSAGE,
 } from "./CreateSyntheticData/common";
 import { syntheticDataEventFields } from "./syntheticDataEventFields";
 import CreateSyntheticDatasetOptionModal from "./EditSyntheticData/CreateSyntheticDatasetOptionModal";
@@ -194,27 +195,38 @@ const CreateSyntheticDataView = ({
     modalSubmitRef.current?.(optionState);
   }, []);
 
-  const abortControllerRef = useRef(null);
+  const createAbortControllerRef = useRef(null);
+  const updateAbortControllerRef = useRef(null);
+  const unmountedRef = useRef(false);
 
-  useEffect(
-    () => () => {
-      abortControllerRef.current?.abort();
-    },
-    [],
-  );
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      createAbortControllerRef.current?.abort();
+      updateAbortControllerRef.current?.abort();
+    };
+  }, []);
 
   const handleStopGeneration = useCallback(() => {
-    abortControllerRef.current?.abort();
+    createAbortControllerRef.current?.abort();
+    updateAbortControllerRef.current?.abort();
   }, []);
 
   const { mutate: createSyntheticData, isPending } = useMutation({
-    mutationFn: (data) => {
-      abortControllerRef.current?.abort();
+    mutationFn: async (data) => {
+      createAbortControllerRef.current?.abort();
       const controller = new AbortController();
-      abortControllerRef.current = controller;
-      return axios.post(endpoints.develop.createSyntheticDataset, data, {
-        signal: controller.signal,
-      });
+      createAbortControllerRef.current = controller;
+      try {
+        return await axios.post(endpoints.develop.createSyntheticDataset, data, {
+          signal: controller.signal,
+        });
+      } finally {
+        if (createAbortControllerRef.current === controller) {
+          createAbortControllerRef.current = null;
+        }
+      }
     },
     onSuccess: (res) => {
       const data = res?.data?.result?.data;
@@ -233,9 +245,11 @@ const CreateSyntheticDataView = ({
     meta: { errorHandled: true },
     onError: (error) => {
       if (isSyntheticGenerationCanceled(error)) {
-        enqueueSnackbar("Synthetic data generation stopped.", {
-          variant: "info",
-        });
+        if (!unmountedRef.current) {
+          enqueueSnackbar(SYNTHETIC_REQUEST_CANCELED_MESSAGE, {
+            variant: "info",
+          });
+        }
         return;
       }
       enqueueSnackbar(
@@ -246,21 +260,24 @@ const CreateSyntheticDataView = ({
         { variant: "error" },
       );
     },
-    onSettled: () => {
-      abortControllerRef.current = null;
-    },
   });
 
   const { mutate: updateSyntheticData, isPending: isUpdating } = useMutation({
-    mutationFn: (data) => {
-      abortControllerRef.current?.abort();
+    mutationFn: async (data) => {
+      updateAbortControllerRef.current?.abort();
       const controller = new AbortController();
-      abortControllerRef.current = controller;
-      return axios.put(
-        endpoints.develop.updateSyntheticDataset(dataset),
-        data.payload,
-        { signal: controller.signal },
-      );
+      updateAbortControllerRef.current = controller;
+      try {
+        return await axios.put(
+          endpoints.develop.updateSyntheticDataset(dataset),
+          data.payload,
+          { signal: controller.signal },
+        );
+      } finally {
+        if (updateAbortControllerRef.current === controller) {
+          updateAbortControllerRef.current = null;
+        }
+      }
     },
     onSuccess: (res) => {
       const updatedDatasetId =
@@ -284,9 +301,11 @@ const CreateSyntheticDataView = ({
     meta: { errorHandled: true },
     onError: (error) => {
       if (isSyntheticGenerationCanceled(error)) {
-        enqueueSnackbar("Synthetic data generation stopped.", {
-          variant: "info",
-        });
+        if (!unmountedRef.current) {
+          enqueueSnackbar(SYNTHETIC_REQUEST_CANCELED_MESSAGE, {
+            variant: "info",
+          });
+        }
         return;
       }
       enqueueSnackbar(
@@ -296,9 +315,6 @@ const CreateSyntheticDataView = ({
         ),
         { variant: "error" },
       );
-    },
-    onSettled: () => {
-      abortControllerRef.current = null;
     },
   });
 

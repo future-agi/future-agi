@@ -24,6 +24,7 @@ import {
   getSyntheticActionErrorMessage,
   isSyntheticGenerationCanceled,
   sanitizeSyntheticColumn,
+  SYNTHETIC_REQUEST_CANCELED_MESSAGE,
 } from "./CreateSyntheticData/common";
 import {
   syntheticDataColumnEventFields,
@@ -150,33 +151,40 @@ const SyntheticDataDrawer = ({
   };
 
   const abortControllerRef = useRef(null);
+  const unmountedRef = useRef(false);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
       abortControllerRef.current?.abort();
-    },
-    [],
-  );
+    };
+  }, []);
 
   const handleStopGeneration = () => {
     abortControllerRef.current?.abort();
   };
 
   const { mutate: createSyntheticData, isPending } = useMutation({
-    mutationFn: (data) => {
+    mutationFn: async (data) => {
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
-      if (datasetId) {
-        return axios.post(
-          endpoints.develop.addSyntheticDataset(datasetId),
-          data,
-          { signal: controller.signal },
-        );
-      } else {
-        return axios.post(endpoints.develop.createSyntheticDataset, data, {
+      try {
+        if (datasetId) {
+          return await axios.post(
+            endpoints.develop.addSyntheticDataset(datasetId),
+            data,
+            { signal: controller.signal },
+          );
+        }
+        return await axios.post(endpoints.develop.createSyntheticDataset, data, {
           signal: controller.signal,
         });
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
       }
     },
     onSuccess: (res) => {
@@ -199,9 +207,11 @@ const SyntheticDataDrawer = ({
     meta: { errorHandled: true },
     onError: (error) => {
       if (isSyntheticGenerationCanceled(error)) {
-        enqueueSnackbar("Synthetic data generation stopped.", {
-          variant: "info",
-        });
+        if (!unmountedRef.current) {
+          enqueueSnackbar(SYNTHETIC_REQUEST_CANCELED_MESSAGE, {
+            variant: "info",
+          });
+        }
         return;
       }
       enqueueSnackbar(
@@ -211,9 +221,6 @@ const SyntheticDataDrawer = ({
         ),
         { variant: "error" },
       );
-    },
-    onSettled: () => {
-      abortControllerRef.current = null;
     },
   });
 
@@ -482,7 +489,7 @@ const SyntheticDataDrawer = ({
                   variant="outlined"
                   color="error"
                 >
-                  Stop generation
+                  Cancel request
                 </Button>
               ) : (
                 <Button

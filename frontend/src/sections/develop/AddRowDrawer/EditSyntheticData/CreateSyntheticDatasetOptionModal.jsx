@@ -242,7 +242,7 @@ export default function CreateSyntheticDatasetOptionModal({
               onClick={onStop}
               size="small"
             >
-              Stop generation
+              Cancel request
             </Button>
           ) : (
             <Button
