@@ -4642,7 +4642,10 @@ def _fetched_ref_kind(checkout: Path, ref: str, pinned_commit: str) -> str:
         return "branch"
     # FETCH_HEAD describes the ref selected by this fetch, even for a short
     # name. Ignore any additional tags fetched as not-for-merge.
-    with (checkout / ".git" / "FETCH_HEAD").open("rb") as fetched:
+    fetch_head = checkout / ".git" / "FETCH_HEAD"
+    if not fetch_head.exists():
+        return "revision"
+    with fetch_head.open("rb") as fetched:
         for line in fetched:
             fields = line.split(b"\t", 2)
             if len(fields) == 3 and not fields[1]:

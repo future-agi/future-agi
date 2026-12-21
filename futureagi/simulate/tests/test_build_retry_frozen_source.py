@@ -16,6 +16,7 @@ def _failed_build(failure, *, source=None):
         deleted=False,
         cancel_requested_at=None,
         cancel_reason=None,
+        current_attempt_number=1,
         failure=failure,
         payload={"source": source or {}, "metadata": {}},
     )
