@@ -29,7 +29,6 @@ import { useController, useWatch } from "react-hook-form";
 import { getRandomId } from "src/utils/utils";
 import { ConfirmDialog } from "src/components/custom-dialog";
 
-import GeneratePrompt from "../PromptDrawer/GeneratePrompt";
 
 import UploadedImageViewer from "./UploadedImageViewer";
 import GeneratePromptBolt from "./GeneratePromptBolt";
@@ -587,19 +586,6 @@ const InputPromptBoxV3 = ({
           },
         }}
       >
-        <GeneratePrompt
-          open={generatePromptOpen}
-          onClose={handleClose}
-          onApply={(newContent) => {
-            quillRef.current.setContents(
-              new Delta().insert(newContent),
-              "user",
-            );
-            setGeneratePromptVisibility(quillRef.current);
-            setGeneratePromptOpen(false);
-          }}
-          setIsDirty={handleSetIsDirty}
-        />
         <ConfirmDialog
           content="Are you sure you want to proceed?"
           action={

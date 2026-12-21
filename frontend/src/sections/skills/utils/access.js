@@ -74,6 +74,7 @@ export function useSkillsAccess() {
   const rights = skillsAccess({ scope: access.scope, organization, workspace });
   return {
     ...rights,
+    scope: access.scope,
     scopeKey: access.identity,
     scopeReady: Boolean(access.enabled),
   };
