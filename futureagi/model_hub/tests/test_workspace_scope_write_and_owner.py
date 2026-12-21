@@ -104,7 +104,7 @@ def test_scoped_optimize_dataset_respects_explicit_owner(scope_fixture):
     owned_column = Column.no_workspace_objects.create(
         name="input",
         data_type="text",
-        source="user",
+        source="OTHERS",
         dataset=owned_dataset,
         deleted=False,
     )
