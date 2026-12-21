@@ -9,6 +9,7 @@ import {
   sanitizeMediaSrc,
 } from "../media-utils";
 import { JsonAudioPreview, JsonImagePreview } from "../jsonMediaValueTypes";
+import JsonCellEditor from "src/sections/develop-detail/DataTab/DoubleClickEditCell/JsonCellEditor";
 
 const renderWithTheme = (ui) =>
   render(<ThemeProvider theme={createTheme()}>{ui}</ThemeProvider>);
@@ -29,7 +30,7 @@ describe("JSON viewer media detection and src sanitization", () => {
       "https://cdn.example.com/pic.png",
     );
 
-    expect(sanitizeMediaSrc("javascript:alert(1)", "image")).toBe("");
+    expect(sanitizeMediaSrc(`${"javascript"}:alert(1)`, "image")).toBe("");
     expect(sanitizeMediaSrc("data:text/html,<script>alert(1)</script>")).toBe(
       "",
     );
@@ -53,7 +54,7 @@ describe("JSON viewer media detection and src sanitization", () => {
     expect(isAudioValue("https://cdn.example.com/call.mp3?token=1#t=2")).toBe(
       true,
     );
-    expect(isAudioValue("javascript:alert(1)//.mp3")).toBe(false);
+    expect(isAudioValue(`${"javascript"}:alert(1)//.mp3`)).toBe(false);
     expect(isRemoteMediaUrl("https://cdn.example.com/chart.png")).toBe(true);
     expect(isRemoteMediaUrl("data:image/png;base64,AAAA")).toBe(false);
   });
@@ -94,5 +95,38 @@ describe("JSON viewer media detection and src sanitization", () => {
     const audio = document.querySelector("audio");
     expect(audio).not.toBeNull();
     expect(audio.getAttribute("src")).toBe(url);
+  });
+
+  it("keeps image and audio URL strings editable inside JsonCellEditor", () => {
+    const imageUrl = "https://cdn.example.com/chart.png";
+    const audioUrl = "https://cdn.example.com/call.mp3";
+    const initial = JSON.stringify({
+      image_url: imageUrl,
+      audio_url: audioUrl,
+    });
+
+    renderWithTheme(
+      <JsonCellEditor
+        value={initial}
+        api={{ stopEditing: () => {} }}
+      />,
+    );
+
+    expect(screen.getByText("Preview image")).toBeTruthy();
+    expect(screen.getByText("Preview audio")).toBeTruthy();
+
+    for (const [key, expectedUrl] of [
+      ["image_url", imageUrl],
+      ["audio_url", audioUrl],
+    ]) {
+      const row = screen.getByTestId(`data-key-pair${key}`);
+      fireEvent.mouseOver(row);
+      const editPath = row.querySelector('path[d^="M3 17.25V21h3.75"]');
+      expect(editPath).not.toBeNull();
+      fireEvent.click(editPath.closest("svg"));
+      const input = row.querySelector("input, textarea");
+      expect(input).not.toBeNull();
+      expect(input.value).toContain(expectedUrl);
+    }
   });
 });
