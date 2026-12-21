@@ -453,7 +453,7 @@ export default function RunsSummary({
                 }}
               />
               <Button
-                variant={filterCount > 0 ? "contained" : "outlined"}
+                variant="outlined"
                 color={filterCount > 0 ? "primary" : undefined}
                 size="small"
                 onClick={(e) => setFilterAnchor(e.currentTarget)}
