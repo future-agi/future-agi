@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -77,6 +79,21 @@ func credentialDigest(apiKey string, tenantCfg *tenant.ProviderConfig) [32]byte 
 		write(tenantCfg.AWSRegion)
 		write(tenantCfg.AWSSessionToken)
 		write(tenantCfg.ServiceAccountJSON)
+		if tenantCfg.OAuthBearer {
+			write("oauth_bearer:1")
+		} else {
+			write("oauth_bearer:0")
+		}
+		headerKeys := make([]string, 0, len(tenantCfg.Headers))
+		for k := range tenantCfg.Headers {
+			headerKeys = append(headerKeys, k)
+		}
+		sort.Strings(headerKeys)
+		write(strconv.Itoa(len(headerKeys)))
+		for _, k := range headerKeys {
+			write(k)
+			write(tenantCfg.Headers[k])
+		}
 	}
 	var sum [32]byte
 	h.Sum(sum[:0])
@@ -282,6 +299,16 @@ func defaultProviderEndpoint(providerID string) (baseURL, apiFormat string, ok b
 		return "https://api.perplexity.ai", "openai", true
 	case "cohere":
 		return "https://api.cohere.com/compatibility/v1", "openai", true
+	case "github-models", "azure":
+		return "https://models.inference.ai.azure.com", "openai", true
+	case "kimi", "moonshot":
+		return "https://api.moonshot.ai/v1", "openai", true
+	case "qwen", "dashscope":
+		return "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "openai", true
+	case "meta", "llama":
+		return "https://api.llama.com/v1", "openai", true
+	case "devin":
+		return "https://api.devin.ai/v1", "openai", true
 	default:
 		return "", "", false
 	}
@@ -321,12 +348,23 @@ func (c *OrgProviderCache) baseConfig(providerID string, tenantCfg *tenant.Provi
 	// Managed mode: the org's upstream, with defaults for what it leaves
 	// unset. resolveOrgConfig applies the rest of the org's config, and
 	// applyConcurrencyDefaults the registry's concurrency defaults.
+	baseURL := tenantCfg.BaseURL
 	apiFormat := tenantCfg.APIFormat
+	if !ok && baseURL == "" && tenantCfg.ServiceAccountJSON == "" {
+		if fallbackURL, fallbackFormat, hasFallback := defaultProviderEndpoint(providerID); hasFallback {
+			if apiFormat == "" || apiFormat == fallbackFormat || (fallbackFormat == "gemini" && apiFormat == "google") {
+				baseURL = fallbackURL
+			}
+			if apiFormat == "" {
+				apiFormat = fallbackFormat
+			}
+		}
+	}
 	if apiFormat == "" {
 		apiFormat = inferAPIFormat(providerID)
 	}
 	return config.ProviderConfig{
-		BaseURL:        tenantCfg.BaseURL,
+		BaseURL:        baseURL,
 		APIFormat:      apiFormat,
 		DefaultTimeout: 60 * time.Second,
 		// The operator's switch for this provider ID holds for every org's
@@ -414,10 +452,31 @@ func resolveOrgConfig(baseCfg config.ProviderConfig, apiKey string, tenantCfg *t
 	orgCfg.AWSSessionToken = ""
 	orgCfg.CredentialsFile = ""
 	orgCfg.ServiceAccountJSON = ""
+	orgCfg.OAuthBearer = false
 	if tenantCfg == nil {
 		return orgCfg
 	}
 
+	orgCfg.OAuthBearer = tenantCfg.OAuthBearer
+	if len(tenantCfg.Headers) > 0 {
+		merged := make(map[string]string, len(baseCfg.Headers)+len(tenantCfg.Headers))
+		for k, v := range baseCfg.Headers {
+			overridden := false
+			for tk := range tenantCfg.Headers {
+				if strings.EqualFold(k, tk) {
+					overridden = true
+					break
+				}
+			}
+			if !overridden {
+				merged[k] = v
+			}
+		}
+		for k, v := range tenantCfg.Headers {
+			merged[k] = v
+		}
+		orgCfg.Headers = merged
+	}
 	orgCfg.AWSAccessKeyID = tenantCfg.AWSAccessKeyID
 	orgCfg.AWSSecretAccessKey = tenantCfg.AWSSecretAccessKey
 	orgCfg.AWSSessionToken = tenantCfg.AWSSessionToken

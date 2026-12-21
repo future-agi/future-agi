@@ -609,6 +609,18 @@ func (f *fakeRedisClient) Eval(ctx context.Context, script string, keys []string
 		delete(f.hashes[legacyHash], acctID)
 		return redis.NewCmdResult([]any{"ok", ""}, nil)
 	}
+	if len(keys) == 1 {
+		// Emulate updatePendingIfExistsLua atomically while preserving expiry (KEEPTTL).
+		pendingKey := keys[0]
+		e, ok := f.kv[pendingKey]
+		if !ok || (!e.expiry.IsZero() && time.Now().After(e.expiry)) {
+			delete(f.kv, pendingKey)
+			return redis.NewCmdResult(int64(0), nil)
+		}
+		e.val = stringVal(args[0])
+		f.kv[pendingKey] = e
+		return redis.NewCmdResult(int64(1), nil)
+	}
 	// Emulate consumePendingLua atomically.
 	pendingKey := keys[0]
 	indexKey := keys[1]
