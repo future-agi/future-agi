@@ -256,6 +256,29 @@ def resolve_variable(variable_str: str, inputs: dict[str, Any]) -> Any:
     raise ValueError(f"Input '{variable_str}' not found")
 
 
+def nest_inputs(inputs: dict[str, Any]) -> dict[str, Any]:
+    """Regroup inputs keyed by variable as {node: {port: value}}.
+
+    Dotted keys ("Node.port[.path]") nest the raw port value under node and port,
+    so a reader can apply the path again. Plain keys stay at the top level unless
+    a node of the same name already took the slot.
+    """
+    nested: dict[str, Any] = {}
+    for key, value in inputs.items():
+        parsed = parse_variable(key)
+        parent, port = parsed.parent_node_name, parsed.output_port_name
+        if parent is None or port is None:
+            continue
+        ports = nested.get(parent)
+        if not isinstance(ports, dict):
+            ports = nested[parent] = {}
+        ports[port] = value
+    for key, value in inputs.items():
+        if not parse_variable(key).is_dot_notation:
+            nested.setdefault(key, value)
+    return nested
+
+
 def _fetch_user_response_schema(schema_id: str) -> dict | None:
     """Fetch a UserResponseSchema's schema by its UUID.
 
