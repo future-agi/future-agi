@@ -185723,11 +185723,13 @@
                 "fragment": {
                     "title": "Fragment",
                     "type": "string",
+                    "minLength": 1,
                     "x-nullable": true
                 },
                 "added_by_role": {
                     "title": "Added by role",
                     "type": "string",
+                    "minLength": 1,
                     "x-nullable": true
                 },
                 "added_at": {
@@ -185736,7 +185738,8 @@
                     "format": "date-time",
                     "x-nullable": true
                 }
-            }
+            },
+            "x-nullable": true
         },
         "GatewayConfigProvider": {
             "required": [
