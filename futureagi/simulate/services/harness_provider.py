@@ -2108,6 +2108,25 @@ def _key_requirement(name, *, required, status):
     }
 
 
+def _attach_requirement_source_files(
+    requirements: list[dict[str, Any]],
+    env_reads: Mapping[str, Sequence[tuple[str, int]]] | None,
+) -> None:
+    """Attach deduplicated relative source file paths (never values) to matching requirements."""
+    if not env_reads:
+        return
+    for item in requirements:
+        name = item.get("environment_name")
+        if not isinstance(name, str) or not name:
+            continue
+        locs = env_reads.get(name)
+        if not locs:
+            continue
+        files = list(dict.fromkeys(path for path, _line in locs if path))
+        if files:
+            item["source_files"] = files
+
+
 class _SourceAnalysis(tuple):
     prebuild_gate: dict[str, Any] | None
     gate_required_envs: list[str]
@@ -4014,6 +4033,10 @@ def run_preflight_checks(
     )
     if source_inspection is not None:
         secret_readiness["source_inspection"] = source_inspection
+        _attach_requirement_source_files(
+            secret_readiness["report"]["requirements"],
+            source_inspection.env_reads,
+        )
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe
     picked_entry = _picked_entry_text(secret_payload)
@@ -5800,6 +5823,9 @@ class HostedHarnessProvider:
             ]
         try:
             from simulate.services.hosted_harness_gateway import _effective_connector
+            from simulate.services.hosted_harness_ingress import (
+                refuse_callbacks_without_ingress,
+            )
             from simulate.services.phone_telephony import (
                 refuse_while_platform_telephony_paused,
             )
@@ -5815,6 +5841,7 @@ class HostedHarnessProvider:
             _validate_secret_refs_hosted(payload["agent"]["secret_refs"])
             _validate_phone_connectivity(payload)
             _validate_known_hosted_egress(payload, base_url)
+            refuse_callbacks_without_ingress(payload)
             _refuse_unpaired_browser_build(connected_runtime, payload)
             # A replay answers with its job, whatever GitHub says now.
             replayed = find_replayed_job(
@@ -6264,7 +6291,10 @@ class HostedHarnessProvider:
             HOSTED_ENGINE_CATALOG,
             HOSTED_RUNTIME_CATALOG,
         )
-        from simulate.services.hosted_harness_ingress import _public_base_url
+        from simulate.services.hosted_harness_ingress import (
+            _public_base_url,
+            refuse_callbacks_without_ingress,
+        )
         from simulate.services.hosted_sandbox import sandbox_runtime_reference
 
         payload = request.validated_data
@@ -6278,6 +6308,7 @@ class HostedHarnessProvider:
                 payload,
             )
             _validate_known_hosted_egress(payload, base_url)
+            refuse_callbacks_without_ingress(payload)
             organization = request_organization(request)
             if organization is not None:
                 _refuse_unpaired_browser_build(
@@ -6714,8 +6745,6 @@ class HostedHarnessProvider:
                 ),
                 suite_version_id=request.validated_data.get("suite_version_id"),
             )
-            # Also before a Run exists, on the agent the picked versions run.
-            _refuse_paused_run(environment, picks=picks)
             rerun_of = None
             trials = request.validated_data["trials"]
             if (
@@ -8749,6 +8778,7 @@ class HostedHarnessProvider:
         from simulate.services.hosted_sandbox import (
             sandbox_provider_name,
             sandbox_runtime_reference,
+            sandbox_supports_public_ingress,
         )
 
         provider = sandbox_provider_name()
@@ -8760,16 +8790,26 @@ class HostedHarnessProvider:
                 and runtime_build_id
                 and int(getattr(settings, "ALK_E2B_MAX_TTL_SECONDS", 0)) > 0
             )
+        elif provider == "boxd":
+            from simulate.services.hosted_sandbox.boxd import configuration_problem
+
+            configured = configuration_problem() is None
         else:
             configured = bool(getattr(settings, "DAYTONA_API_KEY", "") and runtime_name)
-        return {
+        # Daytona and E2B expose callbacks through the platform relay; the provider-specific
+        # traffic credential never reaches the guest. boxd takes no callbacks.
+        public_ingress = sandbox_supports_public_ingress()
+        health = {
             "configured": configured,
             "provider": provider,
             "sandbox_provider": provider,
-            # Both managed providers now expose callbacks through the platform relay;
-            # the provider-specific traffic credential never reaches the guest.
-            "public_ingress": True,
+            "public_ingress": public_ingress,
         }
+        if not public_ingress:
+            health["public_ingress_detail"] = (
+                f"public callbacks are not supported on {provider} sandboxes"
+            )
+        return health
 
     def _job(self, request, pk):
         return _scoped_job(request, pk)
@@ -8919,18 +8959,40 @@ class SandboxHarnessProvider:
         )
 
     @staticmethod
-    def _flatten_source(data: dict[str, Any]) -> dict[str, Any]:
+    def _extract_environment_values(data: dict[str, Any]) -> dict[str, str]:
+        secret_values = data.pop("credential_values", None) or {}
+        return {
+            str(alias): str(secret_value)
+            for alias, secret_value in secret_values.items()
+            if secret_value
+        }
+
+    @staticmethod
+    def _flatten_source(
+        data: dict[str, Any],
+        *,
+        environment_values: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         source = data["source"]
         agent = data["agent"]
+        env_values = dict(environment_values or {})
+        raw_secret_refs = agent.get("secret_refs", {}) or {}
+        secret_refs = {
+            alias: ref
+            for alias, ref in raw_secret_refs.items()
+            if alias not in env_values
+        }
         flat: dict[str, Any] = {
             "scenario_count": data.get("scenario_count", 10),
             "seed": data.get("seed"),
             "connector": agent.get("connector", "auto"),
             "connector_config": agent.get("config", {}) or {},
-            "secret_refs": agent.get("secret_refs", {}) or {},
+            "secret_refs": secret_refs,
             "platform_run_id": data.get("platform_run_id"),
             "metadata": data.get("metadata", {}) or {},
         }
+        if env_values:
+            flat["environment_values"] = env_values
         kind = source["kind"]
         if kind == "github":
             flat["github_repository"] = source.get("repository")
@@ -8976,20 +9038,29 @@ class SandboxHarnessProvider:
                 build_error_envelope("an organization is required"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        refused = _refuse_browser_on_sandbox(
-            request.validated_data
-        ) or _mint_sandbox_values(request)
+        refused = _refuse_browser_on_sandbox(request.validated_data)
         if refused is not None:
             return refused
+        environment_values = self._extract_environment_values(request.validated_data)
+        if environment_values:
+            agent = request.validated_data.get("agent")
+            if isinstance(agent, dict) and agent.get("secret_refs"):
+                agent["secret_refs"] = {
+                    alias: ref
+                    for alias, ref in agent["secret_refs"].items()
+                    if alias not in environment_values
+                }
         try:
-            payload = self._flatten_source(request.validated_data)
+            payload = self._flatten_source(
+                request.validated_data, environment_values=environment_values
+            )
             result = self._client().submit(payload)
             job_id = self._job_id(result)
             if job_id:
                 try:
                     save_environment_credentials(
                         job_id,
-                        environment_values={},
+                        environment_values=environment_values,
                         secret_refs=payload.get("secret_refs") or {},
                         organization=organization,
                         workspace=workspace,

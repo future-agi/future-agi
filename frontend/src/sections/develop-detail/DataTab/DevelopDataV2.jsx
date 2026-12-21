@@ -205,6 +205,65 @@ const getColumnSourceId = (column) =>
   column?.source_id !== undefined ? column.source_id : column?.sourceId;
 const getColumnOriginType = (column) =>
   column?.origin_type !== undefined ? column.origin_type : column?.originType;
+const needsColumnRefresh = (column) =>
+  RefreshStatus.includes(column?.status) ||
+  (column?.status === "Queued" && getColumnOriginType(column) === "run_prompt");
+
+// Headers read the unfiltered first page even when a search, sort or scroll
+// makes the grid read a different page. Only copy job status, never its rows.
+function syncPromptStatuses(page, columns) {
+  const result = page?.data?.result;
+  const cached = result?.column_config;
+  const statuses = new Map(
+    columns
+      .filter((c) => getColumnOriginType(c) === "run_prompt")
+      .map((c) => [c.id, c.status]),
+  );
+  let changed = false;
+  const next = cached.map((c) => {
+    if (!statuses.has(c.id) || c.status === statuses.get(c.id)) return c;
+    changed = true;
+    return { ...c, status: statuses.get(c.id) };
+  });
+  if (!changed) return;
+  return {
+    ...page,
+    data: { ...page.data, result: { ...result, column_config: next } },
+  };
+}
+
+// Both getRows and the poll can be the first read to see a terminal run.
+// Cached pages and responses overtaken by a rerun cannot decide its status.
+function syncAndCheckRefresh(client, key, before, columns, cached = false) {
+  const current = client.getQueryState(key);
+  const headers = getResultColumnConfig(current?.data?.data?.result);
+  const isPrompt = (c) => getColumnOriginType(c) === "run_prompt";
+  if (!headers.some(isPrompt)) return columns.some(needsColumnRefresh);
+
+  if (cached || current.dataUpdateCount !== before?.dataUpdateCount) {
+    return (
+      headers.some((c) => isPrompt(c) && needsColumnRefresh(c)) ||
+      columns.some((c) => !isPrompt(c) && needsColumnRefresh(c))
+    );
+  }
+  const updated = client.setQueryData(
+    key,
+    (page) => syncPromptStatuses(page, columns),
+    {
+      updatedAt: current.dataUpdatedAt,
+    },
+  );
+  // setQueryData marks the page fresh, but we didn't refresh its rows.
+  if (updated && current.isInvalidated) {
+    client.invalidateQueries({
+      queryKey: key,
+      exact: true,
+      refetchType: "none",
+    });
+  }
+  return columns.some(needsColumnRefresh);
+}
+
 const getColumnIsFrozen = (column) =>
   column?.is_frozen !== undefined ? column.is_frozen : column?.isFrozen;
 const getColumnIsVisible = (column) =>
@@ -409,12 +468,15 @@ export const getDataSource = (
         const cachedState = queryClient.getQueryState(queryOptions.queryKey);
         const servedFromCache =
           cachedState?.data !== undefined && !cachedState.isInvalidated;
+        const headerKey = getDatasetQueryKey(datasetId, 0, [], [], "");
+        const before = queryClient.getQueryState(headerKey);
         const data = servedFromCache
           ? cachedState.data
           : await queryClient.fetchQuery({
               ...queryOptions,
               meta: { ...queryOptions.meta, errorHandled: true },
             });
+        if (!active) return;
         const result = data?.data?.result;
         const processingData = getResultIsProcessingData(result);
 
@@ -483,8 +545,14 @@ export const getDataSource = (
 
         updateRefreshing(
           !syntheticFailed &&
-            (columnConfig?.some((v) => RefreshStatus.includes(v?.status)) ||
-              processingData),
+            (processingData ||
+              syncAndCheckRefresh(
+                queryClient,
+                headerKey,
+                before,
+                columnConfig,
+                servedFromCache || cachedState?.fetchStatus === "fetching",
+              )),
         );
 
         // IT-R2 G5 P4: a `system:row_ids` view (e.g. `New (6)` after an
@@ -1581,6 +1649,8 @@ const DevelopDataV2 = ({
           queryClient.invalidateQueries({
             queryKey: queryOptions.queryKey,
           });
+          const headerKey = getDatasetQueryKey(dataset, 0, [], [], "");
+          const before = queryClient.getQueryState(headerKey);
           const data = await queryOptions.queryFn();
           // A page belongs only to the grid that requested it.
           if (gridApiRef.current?.api !== api || !isGridApiLive(api)) return;
@@ -1614,8 +1684,11 @@ const DevelopDataV2 = ({
             }
           }
 
-          isRefreshingColumns.current = columnConfig?.some((v) =>
-            RefreshStatus.includes(v?.status),
+          isRefreshingColumns.current = syncAndCheckRefresh(
+            queryClient,
+            headerKey,
+            before,
+            columnConfig,
           );
 
           if (!isRefreshingColumns.current) {

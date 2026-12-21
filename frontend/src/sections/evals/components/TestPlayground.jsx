@@ -55,6 +55,10 @@ import {
 } from "./datasetPreviewHistory";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
 import VersionBadge from "./VersionBadge";
+import {
+  buildTestMappingPayload,
+  reconcileMappingToVariables,
+} from "../utils/evalTestMapping";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
@@ -702,6 +706,10 @@ const TestPlayground = React.forwardRef(
       // The page's form has changes not saved yet: setting a version as
       // default would load it over them.
       unsavedChanges = false,
+      // Saved test inputs of the viewed version ({ key, tracing, dataset }
+      // from resolveTestMappingSeed). A new key re-seeds the Tracing and
+      // Dataset tabs; the page bumps it only when the user loads a version.
+      testMappingSeed = null,
     },
     ref,
   ) => {
@@ -741,6 +749,29 @@ const TestPlayground = React.forwardRef(
     const datasetTestRef = useRef(null);
     const tracingTestRef = useRef(null);
     const simulationTestRef = useRef(null);
+
+    // Latest Tracing/Dataset inputs reported by each tab for the current
+    // seed. Only one tab is mounted at a time, and Save Version reads these
+    // after the tab may have unmounted.
+    const testSeedKey = testMappingSeed?.key ?? "live";
+    const liveTestMappingRef = useRef({ seedKey: testSeedKey });
+    const reportTestMapping = useCallback(
+      (tab, state) => {
+        if (liveTestMappingRef.current.seedKey !== testSeedKey) {
+          liveTestMappingRef.current = { seedKey: testSeedKey };
+        }
+        liveTestMappingRef.current[tab] = state;
+      },
+      [testSeedKey],
+    );
+    const handleTracingMappingChange = useCallback(
+      (state) => reportTestMapping("tracing", state),
+      [reportTestMapping],
+    );
+    const handleDatasetMappingChange = useCallback(
+      (state) => reportTestMapping("dataset", state),
+      [reportTestMapping],
+    );
     const { state: errorLocalizerState, start: startErrorLocalizerPoll } =
       useErrorLocalizerPoll();
 
@@ -1039,6 +1070,25 @@ const TestPlayground = React.forwardRef(
       isSystemEval,
     ]);
 
+    // The viewed version's saved mapping, limited to the variables the
+    // editor declares now: the variable set can differ between versions.
+    const seededTracingMapping = React.useMemo(
+      () =>
+        reconcileMappingToVariables(
+          testMappingSeed?.tracing?.mapping,
+          variables,
+        ),
+      [testMappingSeed, variables],
+    );
+    const seededDatasetMapping = React.useMemo(
+      () =>
+        reconcileMappingToVariables(
+          testMappingSeed?.dataset?.mapping,
+          variables,
+        ),
+      [testMappingSeed, variables],
+    );
+
     // Custom input values
     const [inputValues, setInputValues] = useState({});
     const inputValuesRef = useRef(inputValues);
@@ -1315,9 +1365,17 @@ const TestPlayground = React.forwardRef(
           setActiveMainTab("versions");
           if (versionId) setSelectedVersionId(versionId);
         },
+        // The `test_mapping` field for Save Version, or null.
+        getTestMapping: () => {
+          const live =
+            liveTestMappingRef.current.seedKey === testSeedKey
+              ? liveTestMappingRef.current
+              : {};
+          return buildTestMappingPayload(live, testMappingSeed);
+        },
         isRunning,
       }),
-      [activeTab, handleRunTest, isRunning],
+      [activeTab, handleRunTest, isRunning, testSeedKey, testMappingSeed],
     );
 
     return (
@@ -1672,7 +1730,7 @@ const TestPlayground = React.forwardRef(
                     </Box>
                   )}
                   <DatasetTestMode
-                    key={urlDatasetId || "picker"}
+                    key={`${urlDatasetId || "picker"}:${testSeedKey}`}
                     ref={datasetTestRef}
                     templateId={templateId}
                     initialDatasetId={urlDatasetId || undefined}
@@ -1689,6 +1747,8 @@ const TestPlayground = React.forwardRef(
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={useWorkingCopy}
+                    preferredMapping={seededDatasetMapping}
+                    onTestMappingChange={handleDatasetMappingChange}
                   />
                   {urlDatasetId && !datasetResultLive && restoredDatasetResult && (
                     <Box
@@ -1716,6 +1776,7 @@ const TestPlayground = React.forwardRef(
 
               {activeTab === "Tracing" && (
                 <TracingTestMode
+                  key={`tracing:${testSeedKey}`}
                   ref={tracingTestRef}
                   templateId={templateId}
                   model={evalType === "code" ? "" : model}
@@ -1733,6 +1794,10 @@ const TestPlayground = React.forwardRef(
                   evalType={evalType}
                   evalTypeId={evalTypeId}
                   hostsFilter
+                  initialMapping={seededTracingMapping}
+                  seedProjectId={testMappingSeed?.tracing?.projectId || null}
+                  seedRowType={testMappingSeed?.tracing?.rowType || null}
+                  onTestMappingChange={handleTracingMappingChange}
                 />
               )}
 
@@ -2170,6 +2235,15 @@ TestPlayground.displayName = "TestPlayground";
 
 TestPlayground.propTypes = {
   templateId: PropTypes.string,
+  testMappingSeed: PropTypes.shape({
+    key: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+    tracing: PropTypes.shape({
+      mapping: PropTypes.object,
+      projectId: PropTypes.string,
+      rowType: PropTypes.string,
+    }),
+    dataset: PropTypes.shape({ mapping: PropTypes.object }),
+  }),
   instructions: PropTypes.string,
   evalName: PropTypes.string,
   evalType: PropTypes.string,

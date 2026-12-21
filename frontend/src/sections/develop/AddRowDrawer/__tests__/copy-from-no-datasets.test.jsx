@@ -36,7 +36,11 @@ vi.mock("src/utils/axios", async (importOriginal) => {
 });
 vi.mock("src/api/develop/develop-detail", () => ({
   useDevelopDatasetList: () => ({ data: h.datasets }),
-  useGetDatasetColumns: () => ({ data: undefined, isLoading: false }),
+  useGetDatasetColumns: () => ({
+    data: undefined,
+    isLoading: false,
+    refetch: vi.fn(),
+  }),
 }));
 vi.mock("src/sections/develop-detail/Common/FieldSelection", () => ({
   default: () => null,

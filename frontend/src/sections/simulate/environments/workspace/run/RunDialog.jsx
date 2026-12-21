@@ -829,6 +829,7 @@ export default function RunDialog({
           {authored && (
             <ReadyToRunSection
               envId={env?.id}
+              isBenchmark={Boolean(env?.benchmarkRelease)}
               picks={picks}
               keys={selectionKeys}
               exclude={askLeftOut}

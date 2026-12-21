@@ -370,6 +370,31 @@ const TurnRow = React.forwardRef(
             </Tooltip>
           )}
 
+          {showTemporalMetadata && turn.slowResponse && (
+            <Tooltip
+              title={`Slow response: ${turn.silenceBefore.toFixed(1)}s of silence before the agent spoke`}
+              arrow
+            >
+              <Box
+                sx={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "2px",
+                  // Same weight as the timestamp and duration beside it:
+                  // monospace, 12px, regular, no fill; only the warning
+                  // status color makes it noticeable.
+                  fontFamily: "monospace",
+                  fontSize: 12,
+                  fontWeight: 400,
+                  color: "status.warning.fg",
+                }}
+              >
+                <Iconify icon="solar:hourglass-linear" width={12} />
+                {` slow ${turn.silenceBefore.toFixed(1)}s`}
+              </Box>
+            </Tooltip>
+          )}
+
           <Box sx={{ flex: 1 }} />
 
           {/* Hover actions */}
@@ -571,6 +596,8 @@ const TranscriptView = ({
   // intervals. Disabling temporal features prevents those weights from being
   // rendered as seconds or interpreted as voice interruptions.
   enableTemporalFeatures = true,
+  // Call view only: keep system rows out of timing and hide them.
+  hideSystemRows = false,
   errorTurns = null,
   onOpenLogLine = null,
   // Background activity (tool calls) of a traced call, if the host has any.
@@ -594,13 +621,23 @@ const TranscriptView = ({
   // user clicks a row, clicks "Follow playback", or jumps via the timeline.
   const [autoScroll, setAutoScroll] = useState(true);
 
+  // With hideSystemRows (call view only), system rows are passed in so an
+  // agent turn right after one is not flagged slow, then dropped here before
+  // agent turns are numbered. Other callers get the transcript as before.
   const turns = useMemo(() => {
     let agentTurnIdx = 0;
-    return enrichTurns(transcript, { enableTemporalFeatures }).map((t) => {
+    const enriched = enrichTurns(transcript, {
+      enableTemporalFeatures,
+      skipSystemRows: hideSystemRows,
+    });
+    const visible = hideSystemRows
+      ? enriched.filter((t) => t.role !== "system")
+      : enriched;
+    return visible.map((t) => {
       const isAgent = t.role === "assistant" || t.role === "agent";
       return { ...t, agentTurnIdx: isAgent ? agentTurnIdx++ : -1 };
     });
-  }, [transcript, enableTemporalFeatures]);
+  }, [transcript, enableTemporalFeatures, hideSystemRows]);
 
   const totals = useMemo(() => computeTotals(turns), [turns]);
   const filters = participants.length
@@ -1183,6 +1220,7 @@ TranscriptView.propTypes = {
   talkRatioLegendAlign: PropTypes.oneOf(["left", "right"]),
   hideSilenceMarkers: PropTypes.bool,
   enableTemporalFeatures: PropTypes.bool,
+  hideSystemRows: PropTypes.bool,
   embedded: PropTypes.bool,
   errorTurns: PropTypes.object,
   onOpenLogLine: PropTypes.func,

@@ -19,6 +19,7 @@ from simulate.services.run_reliability_v3 import (
     run_scenario_totals,
     scenario_rollup,
     scenario_trials,
+    stopped_skip,
 )
 from simulate.services.run_results_v3_page import (
     RUN_VERDICTS_SHAPE,
@@ -136,8 +137,9 @@ def test_scenario_rollup_preserves_trial_outcome_while_marking_scenario_failed()
 
 
 def test_cache_shapes_bumped_for_error_rollup_change():
-    assert SCENARIOS_SHAPE.startswith("scenarios:v6:")
-    assert RUN_VERDICTS_SHAPE.startswith("run-verdicts:v3:")
+    # v7/v4: skips in a stopped run roll up as not scored (after #13367's v6/v3).
+    assert SCENARIOS_SHAPE.startswith("scenarios:v7:")
+    assert RUN_VERDICTS_SHAPE.startswith("run-verdicts:v4:")
 
 
 def test_scenario_page_counts_non_hosted_errors_as_failed():
@@ -406,8 +408,24 @@ def test_db_surfaces_agree_on_non_hosted_errored_calls(organization, workspace):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("run_status", "skipped_rollup", "expect_failed", "expect_not_scored"),
+    [
+        # A run that finished: a harness skip with no hosted-environment cause is
+        # a real failure of the scenario (the rule this file pins).
+        ("completed", "failed", ["sc-err", "sc-skipped"], ["sc-env-err"]),
+        # A run the user stopped: the skip was the stop cutting the scenario off,
+        # so it is not scored; a real error in the same run still fails.
+        ("cancelled", "error", ["sc-err"], ["sc-env-err", "sc-skipped"]),
+    ],
+)
 def test_rerun_keys_matches_reliability_failed_and_not_scored_counts(
-    organization, workspace
+    organization,
+    workspace,
+    run_status,
+    skipped_rollup,
+    expect_failed,
+    expect_not_scored,
 ):
     from simulate.models import (
         CallExecution,
@@ -436,7 +454,7 @@ def test_rerun_keys_matches_reliability_failed_and_not_scored_counts(
     )
     execution = TestExecution.no_workspace_objects.create(
         run_test=run_test,
-        status=TestExecution.ExecutionStatus.COMPLETED,
+        status=run_status,
         trials=1,
     )
     job = HostedHarnessJob.no_workspace_objects.create(
@@ -504,7 +522,7 @@ def test_rerun_keys_matches_reliability_failed_and_not_scored_counts(
     specs = live_eval_specs_by_run_test({run_test.id})
     scanned = scan_run_verdicts([execution], specs)[execution.id]
     assert scanned["scenario_outcomes"]["sc-skipped"] == ["error"]
-    assert scanned["scenario_rollup_outcomes"]["sc-skipped"] == ["failed"]
+    assert scanned["scenario_rollup_outcomes"]["sc-skipped"] == [skipped_rollup]
     assert scanned["scenario_rollup_outcomes"]["sc-err"] == ["failed"]
     assert scanned["scenario_rollup_outcomes"]["sc-env-err"] == ["error"]
 
@@ -521,9 +539,46 @@ def test_rerun_keys_matches_reliability_failed_and_not_scored_counts(
     failed_pick = _rerun_keys(job, "failed")
     not_scored_pick = _rerun_keys(job, "not_scored")
 
-    assert failed_pick == ["sc-err", "sc-skipped"]
+    assert failed_pick == expect_failed
     assert failed_pick == rel_failed
-    assert len(failed_pick) == reliability["scenarios_failed"] == 2
-    assert not_scored_pick == ["sc-env-err"]
+    assert len(failed_pick) == reliability["scenarios_failed"] == len(expect_failed)
+    assert not_scored_pick == expect_not_scored
     assert not_scored_pick == rel_not_scored
-    assert len(not_scored_pick) == reliability["not_scored"] == 1
+    assert len(not_scored_pick) == reliability["not_scored"] == len(expect_not_scored)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "harness_status", "run_status", "expected"),
+    [
+        # Skipped because the user stopped the run: never a failure.
+        ("error", "skipped", "cancelled", True),
+        ("error", "skipped", "cancelling", True),
+        ("error", "inconclusive", "cancelled", True),
+        # The same skip in a run that was not stopped keeps the failed rule.
+        ("error", "skipped", "completed", False),
+        ("error", "skipped", "failed", False),
+        # A real error in a stopped run is still an error, not a stop skip.
+        ("error", "error", "cancelled", False),
+        ("error", None, "cancelled", False),
+        ("cancelled", "skipped", "cancelled", False),
+    ],
+)
+def test_stopped_skip_is_only_a_skip_in_a_stopped_run(
+    outcome, harness_status, run_status, expected
+):
+    assert stopped_skip(outcome, harness_status, run_status) is expected
+
+
+def test_stopped_skip_rolls_up_not_scored_while_a_real_error_still_fails():
+    assert rollup_trial_outcome("error", stopped_skip=True) == "error"
+    assert rollup_trial_outcome("error") == "failed"
+    assert rollup_trial_outcome("error", environment_error=True) == "error"
+    trials = scenario_trials([("a", "0", "error")])
+    assert (
+        scenario_rollup(trials, ended=True, rollup_outcomes=["error"])["result"]
+        == "not_scored"
+    )
+    assert (
+        scenario_rollup(trials, ended=True, rollup_outcomes=["failed"])["result"]
+        == "failed"
+    )

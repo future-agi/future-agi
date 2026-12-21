@@ -26,6 +26,7 @@ from simulate.models import (
     AgentVersion,
     CallExecution,
     HarnessAgentVersionRuntime,
+    HarnessEnvironmentCredentials,
     HostedHarnessConversation,
     HostedHarnessJob,
     HostedHarnessSecret,
@@ -1805,31 +1806,29 @@ class TestSandboxProvider:
 
         assert created.status_code == 202
         assert checked.status_code == 200
-        for sent in (submit.call_args.args[0], preflight.call_args.args[0]):
-            refs = sent["secret_refs"]
-            assert set(refs) == set(VALUES)
-            assert not any(
-                ref["key"].startswith("harness-agent-version:") for ref in refs.values()
-            )
-        # The created job's values stay stored for its run.
-        created_refs = submit.call_args.args[0]["secret_refs"]
-        assert (
-            PlatformSecretResolver().resolve(
-                SimpleNamespace(
-                    organization=user.organization,
-                    organization_id=user.organization_id,
-                    workspace=workspace,
-                    agent_version_id=None,
-                    environment_id=None,
-                    payload={"agent": {"secret_refs": created_refs}},
-                )
-            )
-            == VALUES
+        # Create forwards typed values in environment_values with no overlapping
+        # secret_refs and stores them encrypted for saved-session reruns.
+        created_payload = submit.call_args.args[0]
+        assert created_payload["environment_values"] == VALUES
+        assert created_payload["secret_refs"] == {}
+        assert set(created_payload["environment_values"]).isdisjoint(
+            created_payload["secret_refs"]
         )
+        assert not HostedHarnessSecret.all_objects.filter(
+            organization=user.organization
+        ).exists()
+        stored = HarnessEnvironmentCredentials.no_workspace_objects.get(
+            harness_job_id="x"
+        )
+        assert stored.get_environment() == VALUES
         # A check's values were for that check only: none of them is kept.
-        checked_keys = [
-            ref["key"] for ref in preflight.call_args.args[0]["secret_refs"].values()
-        ]
+        checked_refs = preflight.call_args.args[0]["secret_refs"]
+        assert set(checked_refs) == set(VALUES)
+        assert not any(
+            ref["key"].startswith("harness-agent-version:")
+            for ref in checked_refs.values()
+        )
+        checked_keys = [ref["key"] for ref in checked_refs.values()]
         assert not HostedHarnessSecret.all_objects.filter(
             name__in=checked_keys
         ).exists()
@@ -1966,29 +1965,30 @@ class TestSandboxProvider:
 
         assert created.status_code == 202
         assert checked.status_code == 200
-        for sent in (submit.call_args.args[0], preflight.call_args.args[0]):
-            refs = sent["secret_refs"]
-            assert set(refs) == {"GEMINI_API_KEY", "MODEL_NAME"}
-            assert not any(
-                ref["key"].startswith("harness-agent-version:") for ref in refs.values()
-            )
-        created_refs = submit.call_args.args[0]["secret_refs"]
-        assert PlatformSecretResolver().resolve(
-            SimpleNamespace(
-                organization=user.organization,
-                organization_id=user.organization_id,
-                workspace=workspace,
-                agent_version_id=None,
-                environment_id=None,
-                payload={"agent": {"secret_refs": created_refs}},
-            )
-        ) == {
+        expected_env = {
             "GEMINI_API_KEY": "val-gemini-1",
             "MODEL_NAME": "gemini-2.5-flash",
         }
-        checked_keys = [
-            ref["key"] for ref in preflight.call_args.args[0]["secret_refs"].values()
-        ]
+        created_payload = submit.call_args.args[0]
+        assert created_payload["environment_values"] == expected_env
+        assert created_payload["secret_refs"] == {}
+        assert set(created_payload["environment_values"]).isdisjoint(
+            created_payload["secret_refs"]
+        )
+        assert not HostedHarnessSecret.all_objects.filter(
+            organization=user.organization
+        ).exists()
+        stored = HarnessEnvironmentCredentials.no_workspace_objects.get(
+            harness_job_id="sandbox-env-job"
+        )
+        assert stored.get_environment() == expected_env
+        checked_refs = preflight.call_args.args[0]["secret_refs"]
+        assert set(checked_refs) == set(expected_env)
+        assert not any(
+            ref["key"].startswith("harness-agent-version:")
+            for ref in checked_refs.values()
+        )
+        checked_keys = [ref["key"] for ref in checked_refs.values()]
         assert not HostedHarnessSecret.all_objects.filter(
             name__in=checked_keys
         ).exists()

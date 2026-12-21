@@ -37,6 +37,8 @@ BACKEND_READS = (
     # tests/test_oss_seamless_upgrade_migration.py runs its SQL and shell check.
     "docs/ops/guardrail-credential-blob-check.md",
     "docs/readme/**",
+    # simulate/tests/test_rl_billing_staging_lane.py checks the fixture runbook.
+    "docs/rl-billing-staging-fixture.md",
     # simulate/tests/test_e2e_seed_chat_eval.py loads and runs it.
     "e2e/lib/harness_environment_seed.py",
     "e2e/lib/managed-mock-background.py",
@@ -73,6 +75,7 @@ GLOBAL_INPUTS = (
     "futureagi/.ci/**",
     ".github/actions/backend-test-packages/**",
     ".github/actions/checkout-ee/**",
+    ".github/actions/release-pointer/**",
     ".github/workflows/backend-ci.yml",
     ".github/scripts/ci_scope.py",
 )
@@ -190,14 +193,30 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/.ci/released_migrations.py",
     # test_update_usage_pending_scope.py reads every migration.
     "futureagi/**/migrations/*.py",
-    # Product files the update tests read from the checkout.
+    # Product files the update tests read from the checkout: the seeded models
+    # (deploy/tests/reference_inventory_sources.py MODEL_FILES) and the files
+    # test_execution.py imports, which this list's derivation follows.
     "futureagi/ee/usage/models/usage.py",
+    "futureagi/model_hub/models/annotation_queues.py",
+    "futureagi/model_hub/models/develop_annotations.py",
     "futureagi/model_hub/models/develop_dataset.py",
+    "futureagi/model_hub/models/evals_metric.py",
+    "futureagi/model_hub/models/score.py",
+    "futureagi/simulate/models/agent_definition.py",
+    "futureagi/simulate/models/scenarios.py",
+    "futureagi/simulate/models/simulator_agent.py",
+    "futureagi/simulate/models/test_execution.py",
     "futureagi/tfc/host_updates/status.py",
+    "futureagi/tfc/utils/base_model.py",
+    "futureagi/tracer/models/custom_eval_config.py",
+    "futureagi/tracer/models/eval_task.py",
     "futureagi/tracer/models/observation_span.py",
     "futureagi/tracer/models/project.py",
     "futureagi/tracer/models/trace.py",
+    "futureagi/tracer/models/trace_error_analysis.py",
+    "futureagi/tracer/models/trace_investigation.py",
     "futureagi/tracer/models/trace_session.py",
+    "tests/slots/test_*.py",
 )
 
 

@@ -2096,19 +2096,16 @@ def build_call_detail_page_context(
     """
     from simulate.models.scenario_graph import ScenarioGraph
     from simulate.models.test_execution import CallExecutionSnapshot
+    from simulate.utils.owned_relations import owned_call_scenario_map
 
     calls = [ce for ce in (call_executions or ()) if ce is not None]
 
     row_ids: set[str] = set()
-    scenario_ids: set[str] = set()
     call_ids: list[str] = []
     for call_execution in calls:
         ce_id = getattr(call_execution, "id", None)
         if ce_id is not None:
             call_ids.append(str(ce_id))
-        scenario_id = getattr(call_execution, "scenario_id", None)
-        if scenario_id is not None:
-            scenario_ids.add(str(scenario_id))
         row_id = getattr(call_execution, "row_id", None)
         if (
             not row_id
@@ -2182,10 +2179,16 @@ def build_call_detail_page_context(
                 snapshots_by_call[ce_id] = []
             snapshots_by_call[ce_id].append(snapshot)
 
+    # Each call's scenario, read once for the page and only where the
+    # scenario belongs to the call's own run tenant; a call without an entry
+    # serves no scenario. Graphs are read only for those scenarios.
+    owned_call_scenarios = owned_call_scenario_map(call_ids)
+    scenario_ids: set[str] = {entry["id"] for entry in owned_call_scenarios.values()}
     scenario_graphs_by_scenario: dict[str, Any] = dict.fromkeys(scenario_ids)
     if scenario_ids:
         for graph in ScenarioGraph.objects.filter(
             scenario_id__in=list(scenario_ids),
+            organization_id=F("scenario__organization_id"),
             is_active=True,
         ).order_by("scenario_id", "-created_at"):
             sid = str(graph.scenario_id)
@@ -2198,6 +2201,7 @@ def build_call_detail_page_context(
         "cells_by_row": cells_by_row,
         "snapshots_by_call": snapshots_by_call,
         "scenario_graphs_by_scenario": scenario_graphs_by_scenario,
+        "owned_call_scenarios": owned_call_scenarios,
     }
     if include_row_session_ids:
         context["row_session_id_map"] = row_session_id_map

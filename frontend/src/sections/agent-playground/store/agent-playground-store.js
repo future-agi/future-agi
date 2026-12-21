@@ -12,7 +12,7 @@ import {
   PORT_DIRECTION,
 } from "../utils/constants";
 import { parseVersionResponse } from "../utils/versionPayloadUtils";
-import { resolveResponsePortSchema } from "../AgentBuilder/NodeDrawer/nodeFormUtils";
+import { getPromptResponseDataSchema } from "../utils/promptPortUtils";
 import _ from "lodash";
 import { useWorkflowRunStore } from "./workflow-run-store";
 
@@ -74,13 +74,25 @@ export const generateOutputLabel = (nodes) => {
   return `${prefix}${maxNum + 1}`;
 };
 
+const isFinitePosition = (position) =>
+  position !== null &&
+  typeof position === "object" &&
+  !Array.isArray(position) &&
+  typeof position.x === "number" &&
+  Number.isFinite(position.x) &&
+  typeof position.y === "number" &&
+  Number.isFinite(position.y);
+
 // Helper to calculate new node position
-const calculateNodePosition = (nodes) => {
-  if (nodes.length === 0) {
+export const calculateNodePosition = (nodes) => {
+  if (!Array.isArray(nodes) || nodes.length === 0) {
     return { x: 100, y: 0 };
   }
 
   const lastNode = nodes[nodes.length - 1];
+  if (!isFinitePosition(lastNode?.position)) {
+    return { x: 100, y: 0 };
+  }
 
   return {
     x: lastNode.position.x + NODE_X_OFFSET,
@@ -398,7 +410,17 @@ export const useAgentPlaygroundStore = create(
                 prompt_template_id: config?.prompt_template_id ?? null,
                 prompt_version_id: null,
               }
-            : {};
+            : type === NODE_TYPES.HTTP_REQUEST
+              ? {
+                  method: config?.method ?? "GET",
+                  url: config?.url ?? "",
+                  headers: config?.headers ?? {},
+                  body: config?.body ?? null,
+                  auth: config?.auth ?? { type: "none" },
+                  timeout: config?.timeout ?? 30,
+                  retries: config?.retries ?? 0,
+                }
+              : {};
 
         // Caller-provided config is transient — only for form population, not persisted
         const initialConfig =
@@ -413,7 +435,7 @@ export const useAgentPlaygroundStore = create(
                 key: PORT_KEYS.RESPONSE,
                 display_name: generateOutputLabel(nodes),
                 direction: PORT_DIRECTION.OUTPUT,
-                data_schema: resolveResponsePortSchema(config?.modelConfig),
+                data_schema: getPromptResponseDataSchema(config),
                 required: true,
               },
             ];
@@ -421,7 +443,9 @@ export const useAgentPlaygroundStore = create(
         const newNode = {
           id: nodeId,
           type,
-          position: position || calculateNodePosition(nodes),
+          position: isFinitePosition(position)
+            ? position
+            : calculateNodePosition(nodes),
           data: {
             label,
             ...(ports && { ports }),

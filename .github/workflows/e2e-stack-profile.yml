@@ -663,13 +663,22 @@ jobs:
       # fail closed; defaults lacking the harness use the pinned bootstrap from
       # SDK PR #35. Both suites still run after Playwright on a booted stack.
       # Last shard only: every later SDK step runs only when this one succeeded.
+      - name: Derive the release pointer
+        id: release-pointer
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && env.E2E_LAST_SHARD == 'true' }}
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I .github/scripts/release-pointer.py
       - name: Resolve the futureagi-sdk ref
         id: sdk-ref
-        if: ${{ !cancelled() && steps.boot.outcome == 'success' && env.E2E_LAST_SHARD == 'true' }}
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && env.E2E_LAST_SHARD == 'true' && steps.release-pointer.outcome == 'success' }}
         env:
           SDK_REF_INPUT: ${{ inputs.sdk-ref }}
           HEAD_REF: ${{ github.head_ref || github.ref_name }}
           BASE_REF: ${{ github.event.merge_group.base_ref || github.base_ref || github.ref_name }}
+          RELEASE_POINTER: ${{ steps.release-pointer.outputs.pointer }}
         run: |
           if [[ $GITHUB_EVENT_NAME == merge_group ]]; then HEAD_REF=${BASE_REF#refs/heads/}; fi
           python3 -I .github/scripts/test_resolve_sdk_test_ref.py

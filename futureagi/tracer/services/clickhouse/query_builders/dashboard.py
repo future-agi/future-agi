@@ -1785,6 +1785,16 @@ class DashboardQueryBuilder:
             {literal_branches}
         )"""
 
+    def _maybe_wrap_spans_source_with_saved_tags(
+        self,
+        base_source: str,
+        alias: str,
+        *,
+        metric_name: str | None = None,
+        per_metric_filters: list[dict] | None = None,
+    ) -> str:
+        return base_source
+
     def _spans_source(
         self,
         metric_name: str | None,
@@ -2778,6 +2788,12 @@ class DashboardQueryBuilder:
                     eval_roots=roots,
                     candidate_source=f"({witnesses})",
                 )
+            spans_joined = self._maybe_wrap_spans_source_with_saved_tags(
+                spans_joined,
+                "s",
+                metric_name=None,
+                per_metric_filters=per_metric_filters,
+            )
             bounded_spans_join = f"""(
                 SELECT *, toUInt8(1) AS span_matched FROM {spans_joined}
             ) AS s"""

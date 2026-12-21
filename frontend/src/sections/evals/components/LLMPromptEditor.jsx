@@ -17,7 +17,9 @@ import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import { ShowComponent } from "src/components/show";
 import axios, { endpoints } from "src/utils/axios";
+import EvalModelParams from "./EvalModelParams";
 import { getThrottledMessage } from "src/utils/errorUtils";
+import { judgeModelSupportsParams } from "../utils/judgeModelParams";
 import MessageEditor from "./MessageEditor";
 
 const TEMPLATE_FORMATS = [
@@ -57,6 +59,8 @@ const LLMPromptEditor = ({
   openModelMenuSignal = 0,
   outputType,
   choiceCount,
+  modelParams,
+  onModelParamsChange,
 }) => {
   const { enqueueSnackbar } = useSnackbar();
   const [aiOpen, setAiOpen] = useState(false);
@@ -437,6 +441,18 @@ const LLMPromptEditor = ({
         aiBar={aiOpen ? aiBar : null}
         onFalconClick={() => setAiOpen(true)}
         aiOpen={aiOpen}
+        modelParamsSlot={
+          // Built-in and decision judges run with fixed settings, so the
+          // control is only offered where it takes effect.
+          onModelParamsChange && judgeModelSupportsParams(model) ? (
+            <EvalModelParams
+              model={model}
+              value={modelParams}
+              onChange={onModelParamsChange}
+              disabled={modelSelectorDisabled ?? disabled}
+            />
+          ) : null
+        }
       />
     </Box>
   );
@@ -449,6 +465,8 @@ LLMPromptEditor.propTypes = {
   onTemplateFormatChange: PropTypes.func,
   model: PropTypes.string,
   onModelChange: PropTypes.func,
+  modelParams: PropTypes.object,
+  onModelParamsChange: PropTypes.func,
   disabled: PropTypes.bool,
   modelSelectorDisabled: PropTypes.bool,
   openModelMenuSignal: PropTypes.number,
