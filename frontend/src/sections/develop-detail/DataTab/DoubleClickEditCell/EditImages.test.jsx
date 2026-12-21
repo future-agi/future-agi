@@ -405,7 +405,9 @@ describe("EditImages", () => {
       ];
 
       fireEvent.change(fileInput, { target: { files } });
-      expect(pendingReaders).toHaveLength(3);
+      await waitFor(() => {
+        expect(pendingReaders).toHaveLength(3);
+      });
 
       // Resolve out of order: third -> first -> second
       act(() => {
@@ -468,7 +470,9 @@ describe("EditImages", () => {
       ];
 
       fireEvent.change(fileInput, { target: { files } });
-      expect(pendingReaders).toHaveLength(3);
+      await waitFor(() => {
+        expect(pendingReaders).toHaveLength(3);
+      });
 
       act(() => {
         pendingReaders[2].reader.result = "data:image/png;base64,THIRD";
