@@ -120,15 +120,12 @@ describe("Budgets page layout", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the table, its count, Change period and Manage scopes in one Budget levels section", () => {
+  it("keeps the table, its count and Open in Org config in one Budget levels section", () => {
     renderPage();
     const section = levels();
     expect(within(section).getByTestId("ag-grid")).toBeInTheDocument();
     expect(
-      within(section).getByRole("link", { name: "Change period" }),
-    ).toBeInTheDocument();
-    expect(
-      within(section).getByRole("link", { name: "Manage scopes" }),
+      within(section).getByRole("link", { name: "Open in Org config" }),
     ).toBeInTheDocument();
     expect(
       within(section).getByTestId("budget-levels-count"),
@@ -253,9 +250,7 @@ describe("Budgets page layout", () => {
     const section = levels();
     expect(within(section).getByText("No budgets yet")).toBeInTheDocument();
     expect(
-      within(section).getByText(
-        "Set an organization limit here. Manage scopes adds team, user, API key and tag budgets in Org config.",
-      ),
+      within(section).getByText("Set an organization limit here."),
     ).toBeInTheDocument();
     // One primary action, in the empty tile (D2); the header button is hidden.
     expect(screen.getAllByRole("button", { name: "Set budget" })).toHaveLength(
@@ -265,7 +260,7 @@ describe("Budgets page layout", () => {
       within(section).getByRole("button", { name: "Set budget" }),
     ).toBeInTheDocument();
     expect(
-      within(section).getByRole("link", { name: "Manage scopes" }),
+      within(section).getByRole("link", { name: "Open in Org config" }),
     ).toBeInTheDocument();
     expect(
       within(section).getByTestId("budget-levels-count"),

@@ -171,7 +171,12 @@ describe("Budgets (R7-BUDGET review)", () => {
     renderPage();
     const row = screen.getByTestId("budget-row-organization").closest("tr");
     await user.click(
-      within(row).getByRole("button", { name: "Remove budget organization" }),
+      within(row).getByRole("button", {
+        name: "Actions for budget organization",
+      }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove budget organization" }),
     );
     // It asks first, naming the budget; Cancel removes nothing.
     let dialog = screen.getByRole("dialog");
@@ -183,7 +188,12 @@ describe("Budgets (R7-BUDGET review)", () => {
     );
     expect(mockRemove).not.toHaveBeenCalled();
     await user.click(
-      within(row).getByRole("button", { name: "Remove budget organization" }),
+      within(row).getByRole("button", {
+        name: "Actions for budget organization",
+      }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove budget organization" }),
     );
     dialog = screen.getByRole("dialog");
     await user.click(
@@ -200,7 +210,7 @@ describe("Budgets (R7-BUDGET review)", () => {
     expect(
       within(screen.getByTestId("budget-row-org").closest("tr")).getByRole(
         "button",
-        { name: "Remove budget org" },
+        { name: "Actions for budget org" },
       ),
     ).toBeInTheDocument();
   });
@@ -214,7 +224,10 @@ describe("Budgets (R7-BUDGET review)", () => {
     );
     const view = render(page);
     await user.click(
-      screen.getByRole("button", { name: "Remove budget org_limit" }),
+      screen.getByRole("button", { name: "Actions for budget org_limit" }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove budget org_limit" }),
     );
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", {
@@ -257,7 +270,10 @@ describe("Budgets (R7-BUDGET review)", () => {
       </HelmetProvider>,
     );
     await user.click(
-      screen.getByRole("button", { name: "Remove budget organization" }),
+      screen.getByRole("button", { name: "Actions for budget organization" }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove budget organization" }),
     );
     expect(screen.getByRole("dialog")).toHaveTextContent(
       /Remove the .+ budget/,

@@ -18,7 +18,6 @@ import {
   Menu,
   MenuItem,
   Stack,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import {
@@ -924,6 +923,7 @@ export default function KeyManagementSection() {
   if (failed) {
     body = (
       <GatewayEmptyState
+        variant="error"
         icon="keys"
         title="Gateway keys could not be loaded"
         description={`The key list did not load${
@@ -941,7 +941,7 @@ export default function KeyManagementSection() {
         description={
           canCreate
             ? "Create a key for each app or service that calls the gateway, so its requests, spend and limits are tracked on their own."
-            : "No gateway keys have been created for this organization yet. Ask an organization Owner or Admin to create a key."
+            : "No gateway keys have been created for this organization yet."
         }
         // The header's Create key is hidden while the list is empty, so this
         // is the one Create key action.
@@ -1073,25 +1073,12 @@ export default function KeyManagementSection() {
               startIcon={<FaIcon name="reload" />}
               onClick={handleSync}
               disabled={!canWrite || !gatewayId || syncMutation.isPending}
-              sx={{
-                color: "text.primary",
-                borderColor: "border.control",
-              }}
             >
               {syncMutation.isPending ? "Syncing..." : "Sync from gateway"}
             </Button>
           </GatewayAdminOnly>
-          {!noKeys &&
-            (viewerOnly ? (
-              // A disabled button fires no events: the tooltip sits on a span.
-              <Tooltip title={VIEWER_KEY_REASON}>
-                <span style={{ display: "inline-flex" }}>
-                  {createKeyButton}
-                </span>
-              </Tooltip>
-            ) : (
-              createKeyButton
-            ))}
+          {/* A Viewer's reason shows once, as the line under the header. */}
+          {!noKeys && createKeyButton}
         </>
       }
     >
@@ -1170,7 +1157,6 @@ export default function KeyManagementSection() {
         }
         message={ROTATE_DIALOG_MESSAGE}
         confirmLabel="Rotate key"
-        confirmColor="error"
         isLoading={rotateMutation.isPending}
         onConfirm={confirmRotate}
         showClose

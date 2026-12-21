@@ -32,19 +32,6 @@ import { keyDisplayName, keyPrefixLabel } from "./key-format";
 // Every field in the dialog stands 32 px high (A4), the same as the expiry's
 // date and time field: single-line inputs at 32, the access lists at least 32
 // (their chips wrap onto more lines).
-const FIELDS_SX = {
-  "& .MuiInputBase-root": { minHeight: 32, fontSize: 12 },
-  "& .MuiInputBase-root:not(.MuiAutocomplete-inputRoot)": { height: 32 },
-  "& .MuiInputBase-root:not(.MuiAutocomplete-inputRoot) .MuiInputBase-input": {
-    py: 0,
-    height: 32,
-  },
-  "& .MuiAutocomplete-root .MuiOutlinedInput-root.MuiInputBase-sizeSmall": {
-    pt: "4px",
-    pb: "4px",
-  },
-};
-
 const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
   const [name, setName] = useState("");
   const [owner, setOwner] = useState("");
@@ -208,12 +195,7 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
         )}
       </DialogTitle>
       <DialogContent>
-        <Stack
-          spacing={2}
-          mt={1}
-          sx={FIELDS_SX}
-          onInputCapture={markDraftEdited}
-        >
+        <Stack spacing={2} mt={1} onInputCapture={markDraftEdited}>
           <TextField
             label="Name"
             fullWidth

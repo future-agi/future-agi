@@ -85,11 +85,11 @@ function fontSizeLike(variant, heading) {
 }
 
 describe("Admission cap panel copy", () => {
-  // The Budgets tab's other section headings are subtitle1 at 600.
-  it("titles the panel with the theme's subtitle1 variant, not a fixed 18 px", () => {
+  // The Budgets tab's section headings use the m3 section heading.
+  it("titles the panel with the theme's m3 variant, not a fixed size", () => {
     render(<AdmissionCapEditor />, { theme });
     fontSizeLike(
-      "subtitle1",
+      "m3",
       screen.getByRole("heading", {
         level: 3,
         name: "Admission cap activation",
@@ -108,7 +108,7 @@ describe("Admission cap panel copy", () => {
       { theme },
     );
     fontSizeLike(
-      "subtitle1",
+      "m3",
       screen.getByRole("heading", {
         level: 3,
         name: "Budgets and cost tracking",

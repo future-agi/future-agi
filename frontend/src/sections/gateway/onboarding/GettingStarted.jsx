@@ -6,7 +6,7 @@ import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
-import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { RouterLink } from "src/routes/components";
 
@@ -54,19 +54,12 @@ function StepMark({ done, index }) {
         typography: "s3",
         fontWeight: 600,
         border: 1,
-        borderColor: done ? "success.main" : "divider",
-        bgcolor: done ? "success.main" : "transparent",
-        color: done ? "common.white" : "text.secondary",
+        borderColor: done ? "status.success.fg" : "divider",
+        bgcolor: done ? "status.success.bg" : "transparent",
+        color: done ? "status.success.fg" : "text.secondary",
       }}
     >
-      {done ? (
-        <SvgColor
-          src="/assets/icons/ic_check.svg"
-          sx={{ width: 13, height: 13, color: "common.white" }}
-        />
-      ) : (
-        index + 1
-      )}
+      {done ? <Iconify icon="solar:check-linear" width={14} /> : index + 1}
     </Box>
   );
 }
@@ -162,7 +155,7 @@ export default function GettingStarted({
       <Box>
         <Button
           size="small"
-          color="inherit"
+          variant="outlined"
           onClick={() => setDismissed(false)}
         >
           Show setup
@@ -246,7 +239,12 @@ export default function GettingStarted({
       </Stack>
       {onCheckAgain && (
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 2 }}>
-          <Button size="small" onClick={onCheckAgain} disabled={checking}>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={onCheckAgain}
+            disabled={checking}
+          >
             {checking ? "Checking…" : "Check again"}
           </Button>
           <Typography typography="s2" color="text.secondary" role="status">

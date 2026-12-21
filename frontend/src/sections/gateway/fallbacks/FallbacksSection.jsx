@@ -30,7 +30,8 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import { LoadingButton } from "@mui/lab";
-import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
+import { visuallyHidden } from "@mui/utils";
 import { paths } from "src/routes/paths";
 import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
@@ -113,7 +114,7 @@ const ConfigSection = ({
         }}
       >
         <Box sx={{ minWidth: 0 }}>
-          <Typography component="h2" typography="s1" fontWeight={600}>
+          <Typography component="h2" typography="m3">
             {title}
           </Typography>
           {subtitle && (
@@ -145,11 +146,10 @@ const ConfigSection = ({
               toggle();
             }}
           >
-            <SvgColor
-              src="/assets/icons/custom/lucide--chevron-down.svg"
+            <Iconify
+              icon="solar:alt-arrow-down-linear"
+              width={16}
               sx={{
-                width: 14,
-                height: 14,
                 color: "text.secondary",
                 transform: open ? "rotate(180deg)" : "none",
               }}
@@ -239,8 +239,7 @@ const StatusCodeChips = ({ codes, onChange, defaults }) => {
       <Stack direction="row" spacing={1} alignItems="center">
         <TextField
           size="small"
-          placeholder="Add code..."
-          inputProps={{ "aria-label": "Add a status code" }}
+          label="Status code"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleAdd()}
@@ -315,18 +314,15 @@ const FallbackChainEditor = ({
   };
 
   return (
-    <Section
-      variant="panel"
+    <Box
       sx={{
-        p: 0,
-        mb: 1.5,
-        bgcolor: "action.hover",
-        border: "1px dashed",
+        py: 1.5,
+        borderBottom: "1px solid",
         borderColor: "divider",
       }}
     >
       {confirmation}
-      <Box sx={{ px: 2, py: 1.5 }}>
+      <Box>
         <Stack
           direction="row"
           alignItems="center"
@@ -343,19 +339,17 @@ const FallbackChainEditor = ({
             flexWrap="nowrap"
             sx={{ minWidth: 0 }}
           >
-            <Chip
-              label="Primary"
-              size="small"
-              color="primary"
-              variant="outlined"
-            />
+            <Chip label="Primary" size="small" variant="outlined" />
             <TextField
               select
               size="small"
+              label="Primary model"
               value={primaryModel}
               onChange={handlePrimaryChange}
               disabled={readOnly}
               inputProps={{ "aria-label": "Primary model" }}
+              // Named by the aria-label alone, not label plus value.
+              SelectProps={{ labelId: undefined }}
               sx={{ minWidth: 180 }}
             >
               {primaryChoices.map((m) => (
@@ -396,10 +390,12 @@ const FallbackChainEditor = ({
               <TextField
                 select
                 size="small"
+                label={`Fallback ${i + 1}`}
                 value={fb}
                 onChange={(e) => handleFallbackChange(i, e.target.value)}
                 disabled={readOnly}
                 inputProps={{ "aria-label": `Fallback ${i + 1}` }}
+                SelectProps={{ labelId: undefined }}
                 // At phone width the select gives way, not the step number.
                 sx={{
                   minWidth: { xs: 0, sm: 180 },
@@ -493,7 +489,7 @@ const FallbackChainEditor = ({
                     requestRemoval(primaryModel, onRemove, "fallback chain")
                   }
                   aria-label="Remove this chain"
-                  sx={{ ml: "auto", color: "error.main" }}
+                  sx={{ ml: "auto", color: "text.secondary" }}
                 >
                   <Glyph name="delete" />
                 </IconButton>
@@ -518,7 +514,7 @@ const FallbackChainEditor = ({
           </Typography>
         )}
       </Box>
-    </Section>
+    </Box>
   );
 };
 
@@ -621,6 +617,7 @@ const RetryApplyButton = ({ canEdit, disabled, busy, onApply }) => {
   return (
     <GatewayAdminOnly allowed={canEdit}>
       <LoadingButton
+        variant="outlined"
         color="inherit"
         loading={busy === "apply" || reloadConfig.isPending}
         disabled={disabled || reloadConfig.isPending}
@@ -853,6 +850,7 @@ const FallbacksSection = () => {
   if (error && !hasChanges && !applyStatus) {
     return frame(
       <GatewayEmptyState
+        variant="error"
         icon="fallbacks"
         title="Couldn't load the fallback config"
         description={error.message || "The config request failed."}
@@ -911,10 +909,10 @@ const FallbacksSection = () => {
           </Alert>
         )}
         {applyStatus === "applied" && (
-          <Alert severity="success" role="status">
+          <Typography typography="s2" color="text.secondary" role="status">
             Saved config applied.{" "}
             {hasChanges && "Your newer edits still need to be saved."}
-          </Alert>
+          </Typography>
         )}
         {saveFailed && (
           <Alert severity="error">
@@ -959,10 +957,17 @@ const FallbacksSection = () => {
           </Alert>
         ) : (
           (discoveryPending || providersFetching) && (
-            <Alert severity="info" role="status">
-              Loading available models. Your chains are kept while the model
-              list refreshes.
-            </Alert>
+            <Box
+              role="status"
+              aria-busy="true"
+              sx={{ display: "flex", alignItems: "center", gap: 1 }}
+            >
+              <Skeleton variant="text" width={160} />
+              <Box component="span" sx={visuallyHidden}>
+                Loading available models. Your chains are kept while the model
+                list refreshes.
+              </Box>
+            </Box>
           )
         )}
         {/* ---- Model Fallback Chains ---- */}
@@ -975,7 +980,7 @@ const FallbacksSection = () => {
           onToggle={(v) => updateDraft("fallback_enabled", v)}
           note={
             !chainsOn && fallbackChains.length > 0 ? (
-              <Typography typography="s2" color="warning.main">
+              <Typography typography="s2" color="status.warning.fg">
                 Saved but not tried: fallbacks are off. Turn the switch on and
                 save to use these chains.
               </Typography>
@@ -1367,7 +1372,6 @@ const FallbacksSection = () => {
           sx={{
             position: "sticky",
             bottom: 16,
-            borderColor: "primary.main",
             zIndex: 1,
           }}
         >
@@ -1377,7 +1381,7 @@ const FallbacksSection = () => {
             alignItems={{ xs: "stretch", sm: "center" }}
             gap={1}
           >
-            <Typography typography="s1" fontWeight={500}>
+            <Typography typography="s1">
               You have unsaved changes. Save stores them and tries to apply them
               to the gateway.
             </Typography>

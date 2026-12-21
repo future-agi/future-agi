@@ -290,13 +290,8 @@ export default function ModelComparison({
         Provider shows the most common provider for each row; metrics include
         all providers.
       </Typography>
-      {cacheOff && (
-        <Typography typography="s2" color="text.secondary">
-          {
-            "Response caching is off on this gateway. Cache hits reflect the selected period."
-          }
-        </Typography>
-      )}
+      {/* Cache off is said once, under the page's Cache hit rate figure,
+          and in the Cache hits column's tooltip. */}
       {/* Below 640 px the wide grid never mounts while a range loads: card
           skeletons stand in, and the grid stays only for the empty state. */}
       {stacked && (isLoading || isPlaceholderData) ? (
@@ -328,8 +323,6 @@ export default function ModelComparison({
             `${data.provider}/${data.model}/${data.billing_mode ?? ""}`
           }
           height={Math.min(560, 48 + Math.max(shown.length, 4) * 36)}
-          rowHeight={36}
-          headerHeight={36}
           emptyState={
             search && models.length
               ? {

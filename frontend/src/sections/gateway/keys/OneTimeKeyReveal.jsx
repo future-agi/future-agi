@@ -9,6 +9,7 @@ import DialogTitle from "@mui/material/DialogTitle";
 import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
+import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import Tab from "@mui/material/Tab";
 import TextField from "@mui/material/TextField";
@@ -281,7 +282,14 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
   const code = codeWith(exportCommand);
 
   if (query.isLoading) {
-    return <Typography typography="s2">Loading configured models…</Typography>;
+    return (
+      <Skeleton
+        variant="rounded"
+        height={120}
+        role="status"
+        aria-label="Loading configured models…"
+      />
+    );
   }
   if (failed) {
     return (

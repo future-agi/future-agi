@@ -261,7 +261,7 @@ describe("Analytics page", () => {
       screen.getByRole("heading", { level: 1, name: "Analytics" }),
     ).toBeInTheDocument();
     const kpis = within(
-      await screen.findByRole("list", { name: "Key metrics" }),
+      await screen.findByRole("group", { name: "Key metrics" }),
     );
     await waitFor(() => expect(kpis.getByText("603")).toBeInTheDocument());
     expect(kpis.getByText("11,708")).toBeInTheDocument();
@@ -337,7 +337,7 @@ describe("Analytics page", () => {
     mockGet.mockImplementation(answer);
     await user.click(screen.getByRole("button", { name: "Try again" }));
     const kpis = within(
-      await screen.findByRole("list", { name: "Key metrics" }),
+      await screen.findByRole("group", { name: "Key metrics" }),
     );
     expect(await kpis.findByText("603")).toBeInTheDocument();
   });
@@ -495,10 +495,10 @@ describe("Independent analytics recovery", () => {
       expect(screen.queryByText(/spent in this range/)).not.toBeInTheDocument();
       expect(screen.queryByText("0 errors")).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("list", { name: "Latency summary" }),
+        screen.queryByRole("group", { name: "Latency summary" }),
       ).not.toBeInTheDocument();
       expect(
-        within(screen.getByRole("list", { name: "Key metrics" })).getByText(
+        within(screen.getByRole("group", { name: "Key metrics" })).getByText(
           "603",
         ),
       ).toBeInTheDocument();
@@ -711,7 +711,6 @@ describe("Shared investigation window", () => {
     const label = screen.getByLabelText("Overview freshness").textContent;
     expect(label).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
     expect(label).toContain(formatEventTime(before));
-    expect(label).toMatch(/Panels load independently/);
     const bounds = callsTo(overviewPath).at(-1);
     vi.setSystemTime(new Date(before.getTime() + 600000));
     mockGet.mockClear();

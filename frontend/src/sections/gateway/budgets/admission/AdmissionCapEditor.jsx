@@ -1,14 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import {
-  Alert,
-  Button,
-  Paper,
-  Skeleton,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import { useOrganization } from "src/contexts/OrganizationContext";
+import Section from "src/components/section";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { isPendingSaveTimeout } from "../../hooks/usePendingSave";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -311,9 +305,6 @@ function ScopedEditor({
           aria-label="Loading admission policy"
         >
           <Skeleton height={80} />
-          <Typography variant="body2">
-            Loading current admission policy…
-          </Typography>
         </Stack>
       ) : policy.error ? (
         draftReloadFailed ? null : (
@@ -360,7 +351,6 @@ function ScopedEditor({
                 <Button
                   variant="outlined"
                   data-testid="admission-deactivate"
-                  color="error"
                   disabled={blocked || policy.saving}
                   onClick={() => setConfirm(true)}
                 >
@@ -403,6 +393,7 @@ function ScopedEditor({
         isLoading={confirm && (policy.saving || blocked)}
         title={DEACTIVATE_TITLE}
         confirmLabel="Turn off daily caps"
+        confirmColor="error"
         showClose
         message={DEACTIVATE_MESSAGE}
       />
@@ -423,39 +414,35 @@ export default function AdmissionCapEditor({ panelRef, headingRef, ...props }) {
   const { currentOrganizationId } = useOrganization();
   const { canEdit } = useGatewayAdmin();
   return (
-    <Paper
-      ref={panelRef}
-      variant="outlined"
-      sx={{ p: 2, mb: 3 }}
-      data-testid="admission-cap-policy"
-    >
-      <Typography
-        ref={headingRef}
-        tabIndex={-1}
-        component="h3"
-        variant="subtitle1"
-        fontWeight="600"
-        sx={{ mb: 0.5 }}
-      >
-        Admission cap activation
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Review admission caps for this organization. If this gateway may not
-        enforce budgets, a note at the top of this tab says so.
-      </Typography>
-      {currentOrganizationId ? (
-        <ScopedEditor
-          key={`${currentOrganizationId}:${canEdit}`}
-          organizationId={String(currentOrganizationId)}
-          canEdit={canEdit}
-          {...props}
-        />
-      ) : (
-        <Alert severity="info">
-          Select an organization to read its admission policy.
-        </Alert>
-      )}
-    </Paper>
+    <Box ref={panelRef} sx={{ mb: 3 }} data-testid="admission-cap-policy">
+      <Section variant="panel">
+        <Typography
+          ref={headingRef}
+          tabIndex={-1}
+          component="h3"
+          typography="m3"
+          sx={{ mb: 0.5 }}
+        >
+          Admission cap activation
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Review admission caps for this organization. If this gateway may not
+          enforce budgets, a note at the top of this tab says so.
+        </Typography>
+        {currentOrganizationId ? (
+          <ScopedEditor
+            key={`${currentOrganizationId}:${canEdit}`}
+            organizationId={String(currentOrganizationId)}
+            canEdit={canEdit}
+            {...props}
+          />
+        ) : (
+          <Alert severity="info">
+            Select an organization to read its admission policy.
+          </Alert>
+        )}
+      </Section>
+    </Box>
   );
 }
 

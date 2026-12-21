@@ -139,9 +139,7 @@ const CreateEditPropertyDialog = ({
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle>
-        {isEdit ? "Edit property" : "Add property"}
-      </DialogTitle>
+      <DialogTitle>{isEdit ? "Edit property" : "Add property"}</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2.5} sx={{ mt: 1 }}>
           <TextField
@@ -220,16 +218,13 @@ const CreateEditPropertyDialog = ({
 
           {form.property_type === "enum" && (
             <Box>
-              <Typography typography="s1" fontWeight="fontWeightMedium" mb={1}>
-                Allowed values
-              </Typography>
-              <Stack direction="row" spacing={1} mb={1}>
+              <Stack direction="row" spacing={1} mb={1} alignItems="flex-end">
                 <TextField
                   size="small"
+                  label="Allowed values"
                   value={newValue}
                   onChange={(e) => setNewValue(e.target.value)}
                   placeholder="Add a value"
-                  inputProps={{ "aria-label": "Allowed value" }}
                   onKeyDown={(e) => {
                     if (e.key !== "Enter") return;
                     e.preventDefault();
@@ -269,7 +264,8 @@ const CreateEditPropertyDialog = ({
               severity="info"
               variant="outlined"
               action={
-                <Button variant="outlined"
+                <Button
+                  variant="outlined"
                   onClick={() =>
                     setForm((f) => ({ ...f, clearStoredDefault: true }))
                   }
