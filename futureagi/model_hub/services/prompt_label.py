@@ -467,9 +467,22 @@ def assign_labels(
     normalized_expected = _normalize_expected_revisions(expected_revisions)
     with transaction.atomic():
         lock_versions([version.pk])
+        if normalized_expected:
+            attached_ids = {
+                str(lid)
+                for lid in _through()
+                .objects.filter(promptversion__original_template=template)
+                .values_list("promptlabel_id", flat=True)
+                .distinct()
+            }
+            unexpected = set(normalized_expected.keys()) - (wanted | attached_ids)
+            if unexpected:
+                raise ValueError(
+                    "expected_revisions contains labels not in label_ids or attached to this prompt"
+                )
         heads = _lock_heads(
             template,
-            label_ids=wanted | set(normalized_expected.keys()),
+            label_ids=wanted,
             all_of_template=True,
         )
         if wanted:
@@ -729,6 +742,24 @@ def assign_labels_to_version(
             raise Exception(
                 f"Some labels not found or are not allowed to be assigned: {sorted(missing)}"
             )
+        normalized_expected = _normalize_expected_revisions(expected_revisions)
+        if normalized_expected:
+            authorized_expected_ids = {
+                str(lid)
+                for lid in PromptLabel.no_workspace_objects.filter(
+                    Q(organization_id=organization_id, workspace_id=workspace_id)
+                    | Q(organization__isnull=True, type=LabelTypeChoices.SYSTEM.value),
+                    id__in=list(normalized_expected.keys()),
+                    deleted=False,
+                ).values_list("id", flat=True)
+            }
+            unauthorized_expected = (
+                set(normalized_expected.keys()) - authorized_expected_ids
+            )
+            if unauthorized_expected:
+                raise ValueError(
+                    "expected_revisions contains unknown or unauthorized label_id(s)"
+                )
         # Saved before the heads are locked: a default version's save() also updates the other versions (level 2).
         template_version.updated_at = timezone.now()
         template_version.save(update_fields=["updated_at"])

@@ -1,3 +1,4 @@
+import json
 import uuid
 
 from django.db import transaction
@@ -37,6 +38,7 @@ from model_hub.services.prompt_label import (
     StaleLabelRevisionError,
     assign_labels_to_version,
     can_modify_protected_label,
+    is_protected_label,
     label_event_actor_kind,
     move_label,
     remove_label,
@@ -71,6 +73,18 @@ def _parse_expected_revisions(raw):
             raise ValueError("Invalid UUID format in expected_revisions") from exc
         parsed[lid] = _parse_expected_revision(val)
     return parsed
+
+
+def _metadata_sets_protected(data) -> bool:
+    if not hasattr(data, "get"):
+        return False
+    metadata = data.get("metadata")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            return False
+    return isinstance(metadata, dict) and bool(metadata.get("protected"))
 
 
 def _exception_detail_to_text(detail) -> str:
@@ -147,6 +161,17 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             code=ApiErrorCode.AMBIGUOUS_NAME.value,
         )
 
+    def create(self, request, *args, **kwargs):
+        if _metadata_sets_protected(request.data):
+            org = getattr(request, "organization", None) or request.user.organization
+            if not can_modify_protected_label(
+                request.user, getattr(request, "workspace", None), organization=org
+            ):
+                return self.gm.forbidden_response(
+                    "Protected prompt labels require an organization or workspace admin role to create."
+                )
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         # Create custom label in caller's org
         serializer.save(
@@ -161,6 +186,14 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         instance: PromptLabel = self.get_object()
         if instance.type == LabelTypeChoices.SYSTEM.value:
             return self.gm.bad_request("System labels cannot be modified")
+        if is_protected_label(instance) or _metadata_sets_protected(request.data):
+            org = getattr(request, "organization", None) or request.user.organization
+            if not can_modify_protected_label(
+                request.user, getattr(request, "workspace", None), organization=org
+            ):
+                return self.gm.forbidden_response(
+                    "Protected prompt labels require an organization or workspace admin role to modify."
+                )
         return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
@@ -174,6 +207,14 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         instance: PromptLabel = self.get_object()
         if instance.type == LabelTypeChoices.SYSTEM.value:
             return self.gm.bad_request("System labels cannot be deleted")
+        if is_protected_label(instance):
+            org = getattr(request, "organization", None) or request.user.organization
+            if not can_modify_protected_label(
+                request.user, getattr(request, "workspace", None), organization=org
+            ):
+                return self.gm.forbidden_response(
+                    "Protected prompt labels require an organization or workspace admin role to delete."
+                )
         return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=["post"], url_path="remove")
