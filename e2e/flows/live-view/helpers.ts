@@ -442,7 +442,8 @@ export interface RunSubmitConfirmed {
   selection: unknown;
 }
 
-export interface RunSubmitUnconfirmed {
+// The unconfirmed 202 is the full created-run body plus code and idempotency_key.
+export interface RunSubmitUnconfirmed extends RunSubmitConfirmed {
   code: typeof RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED;
   idempotency_key: string;
 }

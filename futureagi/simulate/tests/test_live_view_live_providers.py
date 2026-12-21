@@ -834,15 +834,6 @@ class _StubLiveProviderPlatform:
         if method == "POST" and url.endswith("/run/"):
             assert "Idempotency-Key" in normalized_headers
             self.run_post_bodies.append(dict(json_body or {}))
-            if self.run_submit_unconfirmed:
-                return HttpResponse(
-                    status_code=202,
-                    body={
-                        "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
-                        "idempotency_key": normalized_headers["Idempotency-Key"],
-                    },
-                    text="",
-                )
             body = {
                 "environment_id": (
                     VAPI_ENV_ID
@@ -868,6 +859,13 @@ class _StubLiveProviderPlatform:
                 "warnings": [],
                 "selection": None,
             }
+            if self.run_submit_unconfirmed:
+                # The unconfirmed 202 is the full created-run body plus code.
+                body = {
+                    **body,
+                    "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
+                    "idempotency_key": normalized_headers["Idempotency-Key"],
+                }
             if self.validate_serializers:
                 HarnessRunCreateResponseSerializer(data=body).is_valid(
                     raise_exception=True

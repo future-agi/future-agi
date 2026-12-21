@@ -319,12 +319,26 @@ Server frames:
 
 Header: `Idempotency-Key` (required).
 
-**Discriminating HTTP `202` responses:** both a confirmed run creation and an unconfirmed dispatch timeout return HTTP `202`. Clients MUST discriminate between them by checking `body.code === "run_submit_unconfirmed"` (confirmed `HarnessRunCreateResponse` payloads do not set `code`).
+**Discriminating HTTP `202` responses:** both a confirmed run creation and an unconfirmed dispatch timeout return HTTP `202` with the same `HarnessRunSubmitResponse` schema: the existing created-run payload plus two optional fields. Clients MUST discriminate between them by checking `body.code === "run_submit_unconfirmed"` (confirmed payloads do not set `code`). The change is additive, so clients that ignore `code` keep reading every field they read before.
 
-- **`202` confirmed (`HarnessRunCreateResponseSerializer`):** unchanged existing payload with `environment_id`, `job_id`, `run_id`, `run_test_id`, `test_execution_id`, `scenario_count`, `trials`, `total_calls`, `state`, `stage`, `versions`, `warnings`, `selection`.
-- **`202` unconfirmed (`RunSubmitUnconfirmedSerializer`):** returned when downstream workflow dispatch timed out and outcome is unknown (`body.code === "run_submit_unconfirmed"`). Rows stay committed; client disables Run and offers "Find submitted run" via §6.2:
+- **`202` confirmed (`HarnessRunSubmitResponseSerializer`, no `code`):** unchanged existing payload with `environment_id`, `job_id`, `run_id`, `run_test_id`, `test_execution_id`, `scenario_count`, `trials`, `total_calls`, `state`, `stage`, `max_credits`, `versions`, `warnings`, `selection`.
+- **`202` unconfirmed (`RunSubmitUnconfirmedSerializer`):** returned when downstream workflow dispatch timed out and outcome is unknown. Rows stay committed, so the body is the same full created-run payload plus `code: "run_submit_unconfirmed"` and `idempotency_key`; client disables Run and offers "Find submitted run" via §6.2:
   ```json
   {
+    "environment_id": "33333333-3333-4333-8333-333333333333",
+    "job_id": "99999999-9999-4999-8999-999999999999",
+    "run_id": "99999999-9999-4999-8999-999999999998",
+    "run_test_id": "22222222-2222-4222-8222-222222222222",
+    "test_execution_id": "11111111-1111-4111-8111-111111111111",
+    "scenario_count": 4,
+    "trials": 1,
+    "total_calls": 4,
+    "state": "queued",
+    "stage": "queued",
+    "max_credits": null,
+    "versions": {"agent": {"id": "…", "label": "v4"}, "environment": {"id": "…", "label": "v2"}, "suite": {"id": "…", "label": "v7"}, "split": null, "locked_version": null},
+    "warnings": [],
+    "selection": null,
     "code": "run_submit_unconfirmed",
     "idempotency_key": "idem-key-123"
   }

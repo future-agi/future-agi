@@ -323056,94 +323056,108 @@
             }
         },
         "HarnessRunSubmitResponse": {
+            "required": [
+                "environment_id",
+                "job_id",
+                "run_id",
+                "run_test_id",
+                "test_execution_id",
+                "scenario_count",
+                "trials",
+                "total_calls",
+                "state",
+                "stage",
+                "versions",
+                "warnings",
+                "selection"
+            ],
             "type": "object",
             "properties": {
+                "environment_id": {
+                    "title": "Environment id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "maximum": 20,
+                    "minimum": 1
+                },
+                "total_calls": {
+                    "title": "Total calls",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "max_credits": {
+                    "title": "Max credits",
+                    "description": "Resolved per-run credit limit at list rates; null when unlimited.",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "versions": {
+                    "$ref": "#/definitions/HarnessRunPinnedVersions"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessRunWarning"
+                    }
+                },
+                "selection": {
+                    "$ref": "#/definitions/HarnessRunReadinessSelection"
+                },
                 "code": {
+                    "title": "Code",
+                    "description": "Present only when dispatch confirmation timed out: look the run up by idempotency key.",
                     "type": "string",
                     "enum": [
                         "run_submit_unconfirmed"
-                    ],
-                    "description": "Present only when submission confirmation timed out."
+                    ]
                 },
                 "idempotency_key": {
+                    "title": "Idempotency key",
+                    "description": "Present only when code is run_submit_unconfirmed: the value to pass to GET .../runs/by-idempotency-key/?key=.",
                     "type": "string",
-                    "minLength": 1,
                     "maxLength": 255,
-                    "description": "Present only when code is run_submit_unconfirmed."
-                },
-                "environment_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "Present on a confirmed run creation."
-                },
-                "job_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "Present on a confirmed run creation."
-                },
-                "run_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "Present on a confirmed run creation."
-                },
-                "run_test_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "Present on a confirmed run creation."
-                },
-                "test_execution_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "Present on a confirmed run creation."
+                    "minLength": 1
                 }
-            },
-            "description": "Either a confirmed HarnessRunCreateResponse or a RunSubmitUnconfirmed outcome when workflow dispatch timed out. Both return HTTP 202; clients discriminate by checking body.code === 'run_submit_unconfirmed'.",
-            "x-anyOf": [
-                {
-                    "$ref": "#/definitions/HarnessRunCreateResponse"
-                },
-                {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                        "code",
-                        "idempotency_key"
-                    ],
-                    "properties": {
-                        "code": {
-                            "type": "string",
-                            "enum": [
-                                "run_submit_unconfirmed"
-                            ],
-                            "description": "Stable code indicating the client should look up the run by idempotency key."
-                        },
-                        "idempotency_key": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 255,
-                            "description": "Idempotency key to pass to GET .../runs/by-idempotency-key/?key=."
-                        },
-                        "environment_id": {
-                            "type": "string",
-                            "format": "uuid",
-                            "x-nullable": true,
-                            "description": "Environment ID of the committed child run when known."
-                        },
-                        "run_test_id": {
-                            "type": "string",
-                            "format": "uuid",
-                            "x-nullable": true,
-                            "description": "RunTest ID of the committed child run when known."
-                        },
-                        "test_execution_id": {
-                            "type": "string",
-                            "format": "uuid",
-                            "x-nullable": true,
-                            "description": "TestExecution ID of the committed child run when known."
-                        }
-                    }
-                }
-            ]
+            }
         },
         "RunLimitRefusal": {
             "required": [

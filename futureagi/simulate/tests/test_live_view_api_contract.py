@@ -30,7 +30,10 @@ from simulate.serializers.harness_environment import (
     HarnessRunPlanReadinessLineSerializer,
     HarnessRunPlanSerializer,
 )
-from simulate.serializers.harness_job import RunStopSerializer
+from simulate.serializers.harness_job import (
+    HarnessRunCreateResponseSerializer,
+    RunStopSerializer,
+)
 from simulate.serializers.hosted_harness import HARNESS_FAILURE_DOMAINS
 from simulate.serializers.live_view import (
     AlkCallMonitorPayloadSerializer,
@@ -209,13 +212,23 @@ def _body_ref(operation: dict) -> str:
 
 
 def test_all_live_view_serializers_use_snake_case_and_help_text():
+    # The submit 202 reuses the existing created-run fields unchanged so the public
+    # response stays compatible; only the fields live view adds need help_text.
+    created_run_fields = set(HarnessRunCreateResponseSerializer().fields)
     for serializer_cls in LIVE_VIEW_SERIALIZERS:
         instance = serializer_cls()
         assert instance.fields, f"{serializer_cls.__name__} defines no fields"
+        inherited = (
+            created_run_fields
+            if issubclass(serializer_cls, HarnessRunCreateResponseSerializer)
+            else set()
+        )
         for field_name, field in instance.fields.items():
             assert SNAKE_CASE_RE.match(field_name), (
                 f"{serializer_cls.__name__}.{field_name} is not snake_case"
             )
+            if field_name in inherited:
+                continue
             assert field.help_text and str(field.help_text).strip(), (
                 f"{serializer_cls.__name__}.{field_name} is missing help_text"
             )
@@ -692,17 +705,23 @@ def test_openapi_schema_includes_all_live_view_endpoints_with_zero_debt():
     )
     assert "204" in delete_share["responses"]
 
-    # POST .../run/ documents both 503 run_not_created and 202 union.
+    # POST .../run/ documents 503 run_not_created, and its 202 stays the created-run
+    # body with only optional code/idempotency_key added (no union, no field dropped
+    # or made optional), so existing public clients keep working.
     run_post = _operation("/simulate/api/harness-environments/{id}/run/", "POST")
     assert _response_ref(run_post, "503") == "RunNotCreatedError"
     submit_def = swagger["definitions"]["HarnessRunSubmitResponse"]
-    assert len(submit_def["x-anyOf"]) == 2
-    assert submit_def["x-anyOf"][0] == {
-        "$ref": "#/definitions/HarnessRunCreateResponse"
+    create_def = swagger["definitions"]["HarnessRunCreateResponse"]
+    assert "x-anyOf" not in submit_def
+    assert "anyOf" not in submit_def
+    assert set(submit_def["required"]) == set(create_def["required"])
+    assert set(submit_def["properties"]) == set(create_def["properties"]) | {
+        "code",
+        "idempotency_key",
     }
-    assert submit_def["x-anyOf"][1]["properties"]["code"]["enum"] == [
-        "run_submit_unconfirmed"
-    ]
+    for name, schema in create_def["properties"].items():
+        assert submit_def["properties"][name] == schema, name
+    assert submit_def["properties"]["code"]["enum"] == ["run_submit_unconfirmed"]
 
     # Mutations declare explicit request body contracts.
     assert (

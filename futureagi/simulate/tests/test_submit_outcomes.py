@@ -119,6 +119,28 @@ def _row_counts() -> dict[str, int]:
     }
 
 
+def _assert_unconfirmed_body(body, *, environment, run, idempotency_key) -> None:
+    """The unconfirmed 202 is the full created-run body plus code and idempotency_key.
+
+    Every field the confirmed 202 always carried stays present, so a client that
+    never reads ``code`` still gets the same created-run payload.
+    """
+    from simulate.serializers.harness_job import HarnessRunCreateResponseSerializer
+
+    assert set(HarnessRunCreateResponseSerializer().fields) <= set(body), body
+    assert body["code"] == RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value
+    assert body["idempotency_key"] == idempotency_key
+    assert body["environment_id"] == str(environment.id)
+    assert body["job_id"] == str(run.id)
+    assert body["run_id"] == str(run.run_id)
+    assert body["run_test_id"] == str(run.run_test_id)
+    assert body["test_execution_id"] == str(run.test_execution_id)
+    unconfirmed = RunSubmitUnconfirmedSerializer(data=body)
+    assert unconfirmed.is_valid(), unconfirmed.errors
+    submit = HarnessRunSubmitResponseSerializer(data=body)
+    assert submit.is_valid(), submit.errors
+
+
 def _authenticated_client(user) -> APIClient:
     client = APIClient()
     client.force_authenticate(user=user)
@@ -334,13 +356,12 @@ def test_t12_cleanup_guard_never_deletes_run_with_attempt_and_returns_unconfirme
 
     assert response.status_code == 202, response.content
     run = environment.simulation_runs.get()
-    assert response.json() == {
-        "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
-        "idempotency_key": idempotency_key,
-        "environment_id": str(environment.id),
-        "run_test_id": str(run.run_test_id),
-        "test_execution_id": str(run.test_execution_id),
-    }
+    _assert_unconfirmed_body(
+        response.json(),
+        environment=environment,
+        run=run,
+        idempotency_key=idempotency_key,
+    )
 
 
 @pytest.mark.parametrize(
@@ -381,15 +402,14 @@ def test_t13_dispatch_timeout_keeps_rows_returns_202_unconfirmed_and_recovers(
     # Rows remain committed intact.
     run = environment.simulation_runs.get()
     unconfirmed_body = unconfirmed.json()
-    assert unconfirmed_body == {
-        "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
-        "idempotency_key": idempotency_key,
-        "environment_id": str(environment.id),
-        "run_test_id": str(run.run_test_id),
-        "test_execution_id": str(run.test_execution_id),
-    }
-    assert RunSubmitUnconfirmedSerializer(data=unconfirmed_body).is_valid()
-    assert HarnessRunSubmitResponseSerializer(data=unconfirmed_body).is_valid()
+    _assert_unconfirmed_body(
+        unconfirmed_body,
+        environment=environment,
+        run=run,
+        idempotency_key=idempotency_key,
+    )
+    assert unconfirmed_body["trials"] == 2
+    assert unconfirmed_body["total_calls"] == 2
     assert start_workflow.call_count == 1
     assert run.state == HostedHarnessJob.State.QUEUED
     assert run.test_execution.calls.count() == 2
@@ -971,15 +991,12 @@ def test_flag_on_unrecognized_dispatch_error_includes_committed_run_ids(
 
     assert response.status_code == 202, response.content
     run = environment.simulation_runs.get()
-    body = response.json()
-    assert body == {
-        "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
-        "idempotency_key": idempotency_key,
-        "environment_id": str(environment.id),
-        "run_test_id": str(run.run_test_id),
-        "test_execution_id": str(run.test_execution_id),
-    }
-    assert RunSubmitUnconfirmedSerializer(data=body).is_valid()
+    _assert_unconfirmed_body(
+        response.json(),
+        environment=environment,
+        run=run,
+        idempotency_key=idempotency_key,
+    )
 
 
 @pytest.mark.django_db

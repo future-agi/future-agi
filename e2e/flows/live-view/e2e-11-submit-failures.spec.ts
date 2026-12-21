@@ -24,6 +24,7 @@ import {
   submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
   type LiveRunSnapshot,
+  type RunSubmitUnconfirmed,
 } from './helpers';
 import {
   makeCallsV3FromSnapshot,
@@ -237,13 +238,24 @@ test(
               },
             });
           }
-          return route.fulfill({
-            status: 202,
-            json: {
-              code: RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED,
-              idempotency_key: idempotencyKey,
-            },
-          });
+          const unconfirmed: RunSubmitUnconfirmed = {
+            environment_id: environmentId,
+            job_id: randomUUID(),
+            run_id: randomUUID(),
+            run_test_id: runTestId,
+            test_execution_id: testExecutionId,
+            scenario_count: 4,
+            trials: 1,
+            total_calls: 4,
+            state: 'queued',
+            stage: 'queued',
+            versions: {},
+            warnings: [],
+            selection: null,
+            code: RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED,
+            idempotency_key: idempotencyKey,
+          };
+          return route.fulfill({ status: 202, json: unconfirmed });
         },
         byIdempotencyKey: {
           run_test_id: runTestId,

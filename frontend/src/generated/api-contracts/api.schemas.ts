@@ -56152,7 +56152,17 @@ export interface HarnessRunCreateApi {
   persona_id?: string;
 }
 
-export interface HarnessRunCreateResponseApi {
+/**
+ * Present only when dispatch confirmation timed out: look the run up by idempotency key.
+ */
+export type HarnessRunSubmitResponseApiCode =
+  (typeof HarnessRunSubmitResponseApiCode)[keyof typeof HarnessRunSubmitResponseApiCode];
+
+export const HarnessRunSubmitResponseApiCode = {
+  run_submit_unconfirmed: "run_submit_unconfirmed",
+} as const;
+
+export interface HarnessRunSubmitResponseApi {
   environment_id: string;
   job_id: string;
   run_id: string;
@@ -56175,29 +56185,15 @@ export interface HarnessRunCreateResponseApi {
   versions: HarnessRunPinnedVersionsApi;
   warnings: HarnessRunWarningApi[];
   selection: HarnessRunReadinessSelectionApi;
+  /** Present only when dispatch confirmation timed out: look the run up by idempotency key. */
+  code?: HarnessRunSubmitResponseApiCode;
+  /**
+   * Present only when code is run_submit_unconfirmed: the value to pass to GET .../runs/by-idempotency-key/?key=.
+   * @minLength 1
+   * @maxLength 255
+   */
+  idempotency_key?: string;
 }
-
-/**
- * Either a confirmed HarnessRunCreateResponse or a RunSubmitUnconfirmed outcome when workflow dispatch timed out. Both return HTTP 202; clients discriminate by checking body.code === 'run_submit_unconfirmed'.
- */
-export type HarnessRunSubmitResponseApi =
-  | HarnessRunCreateResponseApi
-  | {
-      /** Stable code indicating the client should look up the run by idempotency key. */
-      code: "run_submit_unconfirmed";
-      /**
-       * Idempotency key to pass to GET .../runs/by-idempotency-key/?key=.
-       * @minLength 1
-       * @maxLength 255
-       */
-      idempotency_key: string;
-      /** Environment ID of the committed child run when known. */
-      environment_id?: string | null;
-      /** RunTest ID of the committed child run when known. */
-      run_test_id?: string | null;
-      /** TestExecution ID of the committed child run when known. */
-      test_execution_id?: string | null;
-    };
 
 export interface RunLimitRefusalApi {
   /** @minLength 1 */
@@ -58516,6 +58512,31 @@ export interface HarnessJobExtendApi {
    * @maxLength 128
    */
   client_request_id?: string;
+}
+
+export interface HarnessRunCreateResponseApi {
+  environment_id: string;
+  job_id: string;
+  run_id: string;
+  run_test_id: string;
+  test_execution_id: string;
+  /** @minimum 1 */
+  scenario_count: number;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  trials: number;
+  /** @minimum 1 */
+  total_calls: number;
+  /** @minLength 1 */
+  state: string;
+  /** @minLength 1 */
+  stage: string;
+  max_credits?: number | null;
+  versions: HarnessRunPinnedVersionsApi;
+  warnings: HarnessRunWarningApi[];
+  selection: HarnessRunReadinessSelectionApi;
 }
 
 /**

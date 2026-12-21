@@ -364,6 +364,7 @@ const NULLABLE_FIELDS_ONLY = {
   HarnessJobRead: ["cost"],
   HarnessRunCreate: ["max_credits"],
   HarnessRunCreateResponse: ["max_credits"],
+  HarnessRunSubmitResponse: ["max_credits"],
   ExecuteRunTest: ["max_credits"],
   RunTestExecutionResponse: ["max_credits"],
   CallExecutionRerun: ["max_credits"],
@@ -636,8 +637,6 @@ function normalizeManagementSpec(spec) {
                 name.startsWith("ResumePlanTrial") ||
                 name.startsWith("RunByIdempotencyKey") ||
                 name.startsWith("RunNotCreatedError") ||
-                name.startsWith("RunSubmitUnconfirmed") ||
-                name === "HarnessRunSubmitResponse" ||
                 name === "HarnessRunPlanBlocker" ||
                 name === "HarnessRunPlanReadinessLine"
               ? normalizeSwaggerSchema(schema)

@@ -1052,8 +1052,36 @@ class RunNotCreatedErrorSerializer(serializers.Serializer):
     )
 
 
-class RunSubmitUnconfirmedSerializer(serializers.Serializer):
-    """202 response returned when dispatch timed out and run confirmation is pending."""
+class HarnessRunSubmitResponseSerializer(HarnessRunCreateResponseSerializer):
+    """202 response for POST /simulate/api/harness-environments/{id}/run/.
+
+    Every 202 carries the full created-run body. When workflow dispatch could
+    not be confirmed, the same body also carries ``code`` and
+    ``idempotency_key`` so the client can look the run up later; clients
+    discriminate by checking ``body.code === 'run_submit_unconfirmed'``.
+    """
+
+    code = serializers.ChoiceField(
+        choices=(RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,),
+        required=False,
+        help_text=(
+            "Present only when dispatch confirmation timed out: look the run up "
+            "by idempotency key."
+        ),
+    )
+    idempotency_key = serializers.CharField(
+        min_length=1,
+        max_length=255,
+        required=False,
+        help_text=(
+            "Present only when code is run_submit_unconfirmed: the value to pass to "
+            "GET .../runs/by-idempotency-key/?key=."
+        ),
+    )
+
+
+class RunSubmitUnconfirmedSerializer(HarnessRunSubmitResponseSerializer):
+    """The 202 body when dispatch timed out and run confirmation is pending."""
 
     code = serializers.ChoiceField(
         choices=(RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,),
@@ -1064,139 +1092,6 @@ class RunSubmitUnconfirmedSerializer(serializers.Serializer):
         max_length=255,
         help_text="Idempotency key to pass to GET .../runs/by-idempotency-key/?key=.",
     )
-    environment_id = serializers.UUIDField(
-        required=False,
-        allow_null=True,
-        help_text="Environment ID of the committed child run when known.",
-    )
-    run_test_id = serializers.UUIDField(
-        required=False,
-        allow_null=True,
-        help_text="RunTest ID of the committed child run when known.",
-    )
-    test_execution_id = serializers.UUIDField(
-        required=False,
-        allow_null=True,
-        help_text="TestExecution ID of the committed child run when known.",
-    )
-
-
-class HarnessRunSubmitResponseSerializer(serializers.Serializer):
-    """202 response union for POST /simulate/api/harness-environments/{id}/run/."""
-
-    class Meta:
-        swagger_schema_fields = {
-            "type": "object",
-            "description": (
-                "Either a confirmed HarnessRunCreateResponse or a RunSubmitUnconfirmed "
-                "outcome when workflow dispatch timed out. Both return HTTP 202; clients "
-                "discriminate by checking body.code === 'run_submit_unconfirmed'."
-            ),
-            "properties": {
-                "code": {
-                    "type": "string",
-                    "enum": [RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value],
-                    "description": "Present only when submission confirmation timed out.",
-                },
-                "idempotency_key": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 255,
-                    "description": "Present only when code is run_submit_unconfirmed.",
-                },
-                "environment_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "Present on a confirmed run creation.",
-                },
-                "job_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "Present on a confirmed run creation.",
-                },
-                "run_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "Present on a confirmed run creation.",
-                },
-                "run_test_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "Present on a confirmed run creation.",
-                },
-                "test_execution_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "Present on a confirmed run creation.",
-                },
-            },
-            "x-anyOf": [
-                {"$ref": "#/definitions/HarnessRunCreateResponse"},
-                {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["code", "idempotency_key"],
-                    "properties": {
-                        "code": {
-                            "type": "string",
-                            "enum": [RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value],
-                            "description": (
-                                "Stable code indicating the client should look up "
-                                "the run by idempotency key."
-                            ),
-                        },
-                        "idempotency_key": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 255,
-                            "description": (
-                                "Idempotency key to pass to "
-                                "GET .../runs/by-idempotency-key/?key=."
-                            ),
-                        },
-                        "environment_id": {
-                            "type": "string",
-                            "format": "uuid",
-                            "x-nullable": True,
-                            "description": "Environment ID of the committed child run when known.",
-                        },
-                        "run_test_id": {
-                            "type": "string",
-                            "format": "uuid",
-                            "x-nullable": True,
-                            "description": "RunTest ID of the committed child run when known.",
-                        },
-                        "test_execution_id": {
-                            "type": "string",
-                            "format": "uuid",
-                            "x-nullable": True,
-                            "description": "TestExecution ID of the committed child run when known.",
-                        },
-                    },
-                },
-            ],
-        }
-
-    def to_internal_value(self, data):
-        serializer: serializers.Serializer
-        if (
-            isinstance(data, dict)
-            and data.get("code") == RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value
-        ):
-            serializer = RunSubmitUnconfirmedSerializer(data=data)
-        else:
-            serializer = HarnessRunCreateResponseSerializer(data=data)
-        serializer.is_valid(raise_exception=True)
-        return serializer.validated_data
-
-    def to_representation(self, instance):
-        if (
-            isinstance(instance, dict)
-            and instance.get("code")
-            == RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value
-        ):
-            return RunSubmitUnconfirmedSerializer(instance).data
-        return HarnessRunCreateResponseSerializer(instance).data
 
 
 class RunByIdempotencyKeyQuerySerializer(StrictInputSerializer):

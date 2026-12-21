@@ -659,6 +659,35 @@
     "detail": "The scheduler was unavailable before your run started. Nothing was charged."
   },
   "run_submit_unconfirmed_202": {
+    "environment_id": "33333333-3333-4333-8333-333333333333",
+    "job_id": "99999999-9999-4999-8999-999999999999",
+    "run_id": "99999999-9999-4999-8999-999999999998",
+    "run_test_id": "22222222-2222-4222-8222-222222222222",
+    "test_execution_id": "11111111-1111-4111-8111-111111111111",
+    "scenario_count": 4,
+    "trials": 1,
+    "total_calls": 4,
+    "state": "queued",
+    "stage": "queued",
+    "max_credits": null,
+    "versions": {
+      "agent": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+        "label": "v4"
+      },
+      "environment": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+        "label": "v2"
+      },
+      "suite": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+        "label": "v7"
+      },
+      "split": null,
+      "locked_version": null
+    },
+    "warnings": [],
+    "selection": null,
     "code": "run_submit_unconfirmed",
     "idempotency_key": "idem-run-20261204-001"
   },

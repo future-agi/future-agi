@@ -677,6 +677,26 @@ export const LIVE_VIEW_FIXTURES = {
       "The scheduler was unavailable before your run started. Nothing was charged.",
   },
   runSubmitUnconfirmed202: {
+    environment_id: LIVE_VIEW_IDS.environmentId,
+    job_id: "99999999-9999-4999-8999-999999999999",
+    run_id: "99999999-9999-4999-8999-999999999998",
+    run_test_id: LIVE_VIEW_IDS.runTestId,
+    test_execution_id: LIVE_VIEW_IDS.testExecutionId,
+    scenario_count: 4,
+    trials: 1,
+    total_calls: 4,
+    state: "queued",
+    stage: "queued",
+    max_credits: null,
+    versions: {
+      agent: { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", label: "v4" },
+      environment: { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2", label: "v2" },
+      suite: { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3", label: "v7" },
+      split: null,
+      locked_version: null,
+    },
+    warnings: [],
+    selection: null,
     code: "run_submit_unconfirmed",
     idempotency_key: LIVE_VIEW_IDS.idempotencyKey,
   },
@@ -1071,7 +1091,8 @@ export function createLiveViewHandlers(overrides = {}) {
             LIVE_VIEW_IDS.idempotencyKey;
           return HttpResponse.json(
             {
-              code: "run_submit_unconfirmed",
+              ...LIVE_VIEW_FIXTURES.runSubmitUnconfirmed202,
+              versions: runPlan.versions,
               idempotency_key: idempotencyKey,
             },
             { status: 202 },

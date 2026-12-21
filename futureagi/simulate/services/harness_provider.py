@@ -6846,6 +6846,7 @@ class HostedHarnessProvider:
             if child is None or _marked_scheduler_unavailable(child):
                 return _scheduler_unavailable_response()
 
+        unconfirmed: dict[str, str] = {}
         if _should_dispatch_run_replay(created, requeued, child):
             retry_cfg = child.payload["retry"]
             try:
@@ -6882,22 +6883,13 @@ class HostedHarnessProvider:
                                 ),
                                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
                             )
-                    return Response(
-                        {
-                            "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
-                            "idempotency_key": idempotency_key,
-                            "environment_id": str(environment.id),
-                            "run_test_id": (
-                                str(child.run_test_id) if child.run_test_id else None
-                            ),
-                            "test_execution_id": (
-                                str(child.test_execution_id)
-                                if child.test_execution_id
-                                else None
-                            ),
-                        },
-                        status=status.HTTP_202_ACCEPTED,
-                    )
+                    # The rows are committed and the workflow may already be
+                    # running: answer with the full created-run body, flagged so the
+                    # client confirms it by idempotency key.
+                    unconfirmed = {
+                        "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
+                        "idempotency_key": idempotency_key,
+                    }
 
         manifest = list(
             (child.payload.get("metadata") or {}).get("execution_manifest") or []
@@ -6927,6 +6919,7 @@ class HostedHarnessProvider:
                     )
                 ),
                 **created_run(environment, child, hidden=hidden),
+                **unconfirmed,
             },
             status=status.HTTP_202_ACCEPTED,
         )
