@@ -1282,7 +1282,9 @@ class TestFailedScenarioCellsEnd:
             generated=generated,
         )
 
-        for column, values in zip(new_columns, (["warm", "dry"], ["en", "fr"])):
+        for column, values in zip(
+            new_columns, (["warm", "dry"], ["en", "fr"]), strict=True
+        ):
             by_row = {
                 str(c.row_id): (c.status, c.value)
                 for c in Cell.objects.filter(column=column)
