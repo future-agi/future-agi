@@ -256,10 +256,19 @@ export default function AgentVoiceForm() {
   const outboundLocked = selectedProvider === "others";
 
   useEffect(() => {
-    if (observabilityEnabled && !canEnableObservability) {
+    if (
+      observabilityEnabled &&
+      (!apiKey || !assistantId || voiceProviderImportUnavailable)
+    ) {
       setValue("observabilityEnabled", false);
     }
-  }, [canEnableObservability, observabilityEnabled, setValue]);
+  }, [
+    apiKey,
+    assistantId,
+    observabilityEnabled,
+    setValue,
+    voiceProviderImportUnavailable,
+  ]);
 
   // Cleanup debounce timeout on unmount
   useEffect(() => {

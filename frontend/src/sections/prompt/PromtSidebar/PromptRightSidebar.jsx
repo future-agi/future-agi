@@ -8,7 +8,6 @@ import { enqueueSnackbar } from "notistack";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
 
-import GeneratePrompt from "../PromptDrawer/GeneratePrompt";
 import ImprovePromptDrawer from "../NewPrompt/ImprovePrompt/ImprovePrompt";
 import logger from "src/utils/logger";
 import SideDrawer from "src/components/side-drawer";
@@ -303,12 +302,6 @@ const PromptRightSidebar = () => {
           },
         }}
       >
-        <GeneratePrompt
-          open={open}
-          onClose={handleClose}
-          onApply={handleApply}
-          setIsDirty={handleSetIsDirty}
-        />
       </SideDrawer>
       <ConfirmDialog
         content="Are you sure you want to proceed?"

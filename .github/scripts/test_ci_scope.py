@@ -2013,6 +2013,7 @@ class CandidateScope(unittest.TestCase):
             "attachment-schema-isolated",
             "collection",
             "terminal-parity",
+            "owned-session",
             "saml-multiworker",
             "migrated-database",
             "agentic-eval",
@@ -2154,6 +2155,7 @@ class CandidateScope(unittest.TestCase):
             "attachment-schema-isolated",
             "collection",
             "terminal-parity",
+            "owned-session",
             "saml-multiworker",
             "migrated-database",
             "agentic-eval",
@@ -2213,8 +2215,8 @@ class CandidateScope(unittest.TestCase):
             "gce-result": {"result": "skipped"},
             "gce-rerun": {"result": "skipped"},
         }
-        for job in ("plan", "test", "collection", "terminal-parity", "saml-multiworker",
-                    "migrated-database", "agentic-eval", "slim-smoke"):
+        for job in ("plan", "test", "collection", "terminal-parity", "owned-session",
+                    "saml-multiworker", "migrated-database", "agentic-eval", "slim-smoke"):
             needs[job] = {"result": "success"}
         # The isolated attachment schema leg runs with the backend suite,
         # Metrics or not, so the aggregate requires it too.
@@ -2228,7 +2230,7 @@ class CandidateScope(unittest.TestCase):
 
         self.assertTrue(accepts(needs))
         # Any leg or job that ran and failed is still red.
-        for job in ("test", "collection", "terminal-parity", "agentic-eval"):
+        for job in ("test", "collection", "terminal-parity", "owned-session", "agentic-eval"):
             with self.subTest(failed=job):
                 self.assertFalse(accepts({**needs, job: {"result": "failure"}}))
         self.assertFalse(accepts({**needs, "attachment-schema-isolated": {"result": "failure"}}))
@@ -2236,8 +2238,8 @@ class CandidateScope(unittest.TestCase):
         outputs = {**needs["changes"]["outputs"], "backend": "false", "metrics": "true",
                    "shards": json.dumps({"include": []})}
         skipped = {**needs, "changes": {**needs["changes"], "outputs": outputs}}
-        for job in ("plan", "test", "collection", "terminal-parity", "saml-multiworker",
-                    "migrated-database", "agentic-eval", "slim-smoke"):
+        for job in ("plan", "test", "collection", "terminal-parity", "owned-session",
+                    "saml-multiworker", "migrated-database", "agentic-eval", "slim-smoke"):
             skipped[job] = {"result": "skipped"}
         skipped["attachment-schema-isolated"] = {"result": "skipped"}
         self.assertFalse(accepts(skipped))

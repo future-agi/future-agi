@@ -1,3 +1,5 @@
+import { sanitizeRichTextHtml } from "src/utils/richTextHtml";
+
 import {
   Box,
   Button,
@@ -27,7 +29,6 @@ import { useController, useWatch } from "react-hook-form";
 import { getRandomId } from "src/utils/utils";
 import { ConfirmDialog } from "src/components/custom-dialog";
 
-import GeneratePrompt from "../PromptDrawer/GeneratePrompt";
 
 import UploadedImageViewer from "./UploadedImageViewer";
 import GeneratePromptBolt from "./GeneratePromptBolt";
@@ -39,10 +40,10 @@ const Delta = Quill.import("delta");
 Quill.register("formats/customImage", CustomImageBlot);
 Quill.register("formats/generatePrompt", GeneratePromptBolt);
 
-function parseHtmlToBlocks(htmlString) {
+export function parseHtmlToBlocks(htmlString) {
   // Use DOMParser instead of creating element in document
   const parser = new DOMParser();
-  const doc = parser.parseFromString(htmlString, "text/html");
+  const doc = parser.parseFromString(sanitizeRichTextHtml(htmlString), "text/html");
   const nodes = Array.from(doc.body.childNodes);
 
   const blocks = [];
@@ -377,7 +378,7 @@ const InputPromptBoxV3 = ({
       setGeneratePromptVisibility(quill);
       applyFormatting(quill);
     }
-    const text = quillRef.current.getSemanticHTML();
+    const text = sanitizeRichTextHtml(quillRef.current.getSemanticHTML());
     const blocks = parseHtmlToBlocks(text);
     contentField.onChange(blocks);
     if (source === "user") {
@@ -585,19 +586,6 @@ const InputPromptBoxV3 = ({
           },
         }}
       >
-        <GeneratePrompt
-          open={generatePromptOpen}
-          onClose={handleClose}
-          onApply={(newContent) => {
-            quillRef.current.setContents(
-              new Delta().insert(newContent),
-              "user",
-            );
-            setGeneratePromptVisibility(quillRef.current);
-            setGeneratePromptOpen(false);
-          }}
-          setIsDirty={handleSetIsDirty}
-        />
         <ConfirmDialog
           content="Are you sure you want to proceed?"
           action={
