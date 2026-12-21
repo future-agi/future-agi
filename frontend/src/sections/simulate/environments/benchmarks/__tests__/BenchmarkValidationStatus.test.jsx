@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "src/utils/test-utils";
 import ReadyToRunSection from "../../workspace/run/readiness/ReadyToRunSection";
 import { readinessView } from "../../workspace/run/readiness/readinessView";
+import ScenarioDrawer from "../../workspace/scenarios/ScenarioDrawer";
 import ScenarioDrawerSummary from "../../workspace/scenarios/ScenarioDrawerSummary";
 import ScenarioTable from "../../workspace/scenarios/ScenarioTable";
 
@@ -109,5 +110,41 @@ describe("Benchmark-imported validation status", () => {
 
     rerender(<ScenarioTable {...commonProps} isBenchmark={false} />);
     expect(screen.getByTestId("lifecycle-mark")).toBeInTheDocument();
+  });
+
+  it("hides the proof state and Validate in ScenarioDrawer for benchmark tasks and keeps them for authored scenarios", () => {
+    const draftRow = {
+      id: "row-1",
+      scenarioKey: "refund_task",
+      name: "Refund task",
+      subTasks: [],
+      lifecycle: {
+        state: "draft",
+        reason: "not_validated",
+        must_pass: false,
+        negative_controls: [],
+        sources: [],
+      },
+    };
+    const drawer = (isBenchmark) => (
+      <ScenarioDrawer
+        envId="env-1"
+        row={draftRow}
+        isBenchmark={isBenchmark}
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+      />
+    );
+
+    const { unmount } = renderWithQuery(drawer(true));
+    expect(screen.getByText("Graded by the benchmark")).toBeInTheDocument();
+    expect(screen.queryByTestId("lifecycle-section")).toBeNull();
+    expect(screen.queryByTestId("lifecycle-actions")).toBeNull();
+    expect(screen.queryByText("Not proved")).not.toBeInTheDocument();
+    unmount();
+
+    renderWithQuery(drawer(false));
+    expect(screen.getByTestId("lifecycle-section")).toBeInTheDocument();
+    expect(screen.getByTestId("lifecycle-actions")).toBeInTheDocument();
   });
 });

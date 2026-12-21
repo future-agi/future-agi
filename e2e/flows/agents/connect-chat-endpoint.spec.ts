@@ -1,6 +1,14 @@
 import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { flowAnnotation } from '../../lib/flow-meta';
 
+// When agent reading is off (Standalone leaves HARNESS_AGENT_READING_ENABLED unset),
+// useConnectAgentPath() routes Agents › New agent › Connect agents to Build environment
+// (?tab=build) instead of /dashboard/agents/connect, the page this flow drives.
+test.skip(
+  process.env.E2E_STACK === 'standalone',
+  'Agents › Connect routes to /dashboard/agents/connect only when agent reading is enabled on the distributed stack',
+);
+
 // frontend/src/utils/axios.js agentDefinitions.create, posted by PlatformConnectFlow.jsx.
 const CREATE_PATH = '/simulate/agent-definitions/create/';
 // frontend/src/sections/simulate/environments/buildDrawer/buildDrawerCatalog.js TABS and the

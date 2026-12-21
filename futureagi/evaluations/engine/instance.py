@@ -75,6 +75,9 @@ _RUNTIME_ALLOWED_KEYS = {
         "reverse_output",
         "knowledge_base_id",
         "knowledge_bases",
+        # Judge generation params (temperature / max_tokens); validated and
+        # applied by CustomPromptEvaluator, ignored for built-in judges.
+        "model_params",
     },
 }
 
@@ -676,6 +679,13 @@ def prepare_eval_config(
 
     eval_type_id = eval_template.config.get("eval_type_id", "")
 
+    # Trace-derived deterministic evaluator needs no LLM configuration.
+    if eval_type_id == "ToolCallErrorRecovery":
+        criteria = criteria_override
+        if criteria is None:
+            criteria = config.pop("criteria", None)
+        return {}, criteria
+
     # CustomCodeEval — only needs the code string
     if eval_type_id == "CustomCodeEval":
         config = {
@@ -1083,6 +1093,15 @@ def create_eval_instance(
             )
         else:
             effective_template = eval_template
+
+    # Trace-derived deterministic evaluator does not use model dispatch.
+    if (eval_template.config or {}).get("eval_type_id") == "ToolCallErrorRecovery":
+        config, criteria = prepare_eval_config(
+            eval_template=eval_template,
+            config=config,
+        )
+        config, criteria = apply_version_overrides(config, resolved_version, criteria)
+        return eval_class(), criteria
 
     from tfc.ee_gates import is_jev_model
 
