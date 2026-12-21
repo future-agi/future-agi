@@ -405,7 +405,7 @@ def is_corpus_suite(suite: Any) -> bool:
         return False
     projected_source = getattr(suite, "_suite_source", None)
     if projected_source is not None:
-        return projected_source == CORPUS_SOURCE
+        return bool(projected_source == CORPUS_SOURCE)
     return is_corpus_manifest(getattr(suite, "manifest", None))
 
 
@@ -1139,8 +1139,9 @@ def read_grant(
             or os.getenv("RL_CORPUS_PREFIX", "")
             or ""
         ).strip()
-        if not prefix and getattr(suite, "name", ""):
-            prefix = f"rl-catalog/{str(suite.name).strip()}"
+        suite_name = str(getattr(suite, "name", None) or "").strip()
+        if not prefix and suite_name:
+            prefix = f"rl-catalog/{suite_name}"
 
         shard_paths: set[str] = set()
         for shard in corpus_doc.get("shards") or []:

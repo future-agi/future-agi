@@ -798,6 +798,7 @@ def receipt_reward(
         return 0.0, None
     return reward(outcome, policy_calls, reward_definition)
 
+
 def _provenance(run: HostedHarnessJob, task: str) -> dict[str, Any]:
     """What was scored: the locked environment and suite versions, by content hash."""
     lock = _locked(run)

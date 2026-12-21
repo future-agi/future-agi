@@ -72,5 +72,5 @@ class HarnessCorpusSourceSummarySerializer(serializers.Serializer):
 class HarnessCorpusRegisterResponseSerializer(serializers.Serializer):
     environment = HarnessCorpusReleaseRefSerializer()
     suite = HarnessCorpusReleaseRefSerializer()
-    source = HarnessCorpusSourceSummarySerializer()
+    source = HarnessCorpusSourceSummarySerializer()  # type: ignore[assignment]
     env_name = serializers.CharField()

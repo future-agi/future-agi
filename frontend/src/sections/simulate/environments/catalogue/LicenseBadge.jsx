@@ -89,12 +89,7 @@ export default function LicenseBadge({
           color={hosted ? "success" : "warning"}
           variant="outlined"
           label={label}
-          sx={{
-            height: 20,
-            fontSize: 11,
-            fontWeight: 600,
-            "& .MuiChip-label": { px: 0.75 },
-          }}
+          sx={{ "& .MuiChip-label": { px: 0.75 } }}
         />
         <Typography
           component="span"

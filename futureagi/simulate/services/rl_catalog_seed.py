@@ -347,7 +347,9 @@ def load_catalog_manifest(
             raise CatalogSeedError(
                 f"{path.name}: download_url must be an https:// URL ending in /"
             )
-    entries = document.get("bundles") if "bundles" in document else document.get("entries")
+    entries = (
+        document.get("bundles") if "bundles" in document else document.get("entries")
+    )
     if not isinstance(entries, list):
         raise CatalogSeedError(f"{path.name} must contain a list of entries")
     seen: set[str] = set()
@@ -618,7 +620,9 @@ def _bundle_staged(
     if not target_bucket:
         raise CatalogSeedError("catalog_bucket_unconfigured")
     client = storage_client if storage_client is not None else get_storage_client()
-    return _object_exists(client, target_bucket, _staging_marker_key(name, suite_digest))
+    return _object_exists(
+        client, target_bucket, _staging_marker_key(name, suite_digest)
+    )
 
 
 def _needs_corpus_registration(
@@ -978,9 +982,7 @@ def seed_rl_catalog(
                                 )
                             except UNREACHABLE as exc:
                                 fetch_reason = str(exc) or type(exc).__name__
-                                unreachable = (
-                                    f"the download host was unreachable ({fetch_reason})"
-                                )
+                                unreachable = f"the download host was unreachable ({fetch_reason})"
                                 bundle_error = unreachable
                             else:
                                 if (
@@ -1022,7 +1024,9 @@ def seed_rl_catalog(
                 if isinstance(exc, HostedHarnessError)
                 else str(exc) or type(exc).__name__
             )
-            logger.warning("rl_catalog_entry_not_seeded", name=entry_label, error=reason)
+            logger.warning(
+                "rl_catalog_entry_not_seeded", name=entry_label, error=reason
+            )
             seeded.failed[entry_label] = reason
 
     if prune_stale and not dry_run and only_set is None:
@@ -1031,7 +1035,9 @@ def seed_rl_catalog(
     return seeded
 
 
-def serialize_catalog_metadata(entry: Mapping[str, Any] | RlCatalogEntry) -> dict[str, Any]:
+def serialize_catalog_metadata(
+    entry: Mapping[str, Any] | RlCatalogEntry,
+) -> dict[str, Any]:
     """Build the standard read-only catalog metadata dict for API responses."""
     if isinstance(entry, RlCatalogEntry):
         spdx = entry.spdx
@@ -1075,7 +1081,9 @@ def _manifest_entries_by_name() -> dict[str, dict[str, Any]]:
     return out
 
 
-def catalog_metadata_index() -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+def catalog_metadata_index() -> tuple[
+    dict[str, dict[str, Any]], dict[str, dict[str, Any]]
+]:
     """Return read-only ``(by_name, by_suite_digest)`` metadata maps (zero DB writes).
 
     Reads from ``RlCatalogEntry`` first; falls back to the pinned manifest for any

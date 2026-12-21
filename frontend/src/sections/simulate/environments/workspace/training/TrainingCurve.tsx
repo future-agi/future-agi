@@ -197,7 +197,6 @@ export default function TrainingCurve({
                       borderColor: "divider",
                       borderRadius: 1,
                       p: 1.25,
-                      boxShadow: 3,
                       fontSize: 12,
                     }}
                   >

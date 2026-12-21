@@ -81,7 +81,14 @@ def test_no_retired_placeholder_license_hashes_in_platform_simulate() -> None:
             continue
         if any(part in skip_dirs for part in path.parts):
             continue
-        if path.suffix.lower() not in {".py", ".json", ".yaml", ".yml", ".toml", ".txt"}:
+        if path.suffix.lower() not in {
+            ".py",
+            ".json",
+            ".yaml",
+            ".yml",
+            ".toml",
+            ".txt",
+        }:
             continue
         content = path.read_text(encoding="utf-8", errors="ignore")
         for needle in forbidden_hashes | forbidden_strings:

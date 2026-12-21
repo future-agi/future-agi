@@ -94,7 +94,9 @@ def _sample_catalog_entry(**overrides: object) -> dict[str, object]:
 # --- P2-Q: First-class coming_soon AccessStatus ---------------------------------------------
 
 
-def test_coming_soon_access_status_not_coerced_to_available_and_preserves_note() -> None:
+def test_coming_soon_access_status_not_coerced_to_available_and_preserves_note() -> (
+    None
+):
     raw = _sample_catalog_entry()
     spec = public_benchmarks._spec_from_catalog_entry(raw)
 
@@ -137,7 +139,9 @@ def test_coming_soon_benchmark_is_not_importable_as_available() -> None:
 # --- Pinned manifest & legal gate -----------------------------------------------------------
 
 
-def test_pinned_manifest_has_15_hosted_4_byo_canonical_hashes_and_no_12m_claim() -> None:
+def test_pinned_manifest_has_15_hosted_4_byo_canonical_hashes_and_no_12m_claim() -> (
+    None
+):
     raw_text = MANIFEST_PATH.read_text(encoding="utf-8")
     assert "12,172,041" not in raw_text
     assert "12172041" not in raw_text
@@ -157,7 +161,9 @@ def test_pinned_manifest_has_15_hosted_4_byo_canonical_hashes_and_no_12m_claim()
         if validated["commercial_use"]:
             hosted_names.add(validated["name"])
             assert validated["spdx"] in rl_catalog_seed.HOSTABLE_CORPUS_LICENSES
-            assert validated["license_text_sha256"] == canonical_hashes[validated["spdx"]]
+            assert (
+                validated["license_text_sha256"] == canonical_hashes[validated["spdx"]]
+            )
             if validated["backed_task_count"] > 0:
                 assert validated["environment_digest"].startswith("sha256:")
                 assert validated["suite_digest"].startswith("sha256:")
@@ -196,7 +202,9 @@ def test_legal_gate_refuses_non_hostable_license_as_commercial_hosted(
         "upstream_total_tasks": 100,
         "split_counts": {"train": 80, "test": 20},
     }
-    with pytest.raises(rl_catalog_seed.CatalogSeedError, match="HOSTABLE_CORPUS_LICENSES"):
+    with pytest.raises(
+        rl_catalog_seed.CatalogSeedError, match="HOSTABLE_CORPUS_LICENSES"
+    ):
         rl_catalog_seed.validate_catalog_entry(
             bad_entry, canonical_hashes=canonical_hashes
         )
@@ -232,7 +240,12 @@ def test_hosted_entry_with_backed_tasks_requires_digests_and_sealed_at() -> None
     }
     with pytest.raises(rl_catalog_seed.CatalogSeedError, match="environment_digest"):
         rl_catalog_seed.validate_catalog_entry(
-            {**base, "environment_digest": "", "suite_digest": "", "sealed_at": "2026-12-16T20:00:00Z"},
+            {
+                **base,
+                "environment_digest": "",
+                "suite_digest": "",
+                "sealed_at": "2026-12-16T20:00:00Z",
+            },
             canonical_hashes=canonical_hashes,
         )
     with pytest.raises(rl_catalog_seed.CatalogSeedError, match="sealed_at"):
@@ -245,7 +258,9 @@ def test_hosted_entry_with_backed_tasks_requires_digests_and_sealed_at() -> None
             },
             canonical_hashes=canonical_hashes,
         )
-    with pytest.raises(rl_catalog_seed.CatalogSeedError, match="offline synthetic fixtures"):
+    with pytest.raises(
+        rl_catalog_seed.CatalogSeedError, match="offline synthetic fixtures"
+    ):
         rl_catalog_seed.validate_catalog_entry(
             {
                 **base,
@@ -408,20 +423,28 @@ def test_migration_0206_is_create_model_only_and_single_simulate_leaf() -> None:
                 for stmt in node.body:
                     if isinstance(stmt, ast.Assign):
                         for target in stmt.targets:
-                            if isinstance(target, ast.Name) and target.id == "dependencies":
+                            if (
+                                isinstance(target, ast.Name)
+                                and target.id == "dependencies"
+                            ):
                                 if isinstance(stmt.value, (ast.List, ast.Tuple)):
                                     for elt in stmt.value.elts:
                                         if (
                                             isinstance(elt, ast.Tuple)
                                             and len(elt.elts) == 2
-                                            and all(isinstance(c, ast.Constant) for c in elt.elts)
+                                            and all(
+                                                isinstance(c, ast.Constant)
+                                                for c in elt.elts
+                                            )
                                         ):
                                             app_label = str(elt.elts[0].value)
                                             mig_name = str(elt.elts[1].value)
                                             if app_label == "simulate":
                                                 depended_on.add(mig_name)
                                             if path.stem == "0206_rlcatalogentry":
-                                                deps_of_0206.append((app_label, mig_name))
+                                                deps_of_0206.append(
+                                                    (app_label, mig_name)
+                                                )
                             if (
                                 path.stem == "0206_rlcatalogentry"
                                 and isinstance(target, ast.Name)
@@ -528,9 +551,7 @@ def test_registered_checks_all_persisted_fields() -> None:
     fake_qs.exists.return_value = True
     fake_suite = SimpleNamespace(pk="suite-uuid-1")
     with (
-        patch.object(
-            rl_catalog_seed, "_resolve_system_suite", return_value=fake_suite
-        ),
+        patch.object(rl_catalog_seed, "_resolve_system_suite", return_value=fake_suite),
         patch.object(
             rl_catalog_seed.RlCatalogEntry.objects,
             "filter",
@@ -913,7 +934,9 @@ def test_seed_rl_catalog_download_bundles_idempotency_isolation_and_unreachable(
     fleurs_suite_digest = "sha256:" + "2" * 64
     fleurs_archive = _build_tar_gz(
         {
-            "environment/release.json": json.dumps({"digest": fleurs_env_digest}).encode(),
+            "environment/release.json": json.dumps(
+                {"digest": fleurs_env_digest}
+            ).encode(),
             "suite/suite.json": json.dumps(
                 {"source": "corpus", "digest": fleurs_suite_digest}
             ).encode(),
@@ -941,7 +964,9 @@ def test_seed_rl_catalog_download_bundles_idempotency_isolation_and_unreachable(
     wordle_suite_digest = "sha256:" + "4" * 64
     wordle_archive = _build_tar_gz(
         {
-            "environment/release.json": json.dumps({"digest": wordle_env_digest}).encode(),
+            "environment/release.json": json.dumps(
+                {"digest": wordle_env_digest}
+            ).encode(),
             "suite/suite.json": json.dumps(
                 {"source": "bench", "digest": wordle_suite_digest}
             ).encode(),
@@ -1128,8 +1153,7 @@ def test_seed_rl_catalog_download_bundles_idempotency_isolation_and_unreachable(
         ) in fake_storage.objects
         # BYO entry must never upload anything
         assert not any(
-            key.startswith("rl-catalog/nayana_ocr/")
-            for _, key in fake_storage.objects
+            key.startswith("rl-catalog/nayana_ocr/") for _, key in fake_storage.objects
         )
 
         # Run 2: already staged -> ZERO downloads & ZERO storage puts for fleurs_asr & wordle
@@ -1459,7 +1483,9 @@ def test_stage_bundle_corpus_source_gate_mirror_recovery_and_db_reset_reregister
     fleurs_suite_digest = "sha256:" + "2" * 64
     fleurs_archive = _build_tar_gz(
         {
-            "environment/release.json": json.dumps({"digest": fleurs_env_digest}).encode(),
+            "environment/release.json": json.dumps(
+                {"digest": fleurs_env_digest}
+            ).encode(),
             "suite/suite.json": json.dumps(
                 {"source": "corpus", "digest": fleurs_suite_digest}
             ).encode(),
@@ -1485,7 +1511,9 @@ def test_stage_bundle_corpus_source_gate_mirror_recovery_and_db_reset_reregister
     sarvam_suite_digest = "sha256:" + "4" * 64
     sarvam_archive = _build_tar_gz(
         {
-            "environment/release.json": json.dumps({"digest": sarvam_env_digest}).encode(),
+            "environment/release.json": json.dumps(
+                {"digest": sarvam_env_digest}
+            ).encode(),
             "suite/suite.json": json.dumps(
                 {"source": "corpus", "digest": sarvam_suite_digest}
             ).encode(),
@@ -1512,7 +1540,9 @@ def test_stage_bundle_corpus_source_gate_mirror_recovery_and_db_reset_reregister
     wordle_suite_digest = "sha256:" + "6" * 64
     wordle_archive = _build_tar_gz(
         {
-            "environment/release.json": json.dumps({"digest": wordle_env_digest}).encode(),
+            "environment/release.json": json.dumps(
+                {"digest": wordle_env_digest}
+            ).encode(),
             "suite/suite.json": json.dumps(
                 {"source": "benchmark_bundle", "digest": wordle_suite_digest}
             ).encode(),
@@ -1598,7 +1628,9 @@ def test_stage_bundle_corpus_source_gate_mirror_recovery_and_db_reset_reregister
         env_doc = json.loads((env_dir / "release.json").read_text(encoding="utf-8"))
         suite_doc = json.loads((suite_dir / "suite.json").read_text(encoding="utf-8"))
         env_obj = SimpleNamespace(digest=env_doc["digest"])
-        suite_obj = SimpleNamespace(pk=f"pk-{suite_doc['digest'][-4:]}", digest=suite_doc["digest"])
+        suite_obj = SimpleNamespace(
+            pk=f"pk-{suite_doc['digest'][-4:]}", digest=suite_doc["digest"]
+        )
         registered_suites[suite_doc["digest"]] = suite_obj
         return env_obj, suite_obj
 
@@ -1622,7 +1654,9 @@ def test_stage_bundle_corpus_source_gate_mirror_recovery_and_db_reset_reregister
 
     with (
         patch.object(rl_catalog_seed, "ensure_bucket"),
-        patch.object(rl_catalog_seed, "_resolve_system_suite", side_effect=fake_resolve_suite),
+        patch.object(
+            rl_catalog_seed, "_resolve_system_suite", side_effect=fake_resolve_suite
+        ),
         patch.object(rl_catalog_seed, "registered", side_effect=fake_registered),
         patch.object(rl_catalog_seed, "_upsert_entry", side_effect=fake_upsert),
         patch.object(rl_catalog_seed.transaction, "atomic"),
@@ -1648,7 +1682,10 @@ def test_stage_bundle_corpus_source_gate_mirror_recovery_and_db_reset_reregister
         assert first.registered == ["fleurs_asr", "sarvam_indic_ocr", "wordle"]
         assert first.locked == ["fleurs_asr"]
         assert locked_suites == [fleurs_suite_digest]
-        assert ("test-bucket", "rl-catalog/sarvam_indic_ocr/shards/test_0.sqlite.gz") in storage.objects
+        assert (
+            "test-bucket",
+            "rl-catalog/sarvam_indic_ocr/shards/test_0.sqlite.gz",
+        ) in storage.objects
         assert stored_rows["sarvam_indic_ocr"]["suite_id"] is None
         assert any(
             call.args and call.args[0] == "rl_catalog_corpus_sources_missing"
@@ -1691,7 +1728,9 @@ def test_stage_bundle_corpus_source_gate_mirror_recovery_and_db_reset_reregister
         assert len(storage.put_calls) == puts_before_reset
 
         # Run 4 (mirror sarvam_test.parquet into bucket): sarvam_indic_ocr now registers & locks!
-        storage.objects[("test-bucket", "rl-catalog/sarvam_indic_ocr/sarvam_test.parquet")] = (
+        storage.objects[
+            ("test-bucket", "rl-catalog/sarvam_indic_ocr/sarvam_test.parquet")
+        ] = (
             b"PAR1-body-PAR1",
             "application/octet-stream",
         )
@@ -1711,7 +1750,10 @@ def test_stage_bundle_corpus_source_gate_mirror_recovery_and_db_reset_reregister
         new_puts = storage.put_calls[len(puts_before_mirror) :]
         # Only marker updated; shard was NOT re-uploaded
         assert new_puts == [
-            ("test-bucket", f"rl-catalog/sarvam_indic_ocr/.staged.{sarvam_suite_digest}.json")
+            (
+                "test-bucket",
+                f"rl-catalog/sarvam_indic_ocr/.staged.{sarvam_suite_digest}.json",
+            )
         ]
 
 
@@ -1725,14 +1767,18 @@ def test_storage_oserror_does_not_short_circuit_subsequent_downloads(
     arch1 = _build_tar_gz(
         {
             "environment/release.json": json.dumps({"digest": env1}).encode(),
-            "suite/suite.json": json.dumps({"source": "benchmark_bundle", "digest": suite1}).encode(),
+            "suite/suite.json": json.dumps(
+                {"source": "benchmark_bundle", "digest": suite1}
+            ).encode(),
             "shards/a.json": b"{}",
         }
     )
     arch2 = _build_tar_gz(
         {
             "environment/release.json": json.dumps({"digest": env2}).encode(),
-            "suite/suite.json": json.dumps({"source": "benchmark_bundle", "digest": suite2}).encode(),
+            "suite/suite.json": json.dumps(
+                {"source": "benchmark_bundle", "digest": suite2}
+            ).encode(),
             "shards/b.json": b"{}",
         }
     )
@@ -1776,7 +1822,15 @@ def test_storage_oserror_does_not_short_circuit_subsequent_downloads(
     manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
 
     class _FlakyStorage(_FakeStorageClient):
-        def put_object(self, bucket, key, stream, length, *, content_type="application/octet-stream"):
+        def put_object(
+            self,
+            bucket,
+            key,
+            stream,
+            length,
+            *,
+            content_type="application/octet-stream",
+        ):
             if key.startswith("rl-catalog/wordle/"):
                 raise OSError("MinIO connection reset")
             super().put_object(bucket, key, stream, length, content_type=content_type)
@@ -1801,7 +1855,9 @@ def test_storage_oserror_does_not_short_circuit_subsequent_downloads(
         patch.object(
             rl_catalog_seed,
             "_upsert_entry",
-            side_effect=lambda v: (stored_rows.__setitem__(v["name"], dict(v)), False)[1],
+            side_effect=lambda v: (stored_rows.__setitem__(v["name"], dict(v)), False)[
+                1
+            ],
         ),
     ):
         result = rl_catalog_seed.seed_rl_catalog(

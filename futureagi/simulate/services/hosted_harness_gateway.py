@@ -7241,7 +7241,7 @@ def _cli_harness_egress_policy(
     platform_host: str | None,
     secrets_map: Mapping[str, str],
     egress_unrestricted: bool,
-) -> tuple[list[str], set[str], dict[str, str], dict[str, str]]:
+) -> tuple[set[str], set[str], dict[str, str], dict[str, str]]:
     """Enforce Track B S1-S3 egress & secret isolation for CLI harness runs:
     strict two-host allowlist (trainer + Platform), empty agent proxy allowlist,
     no simulator credentials, and fail-closed refusal when unrestricted egress is enabled.

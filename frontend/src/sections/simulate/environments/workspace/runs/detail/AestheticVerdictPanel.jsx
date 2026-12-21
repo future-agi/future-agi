@@ -62,7 +62,7 @@ export default function AestheticVerdictPanel({ aestheticVerdict }) {
         sx={{ mb: 1 }}
       >
         <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          AESTHETIC VERDICT
+          Aesthetic verdict
         </Typography>
         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
           <Chip

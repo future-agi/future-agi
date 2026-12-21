@@ -1723,20 +1723,23 @@ _COMMON_SECRET_FORBIDDEN_KEYS: frozenset[str] = frozenset(
     }
 )
 
-_DOCUMENT_GRADE_FORBIDDEN_KEYS: frozenset[str] = _COMMON_SECRET_FORBIDDEN_KEYS | frozenset(
-    {
-        "reference",
-        "reference_document",
-        "reference_text",
-        "reference_path",
-        "reference_png",
-        "secret_path",
-        "secret_paths",
-        "ground_truth",
-        "ground_truth_document",
-        "gt_document",
-        "gt_text",
-    }
+_DOCUMENT_GRADE_FORBIDDEN_KEYS: frozenset[str] = (
+    _COMMON_SECRET_FORBIDDEN_KEYS
+    | frozenset(
+        {
+            "reference",
+            "reference_document",
+            "reference_text",
+            "reference_path",
+            "reference_png",
+            "secret_path",
+            "secret_paths",
+            "ground_truth",
+            "ground_truth_document",
+            "gt_document",
+            "gt_text",
+        }
+    )
 )
 
 _PROOF_TRACE_FORBIDDEN_KEYS: frozenset[str] = _COMMON_SECRET_FORBIDDEN_KEYS | frozenset(
@@ -2043,7 +2046,9 @@ def _sanitize_geo_replay(raw: Any) -> dict[str, Any] | None:
         "pins": pins,
         "guess": guess_out,
         "truth": truth_out,
-        "distance_km": _finite_float_or_none(raw.get("distance_km")) if reveal_truth else None,
+        "distance_km": _finite_float_or_none(raw.get("distance_km"))
+        if reveal_truth
+        else None,
         "verdict": str(raw["verdict"]) if raw.get("verdict") else None,
         "country_hit": (
             bool(raw["country_hit"])
@@ -2079,14 +2084,12 @@ def _sanitize_proof_trace(raw: Any) -> dict[str, Any] | None:
     raw_kernel = stripped.get("kernel_result")
     if raw_kernel is None:
         if isinstance(stripped.get("kernel_replay_passed"), bool):
-            raw_kernel = (
-                "passed" if stripped["kernel_replay_passed"] else "failed"
-            )
+            raw_kernel = "passed" if stripped["kernel_replay_passed"] else "failed"
         elif stripped.get("outcome"):
             raw_kernel = str(stripped["outcome"])
 
-    sorry_or_axiom_outcome = (
-        stripped.get("sorry_or_axiom_outcome") or stripped.get("axiom_outcome")
+    sorry_or_axiom_outcome = stripped.get("sorry_or_axiom_outcome") or stripped.get(
+        "axiom_outcome"
     )
 
     permitted_axioms = (

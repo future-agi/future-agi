@@ -548,7 +548,7 @@ def _launch_hosted(
             if endpoint_base_url is not None
             else public_base_url(request, error_status=503)
         )
-        harnesses = list(evaluation.harnesses or [])
+        harnesses = list(getattr(evaluation, "harnesses", None) or [])
         run_trials = (
             evaluation.trials * len(harnesses) if harnesses else evaluation.trials
         )
@@ -888,7 +888,7 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
     )
 
     counts = Counts()
-    harnesses = list(evaluation.harnesses or [])
+    harnesses = list(getattr(evaluation, "harnesses", None) or [])
     per_task_trials = (
         evaluation.trials * len(harnesses) if harnesses else evaluation.trials
     )
@@ -1198,7 +1198,7 @@ def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
     running, waiting = _in_flight_of(evaluation)
     min_coverage = int(settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT)
     coverage_too_low = counts.graded * 100 < total * min_coverage
-    harnesses = list(evaluation.harnesses or [])
+    harnesses = list(getattr(evaluation, "harnesses", None) or [])
     terminal = evaluation.state in _TERMINAL_STATES
     per_harness_out: dict[str, dict[str, Any]] | None = None
     if harnesses:

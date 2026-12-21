@@ -103,7 +103,7 @@ class UiTarget:
     env_name: str
     target_key: str
     run_target_key: str
-    roster: Mapping[str, str]
+    roster: Mapping[str, str] | rl_sessions._CorpusRosterProtocol
     playable: Any = None
     ready_sessions: Any = None
 
@@ -501,9 +501,7 @@ def catalog_metadata_for_target(target: UiTarget) -> dict[str, Any]:
     suite_digest = getattr(suite, "digest", None) or None
     is_system = suite is not None and getattr(suite, "organization_id", None) is None
     candidate_name = (
-        (getattr(suite, "name", None) or target.env_name or None)
-        if is_system
-        else None
+        (getattr(suite, "name", None) or target.env_name or None) if is_system else None
     )
     meta = rl_catalog_seed.lookup_catalog_metadata(
         name=candidate_name,

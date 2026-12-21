@@ -391,6 +391,10 @@ class _CorpusRosterProtocol(Protocol):
 
     def counts(self) -> dict[str, int]: ...
 
+    def get(self, key: str, default: str | None = None) -> str | None: ...
+
+    def values(self) -> Iterable[str]: ...
+
 
 @dataclass(frozen=True)
 class Playable:
@@ -1166,7 +1170,9 @@ def require_train_split(split: object) -> None:
         raise _refuse("invalid_split", "Invalid split", 400)
 
 
-def require_train_task(roster: Mapping[str, str], task_spec: object) -> None:
+def require_train_task(
+    roster: Mapping[str, str] | _CorpusRosterProtocol, task_spec: object
+) -> None:
     """A handle in the lock's train split; a test handle is refused as its split is."""
     split = roster.get(str(task_spec))
     if split == TaskSplit.TEST:
@@ -3972,7 +3978,10 @@ def _extract_media_digests(
         if not isinstance(block, Mapping):
             continue
         block_type = block.get("type")
-        detail = block.get("detail") if isinstance(block.get("detail"), Mapping) else {}
+        raw_detail = block.get("detail")
+        detail: Mapping[str, Any] = (
+            raw_detail if isinstance(raw_detail, Mapping) else {}
+        )
         if block_type == "image":
             mime = str(block.get("mimeType") or block.get("mime_type") or "")
             sha = detail.get("sha256") or block.get("frame_sha256") or ""
@@ -4496,9 +4505,7 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             if session.weighted_reward and session.test_evaluation_id is None:
                 wr = grading.get(WEIGHTED_REWARD_KEY)
                 if not isinstance(wr, Mapping) or wr.get("value") is None:
-                    reason = (
-                        wr.get("reason") if isinstance(wr, Mapping) else "missing"
-                    )
+                    reason = wr.get("reason") if isinstance(wr, Mapping) else "missing"
                     if reason != "ungraded":
                         logger.warning(
                             "rl_weighted_reward_unavailable",

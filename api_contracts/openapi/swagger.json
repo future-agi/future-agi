@@ -123703,63 +123703,26 @@
         "/simulate/scenarios/get-columns/": {
             "get": {
                 "operationId": "simulate_scenarios_get-columns_list",
-                "summary": "List scenarios",
-                "description": "Returns a paginated list of scenarios for the user's organization.",
+                "summary": "Get multi-dataset column configs",
+                "description": "Returns column configurations for multiple scenarios.",
                 "parameters": [
                     {
-                        "name": "search",
+                        "name": "scenarios",
                         "in": "query",
-                        "required": false,
+                        "description": "JSON array of scenario UUIDs",
+                        "required": true,
                         "type": "string",
-                        "default": ""
-                    },
-                    {
-                        "name": "agent_definition_id",
-                        "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "format": "uuid",
-                        "x-nullable": true
-                    },
-                    {
-                        "name": "agent_type",
-                        "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "minLength": 1,
-                        "x-nullable": true
-                    },
-                    {
-                        "name": "page",
-                        "in": "query",
-                        "required": false,
-                        "type": "integer",
-                        "default": 1,
-                        "minimum": 1
-                    },
-                    {
-                        "name": "limit",
-                        "in": "query",
-                        "required": false,
-                        "type": "integer",
-                        "maximum": 5000,
-                        "minimum": 1
+                        "minLength": 1
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ScenarioListResponse"
+                            "$ref": "#/definitions/ScenarioMultiDatasetResponse"
                         }
                     },
-                    "404": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ScenarioErrorResponse"
-                        }
-                    },
-                    "500": {
+                    "400": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ScenarioErrorResponse"
@@ -299075,6 +299038,11 @@
                     "type": "string",
                     "maxLength": 255
                 },
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "type": "string",
+                    "maxLength": 255
+                },
                 "scenario_name": {
                     "title": "Scenario name",
                     "type": "string",
@@ -302995,6 +302963,187 @@
                         "raise_limit_to_match",
                         "match_upstream_config"
                     ]
+                }
+            }
+        },
+        "HarnessCorpusRegisterRequest": {
+            "required": [
+                "provider",
+                "bucket"
+            ],
+            "type": "object",
+            "properties": {
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "enum": [
+                        "s3",
+                        "gcs",
+                        "minio",
+                        "hf"
+                    ]
+                },
+                "bucket": {
+                    "title": "Bucket",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "endpoint": {
+                    "title": "Endpoint",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 2048
+                },
+                "region": {
+                    "title": "Region",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 64
+                },
+                "prefix": {
+                    "title": "Prefix",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 1024
+                },
+                "archive": {
+                    "title": "Archive",
+                    "type": "string",
+                    "readOnly": true,
+                    "x-nullable": true,
+                    "format": "uri"
+                },
+                "archive_b64": {
+                    "title": "Archive b64",
+                    "type": "string",
+                    "default": ""
+                },
+                "credentials": {
+                    "title": "Credentials",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "license_acknowledgement": {
+                    "title": "License acknowledgement",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessCorpusReleaseRef": {
+            "required": [
+                "id",
+                "name",
+                "digest"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "HarnessCorpusSourceSummary": {
+            "required": [
+                "id",
+                "provider",
+                "bucket",
+                "license_spdx",
+                "commercial_use",
+                "acknowledged_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "bucket": {
+                    "title": "Bucket",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "license_spdx": {
+                    "title": "License spdx",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "commercial_use": {
+                    "title": "Commercial use",
+                    "type": "boolean"
+                },
+                "acknowledged_at": {
+                    "title": "Acknowledged at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessCorpusRegisterResponse": {
+            "required": [
+                "environment",
+                "suite",
+                "source",
+                "env_name"
+            ],
+            "type": "object",
+            "properties": {
+                "environment": {
+                    "$ref": "#/definitions/HarnessCorpusReleaseRef"
+                },
+                "suite": {
+                    "$ref": "#/definitions/HarnessCorpusReleaseRef"
+                },
+                "source": {
+                    "$ref": "#/definitions/HarnessCorpusSourceSummary"
+                },
+                "env_name": {
+                    "title": "Env name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RlAccessError": {
+            "required": [
+                "error",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "retryable": {
+                    "title": "Retryable",
+                    "type": "boolean"
                 }
             }
         },
@@ -330300,6 +330449,65 @@
             },
             "x-nullable": true
         },
+        "HarnessCliHarness": {
+            "required": [
+                "harness"
+            ],
+            "type": "object",
+            "properties": {
+                "harness": {
+                    "title": "Harness",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                },
+                "stop_reason": {
+                    "title": "Stop reason",
+                    "type": "string",
+                    "enum": [
+                        "completed",
+                        "call_limit",
+                        "timeout",
+                        "exited_nonzero"
+                    ],
+                    "x-nullable": true
+                },
+                "exit_code": {
+                    "title": "Exit code",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "tool_calls": {
+                    "title": "Tool calls",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "dropped_tools": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "transcript_artifact": {
+                    "title": "Transcript artifact",
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessCall": {
             "required": [
                 "started_at",
@@ -333318,28 +333526,74 @@
                 }
             }
         },
-        "RlAccessError": {
+        "RlUiWeightedProgress": {
             "required": [
-                "error",
-                "message"
+                "met_weight",
+                "credited_weight",
+                "total_weight"
             ],
             "type": "object",
             "properties": {
-                "error": {
-                    "title": "Error",
+                "met_weight": {
+                    "title": "Met weight",
+                    "type": "number"
+                },
+                "credited_weight": {
+                    "title": "Credited weight",
+                    "type": "number"
+                },
+                "total_weight": {
+                    "title": "Total weight",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "RlUiWeightedSubGoal": {
+            "required": [
+                "met"
+            ],
+            "type": "object",
+            "properties": {
+                "role": {
+                    "title": "Role",
                     "type": "string",
                     "minLength": 1
                 },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "minLength": 1
+                "met": {
+                    "title": "Met",
+                    "type": "boolean",
+                    "x-nullable": true
                 },
-                "retryable": {
-                    "title": "Retryable",
-                    "type": "boolean"
+                "weight": {
+                    "title": "Weight",
+                    "type": "number"
                 }
             }
+        },
+        "RlUiWeightedScore": {
+            "required": [
+                "value",
+                "verifier_id"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number"
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "verifier_id": {
+                    "title": "Verifier id",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
         },
         "RlUiWeightedReward": {
             "required": [
@@ -333370,28 +333624,18 @@
                     "x-nullable": true
                 },
                 "progress": {
-                    "title": "Progress",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
+                    "$ref": "#/definitions/RlUiWeightedProgress"
                 },
                 "sub_goals": {
                     "title": "Sub goals",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
+                        "$ref": "#/definitions/RlUiWeightedSubGoal"
+                    },
+                    "x-nullable": true
                 },
                 "score": {
-                    "title": "Score",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
+                    "$ref": "#/definitions/RlUiWeightedScore"
                 }
             },
             "x-nullable": true
@@ -334001,6 +334245,53 @@
                 }
             }
         },
+        "RlEvaluationPerHarness": {
+            "required": [
+                "graded",
+                "passed",
+                "failed",
+                "ungraded",
+                "pass_rate",
+                "pass_rate_wilson_95",
+                "mean_tool_calls"
+            ],
+            "type": "object",
+            "properties": {
+                "graded": {
+                    "title": "Graded",
+                    "type": "integer"
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "ungraded": {
+                    "title": "Ungraded",
+                    "type": "integer"
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "pass_rate_wilson_95": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "x-nullable": true
+                },
+                "mean_tool_calls": {
+                    "title": "Mean tool calls",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
         "RlUiHeldOut": {
             "required": [
                 "evaluation_id",
@@ -334187,6 +334478,48 @@
                     "maxLength": 200
                 }
             }
+        },
+        "RlHarness": {
+            "required": [
+                "names"
+            ],
+            "type": "object",
+            "properties": {
+                "names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "opencode",
+                            "claude-code",
+                            "codex",
+                            "mini-swe-agent"
+                        ]
+                    }
+                },
+                "max_calls": {
+                    "title": "Max calls",
+                    "type": "integer",
+                    "default": 17,
+                    "maximum": 100,
+                    "minimum": 1
+                },
+                "timeout_seconds": {
+                    "title": "Timeout seconds",
+                    "type": "integer",
+                    "default": 600,
+                    "maximum": 1800,
+                    "minimum": 60
+                },
+                "context_tokens": {
+                    "title": "Context tokens",
+                    "type": "integer",
+                    "default": 131072,
+                    "maximum": 1048576,
+                    "minimum": 8192
+                }
+            },
+            "x-nullable": true
         },
         "RlUiHeldOutStartRequest": {
             "required": [
@@ -341019,6 +341352,18 @@
                     "enum": [
                         "processing"
                     ],
+                    "readOnly": true
+                }
+            }
+        },
+        "ScenarioMultiDatasetResponse": {
+            "type": "object",
+            "properties": {
+                "column_configs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScenarioResponse"
+                    },
                     "readOnly": true
                 }
             }
@@ -410038,426 +410383,6 @@
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
                 }
             }
-        },
-        "HarnessCliHarness": {
-            "required": [
-                "harness"
-            ],
-            "type": "object",
-            "properties": {
-                "harness": {
-                    "title": "Harness",
-                    "type": "string",
-                    "maxLength": 64,
-                    "minLength": 1
-                },
-                "version": {
-                    "title": "Version",
-                    "type": "string",
-                    "maxLength": 128,
-                    "x-nullable": true
-                },
-                "stop_reason": {
-                    "title": "Stop reason",
-                    "type": "string",
-                    "enum": [
-                        "completed",
-                        "call_limit",
-                        "timeout",
-                        "exited_nonzero"
-                    ],
-                    "x-nullable": true
-                },
-                "exit_code": {
-                    "title": "Exit code",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "tool_calls": {
-                    "title": "Tool calls",
-                    "type": "integer",
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "dropped_tools": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 128,
-                        "minLength": 1
-                    },
-                    "default": []
-                },
-                "transcript_artifact": {
-                    "title": "Transcript artifact",
-                    "type": "string",
-                    "pattern": "^sha256:[0-9a-f]{64}$",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            },
-            "x-nullable": true
-        },
-        "HarnessCorpusRegisterRequest": {
-            "required": [
-                "provider",
-                "bucket"
-            ],
-            "type": "object",
-            "properties": {
-                "provider": {
-                    "title": "Provider",
-                    "type": "string",
-                    "enum": [
-                        "s3",
-                        "gcs",
-                        "minio",
-                        "hf"
-                    ]
-                },
-                "bucket": {
-                    "title": "Bucket",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                },
-                "endpoint": {
-                    "title": "Endpoint",
-                    "type": "string",
-                    "default": "",
-                    "maxLength": 2048
-                },
-                "region": {
-                    "title": "Region",
-                    "type": "string",
-                    "default": "",
-                    "maxLength": 64
-                },
-                "prefix": {
-                    "title": "Prefix",
-                    "type": "string",
-                    "default": "",
-                    "maxLength": 1024
-                },
-                "archive": {
-                    "title": "Archive",
-                    "type": "string",
-                    "readOnly": true,
-                    "x-nullable": true,
-                    "format": "uri"
-                },
-                "archive_b64": {
-                    "title": "Archive b64",
-                    "type": "string",
-                    "default": ""
-                },
-                "credentials": {
-                    "title": "Credentials",
-                    "type": "object",
-                    "x-nullable": true
-                },
-                "license_acknowledgement": {
-                    "title": "License acknowledgement",
-                    "type": "object",
-                    "x-nullable": true
-                }
-            }
-        },
-        "HarnessCorpusRegisterResponse": {
-            "required": [
-                "environment",
-                "suite",
-                "source",
-                "env_name"
-            ],
-            "type": "object",
-            "properties": {
-                "environment": {
-                    "$ref": "#/definitions/HarnessCorpusReleaseRef"
-                },
-                "suite": {
-                    "$ref": "#/definitions/HarnessCorpusReleaseRef"
-                },
-                "source": {
-                    "$ref": "#/definitions/HarnessCorpusSourceSummary"
-                },
-                "env_name": {
-                    "title": "Env name",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "HarnessCorpusReleaseRef": {
-            "required": [
-                "id",
-                "name",
-                "digest"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "digest": {
-                    "title": "Digest",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "HarnessCorpusSourceSummary": {
-            "required": [
-                "id",
-                "provider",
-                "bucket",
-                "license_spdx",
-                "commercial_use",
-                "acknowledged_at"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "provider": {
-                    "title": "Provider",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "bucket": {
-                    "title": "Bucket",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "license_spdx": {
-                    "title": "License spdx",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "commercial_use": {
-                    "title": "Commercial use",
-                    "type": "boolean"
-                },
-                "acknowledged_at": {
-                    "title": "Acknowledged at",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "RlEvaluationPerHarness": {
-            "required": [
-                "graded",
-                "passed",
-                "failed",
-                "ungraded",
-                "pass_rate",
-                "pass_rate_wilson_95",
-                "mean_tool_calls"
-            ],
-            "type": "object",
-            "properties": {
-                "graded": {
-                    "title": "Graded",
-                    "type": "integer"
-                },
-                "passed": {
-                    "title": "Passed",
-                    "type": "integer"
-                },
-                "failed": {
-                    "title": "Failed",
-                    "type": "integer"
-                },
-                "ungraded": {
-                    "title": "Ungraded",
-                    "type": "integer"
-                },
-                "pass_rate": {
-                    "title": "Pass rate",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "pass_rate_wilson_95": {
-                    "type": "array",
-                    "items": {
-                        "type": "number"
-                    },
-                    "x-nullable": true
-                },
-                "mean_tool_calls": {
-                    "title": "Mean tool calls",
-                    "type": "number",
-                    "x-nullable": true
-                }
-            }
-        },
-        "RlHarness": {
-            "required": [
-                "names"
-            ],
-            "type": "object",
-            "properties": {
-                "names": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "enum": [
-                            "opencode",
-                            "claude-code",
-                            "codex",
-                            "mini-swe-agent"
-                        ]
-                    }
-                },
-                "max_calls": {
-                    "title": "Max calls",
-                    "type": "integer",
-                    "default": 17,
-                    "maximum": 100,
-                    "minimum": 1
-                },
-                "timeout_seconds": {
-                    "title": "Timeout seconds",
-                    "type": "integer",
-                    "default": 600,
-                    "maximum": 1800,
-                    "minimum": 60
-                },
-                "context_tokens": {
-                    "title": "Context tokens",
-                    "type": "integer",
-                    "default": 131072,
-                    "maximum": 1048576,
-                    "minimum": 8192
-                }
-            },
-            "x-nullable": true
-        },
-        "RlUiWeightedProgress": {
-            "required": [
-                "met_weight",
-                "credited_weight",
-                "total_weight"
-            ],
-            "type": "object",
-            "properties": {
-                "met_weight": {
-                    "title": "Met weight",
-                    "type": "number"
-                },
-                "credited_weight": {
-                    "title": "Credited weight",
-                    "type": "number"
-                },
-                "total_weight": {
-                    "title": "Total weight",
-                    "type": "number"
-                }
-            },
-            "x-nullable": true
-        },
-        "RlUiWeightedSubGoal": {
-            "required": [
-                "met"
-            ],
-            "type": "object",
-            "properties": {
-                "role": {
-                    "title": "Role",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "met": {
-                    "title": "Met",
-                    "type": "boolean",
-                    "x-nullable": true
-                },
-                "weight": {
-                    "title": "Weight",
-                    "type": "number"
-                }
-            }
-        },
-        "RlUiWeightedScore": {
-            "required": [
-                "value",
-                "verifier_id"
-            ],
-            "type": "object",
-            "properties": {
-                "value": {
-                    "title": "Value",
-                    "type": "number"
-                },
-                "pass_threshold": {
-                    "title": "Pass threshold",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "verifier_id": {
-                    "title": "Verifier id",
-                    "type": "string",
-                    "minLength": 1
-                }
-            },
-            "x-nullable": true
-        },
-        "RlUiWeightedReward": {
-            "required": [
-                "definition",
-                "value"
-            ],
-            "type": "object",
-            "properties": {
-                "definition": {
-                    "title": "Definition",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "value": {
-                    "title": "Value",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "reason": {
-                    "title": "Reason",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "partial_cap": {
-                    "title": "Partial cap",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "progress": {
-                    "$ref": "#/definitions/RlUiWeightedProgress"
-                },
-                "sub_goals": {
-                    "title": "Sub goals",
-                    "type": "object",
-                    "additionalProperties": {
-                        "$ref": "#/definitions/RlUiWeightedSubGoal"
-                    },
-                    "x-nullable": true
-                },
-                "score": {
-                    "$ref": "#/definitions/RlUiWeightedScore"
-                }
-            },
-            "x-nullable": true
         }
     }
 }

@@ -398,13 +398,19 @@ def test_fixtures_contain_zero_non_commercial_or_forbidden_corpus_samples() -> N
             for bundle in manifest.get("bundles", []):
                 spdx = str(bundle.get("spdx", "")).lower()
                 name = str(bundle.get("name", "")).lower()
-                if "nc" in spdx or "nayana" in name or bundle.get("commercial_use") is False:
+                if (
+                    "nc" in spdx
+                    or "nayana" in name
+                    or bundle.get("commercial_use") is False
+                ):
                     assert bundle.get("commercial_use") is False, bundle
                     assert bundle.get("sealed") is False, bundle
                     assert bundle.get("backed_task_count") == 0, bundle
                     assert bundle.get("manifest_sha256") is None, bundle
                     split_counts = bundle.get("split_counts") or {}
-                    assert split_counts and all(v == 0 for v in split_counts.values()), bundle
+                    assert split_counts and all(
+                        v == 0 for v in split_counts.values()
+                    ), bundle
             continue
         content = path.read_text(encoding="utf-8", errors="ignore").lower()
         assert "nayana" not in content, f"Forbidden sample reference in {path}"

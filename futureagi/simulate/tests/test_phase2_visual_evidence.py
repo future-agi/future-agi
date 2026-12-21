@@ -207,11 +207,18 @@ def test_proof_trace_strips_reference_and_gold_proof_recursively() -> None:
     ):
         assert forbidden_key not in trace
     serialized = str(trace)
-    for secret in ("theorem secret", "theorem gold", "SECRET_SOLUTION", "SECRET_SCHEME"):
+    for secret in (
+        "theorem secret",
+        "theorem gold",
+        "SECRET_SOLUTION",
+        "SECRET_SCHEME",
+    ):
         assert secret not in serialized
 
 
-def test_geo_replay_hides_truth_when_non_terminal_and_preserves_mapillary_attribution() -> None:
+def test_geo_replay_hides_truth_when_non_terminal_and_preserves_mapillary_attribution() -> (
+    None
+):
     non_terminal_call = SimpleNamespace(
         call_metadata={
             "alk_visual_artifacts": {
@@ -344,7 +351,9 @@ def test_geo_replay_truth_gate_fails_closed_when_not_explicitly_terminal(
     if is_terminal_value != "missing":
         geo_payload["is_terminal"] = is_terminal_value
 
-    call = SimpleNamespace(call_metadata={"alk_visual_artifacts": {"geo_replay": geo_payload}})
+    call = SimpleNamespace(
+        call_metadata={"alk_visual_artifacts": {"geo_replay": geo_payload}}
+    )
     with patch.object(
         browser_surface, "_resolve_media_url", side_effect=_resolve_passthrough
     ):
@@ -401,7 +410,9 @@ def test_proof_trace_omits_challenge_unless_held_out_is_explicitly_false(
     }
     if held_out_value != "missing":
         payload["held_out"] = held_out_value
-    call = SimpleNamespace(call_metadata={"alk_visual_artifacts": {"proof_trace": payload}})
+    call = SimpleNamespace(
+        call_metadata={"alk_visual_artifacts": {"proof_trace": payload}}
+    )
     evidence = browser_surface.build_visual_evidence(call)
     assert evidence is not None
     assert "challenge" not in evidence["proof_trace"]
@@ -421,10 +432,15 @@ def test_proof_trace_emits_challenge_when_held_out_is_false() -> None:
     )
     evidence = browser_surface.build_visual_evidence(call)
     assert evidence is not None
-    assert evidence["proof_trace"]["challenge"] == "theorem train_problem : 1 = 1 := by sorry"
+    assert (
+        evidence["proof_trace"]["challenge"]
+        == "theorem train_problem : 1 = 1 := by sorry"
+    )
 
 
-def test_aesthetic_verdict_and_strip_forbidden_keys_recurse_lists_tuples_and_mixed_case() -> None:
+def test_aesthetic_verdict_and_strip_forbidden_keys_recurse_lists_tuples_and_mixed_case() -> (
+    None
+):
     call = SimpleNamespace(
         call_metadata={
             "alk_visual_artifacts": {
@@ -444,7 +460,11 @@ def test_aesthetic_verdict_and_strip_forbidden_keys_recurse_lists_tuples_and_mix
                             {"score": 0.8, "referenceProof": "SECRET_PROOF"},
                         ],
                         "nested_tuple": (
-                            {"score": 0.7, "goldProof": "SECRET_GOLD_PROOF", "marking_scheme": "SECRET_MS"},
+                            {
+                                "score": 0.7,
+                                "goldProof": "SECRET_GOLD_PROOF",
+                                "marking_scheme": "SECRET_MS",
+                            },
                         ),
                     },
                 }

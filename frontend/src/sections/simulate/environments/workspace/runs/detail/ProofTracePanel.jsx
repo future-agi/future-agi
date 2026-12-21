@@ -55,7 +55,7 @@ export default function ProofTracePanel({ proofTrace }) {
         sx={{ mb: 1 }}
       >
         <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          PROOF TRACE
+          Proof trace
         </Typography>
         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
           {axiomsOk !== null && (

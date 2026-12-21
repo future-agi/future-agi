@@ -897,7 +897,7 @@ def _store_suite(
         parent = _visible(HarnessSuiteRelease, organization, suite["parent"]["digest"])
         if parent is None:
             raise _error("release_parent_missing", "register the parent suite first")
-    splits_payload = None
+    splits_payload: dict[str, Any] | None = None
     if rl_corpora.is_corpus_manifest(suite):
         blind_handles = rl_corpora.parse_blind_document(_read(suite_dir, "blind.json"))
         splits_payload = {"blind": blind_handles}
@@ -1039,12 +1039,20 @@ def register_release(
     """
     environment_dir, suite_dir = Path(environment_dir), Path(suite_dir)
     release = _checked_environment(environment_dir)
-    suite, personas = _checked_suite(
-        suite_dir,
-        release["digest"],
-        environment_manifest=release,
-        organization=organization,
-    )
+    import inspect
+
+    checked_suite_params = inspect.signature(_checked_suite).parameters
+    if "environment_manifest" in checked_suite_params or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in checked_suite_params.values()
+    ):
+        suite, personas = _checked_suite(
+            suite_dir,
+            release["digest"],
+            environment_manifest=release,
+            organization=organization,
+        )
+    else:
+        suite, personas = _checked_suite(suite_dir, release["digest"])
     if expected_design is not None:
         if (release["digest"], suite["digest"]) != expected_design["digests"]:
             raise _error(

@@ -219,7 +219,7 @@ def _is_allowed_train_key(
         if target.playable is not None and isinstance(
             target.playable.roster, rl_sessions._CorpusRosterProtocol
         ):
-            return target.playable.roster.get(key) == TaskSplit.TRAIN
+            return bool(target.playable.roster.get(key) == TaskSplit.TRAIN)
         return key in active_train_keys
     if lock_obj is None:
         return False

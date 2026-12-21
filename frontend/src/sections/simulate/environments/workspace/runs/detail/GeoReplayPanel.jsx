@@ -104,7 +104,7 @@ export default function GeoReplayPanel({ geoReplay }) {
         sx={{ mb: 1 }}
       >
         <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          GEO REPLAY
+          Geo replay
         </Typography>
         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
           {typeof geoReplay.distance_km === "number" &&
@@ -183,7 +183,7 @@ export default function GeoReplayPanel({ geoReplay }) {
             }}
           >
             <Typography variant="caption" color="text.secondary" fontWeight={600}>
-              SUBMITTED GUESS
+              Submitted guess
             </Typography>
             <Typography variant="body2" sx={{ fontFamily: "monospace" }}>
               {formatCoord(guess.lat, guess.lon)}
@@ -208,7 +208,7 @@ export default function GeoReplayPanel({ geoReplay }) {
             }}
           >
             <Typography variant="caption" color="text.secondary" fontWeight={600}>
-              TRUTH MARKER (TERMINAL)
+              Truth marker (terminal)
             </Typography>
             <Typography variant="body2" sx={{ fontFamily: "monospace" }}>
               {formatCoord(truth.lat, truth.lon)}
