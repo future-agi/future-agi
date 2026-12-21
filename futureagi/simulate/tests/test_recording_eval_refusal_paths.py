@@ -206,9 +206,7 @@ class TestApplyEvalGroupRecordingRefusal:
             filter=lambda **_kw: [],
             bulk_create=bulk_spy,
         )
-        monkeypatch.setattr(
-            eval_group_service, "SimulateEvalConfig", fake_config_cls
-        )
+        monkeypatch.setattr(eval_group_service, "SimulateEvalConfig", fake_config_cls)
         monkeypatch.setattr(
             eval_group_service,
             "fetch_specific_mapping_for_specific_eval_template",
