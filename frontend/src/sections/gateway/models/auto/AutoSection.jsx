@@ -69,7 +69,6 @@ export function AutoSection({
             tabIndex={headingRef ? -1 : undefined}
             component="h2"
             typography="m3"
-            fontWeight="fontWeightSemiBold"
             color="text.primary"
           >
             {title}

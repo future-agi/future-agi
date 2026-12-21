@@ -40,6 +40,7 @@ import {
 } from "./hooks/useGatewayConfig";
 import { useOrgConfig } from "./hooks/useOrgConfig";
 import { buildProviderRows } from "./provider-rows";
+import { SHARED_BYOK_SURFACES } from "./providerBrands";
 import DuplicateModelNotice from "../models/duplicateModels";
 import CreditBalanceChip from "./ui/CreditBalanceChip";
 import {
@@ -276,19 +277,18 @@ export default function ProviderManagementSection() {
             component={RouterLink}
             href={paths.dashboard.gateway.accounts}
             underline="hover"
-            color="text.primary"
-            fontWeight={600}
             data-testid="providers-to-accounts-link"
           >
-            Connected Accounts (BYOS) →
+            Connected accounts
           </Link>
+          . Keys are shared with {SHARED_BYOK_SURFACES.join(", ")}.
         </>
       }
       testId="gateway-providers-page"
       actions={
         <>
           <CreditBalanceChip />
-          {!listEmpty && (
+          {tab === 0 && !listEmpty && (
             <GatewayAdminOnly allowed={canEdit}>
               <Button
                 variant="contained"
@@ -372,10 +372,6 @@ export default function ProviderManagementSection() {
               Provider statistics could not be loaded. Health and traffic are
               unknown; saved provider settings remain available.
             </Alert>
-          ) : statsPending ? (
-            <Typography typography="s2" color="text.secondary" role="status">
-              Loading provider statistics…
-            </Typography>
           ) : null)}
 
         {tab === 0 && refreshFailed && (

@@ -51,14 +51,14 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
   it("renders minimal 2-step OAuth sign-in with ZERO API key tab or input", () => {
     renderDialog({ initialProvider: "anthropic" });
     expect(screen.getByText("Connect Claude (Pro / Max)")).toBeInTheDocument();
-    expect(screen.getByTestId("pool-scope-option-workspace_pool")).toHaveTextContent(
-      "Team Shared Pool",
-    );
+    expect(
+      screen.getByTestId("pool-scope-option-workspace_pool"),
+    ).toHaveTextContent("Team shared pool");
     expect(screen.getByTestId("pool-scope-option-personal")).toHaveTextContent(
       "Personal (Only me)",
     );
     expect(screen.getByTestId("pool-start-oauth-btn")).toHaveTextContent(
-      "Continue to Claude Sign-In ↗",
+      "Continue to Claude sign-in",
     );
     // Strictly zero API key tabs or inputs
     expect(screen.queryByTestId("pool-tab-api-key")).toBeNull();
@@ -73,7 +73,15 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
   });
 
   it("hides Connect via Terminal / CLI when a provider has no supported CLI subscription handoff", () => {
-    for (const providerId of ["anthropic", "openai", "google", "github", "devin", "meta", "custom"]) {
+    for (const providerId of [
+      "anthropic",
+      "openai",
+      "google",
+      "github",
+      "devin",
+      "meta",
+      "custom",
+    ]) {
       const view = renderDialog({ initialProvider: providerId });
       expect(screen.queryByTestId("toggle-cli-connect-btn")).toBeNull();
       expect(screen.queryByTestId("pool-cli-command")).toBeNull();
@@ -95,13 +103,23 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
         expect(provider.cliCommand).not.toContain("--gateway");
       }
     }
-    expect(isSupportedOmegaCliLoginCommand("omega login google --gateway https://gw.example")).toBe(false);
+    expect(
+      isSupportedOmegaCliLoginCommand(
+        "omega login google --gateway https://gw.example",
+      ),
+    ).toBe(false);
     expect(isSupportedOmegaCliLoginCommand("omega login github")).toBe(false);
     expect(isSupportedOmegaCliLoginCommand("omega login devin")).toBe(false);
     expect(isSupportedOmegaCliLoginCommand("omega login meta")).toBe(false);
-    expect(isSupportedOmegaCliLoginCommand("omega login google --oauth")).toBe(true);
+    expect(isSupportedOmegaCliLoginCommand("omega login google --oauth")).toBe(
+      true,
+    );
     expect(isSupportedOmegaCliLoginCommand("claude setup-token")).toBe(true);
-    expect(isSupportedOmegaCliLoginCommand("claude setup-token --gateway https://gw.example")).toBe(false);
+    expect(
+      isSupportedOmegaCliLoginCommand(
+        "claude setup-token --gateway https://gw.example",
+      ),
+    ).toBe(false);
     expect(isSupportedOmegaCliLoginCommand("claude login")).toBe(false);
   });
 
@@ -117,9 +135,15 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
         ).toContain(provider.cliCommand);
       }
     }
-    expect(VENDOR_CLI_SUBSCRIPTION_TOKEN_COMMANDS).not.toContain("omega login claude");
-    expect(VENDOR_CLI_SUBSCRIPTION_TOKEN_COMMANDS).not.toContain("omega login codex");
-    const claude = OAUTH_SUBSCRIPTION_PROVIDERS.find((p) => p.id === "anthropic");
+    expect(VENDOR_CLI_SUBSCRIPTION_TOKEN_COMMANDS).not.toContain(
+      "omega login claude",
+    );
+    expect(VENDOR_CLI_SUBSCRIPTION_TOKEN_COMMANDS).not.toContain(
+      "omega login codex",
+    );
+    const claude = OAUTH_SUBSCRIPTION_PROVIDERS.find(
+      (p) => p.id === "anthropic",
+    );
     expect(claude.cliCommand).toBeUndefined();
   });
 
@@ -150,7 +174,9 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
       target: { value: "openai" },
     });
     expect(screen.getByTestId("pool-oauth-client-id-input")).toHaveValue("");
-    expect(screen.getByTestId("pool-oauth-client-secret-input")).toHaveValue("");
+    expect(screen.getByTestId("pool-oauth-client-secret-input")).toHaveValue(
+      "",
+    );
   });
 
   it("supports OpenAI Codex PKCE sign-in with Vorflux localhost:1455 callback paste exchange", async () => {
@@ -181,7 +207,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
       screen.getByText("Connect OpenAI Codex (ChatGPT Plus / Pro)"),
     ).toBeInTheDocument();
     expect(screen.getByTestId("pool-start-oauth-btn")).toHaveTextContent(
-      "Sign in with OpenAI Codex ↗",
+      "Sign in with OpenAI Codex",
     );
 
     fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
@@ -235,28 +261,29 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
       value: new URL("https://app.example.test/dashboard/gateway/accounts"),
     });
     try {
-    const expectedMessage =
-      "No workspace OAuth Client ID is configured for Google Gemini yet — add a Custom OAuth Client below.";
+      const expectedMessage =
+        "No workspace OAuth Client ID is configured for Google Gemini yet — add a Custom OAuth Client below.";
 
-    // Path 1: authorization_url returned without client_id
-    mockPost.mockResolvedValueOnce({
-      data: {
-        provider: "google",
-        authorization_url: "https://accounts.google.com/o/oauth2/v2/auth?state=s1",
-      },
-    });
-    const { unmount } = renderDialog({ initialProvider: "google" });
-    fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
-    expect(await screen.findByText(expectedMessage)).toBeInTheDocument();
-    unmount();
+      // Path 1: authorization_url returned without client_id
+      mockPost.mockResolvedValueOnce({
+        data: {
+          provider: "google",
+          authorization_url:
+            "https://accounts.google.com/o/oauth2/v2/auth?state=s1",
+        },
+      });
+      const { unmount } = renderDialog({ initialProvider: "google" });
+      fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+      expect(await screen.findByText(expectedMessage)).toBeInTheDocument();
+      unmount();
 
-    // Path 2: startOAuth rejects with oauth_client_not_configured and no message
-    mockPost.mockRejectedValueOnce({
-      response: { data: { error: { code: "oauth_client_not_configured" } } },
-    });
-    renderDialog({ initialProvider: "google" });
-    fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
-    expect(await screen.findByText(expectedMessage)).toBeInTheDocument();
+      // Path 2: startOAuth rejects with oauth_client_not_configured and no message
+      mockPost.mockRejectedValueOnce({
+        response: { data: { error: { code: "oauth_client_not_configured" } } },
+      });
+      renderDialog({ initialProvider: "google" });
+      fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+      expect(await screen.findByText(expectedMessage)).toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "location", {
         configurable: true,

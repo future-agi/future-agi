@@ -87,6 +87,7 @@ function ModelCell({ data }) {
         href={modelPath(data.id)}
         state={{ gatewayModelOrigin: "your" }}
         typography="s1"
+        color="inherit"
         underline="hover"
         noWrap
         title={data.name}
@@ -298,10 +299,15 @@ export default function OrgModelsPage({ catalogOffered = false }) {
   } else if (loading) {
     body = (
       <Box role="status" aria-label="Loading your models" aria-live="polite">
-        <Typography typography="s1" color="text.secondary">
-          Loading your models…
-        </Typography>
-        <Skeleton variant="rounded" height={240} sx={{ mt: 1 }} />
+        <Skeleton variant="rounded" height={32} sx={{ mb: 1 }} />
+        {Array.from({ length: 6 }, (_, i) => (
+          <Skeleton
+            key={i}
+            variant="rectangular"
+            height={36}
+            sx={{ mb: 0.5 }}
+          />
+        ))}
       </Box>
     );
   } else if (!rows.length && !failed) {
@@ -354,7 +360,7 @@ export default function OrgModelsPage({ catalogOffered = false }) {
               )}
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 disabled={providers.isFetching}
                 onClick={() => providers.refetch()}
               >
@@ -468,7 +474,7 @@ export default function OrgModelsPage({ catalogOffered = false }) {
                 {catalogOffered && (
                   <Button
                     size="small"
-                    variant="text"
+                    variant="outlined"
                     component={RouterLink}
                     href={paths.dashboard.gateway.models}
                   >
@@ -524,12 +530,13 @@ export default function OrgModelsPage({ catalogOffered = false }) {
           severity="warning"
           action={
             <Button
+              variant="outlined"
               color="inherit"
               size="small"
               disabled={providers.isFetching}
               onClick={() => providers.refetch()}
             >
-              Try provider access again
+              Try again
             </Button>
           }
         >

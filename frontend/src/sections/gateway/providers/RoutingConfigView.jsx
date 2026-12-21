@@ -1,12 +1,6 @@
 import React, { useState, useEffect } from "react";
 import PropTypes from "prop-types";
-import {
-  Typography,
-  Box,
-  Stack,
-  MenuItem,
-  Autocomplete,
-} from "@mui/material";
+import { Typography, Box, Stack, MenuItem, Autocomplete } from "@mui/material";
 import DsSection from "src/components/section";
 import {
   AdminButton as Button,
@@ -312,22 +306,6 @@ const RoutingConfigView = ({ config, gatewayId }) => {
         <InfoLine label="Enabled" value={rateLimit?.enabled ? "Yes" : "No"} />
       </Section>
 
-      {/* Save */}
-      {dirty && (
-        <Box display="flex" justifyContent="flex-end">
-          <GatewayAdminOnly allowed={canEdit}>
-            <Button
-              variant="contained"
-              color="primary"
-              onClick={handleSave}
-              disabled={updateConfig.isPending || !canEdit}
-            >
-              {updateConfig.isPending ? "Saving..." : "Save routing config"}
-            </Button>
-          </GatewayAdminOnly>
-        </Box>
-      )}
-
       {/* Advanced routing (per-org config) */}
       <Section
         title="Advanced routing"
@@ -370,6 +348,22 @@ const RoutingConfigView = ({ config, gatewayId }) => {
         </Stack>
       </Section>
 
+      {/* Save: footer at the end of the form */}
+      {dirty && (
+        <Box display="flex" justifyContent="flex-end">
+          <GatewayAdminOnly allowed={canEdit}>
+            <Button
+              variant="contained"
+              color="primary"
+              onClick={handleSave}
+              disabled={updateConfig.isPending || !canEdit}
+            >
+              {updateConfig.isPending ? "Saving..." : "Save routing config"}
+            </Button>
+          </GatewayAdminOnly>
+        </Box>
+      )}
+
       {/* Org Config Editor Dialog — opens to Routing tab */}
       <OrgConfigEditor
         open={editorOpen}
@@ -385,11 +379,7 @@ const RoutingConfigView = ({ config, gatewayId }) => {
 
 // A titled card on the gateway page surface.
 const Section = ({ title, action, testId, children }) => (
-  <DsSection
-    variant="panel"
-    component="section"
-    data-testid={testId}
-  >
+  <DsSection variant="panel" component="section" data-testid={testId}>
     <Stack
       direction="row"
       alignItems="center"

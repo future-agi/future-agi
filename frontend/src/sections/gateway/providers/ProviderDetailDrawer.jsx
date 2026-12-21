@@ -131,7 +131,7 @@ export default function ProviderDetailDrawer({
             <GatewayAdminOnly allowed={Boolean(canWrite)}>
               <Button
                 variant="outlined"
-                color="error"
+                color="inherit"
                 startIcon={<FaIcon name="delete" />}
                 onClick={() => onRemove(row)}
                 disabled={!canWrite}

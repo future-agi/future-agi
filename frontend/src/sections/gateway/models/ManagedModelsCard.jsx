@@ -130,7 +130,9 @@ const ManagedModelsCard = ({
     rawBalance != null && rawBalance !== "" ? Number(rawBalance) : NaN;
   const outOfCredit = Number.isFinite(balance) && balance <= 0;
   const balanceDisplay =
-    rawBalance != null && rawBalance !== "" ? formatBalance(rawBalance) : "$0.00";
+    rawBalance != null && rawBalance !== ""
+      ? formatBalance(rawBalance)
+      : "$0.00";
 
   const handleConfirm = () => {
     mutation.mutate(
@@ -161,64 +163,79 @@ const ManagedModelsCard = ({
   };
 
   return (
-    <Box
-      sx={{
-        border: 1,
-        borderColor: "divider",
-        borderRadius: 1,
-        px: 2,
-        py: 1.5,
-        display: "flex",
-        flexDirection: "column",
-        gap: 1.5,
-      }}
-    >
-      <Stack
-        direction={{ xs: "column", md: "row" }}
-        spacing={{ xs: 1.5, md: 2 }}
-        alignItems={{ xs: "stretch", md: "center" }}
-        justifyContent="space-between"
+    <Stack spacing={1}>
+      <Box
+        sx={{
+          border: 1,
+          borderColor: "divider",
+          borderRadius: 1,
+          px: 2,
+          py: 1.5,
+          display: "flex",
+          flexDirection: "column",
+          gap: 1.5,
+        }}
       >
-        <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Stack direction="row" spacing={1} alignItems="center" mb={0.25}>
-            <Typography typography="s1" fontWeight="fontWeightMedium">
-              {CARD_TITLE}
-            </Typography>
-            <GatewayStatusChip tone="healthy" label="Enabled" />
-          </Stack>
-          <Typography typography="s2" color="text.secondary">
-            Call eligible catalog models with one Future AGI key, without your
-            own provider keys. Requests are billed at the provider list price,
-            drawn from your organization&apos;s model usage balance (USD).
-          </Typography>
-        </Box>
-
         <Stack
-          direction="row"
-          alignItems="center"
-          flexWrap="wrap"
-          useFlexGap
-          columnGap={2.5}
-          rowGap={1}
-          divider={<Divider orientation="vertical" flexItem />}
-          sx={{ flexShrink: 0 }}
+          direction={{ xs: "column", md: "row" }}
+          spacing={{ xs: 1.5, md: 2 }}
+          alignItems={{ xs: "stretch", md: "center" }}
+          justifyContent="space-between"
         >
-          <Stat
-            label="Usage balance (USD)"
-            value={balanceDisplay}
-            color={outOfCredit ? "error.main" : undefined}
-          />
-          <GatewayAdminOnly allowed={Boolean(canWrite)}>
-            <Switch
-              checked
-              disabled={!canWrite || mutation.isPending}
-              onChange={() => setConfirmOpen(true)}
-              inputProps={{ "aria-label": CARD_TITLE }}
-            />
-          </GatewayAdminOnly>
-        </Stack>
-      </Stack>
+          <Box sx={{ minWidth: 0, flex: 1 }}>
+            <Stack direction="row" spacing={1} alignItems="center" mb={0.25}>
+              <Typography typography="s1" fontWeight="fontWeightMedium">
+                {CARD_TITLE}
+              </Typography>
+              <GatewayStatusChip tone="healthy" label="Enabled" />
+            </Stack>
+            <Typography typography="s2" color="text.secondary">
+              Call eligible catalog models with one Future AGI key, without your
+              own provider keys. Requests are billed at the provider list price,
+              drawn from your organization&apos;s model usage balance (USD).
+            </Typography>
+          </Box>
 
+          <Stack
+            direction="row"
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+            columnGap={2.5}
+            rowGap={1}
+            divider={<Divider orientation="vertical" flexItem />}
+            sx={{ flexShrink: 0 }}
+          >
+            <Stat label="Usage balance (USD)" value={balanceDisplay} />
+            <GatewayAdminOnly allowed={Boolean(canWrite)}>
+              <Switch
+                checked
+                disabled={!canWrite || mutation.isPending}
+                onChange={() => setConfirmOpen(true)}
+                inputProps={{ "aria-label": CARD_TITLE }}
+              />
+            </GatewayAdminOnly>
+          </Stack>
+        </Stack>
+
+        {!canWrite && (
+          <Typography typography="s2" color="text.secondary" component="p">
+            {TURN_OFF_MEMBER}
+          </Typography>
+        )}
+
+        <ConfirmDialog
+          open={confirmOpen}
+          onClose={() => !mutation.isPending && setConfirmOpen(false)}
+          onConfirm={handleConfirm}
+          isLoading={mutation.isPending}
+          title="Turn off model usage balance?"
+          message="Requests billed to your usage balance are refused until your Future AGI account team turns it back on."
+          confirmLabel="Turn off balance"
+          confirmColor="error"
+          showClose
+        />
+      </Box>
       {outOfCredit && (
         <Alert severity="warning">
           Your model usage balance is empty. The gateway refuses requests to
@@ -227,24 +244,7 @@ const ManagedModelsCard = ({
           keys are not affected.
         </Alert>
       )}
-      {!canWrite && (
-        <Typography typography="s2" color="text.secondary" component="p">
-          {TURN_OFF_MEMBER}
-        </Typography>
-      )}
-
-      <ConfirmDialog
-        open={confirmOpen}
-        onClose={() => !mutation.isPending && setConfirmOpen(false)}
-        onConfirm={handleConfirm}
-        isLoading={mutation.isPending}
-        title="Turn off model usage balance?"
-        message="Requests billed to your usage balance are refused until your Future AGI account team turns it back on."
-        confirmLabel="Turn off balance"
-        confirmColor="error"
-        showClose
-      />
-    </Box>
+    </Stack>
   );
 };
 

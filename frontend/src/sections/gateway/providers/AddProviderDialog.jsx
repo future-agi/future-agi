@@ -31,6 +31,7 @@ import { enqueueSnackbar } from "notistack";
 import { useTheme } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClosableDialog } from "src/components/custom-dialog";
+import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
 import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -249,8 +250,8 @@ const FIELD_LABELS = {
   name: "Provider name",
   customName: "Name",
   awsRegion: "AWS region",
-  awsAccessKeyId: "AWS Access Key ID",
-  awsSecretAccessKey: "AWS Secret Access Key",
+  awsAccessKeyId: "Access key ID",
+  awsSecretAccessKey: "Secret access key",
   baseUrl: "Base URL",
   apiKey: "API key",
   timeout: "Timeout",
@@ -262,13 +263,13 @@ const FIELD_LABELS = {
 const EndpointTag = ({ label }) => (
   <Typography
     component="span"
-    variant="caption"
+    typography="s3"
     sx={{
       ml: 0.75,
       px: 0.5,
       borderRadius: 0.5,
-      bgcolor: "warning.lighter",
-      color: "warning.darker",
+      bgcolor: "status.warning.bg",
+      color: "status.warning.fg",
       whiteSpace: "nowrap",
     }}
   >
@@ -1066,10 +1067,10 @@ const AddProviderDialog = ({
         newErrors.awsRegion = "Choose the AWS region before saving";
       // AWS-specific validation
       if (!isEditMode && !awsAccessKeyId.trim()) {
-        newErrors.awsAccessKeyId = "AWS Access Key ID is required";
+        newErrors.awsAccessKeyId = "Access key ID is required";
       }
       if (!isEditMode && !awsSecretAccessKey.trim()) {
-        newErrors.awsSecretAccessKey = "AWS Secret Access Key is required";
+        newErrors.awsSecretAccessKey = "Secret access key is required";
       }
       // The saved keys only go to the region and format they were saved for.
       if (movesStoredKey && !awsAccessKeyId.trim()) {
@@ -1391,16 +1392,7 @@ const AddProviderDialog = ({
       open={open}
       onClose={handleClose}
       maxWidth={false}
-      PaperProps={{
-        sx: {
-          maxWidth: 720,
-          borderRadius: { xs: 1.5, sm: 2 },
-          border: "1px solid",
-          borderColor: "divider",
-          backgroundImage: "none",
-          maxHeight: "min(760px, 90vh)",
-        },
-      }}
+      PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
       {/* MUI names the dialog by this title; the Close button sits outside
@@ -1446,7 +1438,7 @@ const AddProviderDialog = ({
               <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
                 {errorList.map(({ key, label, message }) => (
                   <li key={key}>
-                    <Typography variant="body2" component="span">
+                    <Typography typography="s1" component="span">
                       <strong>{label}:</strong> {message}
                     </Typography>
                   </li>
@@ -1592,7 +1584,7 @@ const AddProviderDialog = ({
           ) : isAwsAuth ? (
             <>
               <TextField
-                label="AWS Region"
+                label="AWS region"
                 select
                 fullWidth
                 required
@@ -1623,7 +1615,7 @@ const AddProviderDialog = ({
               </TextField>
 
               <TextField
-                label="AWS Access Key ID"
+                label="Access key ID"
                 fullWidth
                 required={!isEditMode || movesStoredKey}
                 autoComplete="off"
@@ -1643,7 +1635,7 @@ const AddProviderDialog = ({
               />
 
               <TextField
-                label="AWS Secret Access Key"
+                label="Secret access key"
                 fullWidth
                 required={!isEditMode || movesStoredKey}
                 type="password"
@@ -1666,7 +1658,7 @@ const AddProviderDialog = ({
               />
 
               <TextField
-                label="AWS Session Token (optional)"
+                label="Session token (optional)"
                 fullWidth
                 type="password"
                 autoComplete="off"
@@ -1729,11 +1721,11 @@ const AddProviderDialog = ({
               alignItems="center"
               mb={0.5}
             >
-              <Typography variant="subtitle2" color="text.secondary">
+              <Typography typography="s1" color="text.secondary">
                 Models
                 <Typography
                   component="span"
-                  variant="caption"
+                  typography="s3"
                   role="status"
                   sx={{ ml: 1 }}
                 >
@@ -1743,7 +1735,7 @@ const AddProviderDialog = ({
                 {hasFetched && modelOptions.length > 0 && (
                   <Typography
                     component="span"
-                    variant="caption"
+                    typography="s3"
                     color="text.disabled"
                     sx={{ ml: 1 }}
                   >
@@ -1761,6 +1753,8 @@ const AddProviderDialog = ({
                     (isEditMode && Boolean(provider?.name))) && (
                     <Button
                       size="small"
+                      variant="outlined"
+                      color="inherit"
                       disabled={modelsLoading}
                       onClick={() =>
                         doFetchModels({
@@ -1780,7 +1774,12 @@ const AddProviderDialog = ({
                     </Button>
                   )}
                 {modelOptions.length > 0 && (
-                  <Button onClick={handleSelectAll}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    onClick={handleSelectAll}
+                  >
                     {allSelected ? "Deselect all" : "Select all"}
                   </Button>
                 )}
@@ -1908,7 +1907,7 @@ const AddProviderDialog = ({
               />
               {!PROVIDER_MODEL_DISCOVERY_ENABLED && (
                 <Button
-                  variant={modelInput.trim() ? "contained" : "outlined"}
+                  variant="outlined"
                   sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                   disabled={!modelInput.trim()}
                   onClick={() => addManualModels(modelInput)}
@@ -1919,7 +1918,7 @@ const AddProviderDialog = ({
             </Stack>
             {!PROVIDER_MODEL_DISCOVERY_ENABLED && (
               <Typography
-                variant="caption"
+                typography="s3"
                 color="text.secondary"
                 sx={{ mt: 1, display: "block" }}
               >
@@ -1955,11 +1954,7 @@ const AddProviderDialog = ({
               </Alert>
             )}
             {fetchError && (
-              <Alert
-                severity="warning"
-                variant="outlined"
-                sx={{ mt: 1, py: 0 }}
-              >
+              <Alert severity="warning" sx={{ mt: 1 }}>
                 {storedListFailed
                   ? `${asSentence(fetchError)} Save keeps this provider's current models.`
                   : fetchError}
@@ -1973,7 +1968,7 @@ const AddProviderDialog = ({
                 // endpoint they are served on. AWS and Vertex are left out:
                 // neither is listed live.
                 <Typography
-                  variant="caption"
+                  typography="s3"
                   color="text.secondary"
                   sx={{ mt: 0.5, display: "block" }}
                 >
@@ -1989,7 +1984,7 @@ const AddProviderDialog = ({
             {models.length === 0 && !keepsHeldBackModels && (
               // Save is held until a model is picked, so say so here.
               <Typography
-                variant="caption"
+                typography="s3"
                 color="text.secondary"
                 sx={{ mt: 0.5, display: "block" }}
               >
@@ -2014,10 +2009,17 @@ const AddProviderDialog = ({
               aria-describedby={`${advancedId}-summary`}
               onClick={() => setAdvancedExpanded((expanded) => !expanded)}
               endIcon={
-                <Box component="span" aria-hidden="true">
-                  {advancedExpanded ? "−" : "+"}
-                </Box>
+                <Iconify
+                  icon="solar:alt-arrow-down-linear"
+                  width={16}
+                  aria-hidden="true"
+                  sx={{
+                    transform: advancedExpanded ? "rotate(180deg)" : "none",
+                    transition: "transform 150ms ease",
+                  }}
+                />
               }
+              color="inherit"
               sx={{
                 px: 0,
                 justifyContent: "space-between",
@@ -2029,7 +2031,7 @@ const AddProviderDialog = ({
             </Button>
             <Typography
               id={`${advancedId}-summary`}
-              variant="body2"
+              typography="s2"
               color="text.secondary"
               sx={{ overflowWrap: "anywhere" }}
             >
@@ -2144,7 +2146,12 @@ const AddProviderDialog = ({
           borderColor: "divider",
         }}
       >
-        <Button onClick={handleClose} disabled={updateProvider.isPending}>
+        <Button
+          variant="text"
+          color="inherit"
+          onClick={handleClose}
+          disabled={updateProvider.isPending}
+        >
           Cancel
         </Button>
         {/* Held for the states a click could never get past. Each is explained
