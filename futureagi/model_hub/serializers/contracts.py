@@ -1580,7 +1580,7 @@ class DatasetColumnDetailItemSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
     data_type = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    source = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    source = serializers.CharField(required=False, allow_blank=True, allow_null=True)  # type: ignore[assignment]  # shadows Field.source
 
 
 class DatasetColumnDetailResultSerializer(serializers.Serializer):
