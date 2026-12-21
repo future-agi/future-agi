@@ -321,6 +321,19 @@ _SKILL_LIST_TOO_LARGE_MESSAGE = (
 # eval picker and the eval columns list the project's own evals only.
 _NOT_A_RESCORE_COPY = Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY)
 
+# Deterministic refusals: the same request is refused the same way every time,
+# so these messages say what to change instead of asking for a retry. Status
+# and code stay as they were, since clients may key on them.
+TRACE_LIST_EXACT_TOTAL_UNAVAILABLE_MESSAGE = (
+    "An exact total is not available for this request. Send cursor_mode=true "
+    "to page through the traces, or leave out allow_sampled to accept a "
+    "lower-bound total."
+)
+TRACE_DETAIL_SPAN_LIMIT_MESSAGE = (
+    "This trace has more than 1,000 spans, which is more than trace details "
+    "can open. Filter the span list by this trace ID to see its spans."
+)
+
 # All trace-list reads share a 9.5-second interactive ceiling.
 # Every candidate and enrichment statement receives only the request's
 # remaining time; concurrent finite page hydration therefore cannot extend the
@@ -2842,6 +2855,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     "Too many readable projects to search for this trace. "
                     "Pass project_id to look it up.",
                     code="project_scope_too_large",
+                )
+            if exc.code == "span_limit_exceeded":
+                # The span cap is fixed, so a retry can never open this trace.
+                # Status and code stay as they were for clients keyed on them.
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    TRACE_DETAIL_SPAN_LIMIT_MESSAGE,
+                    code="service_unavailable",
                 )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -6339,6 +6360,27 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         "Filtered trace data is temporarily unavailable. Please retry.",
                         code="service_unavailable",
                     )
+            # The strict exact-total gate needs only the bounded page, so it
+            # runs here, before any enrichment read. Same condition and
+            # response as the metadata gate further down.
+            page_total_is_lower_bound = not (
+                bounded_page.complete and not bounded_page.has_more
+            )
+            if page_total_is_lower_bound and exact_total_explicitly_required(
+                request,
+                validated_data,
+                allow_exact_cursor_lower_bound=True,
+            ):
+                logger.warning(
+                    "trace_list_strict_total_refused",
+                    project_id=str(project_id) if project_id else None,
+                    page_number=page_number,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    TRACE_LIST_EXACT_TOTAL_UNAVAILABLE_MESSAGE,
+                    code="service_unavailable",
+                )
             result = QueryResult(
                 data=bounded_page.rows,
                 row_count=len(bounded_page.rows),
@@ -7502,6 +7544,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # prefix, but only a signed snapshot cursor may continue it.
             metadata["has_more"] = False
             metadata["next_cursor"] = None
+        # Backstop for the early gate after the bounded read; that gate
+        # normally refuses these requests before enrichment.
         if metadata.get(
             "total_rows_is_lower_bound"
         ) and exact_total_explicitly_required(
@@ -7509,9 +7553,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             validated_data,
             allow_exact_cursor_lower_bound=True,
         ):
+            logger.warning(
+                "trace_list_strict_total_refused",
+                project_id=str(project_id) if project_id else None,
+                page_number=page_number,
+            )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Trace data is temporarily unavailable. Please retry.",
+                TRACE_LIST_EXACT_TOTAL_UNAVAILABLE_MESSAGE,
                 code="service_unavailable",
             )
         if project_id:
