@@ -117,13 +117,7 @@ export default function SystemMetrics({ data, expanded }) {
   const keysLength = Object.keys(data)?.length;
   return (
     <CardWrapper expanded={expanded} title={`System Metrics (${keysLength})`}>
-      <Grid
-        container
-        spacing={2}
-        sx={{
-          my: 1.375,
-        }}
-      >
+      <Grid container spacing={2}>
         {Object.entries(data)?.map(([key, value]) => (
           <Grid key={key} item xs={6}>
             <SystemMetricCard value={value} keyName={key} />

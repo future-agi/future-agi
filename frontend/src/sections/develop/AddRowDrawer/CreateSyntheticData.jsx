@@ -20,7 +20,10 @@ import HelperText from "src/sections/develop-detail/Common/HelperText";
 import { FormSelectField } from "src/components/FormSelectField";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import { getRequestErrorMessage } from "src/utils/errorUtils";
+import {
+  getSyntheticActionErrorMessage,
+  sanitizeSyntheticColumn,
+} from "./CreateSyntheticData/common";
 import {
   syntheticDataColumnEventFields,
   syntheticDataEventFields,
@@ -176,9 +179,10 @@ const SyntheticDataDrawer = ({
     meta: { errorHandled: true },
     onError: (error) => {
       enqueueSnackbar(
-        getRequestErrorMessage(error, "Failed to create synthetic dataset", {
-          retryAction: "creating this synthetic dataset",
-        }),
+        getSyntheticActionErrorMessage(
+          error,
+          "Could not create synthetic dataset. Check the form and try again.",
+        ),
         { variant: "error" },
       );
     },
@@ -221,13 +225,11 @@ const SyntheticDataDrawer = ({
         if (index === 0) {
           cols[item.name] = item.description;
         }
-        const newItem = {
-          ...item,
+        return sanitizeSyntheticColumn(item, {
           description: replaceColumn(item.description, item.name),
           property,
           ...(datasetId && { is_new: true, skip: true }),
-        };
-        return newItem;
+        });
       }),
     };
 

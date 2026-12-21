@@ -4,6 +4,7 @@ from django.db.models import Q, QuerySet
 
 from tfc.utils.base_viewset import (
     no_rows_q,
+    reads_no_workspace_rows,
     withholds_workspace_rows,
     workspace_read_allowed,
 )
@@ -37,9 +38,11 @@ def _project_in_workspace_q(
 def project_workspace_scope_q(request, project_prefix="project__"):
     """Rows whose project lies in the request's organization and workspace.
 
-    With no organization the filter matches no rows. With no workspace the
-    scope is the organization, except for a request that reads no workspace
-    rows (``withholds_workspace_rows``), which matches none.
+    With no organization the filter matches no rows. With no workspace, an
+    authenticated request follows the Admin/Owner-only rule
+    (``reads_no_workspace_rows``), matching no rows for non-Admin/Owner callers
+    or requests marked to withhold workspace rows (``withholds_workspace_rows``),
+    while non-HTTP task scopes without an authenticated user keep org scope.
     """
     organization = get_request_organization(request)
     if organization is None:
@@ -49,8 +52,14 @@ def project_workspace_scope_q(request, project_prefix="project__"):
     workspace = getattr(request, "workspace", None) or getattr(
         getattr(request, "user", None), "workspace", None
     )
-    if not workspace and withholds_workspace_rows(request):
-        return no_rows_q()
+    if not workspace:
+        if withholds_workspace_rows(request):
+            return no_rows_q()
+        user = getattr(request, "user", None)
+        if getattr(user, "is_authenticated", False) is True and reads_no_workspace_rows(
+            request
+        ):
+            return no_rows_q()
     if workspace:
         scope &= _project_in_workspace_q(organization, workspace, project_prefix)
 

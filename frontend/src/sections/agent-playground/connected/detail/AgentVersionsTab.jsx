@@ -28,6 +28,7 @@ import {
   canDiscard,
   canPromote,
   canRetry,
+  CHECK_FAILED_FALLBACK,
   checkLabel,
   noCodeChangesLabel,
   environmentsLabel,
@@ -421,7 +422,7 @@ export default function AgentVersionsTab() {
                       {v.commitMessage}
                     </Typography>
                   )}
-                  {v.check === "failed" && v.checkFailure && (
+                  {v.check === "failed" && (
                     <Typography
                       data-testid="version-check-failure"
                       sx={{
@@ -430,7 +431,7 @@ export default function AgentVersionsTab() {
                         mt: 0.375,
                       }}
                     >
-                      {failureText(v.checkFailure)}
+                      {failureText(v.checkFailure) || CHECK_FAILED_FALLBACK}
                     </Typography>
                   )}
                   {(v.createdAt || ORIGIN_LABEL[v.origin]) && (
