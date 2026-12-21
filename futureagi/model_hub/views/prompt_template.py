@@ -1943,23 +1943,54 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 MixpanelEvents.SDK_PROMPT_RUN.value, properties
                             )
                         update_fields = ["updated_at"]
+                        forked_from_committed = False
                         if prompt_updates:
                             if _contains_truncation_marker(prompt_updates):
                                 return self._gm.bad_request(
                                     "prompt_config contains truncated preview text; "
                                     "provide the complete prompt configuration."
                                 )
-                            execution.prompt_config_snapshot = prompt_updates[0]
-                            update_fields.append("prompt_config_snapshot")
-                        if variable_names:
-                            execution.variable_names = variable_names
-                            update_fields.append("variable_names")
-                        if placeholders:
-                            execution.placeholders = placeholders
-                            update_fields.append("placeholders")
-                        if evaluation_configs:
-                            execution.evaluation_configs = evaluation_configs
-                            update_fields.append("evaluation_configs")
+                            if (
+                                not execution.is_draft
+                                and prompt_updates[0]
+                                != execution.prompt_config_snapshot
+                            ):
+                                with transaction.atomic():
+                                    PromptTemplate.objects.select_for_update(
+                                        of=("self",), no_key=True
+                                    ).get(pk=parent_template.pk)
+                                    execution = _create_next_prompt_draft(
+                                        parent_template,
+                                        _request_organization_id(request),
+                                        is_draft=True,
+                                        prompt_config_snapshot=prompt_updates[0],
+                                        variable_names=(
+                                            variable_names
+                                            or execution.variable_names
+                                        ),
+                                        placeholders=(
+                                            placeholders or execution.placeholders
+                                        ),
+                                        evaluation_configs=(
+                                            evaluation_configs
+                                            or execution.evaluation_configs
+                                        ),
+                                    )
+                                version_to_run = execution.template_version
+                                forked_from_committed = True
+                            elif execution.is_draft:
+                                execution.prompt_config_snapshot = prompt_updates[0]
+                                update_fields.append("prompt_config_snapshot")
+                        if not forked_from_committed:
+                            if variable_names:
+                                execution.variable_names = variable_names
+                                update_fields.append("variable_names")
+                            if placeholders:
+                                execution.placeholders = placeholders
+                                update_fields.append("placeholders")
+                            if evaluation_configs:
+                                execution.evaluation_configs = evaluation_configs
+                                update_fields.append("evaluation_configs")
                         pending_run_id = None
                         if is_run == "prompt" and run_index is None:
                             execution.output = []
@@ -2016,15 +2047,18 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                         cache.delete(pending_key)
                             raise
 
-                        return self._gm.success_response(
-                            {
-                                "prompt_config": [execution.prompt_config_snapshot],
-                                "variable_names": execution.variable_names,
-                                "evaluation_configs": evaluation_configs,
-                                "template_id": parent_template.id,
-                                "placeholders": execution.placeholders,
-                            }
-                        )
+                        response_payload = {
+                            "prompt_config": [execution.prompt_config_snapshot],
+                            "variable_names": execution.variable_names,
+                            "evaluation_configs": evaluation_configs,
+                            "template_id": parent_template.id,
+                            "placeholders": execution.placeholders,
+                        }
+                        if forked_from_committed:
+                            response_payload["created_version"] = (
+                                execution.template_version
+                            )
+                        return self._gm.success_response(response_payload)
                     except Exception as e:
                         logger.exception(f"Error in running older version: {e}")
                         return self._gm.bad_request(
