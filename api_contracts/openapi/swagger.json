@@ -238949,6 +238949,15 @@
                 "filters": {
                     "$ref": "#/definitions/EvalListFilters"
                 },
+                "filter_combinator": {
+                    "title": "Filter combinator",
+                    "type": "string",
+                    "enum": [
+                        "and",
+                        "or"
+                    ],
+                    "default": "and"
+                },
                 "sort_by": {
                     "title": "Sort by",
                     "type": "string",

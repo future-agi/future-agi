@@ -40338,6 +40338,7 @@ export const modelHubEvalTemplatesListCreateBodyPageSizeMax = 100;
 
 export const modelHubEvalTemplatesListCreateBodyOwnerFilterDefault = `all`;
 
+export const modelHubEvalTemplatesListCreateBodyFilterCombinatorDefault = `and`;
 export const modelHubEvalTemplatesListCreateBodySortByDefault = `updated_at`;
 export const modelHubEvalTemplatesListCreateBodySortOrderDefault = `desc`;
 
@@ -40381,6 +40382,9 @@ export const ModelHubEvalTemplatesListCreateBody = zod.object({
       names_not: zod.array(zod.string().min(1)).optional(),
     })
     .optional(),
+  filter_combinator: zod
+    .enum(["and", "or"])
+    .default(modelHubEvalTemplatesListCreateBodyFilterCombinatorDefault),
   sort_by: zod
     .enum(["name", "updated_at", "created_at"])
     .default(modelHubEvalTemplatesListCreateBodySortByDefault),
