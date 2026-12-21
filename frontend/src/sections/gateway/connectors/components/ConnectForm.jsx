@@ -12,7 +12,6 @@ import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import FormLabel from "@mui/material/FormLabel";
-import Link from "@mui/material/Link";
 import Radio from "@mui/material/Radio";
 import RadioGroup from "@mui/material/RadioGroup";
 import Stack from "@mui/material/Stack";
@@ -79,6 +78,7 @@ import {
 import { CONNECTION_SCOPES, defaultConnectionScope } from "../connection-scope";
 import ConnectionScopePicker from "./ConnectionScopePicker";
 import MCPTurnOnNotice from "./MCPTurnOnNotice";
+import { PageLink } from "../../components/frame";
 
 // Whether a credential label already starts with the app's name: "Pinecone
 // API key" for Pinecone, "Mistral API key" for Mistral AI, "Recall MCP API
@@ -295,23 +295,20 @@ function KeyHelp({ id, provider, app }) {
         }}
       >
         {url && (
-          <Link
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`${linkLabel} (opens in a new tab)`}
+          <PageLink
             color="text.link"
+            href={url}
+            aria-label={`${linkLabel} (opens in a new tab)`}
             sx={HELP_LINK_SX}
           >
             {linkLabel}
-            <Iconify icon="solar:square-top-down-linear" width={13} />
-          </Link>
+          </PageLink>
         )}
         {echo && !direct && (
           <>
             <Button
               type="button"
-              variant="text"
+              variant="outlined"
               size="small"
               aria-expanded={instructions}
               aria-controls={instructionsId}
@@ -1579,7 +1576,7 @@ export default function ConnectForm({
         {(isManaged || isUnreadyManaged) && byoApiKeyProvider && (
           <Button
             type="button"
-            variant="text"
+            variant="outlined"
             size="small"
             data-testid="switch-to-byo-api-key"
             disabled={lockInputs || Boolean(attempt)}
@@ -1591,7 +1588,7 @@ export default function ConnectForm({
         {!isManaged && isManagedDualMode && managedProvider && (
           <Button
             type="button"
-            variant="text"
+            variant="outlined"
             size="small"
             data-testid="switch-to-managed-instant"
             disabled={lockInputs || Boolean(attempt)}

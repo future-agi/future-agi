@@ -836,16 +836,11 @@ export default function AddCheckDialog({
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <Button
               size="small"
+              variant="outlined"
               color="inherit"
               onClick={handleBackToCatalog}
               disabled={busy}
               startIcon={<GatewayIcon name="back" size={14} />}
-              sx={{
-                px: 1,
-                py: 0.35,
-                color: "text.secondary",
-                "&:hover": { color: "text.primary" },
-              }}
             >
               Back to catalog
             </Button>

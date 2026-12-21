@@ -137,6 +137,7 @@ const ExperimentDetailSection = ({ experimentId, onBack }) => {
     <Box p={3}>
       {/* Back button */}
       <Button
+        variant="outlined"
         startIcon={<Iconify icon="solar:arrow-left-linear" />}
         onClick={onBack}
         sx={{ mb: 2 }}
@@ -544,6 +545,7 @@ const ResultsTab = ({ experimentId, experiment }) => {
         >
           <Button
             size="small"
+            variant="outlined"
             disabled={page <= 1}
             onClick={() => setPage((p) => p - 1)}
           >
@@ -554,6 +556,7 @@ const ResultsTab = ({ experimentId, experiment }) => {
           </Typography>
           <Button
             size="small"
+            variant="outlined"
             disabled={page >= totalPages}
             onClick={() => setPage((p) => p + 1)}
           >

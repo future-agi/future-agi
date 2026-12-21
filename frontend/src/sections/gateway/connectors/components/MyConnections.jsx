@@ -300,12 +300,13 @@ export default function MyConnections({
         )}
         {vendor && <Typography>{vendor}</Typography>}
         {needsCheck && (
-          <Button onClick={onRetry} disabled={refreshing}>
+          <Button variant="outlined" onClick={onRetry} disabled={refreshing}>
             Check again
           </Button>
         )}
         {standalone && !blocked && (
           <Button
+            variant="outlined"
             onClick={() =>
               setOutcomes((current) => {
                 const next = { ...current };
@@ -360,6 +361,7 @@ export default function MyConnections({
               " The accounts below are from the last successful read."}
           </Typography>
           <Button
+            variant="outlined"
             onClick={onRetry}
             disabled={retrying}
             aria-label="Retry your accounts"

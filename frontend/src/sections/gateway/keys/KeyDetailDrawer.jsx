@@ -6,7 +6,6 @@ import {
   Button,
   Chip,
   Divider,
-  Link,
   Skeleton,
   Stack,
   Typography,
@@ -15,9 +14,12 @@ import Chart from "react-apexcharts";
 import { useTheme } from "@mui/material/styles";
 
 import { paths } from "src/routes/paths";
-import { RouterLink } from "src/routes/components";
 
-import { GatewayDetailDrawer, GatewayStatusChip } from "../components/frame";
+import {
+  GatewayDetailDrawer,
+  GatewayStatusChip,
+  PageLink,
+} from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useApiKeyDetail } from "./hooks/useApiKeys";
@@ -486,21 +488,9 @@ const KeyDetailDrawer = ({
                 >
                   Refresh
                 </Button>
-                <Link
-                  component={RouterLink}
-                  href={logsHref}
-                  underline="hover"
-                  typography="s2"
-                  onClick={onClose}
-                  sx={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 0.5,
-                  }}
-                >
+                <PageLink to={logsHref} typography="s2" onClick={onClose}>
                   View logs
-                  <FaIcon name="open" size={14} />
-                </Link>
+                </PageLink>
               </Box>
             }
           >
@@ -603,16 +593,12 @@ const KeyDetailDrawer = ({
                       spacing={1}
                       flexWrap="wrap"
                     >
-                      <Button
-                        component={RouterLink}
+                      <PageLink
                         to={`${paths.dashboard.gateway.guardrails.policies}?policy=${policy.id}`}
-                        size="small"
-                        variant="text"
                         onClick={onClose}
-                        sx={{ p: 0, minWidth: 0 }}
                       >
                         {policy.name}
-                      </Button>
+                      </PageLink>
                       <Chip
                         size="small"
                         variant="outlined"

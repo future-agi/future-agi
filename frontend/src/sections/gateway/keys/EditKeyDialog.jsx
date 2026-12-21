@@ -267,6 +267,7 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
               </Typography>
               <Button
                 size="small"
+                variant="outlined"
                 onClick={clearExpiry}
                 disabled={!expiry && (!expiryChanged || expiryCleared)}
                 sx={{ flexShrink: 0 }}

@@ -14,7 +14,6 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import FormControlLabel from "@mui/material/FormControlLabel";
-import Link from "@mui/material/Link";
 import Radio from "@mui/material/Radio";
 import RadioGroup from "@mui/material/RadioGroup";
 import TextField from "@mui/material/TextField";
@@ -42,6 +41,7 @@ import {
   waitsForMCPSwitch,
 } from "../mcp-turn-on";
 import { DisclosureButton } from "./chips";
+import { PageLink } from "../../components/frame";
 
 const LOADING = "Loading sign-in setup…";
 const LOAD_FAILED = "We couldn't load sign-in setup. Try again.";
@@ -149,6 +149,7 @@ function RedirectField({ uri, vendor }) {
         </Typography>
       )}
       <Button
+        variant="outlined"
         size="small"
         aria-label="Copy redirect URI"
         onClick={async () => {
@@ -820,24 +821,14 @@ function OAuthSetup({
               {(docs || createApp) && (
                 <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5 }}>
                   {createApp && (
-                    <Link
-                      href={createApp}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      color="text.link"
-                    >
+                    <PageLink color="text.link" href={createApp}>
                       Create your {vendor} OAuth app
-                    </Link>
+                    </PageLink>
                   )}
                   {docs && (
-                    <Link
-                      href={docs}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      color="text.link"
-                    >
+                    <PageLink color="text.link" href={docs}>
                       Open {app.name} docs
-                    </Link>
+                    </PageLink>
                   )}
                 </Box>
               )}

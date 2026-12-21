@@ -14,7 +14,6 @@ import FormLabel from "@mui/material/FormLabel";
 import Radio from "@mui/material/Radio";
 import RadioGroup from "@mui/material/RadioGroup";
 import TextField from "@mui/material/TextField";
-import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
 
@@ -149,6 +148,7 @@ import {
   orgRemovalScope,
   reconnectSetupText,
 } from "./disconnect-losses";
+import { PageLink } from "../../components/frame";
 
 // A server is turned off only by `enabled: false` on it in the org's
 // gateway configuration; no page has a switch for it. A server added from
@@ -299,15 +299,9 @@ function Details({
         )}
         {docs && !docs.endpoint && (
           <DetailRow label="Docs">
-            <Link
-              href={docs.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              color="text.link"
-              sx={drawerLink}
-            >
+            <PageLink color="text.link" href={docs.url} sx={drawerLink}>
               Open {app.name} docs
-            </Link>
+            </PageLink>
           </DetailRow>
         )}
         {canManage &&
@@ -1902,9 +1896,13 @@ export default function AppDetailDrawer({
         <Alert severity="info" role="status">
           <Typography>{eligibilityProblem}</Typography>
           {eligibilityProblem !== "Checking setup…" && (
-            <Button onClick={() => readEligibility()}>Check again</Button>
+            <Button variant="outlined" onClick={() => readEligibility()}>
+              Check again
+            </Button>
           )}
-          <Button onClick={closeDrawer}>Back to Connectors</Button>
+          <Button variant="outlined" onClick={closeDrawer}>
+            Back to Connectors
+          </Button>
         </Alert>
       )}
       {app &&
@@ -1919,7 +1917,9 @@ export default function AppDetailDrawer({
               ? gatewayCleanupWarning(app.name)
               : OWN_DISCONNECT_UNKNOWN}
             <Typography>Check your account in Your accounts.</Typography>
-            <Button onClick={closeDrawer}>Back to Connectors</Button>
+            <Button variant="outlined" onClick={closeDrawer}>
+              Back to Connectors
+            </Button>
           </Alert>
         )}
       {app &&
@@ -1936,6 +1936,7 @@ export default function AppDetailDrawer({
               ? "Checking your connection…"
               : "Your connection could not be checked."}
             <Button
+              variant="outlined"
               disabled={memberCheck.checking}
               onClick={memberCheck.recheck}
             >
@@ -2245,7 +2246,9 @@ export default function AppDetailDrawer({
                   severity="warning"
                   action={
                     footerDone ? undefined : (
-                      <Button onClick={closeDrawer}>Done</Button>
+                      <Button variant="outlined" onClick={closeDrawer}>
+                        Done
+                      </Button>
                     )
                   }
                 >
@@ -2491,6 +2494,7 @@ export default function AppDetailDrawer({
             {editing && (
               <Box>
                 <Button
+                  variant="outlined"
                   sx={touchTarget}
                   onClick={() => {
                     const leaveSetup = () => setEditingScope(null);
@@ -2795,15 +2799,9 @@ function HeldNextStep({ step, calendar, onOpenApp, customAllowed, member }) {
         </Typography>
       )}
       {step?.docsUrl && (
-        <Link
-          href={step.docsUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          color="text.link"
-          sx={drawerLink}
-        >
+        <PageLink color="text.link" href={step.docsUrl} sx={drawerLink}>
           Connectors runtime docs
-        </Link>
+        </PageLink>
       )}
       {alternatives.length > 0 && (
         <Typography
@@ -2832,14 +2830,9 @@ function HeldNextStep({ step, calendar, onOpenApp, customAllowed, member }) {
       ))}
       {customAllowed && (
         <>
-          <Link
-            component={RouterLink}
-            href={CUSTOM_SERVER_HREF}
-            color="text.link"
-            sx={drawerLink}
-          >
+          <PageLink color="text.link" to={CUSTOM_SERVER_HREF} sx={drawerLink}>
             Use a custom MCP server
-          </Link>
+          </PageLink>
           <Typography typography="s2" color="text.secondary">
             If you have an MCP server URL, you can add it separately.
           </Typography>

@@ -4,7 +4,6 @@ import { useSearchParams } from "react-router-dom";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Link from "@mui/material/Link";
 import ButtonBase from "@mui/material/ButtonBase";
 import Chip from "@mui/material/Chip";
 import LinearProgress from "@mui/material/LinearProgress";
@@ -35,6 +34,7 @@ import {
   formatCompactNumber,
   useMcpAnalytics,
 } from "./mcpAnalyticsData";
+import { PageLink } from "../../components/frame";
 
 const NUM = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 
@@ -254,11 +254,8 @@ function ByConnectorTable({ apps, range, scope, onViewCallLogs }) {
                     {Number(app.errors || 0).toLocaleString()}
                   </TableCell>
                   <TableCell align="right">
-                    <Link
-                      component={RouterLink}
-                      href={href}
-                      underline="always"
-                      typography="s2"
+                    <PageLink
+                      to={href}
                       onClick={(event) => {
                         if (onViewCallLogs) {
                           event.preventDefault();
@@ -268,7 +265,7 @@ function ByConnectorTable({ apps, range, scope, onViewCallLogs }) {
                       data-testid={`mcp-analytics-view-logs-connector-${id}`}
                     >
                       View call logs
-                    </Link>
+                    </PageLink>
                   </TableCell>
                 </TableRow>
               );
@@ -414,11 +411,8 @@ function ActorAttributionTable({
                     </Typography>
                   </TableCell>
                   <TableCell align="right">
-                    <Link
-                      component={RouterLink}
-                      href={href}
-                      underline="always"
-                      typography="s2"
+                    <PageLink
+                      to={href}
                       onClick={(event) => {
                         if (onViewCallLogs) {
                           event.preventDefault();
@@ -428,7 +422,7 @@ function ActorAttributionTable({
                       data-testid={`mcp-analytics-view-logs-${kind}-${id}`}
                     >
                       View call logs
-                    </Link>
+                    </PageLink>
                   </TableCell>
                 </TableRow>
               );
@@ -545,11 +539,8 @@ function RecentCallsTable({ calls, range, scope, onViewCallLogs }) {
                       : "—"}
                   </TableCell>
                   <TableCell align="right">
-                    <Link
-                      component={RouterLink}
-                      href={href}
-                      underline="always"
-                      typography="s2"
+                    <PageLink
+                      to={href}
                       onClick={(event) => {
                         if (onViewCallLogs) {
                           event.preventDefault();
@@ -559,7 +550,7 @@ function RecentCallsTable({ calls, range, scope, onViewCallLogs }) {
                       data-testid={`mcp-analytics-recent-view-${id}`}
                     >
                       View call logs
-                    </Link>
+                    </PageLink>
                   </TableCell>
                 </TableRow>
               );

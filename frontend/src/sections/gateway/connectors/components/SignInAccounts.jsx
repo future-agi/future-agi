@@ -269,6 +269,7 @@ export default function SignInAccounts({
           {ownBlocked &&
             (ownRetry ? (
               <Button
+                variant="outlined"
                 disabled={disconnect.isPending}
                 onClick={() => performOwnDisconnect(ownRetry)}
               >
@@ -276,6 +277,7 @@ export default function SignInAccounts({
               </Button>
             ) : (
               <Button
+                variant="outlined"
                 disabled={ownRead?.isFetching}
                 onClick={() => ownRead?.refetch()}
               >

@@ -87,7 +87,12 @@ const ManagedModelsCard = ({
       <Alert
         severity="error"
         action={
-          <Button color="inherit" size="small" onClick={onRetry}>
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
+            onClick={onRetry}
+          >
             Try again
           </Button>
         }

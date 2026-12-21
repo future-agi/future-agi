@@ -58,8 +58,9 @@ function ManualReference({ value, onHide, sx }) {
       />
       <Button
         size="small"
+        variant="outlined"
         onClick={onHide}
-        sx={{ justifySelf: "start", px: 0 }}
+        sx={{ justifySelf: "start" }}
       >
         Hide reference
       </Button>

@@ -9,7 +9,6 @@ import React, {
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Link from "@mui/material/Link";
 import Popper from "@mui/material/Popper";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
@@ -56,6 +55,7 @@ import {
   resolveOwnerLabel,
 } from "../connection-scope";
 import { resolveTileOwnership } from "../connector-ownership";
+import { PageLink } from "../../components/frame";
 
 // An app not added yet sorts as available whether its cell shows Connect or
 // Ready to connect.
@@ -255,10 +255,9 @@ AppCell.propTypes = { data: PropTypes.object.isRequired };
 
 function CustomServerLink({ narrow = false }) {
   return (
-    <Link
-      component={RouterLink}
-      href={CUSTOM_SERVER_HREF}
+    <PageLink
       color="text.link"
+      to={CUSTOM_SERVER_HREF}
       data-custom-server
       sx={{
         ...WRAP_TEXT,
@@ -272,7 +271,7 @@ function CustomServerLink({ narrow = false }) {
       }}
     >
       Use a custom MCP server
-    </Link>
+    </PageLink>
   );
 }
 CustomServerLink.propTypes = { narrow: PropTypes.bool };
@@ -871,6 +870,7 @@ function NarrowAppRow({ data, action, canCustomServer, onOpen }) {
         >
           {held && canCustomServer && <CustomServerLink narrow />}
           <Button
+            variant="outlined"
             data-catalog-app={data.id}
             aria-label={action.label}
             onClick={() => onOpen(data)}
@@ -1592,7 +1592,7 @@ export default function IntegrationsGrid({
             </Button>
             {remainingCount <= 200 ? (
               <Button
-                variant="text"
+                variant="outlined"
                 size="small"
                 onClick={() => setVisibleCards(remainingRows.length)}
               >
@@ -1600,7 +1600,7 @@ export default function IntegrationsGrid({
               </Button>
             ) : (
               <Button
-                variant="text"
+                variant="outlined"
                 size="small"
                 onClick={() => setVisibleCards((count) => count + 200)}
               >

@@ -377,7 +377,7 @@ export default function UniversalMcpModal({
               {activeVirtualSlug && (
                 <Button
                   size="small"
-                  variant="text"
+                  variant="outlined"
                   data-testid="universal-mcp-reset-endpoint-btn"
                   onClick={() => setSelectedVirtualSlug("")}
                 >
@@ -750,7 +750,7 @@ export default function UniversalMcpModal({
 
             <Button
               size="small"
-              variant="text"
+              variant="outlined"
               data-testid="copy-universal-mcp-snippet-btn"
               disabled={urlIsPlaceholder}
               startIcon={

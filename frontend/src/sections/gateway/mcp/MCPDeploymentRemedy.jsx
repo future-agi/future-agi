@@ -1,5 +1,6 @@
 import React from "react";
-import { Link, Stack, Typography } from "@mui/material";
+import { Stack, Typography } from "@mui/material";
+import { PageLink } from "../components/frame";
 
 const MCPDeploymentRemedy = () => (
   <Stack
@@ -15,15 +16,9 @@ const MCPDeploymentRemedy = () => (
       For a self-hosted gateway, ask your operator to configure
       AGENTCC_MCP_STATE_KEYS, set mcp.enabled: true and restart the gateway.
     </Typography>
-    <Link
-      href="https://github.com/future-agi/future-agi/blob/main/docs/gateway/mcp.md#run-it-on-your-own-gateway"
-      target="_blank"
-      rel="noopener noreferrer"
-      variant="body2"
-      underline="always"
-    >
+    <PageLink href="https://github.com/future-agi/future-agi/blob/main/docs/gateway/mcp.md#run-it-on-your-own-gateway">
       Self-hosted MCP setup guide
-    </Link>
+    </PageLink>
   </Stack>
 );
 

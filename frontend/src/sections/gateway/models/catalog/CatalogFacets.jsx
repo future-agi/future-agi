@@ -337,9 +337,9 @@ function Group({ group, value, onChange }) {
         {long && (
           <Button
             size="small"
-            variant="text"
+            variant="outlined"
             onClick={() => setShowAll((v) => !v)}
-            sx={{ px: 0.5, minWidth: 0, typography: "s2" }}
+            sx={{ minWidth: 0, typography: "s2" }}
           >
             {showAll ? "Show fewer" : `Show all ${matchingCount}`}
           </Button>
@@ -406,7 +406,7 @@ export default function CatalogFacets({
         {onClear && (
           <Button
             size="small"
-            variant="text"
+            variant="outlined"
             onClick={onClear}
             sx={{ minWidth: 0, typography: "s2" }}
           >

@@ -1043,7 +1043,9 @@ const RequestExplorerSection = () => {
             </Box>
           ))}
           <Box component="li">
-            <Button onClick={clearViewFilters}>Clear all</Button>
+            <Button variant="outlined" onClick={clearViewFilters}>
+              Clear all
+            </Button>
           </Box>
         </Box>
       )}

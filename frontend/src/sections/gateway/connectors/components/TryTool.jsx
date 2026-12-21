@@ -49,6 +49,7 @@ import {
   accountToolsUnavailableReason,
   useAccountTools,
 } from "../hooks/useAccountTools";
+import { PageLink } from "../../components/frame";
 
 function ArgumentField({ field, value, problem, disabled, onChange }) {
   const helper = problem || field.description || undefined;
@@ -298,7 +299,7 @@ function CopyAnswer({ raw }) {
   };
   return (
     <>
-      <Button size="small" onClick={copy} sx={buttonTarget}>
+      <Button variant="outlined" size="small" onClick={copy} sx={buttonTarget}>
         {feedback === "copied" ? "Copied" : "Copy raw result"}
       </Button>
       {feedback === "failed" && (
@@ -373,6 +374,7 @@ function RunResult({ run, toolLabel, active }) {
           )}
           <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
             <Button
+              variant="outlined"
               size="small"
               sx={buttonTarget}
               aria-expanded={showRaw}
@@ -669,7 +671,12 @@ function TryToolPanel({
           }}
         >
           {heading}
-          <Button size="small" sx={buttonTarget} onClick={onClose}>
+          <Button
+            variant="outlined"
+            size="small"
+            sx={buttonTarget}
+            onClick={onClose}
+          >
             Close tool runner
           </Button>
         </Box>
@@ -907,6 +914,7 @@ function TryToolPanel({
               )}
             {fields && (
               <Button
+                variant="outlined"
                 size="small"
                 sx={buttonTarget}
                 disabled={pending}
@@ -916,8 +924,8 @@ function TryToolPanel({
               </Button>
             )}
             {!pending && (
-              <Link
-                component={RouterLink}
+              <PageLink
+                color="text.link"
                 to={runnerHref(app, tool.name, returnFilters)}
                 state={carriedRunLinkState(carryId)}
                 onClick={() => {
@@ -933,13 +941,10 @@ function TryToolPanel({
                     run: run?.kind === "ran" ? run : null,
                   });
                 }}
-                typography="s2"
-                color="text.link"
-                underline="always"
                 sx={runnerLink}
               >
                 Open in MCP tools
-              </Link>
+              </PageLink>
             )}
           </Box>
           {run && <RunResult run={run} toolLabel={label} active={active} />}

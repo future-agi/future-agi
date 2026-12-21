@@ -344,6 +344,7 @@ const CreateChannelDialog = ({
               )}
               <Button
                 size="small"
+                variant="outlined"
                 sx={{ alignSelf: "flex-start" }}
                 startIcon={<GatewayIcon name="plus" size={14} />}
                 onClick={() =>

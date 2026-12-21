@@ -360,6 +360,8 @@ export function AutoRoutingSection({ log }) {
       {rejected.length > 0 && (
         <Box mt={1}>
           <Button
+            size="small"
+            variant="outlined"
             color="inherit"
             onClick={() => setShowRejected((v) => !v)}
             endIcon={
@@ -368,7 +370,6 @@ export function AutoRoutingSection({ log }) {
                 size={16}
               />
             }
-            sx={{ px: 0.5, color: "text.secondary" }}
           >
             {showRejected ? "Hide" : "Show"}{" "}
             {rejected.length < setAside

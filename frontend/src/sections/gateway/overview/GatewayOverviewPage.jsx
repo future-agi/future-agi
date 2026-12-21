@@ -6,7 +6,6 @@ import { enqueueSnackbar } from "notistack";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Link from "@mui/material/Link";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
@@ -17,7 +16,6 @@ import Typography from "@mui/material/Typography";
 
 import MetricStrip from "src/components/metric-strip";
 import Section from "src/components/section";
-import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import axios, { endpoints } from "src/utils/axios";
@@ -37,6 +35,7 @@ import {
   GatewayEmptyState,
   GatewayGrid,
   GatewayPageFrame,
+  PageLink,
 } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
@@ -786,14 +785,9 @@ export default function GatewayOverviewPage() {
                               : "No usable configured model is selected. Add and apply a provider, or browse models for API examples."}
                       </Typography>
                     )}
-                    <Link
-                      component={RouterLink}
-                      href={gw.models}
-                      typography="s2"
-                      sx={{ alignSelf: "flex-start" }}
-                    >
+                    <PageLink to={gw.models} sx={{ alignSelf: "flex-start" }}>
                       Browse models
-                    </Link>
+                    </PageLink>
                   </Stack>
                 )}
               </>
@@ -840,14 +834,7 @@ export default function GatewayOverviewPage() {
             {creditGuidance(currentData(managedStatus), readiness.managed)}
           </Typography>
           {managedOffered && (
-            <Link
-              component={RouterLink}
-              href={gw.models}
-              typography="s2"
-              underline="hover"
-            >
-              Browse credit-eligible models
-            </Link>
+            <PageLink to={gw.models}>Browse credit-eligible models</PageLink>
           )}
         </Stack>
       </ReadPanel>
@@ -887,14 +874,7 @@ export default function GatewayOverviewPage() {
                   API key activity detected
                 </Typography>
               )}
-            <Link
-              component={RouterLink}
-              href={gw.analytics}
-              typography="s2"
-              underline="hover"
-            >
-              Open analytics
-            </Link>
+            <PageLink to={gw.analytics}>Open analytics</PageLink>
           </Stack>
         }
       >
@@ -914,22 +894,8 @@ export default function GatewayOverviewPage() {
         description="Where the gateway sends requests for your own keys. Live errors are in Monitoring."
         actions={
           <Stack direction="row" gap={2}>
-            <Link
-              component={RouterLink}
-              href={gw.monitoring}
-              typography="s2"
-              underline="hover"
-            >
-              Monitoring
-            </Link>
-            <Link
-              component={RouterLink}
-              href={gw.providers}
-              typography="s2"
-              underline="hover"
-            >
-              Manage providers
-            </Link>
+            <PageLink to={gw.monitoring}>Monitoring</PageLink>
+            <PageLink to={gw.providers}>Manage providers</PageLink>
           </Stack>
         }
       >

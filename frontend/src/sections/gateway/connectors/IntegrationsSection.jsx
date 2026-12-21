@@ -13,7 +13,6 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
-import Link from "@mui/material/Link";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
 import Menu from "@mui/material/Menu";
@@ -142,6 +141,7 @@ import {
   catalogSignInReleased,
   readinessCutoverEnabled,
 } from "./readiness-cutover";
+import { PageLink } from "../components/frame";
 
 const WorkspaceIntegrationsList = lazy(
   () => import("../../settings/integrations/IntegrationsList"),
@@ -1805,12 +1805,14 @@ export default function IntegrationsSection() {
       body = (
         <>
           {body}
-          <Link
+          <PageLink
+            color="text.link"
             href={requestAppHref()}
+            target="_self"
             sx={{ ...INLINE_ACTION_SX, alignSelf: "center" }}
           >
             Request an app
-          </Link>
+          </PageLink>
         </>
       );
     }
@@ -1852,11 +1854,10 @@ export default function IntegrationsSection() {
               }}
             >
               {suggestion && (
-                <Link
-                  component="button"
-                  type="button"
-                  color="text.link"
-                  sx={{ ...INLINE_ACTION_SX, fontWeight: "fontWeightMedium" }}
+                <Button
+                  variant="outlined"
+                  size="small"
+                  sx={INLINE_ACTION_SX}
                   onClick={() => {
                     setFilters((current) => ({
                       ...current,
@@ -1868,33 +1869,32 @@ export default function IntegrationsSection() {
                   }}
                 >
                   Did you mean {suggestion}?
-                </Link>
+                </Button>
               )}
-              <Link
-                component="button"
-                type="button"
+              <Button
+                variant="outlined"
+                size="small"
                 onClick={clearFilters}
-                color="text.link"
                 sx={INLINE_ACTION_SX}
               >
                 {reset}
-              </Link>
-              <Link
-                href={requestAppHref(filters.search)}
+              </Button>
+              <PageLink
                 color="text.link"
+                href={requestAppHref(filters.search)}
+                target="_self"
                 sx={INLINE_ACTION_SX}
               >
                 {hasQuery ? "Request this app" : "Request an app"}
-              </Link>
+              </PageLink>
               {canEdit && (
-                <Link
-                  component={RouterLink}
-                  href={CUSTOM_SERVER_HREF}
+                <PageLink
                   color="text.link"
+                  to={CUSTOM_SERVER_HREF}
                   sx={INLINE_ACTION_SX}
                 >
                   Add a custom MCP server
-                </Link>
+                </PageLink>
               )}
             </Box>
           </>

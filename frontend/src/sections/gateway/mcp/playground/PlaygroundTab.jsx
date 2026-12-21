@@ -70,6 +70,7 @@ import {
   readConnectorFilters,
   readConnectorReturn,
 } from "../../connectors/links";
+import { PageLink } from "../../components/frame";
 
 const TraceDetailDrawer = lazy(
   () => import("src/components/traceDetail/TraceDetailDrawerV2"),
@@ -919,14 +920,9 @@ const PlaygroundRunner = ({
                 >
                   {resultCopied ? "Copied JSON" : "Copy result JSON"}
                 </Button>
-                <Link
-                  component={RouterLink}
-                  to={`${paths.dashboard.gateway.mcp}?tab=calls`}
-                  underline="always"
-                  typography="s2"
-                >
+                <PageLink to={`${paths.dashboard.gateway.mcp}?tab=calls`}>
                   View in Tool calls
-                </Link>
+                </PageLink>
               </Box>
             </>
           )}

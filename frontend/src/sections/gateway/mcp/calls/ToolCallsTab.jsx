@@ -6,10 +6,9 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import TextField from "@mui/material/TextField";
-import Link from "@mui/material/Link";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
-import { Link as RouterLink, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { paths } from "src/routes/paths";
 import { isGatewayPageHidden } from "../../shell/page-status";
@@ -59,6 +58,7 @@ import {
   toolLabel,
   virtualServerNames,
 } from "./toolCalls";
+import { PageLink } from "../../components/frame";
 
 const ROW_HEIGHT = 40;
 
@@ -163,14 +163,12 @@ function RunCell({ value }) {
     );
   }
   return (
-    <Link
-      component={RouterLink}
+    <PageLink
       to={paths.dashboard.gateway.runDetail(value)}
       onClick={(event) => event.stopPropagation()}
-      typography="s2"
     >
       View run
-    </Link>
+    </PageLink>
   );
 }
 

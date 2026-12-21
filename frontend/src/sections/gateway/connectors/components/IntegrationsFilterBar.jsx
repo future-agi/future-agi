@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
 import IconButton from "@mui/material/IconButton";
 import Menu from "@mui/material/Menu";
@@ -668,22 +669,14 @@ export default function IntegrationsFilterBar({
             )}
           </Typography>
           {hasActiveFilter && onClearFilters && (
-            <ButtonBase
-              type="button"
+            <Button
+              variant="outlined"
+              size="small"
               onClick={onClearFilters}
-              sx={{
-                typography: "s3",
-                fontWeight: 500,
-                color: "text.link",
-                px: 0.75,
-                py: 0.25,
-                borderRadius: 0.75,
-                "&:hover": { textDecoration: "underline" },
-                "&:focus-visible": FOCUS,
-              }}
+              sx={{ "&:focus-visible": FOCUS }}
             >
               Reset filters
-            </ButtonBase>
+            </Button>
           )}
         </Box>
         <LayoutModeToggle layout={layout} onLayoutChange={onLayoutChange} />

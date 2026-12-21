@@ -2,14 +2,13 @@ import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import Iconify from "src/components/iconify";
 import { useOrganization } from "src/contexts/OrganizationContext";
-import { RouterLink } from "src/routes/components";
 
+import { PageLink } from "../components/frame";
 import { isGatewayAdminLevel } from "../hooks/useGatewayAdmin";
 import { SettingsPanel } from "../settings/ui";
 import { onboardingSteps } from "./steps";
@@ -67,15 +66,9 @@ StepMark.propTypes = { done: PropTypes.bool, index: PropTypes.number };
 
 function StepLink({ href, children }) {
   return (
-    <Link
-      component={RouterLink}
-      href={href}
-      typography="s2"
-      fontWeight={500}
-      underline="hover"
-    >
+    <PageLink to={href} typography="s2">
       {children}
-    </Link>
+    </PageLink>
   );
 }
 StepLink.propTypes = { href: PropTypes.string, children: PropTypes.node };
@@ -88,10 +81,9 @@ function DisabledStepAction({ cta, reason, reasonId }) {
     <Stack alignItems="flex-end" spacing={0.25}>
       <Button
         size="small"
-        variant="text"
+        variant="outlined"
         disabled
         aria-describedby={reasonId}
-        sx={{ p: 0, minWidth: 0, typography: "s2" }}
       >
         {cta}
       </Button>
@@ -172,7 +164,12 @@ export default function GettingStarted({
       description={`${doneCount} of ${steps.length} done`}
       testId="overview-getting-started"
       actions={
-        <Button size="small" color="inherit" onClick={() => setDismissed(true)}>
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={() => setDismissed(true)}
+        >
           Dismiss
         </Button>
       }

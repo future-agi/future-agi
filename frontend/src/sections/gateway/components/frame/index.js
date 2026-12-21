@@ -16,3 +16,4 @@ export {
   saveColumnState,
   clearColumnState,
 } from "./column-state";
+export { default as PageLink } from "./PageLink";

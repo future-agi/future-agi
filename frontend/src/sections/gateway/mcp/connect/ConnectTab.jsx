@@ -6,7 +6,6 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
-import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import TextField from "@mui/material/TextField";
@@ -14,7 +13,6 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
-import Iconify from "src/components/iconify";
 import GatewayEmptyState from "../../components/GatewayEmptyState";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useGatewayContext } from "../../context/useGatewayContext";
@@ -25,6 +23,7 @@ import CopyField from "../components/CopyField";
 import McpIcon from "../components/McpIcon";
 import SectionTitle from "../components/SectionTitle";
 import { clientInstalls, isPlaceholderGatewayUrl } from "./clientInstalls";
+import { PageLink } from "../../components/frame";
 
 export default function ConnectTab({ gatewayId }) {
   const navigate = useNavigate();
@@ -252,48 +251,26 @@ export default function ConnectTab({ gatewayId }) {
         >
           <li>
             {canCreateKey ? (
-              <Link
-                component={RouterLink}
-                to={`${paths.dashboard.gateway.keys}?create=1`}
-                underline="always"
-                typography="s1"
-              >
+              <PageLink to={`${paths.dashboard.gateway.keys}?create=1`}>
                 Create key
-              </Link>
+              </PageLink>
             ) : (
-              <Link
-                component={RouterLink}
-                to={paths.dashboard.gateway.keys}
-                underline="always"
-                typography="s1"
-              >
+              <PageLink to={paths.dashboard.gateway.keys}>
                 View existing keys
-              </Link>
+              </PageLink>
             )}
           </li>
           <li>
-            <Link
-              component={RouterLink}
-              to={paths.dashboard.skills}
-              underline="always"
-              typography="s1"
-            >
-              Use in Agent Skills
-            </Link>
+            <PageLink to={paths.dashboard.skills}>Use in Agent Skills</PageLink>
           </li>
           {row.docs && (
             <li>
-              <Link
+              <PageLink
                 href={row.docs}
-                target="_blank"
-                rel="noopener noreferrer"
-                underline="always"
-                typography="s1"
                 sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
               >
                 Client documentation
-                <Iconify icon="solar:arrow-right-up-linear" width={14} />
-              </Link>
+              </PageLink>
             </li>
           )}
         </Box>

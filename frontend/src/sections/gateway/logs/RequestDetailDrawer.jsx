@@ -282,13 +282,14 @@ function AttemptDetails({ attempts }) {
   return (
     <Box>
       <Button
+        size="small"
+        variant="outlined"
         color="inherit"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         endIcon={
           <GatewayIcon name={open ? "chevronUp" : "chevronDown"} size={16} />
         }
-        sx={{ px: 0.5, color: "text.secondary" }}
       >
         {open ? "Hide attempt details" : "Show attempt details"}
       </Button>

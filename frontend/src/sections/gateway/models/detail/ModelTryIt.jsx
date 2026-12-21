@@ -973,7 +973,12 @@ export default function ModelTryIt({
           severity="info"
           action={
             onOpenApi ? (
-              <Button size="small" color="inherit" onClick={onOpenApi}>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={onOpenApi}
+              >
                 View API
               </Button>
             ) : null

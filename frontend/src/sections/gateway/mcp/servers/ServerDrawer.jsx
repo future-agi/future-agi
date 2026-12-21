@@ -5,7 +5,6 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Link from "@mui/material/Link";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
@@ -35,6 +34,7 @@ import GatewayAdminOnly from "../../components/GatewayAdminOnly";
 import { isGatewayControlHidden } from "../../shell/page-status";
 import ServedToolsPanel from "./ServedToolsPanel";
 import RuntimeNotice from "../runtimeNotice";
+import { PageLink } from "../../components/frame";
 
 function Section({ title, note, actions, children }) {
   return (
@@ -404,11 +404,7 @@ export default function ServerDrawer({
             <Section
               title="Recent tool calls"
               actions={
-                <Link
-                  component="button"
-                  type="button"
-                  underline="always"
-                  typography="s2"
+                <PageLink
                   onClick={() =>
                     navigate(
                       `${mcpUrl}?tab=calls&server=${encodeURIComponent(row.id)}`,
@@ -416,7 +412,7 @@ export default function ServerDrawer({
                   }
                 >
                   View all
-                </Link>
+                </PageLink>
               }
             >
               {callsLoading ? (
@@ -470,11 +466,7 @@ export default function ServerDrawer({
 
           {!runtimeOff && (credentialVault || credentialVaultOff) && (
             <Box>
-              <Link
-                component="button"
-                type="button"
-                underline="always"
-                typography="s2"
+              <PageLink
                 disabled={credentialVaultOff}
                 aria-describedby={
                   credentialVaultOff ? "mcp-manage-credentials-off" : undefined
@@ -485,7 +477,7 @@ export default function ServerDrawer({
                 }}
               >
                 Manage credentials
-              </Link>
+              </PageLink>
               {credentialVaultOff && (
                 <Typography
                   id="mcp-manage-credentials-off"

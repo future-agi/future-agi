@@ -107,12 +107,12 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
             </Typography>
             <Button
               size="small"
-              variant="text"
+              variant="outlined"
               color="inherit"
               aria-expanded={showDetails}
               aria-controls="rate-limit-details"
               onClick={() => setShowDetails((v) => !v)}
-              sx={{ mt: 0.5, px: 0.5 }}
+              sx={{ mt: 1 }}
             >
               {showDetails ? "Hide counting details" : "How limits are counted"}
             </Button>

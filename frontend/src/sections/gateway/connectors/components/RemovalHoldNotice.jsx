@@ -100,26 +100,44 @@ export default function RemovalHoldNotice({
               gap={1}
             >
               {onRetryOwn && (
-                <Button onClick={onRetryOwn} disabled={retryingOwn || checking}>
+                <Button
+                  variant="outlined"
+                  onClick={onRetryOwn}
+                  disabled={retryingOwn || checking}
+                >
                   {RETRY_DISCONNECT}
                 </Button>
               )}
               {onCheckOwn && (
-                <Button onClick={onCheckOwn} disabled={checking}>
+                <Button
+                  variant="outlined"
+                  onClick={onCheckOwn}
+                  disabled={checking}
+                >
                   Check again
                 </Button>
               )}
               {onCheck && (
-                <Button onClick={onCheck} disabled={checking}>
+                <Button
+                  variant="outlined"
+                  onClick={onCheck}
+                  disabled={checking}
+                >
                   Check removal status
                 </Button>
               )}
               {onSetUpAgain && (
-                <Button onClick={onSetUpAgain} disabled={checking}>
+                <Button
+                  variant="outlined"
+                  onClick={onSetUpAgain}
+                  disabled={checking}
+                >
                   Set up again
                 </Button>
               )}
-              <Button onClick={onClose}>Back to Connectors</Button>
+              <Button variant="outlined" onClick={onClose}>
+                Back to Connectors
+              </Button>
             </Stack>
           </>
         )}
@@ -136,7 +154,9 @@ export default function RemovalHoldNotice({
               <Typography>{freshNote}</Typography>
             </Stack>
           ) : (
-            <Button onClick={onClose}>Back to Connectors</Button>
+            <Button variant="outlined" onClick={onClose}>
+              Back to Connectors
+            </Button>
           ))}
       </Stack>
     </Alert>

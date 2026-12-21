@@ -568,6 +568,7 @@ export default function ToolRouterDrawer({
                       </Typography>
                       {onSelectApp && (
                         <Button
+                          variant="outlined"
                           size="small"
                           onClick={() => onSelectApp(match.connector)}
                         >

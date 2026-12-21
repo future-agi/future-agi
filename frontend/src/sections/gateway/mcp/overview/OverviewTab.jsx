@@ -44,6 +44,7 @@ import {
   urlHost,
 } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { PageLink } from "../../components/frame";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // A count the failed status read would have given.
@@ -307,15 +308,9 @@ export default function OverviewTab({ gatewayId }) {
             <SectionTitle
               title="Server health"
               actions={
-                <Link
-                  component="button"
-                  type="button"
-                  underline="always"
-                  typography="s2"
-                  onClick={() => goTab("servers")}
-                >
+                <PageLink onClick={() => goTab("servers")}>
                   All servers
-                </Link>
+                </PageLink>
               }
             />
             {configLoading && <Skeleton variant="rounded" height={96} />}
@@ -429,15 +424,7 @@ export default function OverviewTab({ gatewayId }) {
               <SectionTitle
                 title="Recent tool calls"
                 actions={
-                  <Link
-                    component="button"
-                    type="button"
-                    underline="always"
-                    typography="s2"
-                    onClick={() => goTab("calls")}
-                  >
-                    View all
-                  </Link>
+                  <PageLink onClick={() => goTab("calls")}>View all</PageLink>
                 }
               />
               {callsError && (
