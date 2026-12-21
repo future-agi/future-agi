@@ -50,21 +50,22 @@ REPORTED_COST_KEYS = (
 COST_KIND_KEY = "fi.cost.kind"
 # Go's unicode.IsSpace characters trimmed by strings.TrimSpace (ASCII + Unicode
 # spaces U+0085, U+00A0, U+1680, U+2000-U+200A, U+2028-U+2029, U+202F, U+205F, U+3000).
-_COST_TEXT_SPACE_REGEX = (
-    r"^[\x09-\x0D\x20\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}"
-    r"\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]+|"
-    r"[\x09-\x0D\x20\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}"
-    r"\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]+$"
+# Escaped with doubled backslashes for ClickHouse SQL string literals so RE2 receives
+# \x09, \x{00A0}, etc. rather than SQL-unescaped raw bytes.
+_COST_TEXT_SPACE_CLASS = (
+    r"[\\x09-\\x0D\\x20\\x{0085}\\x{00A0}\\x{1680}\\x{2000}-\\x{200A}"
+    r"\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}]"
 )
+_COST_TEXT_SPACE_REGEX = f"^{_COST_TEXT_SPACE_CLASS}+|{_COST_TEXT_SPACE_CLASS}+$"
 # Go strconv.ParseFloat grammar for finite decimal and hexadecimal float strings
 # with underscore digit separators (matching fi-collector/pkg/adapter/adapter.go).
 _GO_DECIMAL_FLOAT_SQL_REGEX = (
-    r"^[+-]?(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?"
-    r"|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$"
+    r"^[+-]?(?:[0-9](?:_?[0-9])*(?:\\.(?:[0-9](?:_?[0-9])*)?)?"
+    r"|\\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$"
 )
 _GO_HEX_FLOAT_SQL_REGEX = (
-    r"^[+-]?0[xX](?:_?[0-9a-fA-F](?:_?[0-9a-fA-F])*(?:\.(?:[0-9a-fA-F](?:_?[0-9a-fA-F])*)?)?"
-    r"|\.[0-9a-fA-F](?:_?[0-9a-fA-F])*)[pP][+-]?[0-9](?:_?[0-9])*$"
+    r"^[+-]?0[xX](?:_?[0-9a-fA-F](?:_?[0-9a-fA-F])*(?:\\.(?:[0-9a-fA-F](?:_?[0-9a-fA-F])*)?)?"
+    r"|\\.[0-9a-fA-F](?:_?[0-9a-fA-F])*)[pP][+-]?[0-9](?:_?[0-9])*$"
 )
 READ_TIMEOUT_MS = 2000
 RUN_USAGE_MAX_TIMEOUT_MS = 15_000
