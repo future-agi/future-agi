@@ -32,7 +32,10 @@ import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
 import { buildAddEvalsDraft } from "../LLMTracing/buildAddEvalsDraft";
 import SelectAllBanner from "../LLMTracing/SelectAllBanner";
 import { getSelectionCountState } from "../LLMTracing/listTotalMetadata";
-import { singleProjectIdFromFilters } from "../LLMTracing/GraphSection/graphFilterUtils";
+import {
+  isCreatedAtFilter,
+  singleProjectIdFromFilters,
+} from "../LLMTracing/GraphSection/graphFilterUtils";
 import { toBackendFilters } from "../LLMTracing/common";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { SESSION_FILTER_FIELDS } from "../observeFilterConfig";
@@ -318,7 +321,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   }, [userScopeFilter, validatedFilters, extraFilters]);
 
   const compareFinalFilters = useMemo(() => {
-    const base = [...userScopeFilter, ...validatedFilters];
+    const base = [
+      ...userScopeFilter,
+      ...validatedFilters.filter((f) => !isCreatedAtFilter(f)),
+    ];
     if (!compareExtraFilters.length) return base;
     return [...base, ...compareExtraFilters];
   }, [userScopeFilter, validatedFilters, compareExtraFilters]);

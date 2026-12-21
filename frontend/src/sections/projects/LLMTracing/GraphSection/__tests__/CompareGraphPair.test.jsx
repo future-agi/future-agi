@@ -29,6 +29,7 @@ vi.mock("../PrimaryGraph", () => ({
 }));
 
 import CompareGraphPair from "../CompareGraphPair";
+import { combineGraphFilters, isCreatedAtFilter } from "../graphFilterUtils";
 
 afterEach(() => {
   cleanup();
@@ -116,5 +117,69 @@ describe("CompareGraphPair", () => {
     });
     expect(compareProps.lineColorOverride).toBeTruthy();
     expect(compareProps.barColorOverride).toBeTruthy();
+  });
+
+  it("uses compareDateFilter instead of primary created_at when primary created_at is stripped for compareFilters", () => {
+    const primaryStart = "2026-12-14T00:00:00.000Z";
+    const primaryEnd = "2026-12-21T00:00:00.000Z";
+    const compareStart = "2026-11-21T00:00:00.000Z";
+    const compareEnd = "2026-12-21T00:00:00.000Z";
+
+    const validatedFilters = [
+      {
+        column_id: "status",
+        filter_config: { filter_type: "text", filter_op: "equals", filter_value: "ok" },
+      },
+      {
+        column_id: "created_at",
+        filter_config: {
+          filter_type: "datetime",
+          filter_op: "between",
+          filter_value: [primaryStart, primaryEnd],
+        },
+      },
+    ];
+    const compareBaseFilters = validatedFilters.filter(
+      (f) => !isCreatedAtFilter(f),
+    );
+    const compareDateFilter = {
+      dateOption: "30D",
+      dateFilter: [new Date(compareStart), new Date(compareEnd)],
+    };
+
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <CompareGraphPair
+          {...baseProps}
+          showCompare
+          primaryFilters={validatedFilters}
+          primaryExtraFilters={[]}
+          primaryDateFilter={{
+            dateOption: "7D",
+            dateFilter: [new Date(primaryStart), new Date(primaryEnd)],
+          }}
+          compareFilters={compareBaseFilters}
+          compareExtraFilters={[]}
+          compareDateFilter={compareDateFilter}
+        />
+      </ThemeProvider>,
+    );
+
+    const compareProps = renderedGraphs.find(
+      (g) => g.graphLabel === "Compare Graph",
+    );
+    const combinedCompare = combineGraphFilters({
+      filters: compareProps.filters,
+      extraFilters: compareProps.extraFilters,
+      metricFilters: [],
+      dateFilter: compareProps.dateFilter,
+      hasEvalFilter: false,
+    });
+    const createdAtFilters = combinedCompare.filter(isCreatedAtFilter);
+    expect(createdAtFilters).toHaveLength(1);
+    expect(createdAtFilters[0].filter_config.filter_value).toEqual([
+      compareStart,
+      compareEnd,
+    ]);
   });
 });

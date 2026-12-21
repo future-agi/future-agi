@@ -29,6 +29,7 @@ import ObserveToolbar from "../LLMTracing/ObserveToolbar";
 import FilterChips from "../LLMTracing/FilterChips";
 import CustomColumnDialog from "../LLMTracing/CustomColumnDialog";
 import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
+import { isCreatedAtFilter } from "../LLMTracing/GraphSection/graphFilterUtils";
 import {
   reorderColumns,
   columnStateToOrder,
@@ -243,8 +244,9 @@ const UsersView = ({
   }, [validatedFilters, extraFilters]);
 
   const compareFinalFilters = useMemo(() => {
-    if (!compareExtraFilters.length) return validatedFilters;
-    return [...validatedFilters, ...compareExtraFilters];
+    const base = validatedFilters.filter((f) => !isCreatedAtFilter(f));
+    if (!compareExtraFilters.length) return base;
+    return [...base, ...compareExtraFilters];
   }, [validatedFilters, compareExtraFilters]);
 
   // --- Instant eval / Insights ---
