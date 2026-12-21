@@ -90,6 +90,10 @@ from simulate.types import (
 )
 from simulate.utils.eval_summary import iter_live_eval_outputs
 from simulate.utils.processing_outcomes import (
+    CONCURRENCY_LIMIT_REASON,
+    is_concurrency_limit_failure,
+)
+from simulate.utils.processing_outcomes import (
     HARNESS_VERDICT_WITHHELD_KEY,
     REASON_INPUT_MISSING,
     SILENT_AGENT_SKIP_REASON,
@@ -298,6 +302,10 @@ def call_outcome(
         CallExecution.CallStatus.FAILED,
         CallExecution.CallStatus.CANCELLED,
     }:
+        return "error"
+    if not call.eval_outputs and is_concurrency_limit_failure(
+        call.ended_reason, call.error_message
+    ):
         return "error"
     if call.status != CallExecution.CallStatus.COMPLETED:
         return "inconclusive"
@@ -1121,6 +1129,13 @@ def _reader_failure_reason(receipt: Mapping[str, Any]) -> str | None:
 _ERROR_CODE_PREFIX = re.compile(r"^(?:[a-z][a-z0-9_]*:(?:\s+|$))+")
 
 
+def _concurrency_limit_reason(call: CallExecution) -> str | None:
+    """User-facing reason when a call failed due to a provider concurrency limit."""
+    if is_concurrency_limit_failure(call.ended_reason, call.error_message):
+        return CONCURRENCY_LIMIT_REASON
+    return None
+
+
 def _errored_reason(outcome: str, error_message: str | None) -> str | None:
     """Why a call ended in error, from the message it recorded without its leading
     codes; None for any other outcome."""
@@ -1345,6 +1360,7 @@ def build_call_rows(
                     if call.status == CallExecution.CallStatus.CANCELLED
                     else None
                 )
+                or _concurrency_limit_reason(call)
                 or _errored_reason(outcome, call.error_message)
                 or (
                     SILENT_AGENT_SKIP_REASON
