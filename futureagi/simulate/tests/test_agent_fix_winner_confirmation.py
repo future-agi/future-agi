@@ -49,9 +49,10 @@ def _fix_run_stub(
 
 def _status_for(records: list[CheckRecord]) -> CheckRunStatus:
     return CheckRunStatus(
-        check_run_id=uuid.uuid4(),
+        run_id=str(uuid.uuid4()),
         state=HostedHarnessJob.State.COMPLETED,
         finished=True,
+        total=len(records),
         records=records,
     )
 
