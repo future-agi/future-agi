@@ -23,7 +23,7 @@ RUN pip install --no-cache-dir \
     "channels-redis==4.3.0" \
     "asgiref==3.11.0" \
     "django==5.2.20" \
-    "litellm==1.100.4" \
+    "litellm==1.101.0" \
     "boto3==1.44.3" \
     "botocore==1.44.3" \
     "s3transfer==0.19.3" \
