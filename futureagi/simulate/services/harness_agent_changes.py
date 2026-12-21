@@ -1063,6 +1063,7 @@ def validate_github_source(
     workspace_id: Any = None,
     lookup: bool = True,
     required: bool = False,
+    charge_workspace_read: bool = False,
 ) -> int | None:
     """Refuse a new environment on a GitHub repository the watcher could not read:
     a private one needs its installation, and a public one must exist. A public
@@ -1101,6 +1102,14 @@ def validate_github_source(
         with read_credential(
             organization_id, workspace_id, allow_public=True
         ) as credential:
+            if charge_workspace_read:
+                from simulate.services.harness_github import (
+                    take_workspace_read,
+                    waiting_until,
+                )
+
+                if not waiting_until(credential):
+                    take_workspace_read(workspace_id, organization_id=organization_id)
             found = github_repository(
                 repository, credential=credential, purpose="create"
             )
