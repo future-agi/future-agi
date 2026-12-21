@@ -299014,6 +299014,11 @@
                     "type": "string",
                     "maxLength": 255
                 },
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "type": "string",
+                    "maxLength": 255
+                },
                 "scenario_name": {
                     "title": "Scenario name",
                     "type": "string",
