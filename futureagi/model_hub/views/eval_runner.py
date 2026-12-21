@@ -97,6 +97,7 @@ from model_hub.utils.json_path_resolver import (  # noqa: E402
     parse_json_safely,
     resolve_json_path,
 )
+from model_hub.utils.workspace_scope import request_organization
 from sdk.utils.helpers import (
     _ROUTABLE_TURING_MODELS,
     _emit_jev_usage,
@@ -109,7 +110,6 @@ from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
-from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.default_on import on_unless_turned_off
 from tfc.utils.error_codes import (
