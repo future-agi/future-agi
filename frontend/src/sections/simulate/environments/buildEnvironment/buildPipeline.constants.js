@@ -209,6 +209,60 @@ export const pipelineStatus = (done = [], running = false, currentPhase = "setup
 
 // The backend stages that make up each build milestone — the same grouping as
 // harnessShared's EVENT_STAGE_GROUPS.
+const STAGE_TO_STEP_ID = {
+  acquiring_source: "understand",
+  understanding_agent: "understand",
+  capturing_site: "understand",
+  classifying_site: "understand",
+  compiling_replay: "understand",
+  generating_environment: "generate-env",
+  building_environment: "build-env",
+  validating_environment: "validate-env",
+  generating_data: "generate-data",
+  generating_scenarios: "generate-scenarios",
+  validating_scenarios: "validate-scenarios",
+};
+
+const BARE_ERROR_CLASS_RE = /^[A-Z][A-Za-z0-9_]*(?:Error|Exception):?\s*$/;
+const TRAILING_BARE_ERROR_CLASS_RE = /\s+[A-Z][A-Za-z0-9_]*(?:Error|Exception):\s*$/;
+
+const sanitizeFailureDetail = (raw) => {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed || BARE_ERROR_CLASS_RE.test(trimmed)) return "";
+  return trimmed.replace(TRAILING_BARE_ERROR_CLASS_RE, "").trim();
+};
+
+export const formatBuildFailureDetail = (rawFailure, stageLabel = "") => {
+  const candidates = [
+    rawFailure?.person_message,
+    rawFailure?.public_failure?.message,
+    rawFailure?.diagnosis?.message,
+    rawFailure?.message,
+  ];
+  for (const candidate of candidates) {
+    const cleaned = sanitizeFailureDetail(candidate);
+    if (cleaned) return cleaned;
+  }
+  const normalizedStage = String(stageLabel || "").trim();
+  if (normalizedStage && normalizedStage.toLowerCase() !== "build") {
+    return `Stopped during ${normalizedStage.toLowerCase()}. Retry the build or review your agent configuration.`;
+  }
+  return "The build stopped before finishing. Retry the build or review your agent configuration.";
+};
+
+export const buildFailureHeadline = (failure, timeline = [], fallbackLabel = "") => {
+  if (!failure) return "";
+  if (failure.canceled) return "";
+  const failedStep =
+    timeline.find((s) => s.status === "failed") ||
+    (failure.stepId ? BUILD_PIPELINE.find((s) => s.id === failure.stepId) : null);
+  if (failedStep?.label) {
+    return `Build failed during ${failedStep.label.toLowerCase()}`;
+  }
+  return fallbackLabel;
+};
+
 const MILESTONE_STAGES = {
   understand: [
     "acquiring_source",
@@ -263,11 +317,15 @@ export const jobToBuildProgress = (job) => {
     const failStage = status.failure?.stage;
     const failCode = status.failure?.code;
     const captureCopy = failCode ? CAPTURE_FAILURE_COPY[failCode] : null;
+    const directStepId = failStage ? STAGE_TO_STEP_ID[failStage] : null;
     const milestone =
       Object.keys(MILESTONE_STAGES).find((m) =>
         MILESTONE_STAGES[m].includes(failStage),
       ) || BUILD_PIPELINE.find((s) => !done.includes(s.milestone))?.milestone;
-    const step = BUILD_PIPELINE.find((s) => s.milestone === milestone);
+    const step =
+      (directStepId && BUILD_PIPELINE.find((s) => s.id === directStepId)) ||
+      BUILD_PIPELINE.find((s) => s.milestone === milestone);
+    const stageLabel = step?.label || readable(failStage || "build");
     failure = captureCopy
       ? {
           stepId: step?.id || BUILD_PIPELINE[0].id,
@@ -278,13 +336,10 @@ export const jobToBuildProgress = (job) => {
         }
       : {
           stepId: step?.id || BUILD_PIPELINE[0].id,
-          title: readable(failStage || "build"),
-          // A named cause, or our infrastructure, reads in plain words; a person also reads what
-          // their agent printed. Any other failure reads as recorded.
-          detail:
-            status.failure?.person_message ||
-            status.failure?.message ||
-            readable(failStage || ""),
+          title: stageLabel,
+          // A named cause, or our infrastructure, reads in plain words; never
+          // surface a bare exception class name without an explanation.
+          detail: formatBuildFailureDetail(status.failure, stageLabel),
           retryable:
             typeof status.failure?.retryable === "boolean"
               ? status.failure.retryable
