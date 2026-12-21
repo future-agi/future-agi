@@ -9392,7 +9392,11 @@ class TestMonitorMetricsQueryBuilder:
         assert f"ORDER BY eval_scan.{version_column} DESC" in query
         assert "LIMIT 1 BY eval_scan.id" in query
         assert live_predicate in query
-        assert "FINAL" not in query
+        # The eval rows collapse by LIMIT 1 BY, never FINAL; only the span
+        # membership reads spans FINAL.
+        assert f"{eval_table} FINAL" not in query
+        assert "eval_scan FINAL" not in query
+        assert query.count(" FINAL") == 1
         assert params["eval_config_id"] == "eval-cfg-123"
 
     def test_evaluation_metrics_pass_fail_query(self):
