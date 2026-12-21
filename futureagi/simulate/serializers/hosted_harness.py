@@ -214,9 +214,14 @@ class HarnessFailureSerializer(serializers.Serializer):
     stage = serializers.CharField(max_length=64)
     code = serializers.CharField(max_length=128)
     message = serializers.CharField(max_length=2000)
+    cause = serializers.CharField(
+        max_length=128, required=False, allow_null=True, allow_blank=False
+    )
 
     def to_internal_value(self, data):
         failure = super().to_internal_value(data)
+        if "cause" in failure and failure["cause"] is None:
+            failure.pop("cause")
         if failure["code"] == EGRESS_BLOCKED:
             hosts = blocked_hosts_from(data)
             if hosts:

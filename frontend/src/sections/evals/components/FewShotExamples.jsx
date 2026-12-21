@@ -48,7 +48,7 @@ const FewShotExamples = ({
         <Typography variant="caption" color="text.secondary">
           {isJevModel
             ? `${modelLabel} does not support few-shot examples. Your selected datasets are preserved.`
-            : "Select datasets to guide the LLM judge with example evaluations"}
+            : "Select datasets to guide the evaluator with example evaluations"}
         </Typography>
       </Box>
 

@@ -938,8 +938,13 @@ def _resolve_plan(
             code="payload_too_large",
             status=413,
         )
+    # The worker resolves the connection again at this instant, so a claim
+    # after a price change runs at the accepted price.
+    from agentic_eval.core_evals.run_prompt.model_pricing import pricing_now
+
+    priced_at = pricing_now()
     connection = resolve_test_connection(
-        scope=principal.scope, model_id=request["model"]["model_id"]
+        scope=principal.scope, model_id=request["model"]["model_id"], at=priced_at
     )
     tokens, estimate = call_allowance(
         connection=connection,
@@ -998,7 +1003,14 @@ def _resolve_plan(
             digest=inputs["base_digest"],
         ),
     }
-    snapshot = {**identity, "messages": messages, "input_fingerprint": fingerprint}
+    # priced_at stays out of the fingerprint: accept plans again at its own
+    # instant and must match the preview while the prices are the same.
+    snapshot = {
+        **identity,
+        "messages": messages,
+        "input_fingerprint": fingerprint,
+        "priced_at": priced_at.isoformat(),
+    }
     return plan, json.loads(_json(snapshot))
 
 
@@ -1273,6 +1285,7 @@ def _prepare_generation(*, scope: SkillScope, proposal_id: UUID) -> tuple | None
     )
     from model_hub.services.skills_hub.v11.model_calls import (
         call_allowance,
+        frozen_pricing_instant,
         require_live_evidence,
         resolve_test_connection,
     )
@@ -1332,7 +1345,9 @@ def _prepare_generation(*, scope: SkillScope, proposal_id: UUID) -> tuple | None
             update_fields=["started_at", "claim_generation", "status", "heartbeat_at"]
         )
         connection = resolve_test_connection(
-            scope=scope, model_id=proposal.model_config["model_id"]
+            scope=scope,
+            model_id=proposal.model_config["model_id"],
+            at=frozen_pricing_instant(proposal.input.get("priced_at")),
         )
         if connection.identity() != proposal.input["connection"]:
             raise _invalid(
