@@ -1178,3 +1178,98 @@ def test_large_trace_of_a_no_recording_run_with_mentioning_metadata_is_withheld(
     )
 
     assert_strict(world, adapter, read, "big")
+
+
+_BULK_TRACES_SQL = (
+    "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id, "
+    "name, attrs_string, attributes_extra, metadata, _version) "
+    "SELECT toUUID(%(project)s), 'span', toDateTime64(%(start)s, 6, 'UTC'), "
+    "arrayElement(splitByChar(',', %(trace_ids)s), "
+    "intDiv(number, %(per_trace)s) + 1), "
+    "concat('ord-', toString(number)), 'span', "
+    "mapFromArrays(['tts.voice', %(link_key)s], ['alloy', %(call_id)s]), "
+    "'{}', CAST('{}', 'JSON'), 1 "
+    "FROM numbers(%(total)s)"
+)
+
+
+def test_200_large_traces_with_no_url_cause_no_decode(world):
+    from tracer.models.trace import Trace
+    from tracer.tests._ch_seed import _get_ch_client
+
+    page_size = 200
+    call = world.call("traces")
+    seeded = world.large("observe")
+    trace_ids = [str(uuid.uuid4()) for _ in range(page_size)]
+    plain_metadata = {"note": "kept"}
+    plain_input = {"transcript": "hello"}
+    plain_output = json.dumps({"summary": "done"})
+    Trace.objects.bulk_create(
+        [
+            Trace(
+                id=trace_id,
+                project=seeded.project,
+                name=f"plain-{index}",
+                metadata=plain_metadata,
+                input=plain_input,
+                output=plain_output,
+            )
+            for index, trace_id in enumerate(trace_ids)
+        ]
+    )
+    client = _get_ch_client()
+    try:
+        client.command(
+            _BULK_TRACES_SQL,
+            parameters={
+                "project": str(seeded.project.id),
+                "start": seeded.start.strftime("%Y-%m-%d %H:%M:%S"),
+                "trace_ids": ",".join(trace_ids),
+                "per_trace": BIG,
+                "link_key": LINK_KEY,
+                "call_id": str(call.id),
+                "total": page_size * BIG,
+            },
+        )
+    finally:
+        client.close()
+
+    evidence = _Evidence(simulation_recordings.evidence_execute)
+    world.monkeypatch.setattr(simulation_recordings, "evidence_execute", evidence)
+    cache.clear()
+
+    response = world.client.get(
+        "/tracer/trace/",
+        {"project_id": str(seeded.project.id), "limit": page_size, "page": 1},
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    results = body.get("result", body)["results"]
+    assert len(results) == page_size
+    assert evidence.sent == []
+    assert all(row["metadata"] == plain_metadata for row in results)
+
+    Trace.objects.filter(id=trace_ids[0]).update(**call_tests._trace_row())
+    cache.clear()
+
+    control = world.client.get(
+        "/tracer/trace/",
+        {"project_id": str(seeded.project.id), "limit": page_size, "page": 1},
+    )
+
+    assert control.status_code == status.HTTP_200_OK, control.content
+    control_body = control.json()
+    control_results = control_body.get("result", control_body)["results"]
+    assert len(control_results) == page_size
+    probed = {
+        row["ev_trace_id"]
+        for entry in evidence.sent
+        for row in entry["rows"]
+        if "ev_rows" in row
+    }
+    assert probed == {trace_ids[0]}
+    assert evidence.counted() == BIG
+    by_id = {str(row["id"]): row for row in control_results}
+    assert "://" not in _dump(by_id[trace_ids[0]])
+    assert by_id[trace_ids[0]]["metadata"]["note"] == "kept"
