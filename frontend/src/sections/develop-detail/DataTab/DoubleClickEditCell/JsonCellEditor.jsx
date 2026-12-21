@@ -7,18 +7,23 @@ import React, {
   useRef,
 } from "react";
 import PropTypes from "prop-types";
-import { defineDataType, JsonViewer, stringType } from "@textea/json-viewer";
+import * as TexteaJsonViewer from "@textea/json-viewer";
 import { Box, Button, Stack, TextField, useTheme } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { JSON_MEDIA_VALUE_TYPES } from "src/components/custom-json-viewer/jsonMediaValueTypes";
 
-const EDITABLE_JSON_MEDIA_VALUE_TYPES = JSON_MEDIA_VALUE_TYPES.map((type) =>
-  defineDataType({
-    ...stringType,
-    is: type.is,
-    Component: type.Component,
-  }),
-);
+const { defineDataType, JsonViewer, stringType } = TexteaJsonViewer;
+
+const EDITABLE_JSON_MEDIA_VALUE_TYPES =
+  typeof defineDataType === "function"
+    ? JSON_MEDIA_VALUE_TYPES.map((type) =>
+        defineDataType({
+          ...(stringType || {}),
+          is: type.is,
+          Component: type.Component,
+        }),
+      )
+    : JSON_MEDIA_VALUE_TYPES;
 
 const JsonCellEditor = forwardRef((props, ref) => {
   const theme = useTheme();
