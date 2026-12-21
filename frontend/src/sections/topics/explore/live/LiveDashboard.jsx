@@ -123,6 +123,8 @@ import LensSorting from "./customize/LensSorting";
 import {
   ADD_GROUPING,
   groupByOptions,
+  picksRead,
+  sortingPct,
   useLensReady,
 } from "./customize/lensModel";
 
@@ -1272,6 +1274,10 @@ function ReadyDashboard({
   // Someone who may change the workspace adds groupings from Group by; a
   // new one says when its first sort is done, with Show it.
   const canAddGrouping = Boolean(canWrite) && config.status === "live";
+  // Add grouping's attribute picks take a few seconds to read: opening
+  // Group by starts that read, so the drawer finds it under way or done.
+  const warmPicks = () =>
+    prefetchLiveRead(client, "suggestions", picksRead(projectId));
   useLensReady(config, (id) => change({ lens: id, measure: null, map: null }));
   // Group by, and a map panel's link to the paired grouping: "did" is the
   // map-only What the AI did.
@@ -1542,9 +1548,10 @@ function ReadyDashboard({
   const stale = overview.isError && source && <StaleNote onRetry={reread} />;
   // The other views, under the topics and under the map (marked there).
   // While a new grouping is first sorted they wait, and say how far it is.
+  // The same number as the line over the topics (`sortingPct`).
   const sortedPct =
     lensSorting && lensSorting.total
-      ? Math.min(99, Math.floor((100 * lensSorting.done) / lensSorting.total))
+      ? sortingPct({ sorting: lensSorting })
       : null;
   // A click on a topic page's link in the list of a grouping still on its
   // first sort says so instead of opening it (see `youngGrouping`).
@@ -1938,6 +1945,7 @@ function ReadyDashboard({
               ]}
               value={mapDid ? "did" : lens.id}
               onSelect={chooseGrouping}
+              onOpen={canAddGrouping ? warmPicks : undefined}
               caption={`Which way to group the ${counted.many}. Each one is a list of topics found by itself.`}
             />
           )}

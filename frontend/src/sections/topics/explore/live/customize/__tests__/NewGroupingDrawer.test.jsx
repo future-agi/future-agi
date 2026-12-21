@@ -32,7 +32,12 @@ vi.mock("../../../api/configApi", async (importOriginal) => ({
   useCreateLens: () => ({ mutateAsync: h.create, isPending: false }),
   useSetupPreview: () => h.preview,
 }));
-vi.mock("../../liveApi", () => ({ useLiveRead: () => h.pricing }));
+// Every read answers as pricing does, unless a test answers the
+// suggestions read on its own (`h.suggest`).
+vi.mock("../../liveApi", () => ({
+  useLiveRead: (kind, params) =>
+    kind === "suggestions" && h.suggest ? h.suggest(params) : h.pricing,
+}));
 
 import NewGroupingDrawer from "../NewGroupingDrawer";
 import LensSorting from "../LensSorting";
@@ -46,6 +51,7 @@ import {
   groupingBody,
   groupingName,
   groupingPicks,
+  picksRead,
   previewGroups,
   questionKey,
   readyText,
@@ -78,6 +84,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.preview = { data: undefined };
   h.pricing = { data: undefined };
+  h.suggest = null;
   h.start.mockResolvedValue({ preview_id: "pv1" });
   h.rows.mockResolvedValue({ rows: [] });
   h.create.mockResolvedValue({ lens_id: "area", status: "sorting" });
@@ -199,6 +206,49 @@ describe("New grouping", () => {
     fireEvent.click(screen.getByRole("button", { name: "More examples" }));
     await waitFor(() => expect(h.rows).toHaveBeenCalledTimes(2));
     expect(h.rows.mock.calls[1][0]).toMatchObject({ page: 1 });
+  });
+
+  // QA: the attribute picks came seconds after the drawer opened, with
+  // nothing in their place. Places hold them while they are read, over the
+  // window Group by's read used, and give way to them.
+  it("holds places for the attribute picks while they are read", () => {
+    h.suggest = vi.fn(() => ({ isLoading: true, data: undefined }));
+    const { unmount } = render(
+      <ThemeProvider theme={theme}>
+        <NewGroupingDrawer projectId="p1" config={CONFIG} onClose={vi.fn()} />
+      </ThemeProvider>,
+    );
+    expect(screen.getAllByTestId("pick-pending")).toHaveLength(2);
+    expect(
+      screen.getByRole("button", { name: /Product area/ }).parentElement,
+    ).toHaveAttribute("aria-busy", "true");
+    const asked = h.suggest.mock.calls[0][0];
+    expect(asked).toEqual(picksRead("p1", Date.parse(asked.end)));
+    unmount();
+    h.suggest = vi.fn(() => ({
+      isLoading: false,
+      data: {
+        suggested: [
+          { key: "plan", label: "Plan", type: "attribute", distinct: 3 },
+        ],
+      },
+    }));
+    setup();
+    expect(screen.queryByTestId("pick-pending")).toBeNull();
+    expect(screen.getByRole("button", { name: /Plan/ })).toBeVisible();
+  });
+
+  it("reads the picks over one window for 10 minutes", () => {
+    const at = Date.parse("2026-12-20T10:03:00Z");
+    expect(picksRead("p1", at)).toEqual({
+      project_id: "p1",
+      start: "2026-12-13T10:00:00.000Z",
+      end: "2026-12-20T10:00:00.000Z",
+    });
+    expect(picksRead("p1", at + 6 * 60 * 1000)).toEqual(picksRead("p1", at));
+    expect(picksRead("p1", at + 7 * 60 * 1000).end).toBe(
+      "2026-12-20T10:10:00.000Z",
+    );
   });
 
   // Examples that can't be read say why under the preview, which stays;
@@ -501,6 +551,17 @@ describe("lensModel", () => {
       41,
     );
     expect(sortingPct({ sorting: null })).toBeNull();
+    // Rounded down, as every readout of it is, and never 100% while it
+    // still sorts.
+    expect(sortingPct({ sorting: { done: 26, total: 1000, pct: 0.026 } })).toBe(
+      2,
+    );
+    expect(sortingPct({ sorting: { done: 1000, total: 1000, pct: 1 } })).toBe(
+      99,
+    );
+    expect(sortingPct({ sorting: { done: 0, total: null, pct: 0.29 } })).toBe(
+      29,
+    );
   });
 
   it("says no credits are billed on a deployment that bills none", () => {

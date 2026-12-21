@@ -527,6 +527,24 @@ def test_a_new_attribute_grouping_sorts_stored_units_with_no_reading(
 
 
 @pytest.mark.django_db
+def test_a_grouping_switched_off_is_not_sorted_any_further(project, config, world):
+    TopicConfig.objects.filter(pk=config.pk).update(
+        lenses=["want", {**PLAN_LENS, "enabled": False}]
+    )
+    store.upsert_fact(project, "sessions", "s1", attrs={"plan": "Pro"})
+
+    result = drain.drain_units(
+        str(project.id), ["s1"], reason="backfill", lenses=["plan"]
+    )
+
+    assert result["read"] == 0
+    assert world.loaded == []
+    assert world.read_calls == []
+    assert "plan" not in _fact(project, "s1").lens_readings
+    assert not TopicAssignment.objects.filter(project=project, lens="plan").exists()
+
+
+@pytest.mark.django_db
 def test_the_sweep_labels_an_attribute_grouping_by_the_units_value(
     project, config, world
 ):

@@ -21,6 +21,7 @@ from datetime import timedelta
 from typing import cast
 
 import structlog
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
@@ -70,14 +71,22 @@ EXAMPLES_NEED_MODEL = (
     "Preview the grouping to see its groups."
 )
 PREVIEW_GONE = "This preview has ended. Preview again to see examples."
+# Which units a preview's examples page through, kept as long as a preview.
+EXAMPLES_KEY = "topics:lens-examples:"
+EXAMPLES_KEEP_S = 60 * 60
 ESTIMATE_DAYS = 30
 
 
-def _start_lens_backfill(project_id: str, organization_id: str, lens_id: str) -> str:
+def _start_lens_backfill(
+    project_id: str, organization_id: str, lens_id: str, restart: bool = False
+) -> str:
+    """Starts a grouping's sort; ``restart`` ends one still running."""
     from tfc.temporal.topics.starters import start_lens_backfill
     from tracer.views.topics.enable import settled
 
-    started = settled(start_lens_backfill(project_id, organization_id, lens_id))
+    started = settled(
+        start_lens_backfill(project_id, organization_id, lens_id, restart=restart)
+    )
     # settled() hands back the starter's own result, a str.
     return cast(str, started)
 
@@ -386,17 +395,39 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
             from ee.agenthub.topics import lens_preview
         except ImportError:
             return self._unavailable()
-        picked = lens_attribute.examples(
-            entry, size=data["sample_size"], page=data.get("page") or 0
-        )
         config = TopicConfig.objects.filter(project=project).first()
-        try:
-            rows = lens_preview.examples(
-                str(project.id),
-                picked,
-                unit=entry.get("unit"),
-                redact_pii=bool(config and config.redact_pii),
+        redact = bool(config and config.redact_pii)
+        size, page = data["sample_size"], data.get("page") or 0
+
+        def read(picked: list) -> list[dict]:
+            return lens_attribute.distinct(
+                lens_preview.examples(
+                    str(project.id), picked, unit=entry.get("unit"), redact_pii=redact
+                )
             )
+
+        # The first read takes the pool of units the examples come from and
+        # leaves out those opening with words already listed; the order of
+        # what is left (unit ids and groups, no text) is kept for More
+        # examples, which then reads only the units it shows.
+        key = f"{EXAMPLES_KEY}{data['preview_id']}:{int(redact)}"
+        pool = cache.get(key)
+        try:
+            if pool is None:
+                rows = read(
+                    lens_attribute.examples(
+                        entry, size=lens_attribute.EXAMPLE_POOL, page=0
+                    )
+                )
+                cache.set(
+                    key,
+                    [[row["session_id"], row["label"]] for row in rows],
+                    timeout=EXAMPLES_KEEP_S,
+                )
+                rows = lens_attribute.page_of(rows, size=size, page=page)
+            else:
+                order = [(str(unit_id), str(label)) for unit_id, label in pool]
+                rows = read(lens_attribute.page_of(order, size=size, page=page))
         except Exception:
             logger.exception("topics_lens_examples_unread", project_id=str(project.id))
             return self._gm.custom_error_response(
