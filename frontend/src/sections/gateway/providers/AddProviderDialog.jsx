@@ -1928,6 +1928,17 @@ const AddProviderDialog = ({
                 onInputChange={(_, value, reason) => {
                   if (reason !== "reset") setModelInput(value);
                 }}
+                onKeyDown={(event) => {
+                  const removesHiddenChip =
+                    event.key === "Backspace" &&
+                    !modelInput &&
+                    !showAllModelChips &&
+                    models.length > VISIBLE_MODEL_CHIPS;
+                  if (removesHiddenChip) {
+                    event.defaultMuiPrevented = true;
+                    setShowAllModelChips(true);
+                  }
+                }}
                 onOpen={() => setModelListOpen(true)}
                 onClose={() => setModelListOpen(false)}
                 ListboxProps={{

@@ -2325,6 +2325,13 @@ describe("AddProviderDialog OpenAI decision models", () => {
     await userEvent.click(screen.getByText("Show less"));
     expect(screen.queryByText("m5")).toBeNull();
     expect(screen.getByText("+2 more")).toBeInTheDocument();
+
+    await userEvent.type(
+      screen.getByPlaceholderText(/Select models/i),
+      "{Backspace}",
+    );
+    expect(screen.getByRole("button", { name: "m5" })).toBeInTheDocument();
+    expect(screen.getByText(/5 selected/)).toBeInTheDocument();
   });
 
   it("does not let gpt-6-luna stand in for a listing that came back empty", async () => {
