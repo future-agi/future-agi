@@ -55,7 +55,11 @@ NODE_EXECUTION_RETRY_POLICY = RetryPolicy(
     maximum_interval=timedelta(minutes=2),
     maximum_attempts=3,
     backoff_coefficient=2.0,
-    non_retryable_error_types=["ValueError", "NodeRunnerNotFoundError"],
+    non_retryable_error_types=[
+        "ValueError",
+        "JudgeTemplateRenderError",
+        "NodeRunnerNotFoundError",
+    ],
 )
 
 # A node skipped because its conditional branch was not taken no longer fails
