@@ -151,7 +151,9 @@ describe("AddProviderDialog saved API key display and actions", () => {
       screen.getByText("Saved API key will be removed when you save changes."),
     ).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save changes", hidden: true }),
+    );
     expect(updateMutate).toHaveBeenCalledTimes(1);
     expect(updateMutate.mock.calls[0][0].config.api_key).toBe("");
   });
