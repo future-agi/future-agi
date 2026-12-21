@@ -148,8 +148,10 @@ def test_cluster_rca_spans_queries_preserve_trace_id_bloom_index():
         assert "toString(trace_id) IN" not in sql
         assert not re.search(r"toString\(\s*trace_id\s*\)\s+AS\s+trace_id\b", sql)
         assert "trace_id IN %(tids)s" in sql
-    # Ensure ORDER BY on _SPAN_COLS queries resolves the real DateTime64 column.
-    assert "ORDER BY trace_id, spans.start_time" in captured[0]
+    # Ensure ORDER BY on _SPAN_COLS queries resolves the real DateTime64 column,
+    # not the toString() alias: the list page's from the newest-version derived
+    # table, the search page's (the dev scan) from spans.
+    assert "ORDER BY trace_id, latest_spans.start_time" in captured[0]
     assert "ORDER BY trace_id, spans.start_time" in captured[2]
 
 
@@ -216,7 +218,7 @@ def test_cluster_rca_logical_reads_preserve_trace_id_bloom_index():
         assert "trace_id IN %(tids)s" in sql
         assert "rca_traces" not in sql
     assert "payload_envelope" in list_page
-    assert "ORDER BY trace_id, spans.start_time" in list_page
+    assert "ORDER BY trace_id, latest_spans.start_time" in list_page
 
 
 def test_span_attribute_lookups_preserve_trace_id_bloom_index():

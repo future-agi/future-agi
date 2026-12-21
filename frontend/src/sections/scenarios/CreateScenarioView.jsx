@@ -24,6 +24,7 @@ import ImportDatasetOption from "./ImportDatasetOption";
 import UploadScriptOption from "./UploadScriptOption";
 import CallChatSOPOption from "./CallChatSOPOption";
 import {
+  SCENARIOS_DOCS_URL,
   CreateScenarioDefaultValues,
   CreateScenarioType,
   CreateScenarioValidationSchema,
@@ -880,7 +881,7 @@ const CreateScenarioView = () => {
                   ))}
                 </SegmentedTabs>
                 <Link
-                  href="https://docs.futureagi.com/docs/simulation/concepts/scenarios"
+                  href={SCENARIOS_DOCS_URL}
                   color="status.info.fg"
                   target="_blank"
                   rel="noopener noreferrer"

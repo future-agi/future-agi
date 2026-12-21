@@ -399,6 +399,27 @@ export function mergeSandboxLogPages(baseLog, extraPages) {
   };
 }
 
+/**
+ * Build request query params for a sandbox log fetch.
+ *
+ * While a run is live, opt into the backend's tail window (`tail: 1`) so runs
+ * that grow past the page limit keep showing their newest events on every
+ * refresh. Explicit cursor, sequence, or tail overrides from the caller win.
+ */
+export function resolveSandboxLogParams(params = {}, live = false) {
+  const base = params && typeof params === "object" ? params : {};
+  if (
+    live &&
+    base.tail == null &&
+    base.cursor == null &&
+    base.after_sequence == null &&
+    base.before_sequence == null
+  ) {
+    return { ...base, tail: 1 };
+  }
+  return base;
+}
+
 function useSandboxLogQuery(
   queryKey,
   resolveUrl,
@@ -407,16 +428,28 @@ function useSandboxLogQuery(
   const queryClient = useContext(QueryClientContext);
   const hasQueryClient = Boolean(queryClient);
 
+  const effectiveParams = useMemo(
+    () => resolveSandboxLogParams(params, live),
+    [params, live],
+  );
+  const effectiveQueryKey = useMemo(
+    () =>
+      effectiveParams === params
+        ? queryKey
+        : [...queryKey, { tail: effectiveParams.tail ?? null }],
+    [queryKey, effectiveParams, params],
+  );
+
   const resolveUrlRef = useRef(resolveUrl);
   resolveUrlRef.current = resolveUrl;
-  const paramsRef = useRef(params);
-  paramsRef.current = params;
+  const paramsRef = useRef(effectiveParams);
+  paramsRef.current = effectiveParams;
 
   const [extraPages, setExtraPages] = useState([]);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(null);
 
-  const queryKeyStr = JSON.stringify(queryKey);
+  const queryKeyStr = JSON.stringify(effectiveQueryKey);
   const queryKeyRef = useRef(queryKeyStr);
   queryKeyRef.current = queryKeyStr;
   const loadingMoreRef = useRef(false);
@@ -437,14 +470,14 @@ function useSandboxLogQuery(
     onInvalidate: () => {
       backoffRef.current.reset();
       if (queryClient) {
-        queryClient.invalidateQueries({ queryKey });
+        queryClient.invalidateQueries({ queryKey: effectiveQueryKey });
       }
     },
   });
 
   const query = useQuery(
     {
-      queryKey,
+      queryKey: effectiveQueryKey,
       queryFn: async () => {
         const url = resolveUrlRef.current?.();
         const res = await axios.get(url, { params: paramsRef.current });
@@ -491,8 +524,9 @@ function useSandboxLogQuery(
     setLoadingMore(true);
     setLoadMoreError(null);
     try {
+      const { tail: _tail, ...forwardParams } = paramsRef.current || {};
       const res = await axios.get(url, {
-        params: { ...paramsRef.current, cursor: nextCursor },
+        params: { ...forwardParams, cursor: nextCursor },
       });
       if (queryKeyRef.current !== requestKey) return;
       const page = mapSandboxLog(res.data);

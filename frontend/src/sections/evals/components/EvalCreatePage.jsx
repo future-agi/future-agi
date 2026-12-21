@@ -49,6 +49,7 @@ import { useCreateCompositeEval } from "../hooks/useCompositeEval";
 import FewShotExamples from "./FewShotExamples";
 import InstructionEditor from "./InstructionEditor";
 import LLMPromptEditor from "./LLMPromptEditor";
+import { deriveLlmInstructions } from "../utils/llmMessageInstructions";
 import OutputTypeConfig from "./OutputTypeConfig";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
@@ -655,9 +656,7 @@ function EvalCreateForm() {
         evalType === "code"
           ? undefined
           : evalType === "llm"
-            ? instructions ||
-              messages.find((m) => m.role === "system")?.content ||
-              undefined
+            ? deriveLlmInstructions(messages) || instructions || undefined
             : instructions || undefined,
       code: evalType === "code" ? code : undefined,
       code_language: evalType === "code" ? codeLanguage : undefined,
@@ -675,9 +674,9 @@ function EvalCreateForm() {
       summary: evalType === "agent" ? summary : undefined,
       error_localizer_enabled: errorLocalizerActive,
       messages: evalType === "llm" ? messages : undefined,
-      // Send [] for LLM evals so the BE can persist a user-cleared list.
+      // Send [] for Agent and LLM evals so the BE can persist a user-cleared list.
       few_shot_examples:
-        evalType === "llm"
+        evalType === "agent" || evalType === "llm"
           ? fewShotExamples.map((ds) => ({ id: ds.id, name: ds.name }))
           : undefined,
       template_format: templateFormat,
@@ -1359,8 +1358,7 @@ function EvalCreateForm() {
                         messages={messages}
                         onMessagesChange={(msgs) => {
                           setMessages(msgs);
-                          const sysMsg = msgs.find((m) => m.role === "system");
-                          if (sysMsg) setInstructions(sysMsg.content);
+                          setInstructions(deriveLlmInstructions(msgs));
                         }}
                         templateFormat={templateFormat}
                         onTemplateFormatChange={setTemplateFormat}
@@ -1370,14 +1368,17 @@ function EvalCreateForm() {
                         datasetJsonSchemas={datasetJsonSchemas}
                       />
 
-                      {/* Few-shot examples — dataset selector */}
-                      <FewShotExamples
-                        isJevModel={isJevModel}
-                        modelLabel={decisionLabel}
-                        selectedDatasets={fewShotExamples}
-                        onChange={setFewShotExamples}
-                      />
                     </>
+                  )}
+
+                  {/* Few-shot examples — shared dataset selector across Agents and LLM-As-A-Judge */}
+                  {(evalType === "agent" || evalType === "llm") && (
+                    <FewShotExamples
+                      isJevModel={isJevModel}
+                      modelLabel={decisionLabel}
+                      selectedDatasets={fewShotExamples}
+                      onChange={setFewShotExamples}
+                    />
                   )}
 
                   {/* Code tab — Monaco editor with Falcon AI */}

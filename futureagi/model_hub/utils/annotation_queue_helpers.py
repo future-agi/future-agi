@@ -115,6 +115,12 @@ def _is_terminal_span_status(status):
 
 def _automation_rule_filter_error_message(exc):
     """Return a short public error while full exception details stay in logs."""
+    from tracer.services.clickhouse.query_builders.filters import (
+        FilterTranslationError,
+    )
+
+    if isinstance(exc, FilterTranslationError):
+        return "One or more filter conditions are unsupported or invalid."
     message = str(exc).strip()
     if isinstance(exc, ValueError) and message and "\n" not in message:
         return message[:240]
@@ -347,6 +353,39 @@ def tracer_project_id_for_source(source_type, source_obj):
         return project_id
     project = getattr(source_obj, "project", None)
     return getattr(project, "id", None) if project is not None else None
+
+
+# Every column a Score can name its source project through. tracer_project_id
+# and QueueItem.project are bare ids (no DB constraint), so nothing on write
+# stops one from pointing at another organization's project.
+_SCORE_SOURCE_PROJECT_FIELDS = (
+    "tracer_project_id",
+    "queue_item__project_id",
+    "queue_item__queue__project_id",
+)
+
+
+def scores_in_their_own_organization(queryset):
+    """Exclude scores whose source project belongs to another organization.
+
+    Shared by the public score list, score analytics and the dataset score
+    ACL, so all three read the same tenant boundary. A NULL project passes:
+    the correlated EXISTS finds no row to exclude.
+    """
+    from tracer.models.project import Project
+
+    return queryset.filter(
+        *(
+            ~Exists(
+                # _base_manager: no default-manager filter (soft delete,
+                # workspace) may hide a foreign project from this check.
+                Project._base_manager.filter(pk=OuterRef(field)).exclude(
+                    organization_id=OuterRef("organization_id")
+                )
+            )
+            for field in _SCORE_SOURCE_PROJECT_FIELDS
+        )
+    )
 
 
 def _valid_uuid_str(value) -> str | None:
@@ -5507,7 +5546,7 @@ def _evaluate_filter_mode_rule(
 
     # Custom queue scope is authoritative for trace/span/session/call_execution
     # too. Default queues are flexible and prefer the rule's selected scope.
-    resolver = None
+    resolver: Any = None
     scope_project_id = scope.get("project_id")
     if source_type == QueueItemSourceType.CALL_EXECUTION.value:
         if (
@@ -5586,6 +5625,12 @@ def _evaluate_filter_mode_rule(
         "cap": cap,
         "user": user,
     }
+    if source_type in (
+        QueueItemSourceType.TRACE.value,
+        QueueItemSourceType.OBSERVATION_SPAN.value,
+        QueueItemSourceType.TRACE_SESSION.value,
+    ):
+        resolver_kwargs["strict_filters"] = True
     if source_type == QueueItemSourceType.TRACE.value:
         resolver_kwargs["is_voice_call"] = bool(scope.get("is_voice_call", False))
         resolver_kwargs["remove_simulation_calls"] = bool(
