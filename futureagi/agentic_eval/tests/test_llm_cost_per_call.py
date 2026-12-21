@@ -7,6 +7,7 @@ it happened, and the model it ran on.
 import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -329,4 +330,92 @@ def test_a_lone_unknown_call_with_no_usage_is_unknown(clock):
     llm = _llm()
     _call(llm, NONE, model_name=UNKNOWN_MODEL)
 
+    _assert_unknown(llm.cost)
+
+
+def test_the_platform_model_fallback_records_the_call_it_made(clock, monkeypatch):
+    # The gateway gives no answer, so the platform model calls the provider
+    # itself; that call's usage is counted and priced on the LLM it built.
+    # LLM has no _call_llm_through_gateway (dev's mypy baseline records it), so
+    # today the call raises before this; the test supplies one to reach it.
+    from agentic_eval.core.llm import platform_model
+    from model_hub.utils import model_endpoints
+
+    recorded = []
+    record = llm_module.LLM._record_call
+
+    def spy(self, response, *args, **kwargs):
+        recorded.append((self, response))
+        return record(self, response, *args, **kwargs)
+
+    response = _response(FIRST)
+    response.choices = [SimpleNamespace(message=SimpleNamespace(content="ok"))]
+    monkeypatch.setattr(llm_module.LLM, "_record_call", spy)
+    monkeypatch.setattr(
+        llm_module.LLM,
+        "_call_llm_through_gateway",
+        lambda self, *a, **k: None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        llm_module.LLM, "_requires_managed_transport", lambda self, model: False
+    )
+
+    def bare_llm(*, model_name, **kwargs):
+        # No provider credentials: the call itself is faked below.
+        llm = _llm()
+        llm.model_name, llm.max_tokens = model_name, 1000
+        return llm
+
+    monkeypatch.setattr(platform_model, "LLM", bare_llm)
+    monkeypatch.setattr(
+        model_endpoints, "guarded_completion", lambda **kwargs: response, raising=False
+    )
+    feature = next(iter(platform_model.PLATFORM_MODELS))
+
+    content = platform_model.call_platform_model(
+        feature, [{"role": "user", "content": "hi"}]
+    )
+
+    assert content == "ok"
+    assert [seen for _, seen in recorded] == [response]
+    assert recorded[0][0].token_usage["prompt_tokens"] == FIRST["prompt_tokens"]
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_call_is_not_priced_from_its_last_chunk(clock, monkeypatch):
+    # The last chunk carries the usage; a cost on it is not the call's cost.
+    # An unpriced model shows which source the price came from.
+    usage = SimpleNamespace(
+        total_tokens=FIRST["prompt_tokens"] + FIRST["completion_tokens"], **FIRST
+    )
+    chunks = [
+        SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content="ok"))],
+            usage=None,
+            _hidden_params={},
+        ),
+        SimpleNamespace(choices=[], usage=usage, _hidden_params={"response_cost": 0.5}),
+    ]
+
+    async def stream():
+        for chunk in chunks:
+            yield chunk
+
+    async def acompletion(**kwargs):
+        return stream()
+
+    monkeypatch.setattr(llm_module.litellm, "acompletion", acompletion)
+    llm = llm_module.LLM(
+        provider="openrouter", model_name=UNKNOWN_MODEL, api_key="sk-test-only"
+    )
+
+    content = await llm._get_completion_content_async(
+        messages=[{"role": "user", "content": "hi"}],
+        streaming=True,
+        ws_manager=AsyncMock(),
+    )
+
+    assert content == "ok"
+    assert llm.token_usage["prompt_tokens"] == FIRST["prompt_tokens"]
     _assert_unknown(llm.cost)
