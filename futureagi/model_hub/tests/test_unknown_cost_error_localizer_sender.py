@@ -16,11 +16,6 @@ import pytest
 
 from agentic_eval.core_evals.fi_utils import token_count_helper
 
-error_localizer = pytest.importorskip(
-    "ee.evals.localizer.error_localizer", reason="requires ee/"
-)
-LocalizerResult = error_localizer.LocalizerResult
-
 pytestmark = pytest.mark.django_db
 
 UNKNOWN = {
@@ -57,6 +52,10 @@ def events(monkeypatch):
             )
         ),
     )
+    stub_module(
+        "ee.usage.services.metering",
+        check_usage=lambda *args, **kwargs: SimpleNamespace(allowed=True),
+    )
     stub_module("ee.usage.utils.event_properties", llm_usage_properties=lambda o: {})
     return seen
 
@@ -89,7 +88,7 @@ def _run(localizer, events):
     task.rule_prompt = "Test rule"
     task.metadata = {}
     api_log = MagicMock(status=APICallStatusChoices.PROCESSING.value)
-    localizer.localize_errors = lambda: LocalizerResult(
+    localizer.localize_errors = lambda: SimpleNamespace(
         analysis={"input": [{"rank": "1", "text": "x"}]}, selected_key="input"
     )
     with (
@@ -99,9 +98,7 @@ def _run(localizer, events):
         patch(f"{TASK}.ErrorLocalizerTask") as task_model,
         patch(f"{TASK}.close_old_connections"),
         patch(f"{TASK}.refund_cost_for_api_call"),
-        patch("ee.usage.services.metering.check_usage") as check_usage,
     ):
-        check_usage.return_value = MagicMock(allowed=True)
         task_model.objects.get.return_value = task
         run = getattr(
             process_single_error_localization,

@@ -39,7 +39,13 @@ def llm_cost():
 
 
 @pytest.fixture
-def usage_events(monkeypatch, llm_cost):
+def agent_cost():
+    """The cost on the agent itself, when it has one; ``value`` None means none."""
+    return SimpleNamespace(value=None)
+
+
+@pytest.fixture
+def usage_events(monkeypatch, llm_cost, agent_cost):
     """Record the emitted events; the agent and the usage services are stubs."""
     events = []
 
@@ -51,6 +57,8 @@ def usage_events(monkeypatch, llm_cost):
     class FakeAgent:
         def __init__(self, **kwargs):
             self.llm = SimpleNamespace(cost=llm_cost.value, token_usage={})
+            if agent_cost.value is not None:
+                self.cost = agent_cost.value
 
         def generate_and_validate(self, payload):
             return pd.DataFrame({"input": ["hello"]})
@@ -176,6 +184,29 @@ def test_a_run_with_no_cost_at_all_is_not_flagged(
     _run_create_synthetic_dataset(organization, workspace, user)
     (event,) = usage_events
     assert event["amount"] == 0
+    assert "pricing_source" not in event["properties"]
+
+
+def test_an_unknown_agent_cost_is_not_replaced_by_the_models_cost(
+    usage_events, llm_cost, agent_cost, organization, workspace, user
+):
+    """The reader falls back to the model's cost only when the agent has none;
+    an agent cost that says the price is unknown is an answer, not a gap."""
+    agent_cost.value = dict(UNKNOWN)
+    llm_cost.value = dict(PRICED)
+    _run_create_synthetic_dataset(organization, workspace, user)
+    (event,) = usage_events
+    assert event["amount"] == 0
+    assert event["properties"]["pricing_source"] == "unknown"
+
+
+def test_a_priced_model_cost_is_used_when_the_agent_has_no_cost(
+    usage_events, llm_cost, agent_cost, organization, workspace, user
+):
+    llm_cost.value = dict(PRICED)
+    _run_create_synthetic_dataset(organization, workspace, user)
+    (event,) = usage_events
+    assert event["amount"] == pytest.approx(1.0)
     assert "pricing_source" not in event["properties"]
 
 

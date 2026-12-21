@@ -13,6 +13,7 @@ from PIL import Image
 
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 from ee.evals.llm.agent_evaluator.evaluator import (
     AgentEvaluator,
     _EvalConversation,
@@ -443,9 +444,7 @@ class ErrorLocalizer:
         logger.warning("el_cost_unknown", stage=stage, source=source)
 
     def _accumulate_cost(self, *, stage: str, source: str, contribution: float) -> None:
-        if self.cost.get("total_cost") is None and (
-            self.cost.get("pricing_source") == "unknown"
-        ):
+        if cost_is_unknown(self.cost):
             return
         running = float(self.cost.get("total_cost", 0) or 0) + float(contribution or 0)
         self.cost["total_cost"] = running
@@ -554,10 +553,6 @@ class ErrorLocalizer:
             input_keys=keys,
             picked=picked,
         )
-        from agentic_eval.core_evals.fi_utils.token_count_helper import (
-            cost_is_unknown,
-        )
-
         picker_llm_cost = getattr(self._llm, "cost", {}) or {}
         if cost_is_unknown(picker_llm_cost):
             self._mark_cost_unknown(
@@ -833,7 +828,6 @@ class ErrorLocalizer:
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
-                    cost_is_unknown,
                 )
 
                 token_usage = {

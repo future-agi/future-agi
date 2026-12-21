@@ -10,10 +10,11 @@ its amount. Reading the real cost is a separate decision.
 import sys
 from contextlib import contextmanager
 from types import ModuleType, SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from agentic_eval.core_evals.fi_utils import token_count_helper
 from tracer.tasks import error_analysis
 
 
@@ -34,6 +35,7 @@ def events(monkeypatch):
 
     class FakeAgent:
         def __init__(self, **kwargs):
+            self.llm = None
             if state.cost is not None:
                 self.cost = state.cost
 
@@ -135,3 +137,11 @@ def test_a_cost_the_agent_does_report_is_still_billed_and_marked(events):
     assert event["amount"] == pytest.approx(2.0)
     assert event["properties"]["raw_cost_usd"] == "0.02"
     assert event["properties"]["pricing_source"] == "not_collected"
+
+
+def test_no_unknown_price_warning_is_logged_for_a_cost_nobody_collected(events):
+    """The event is marked directly, not through the helper that logs an
+    unknown price, so a run of this task writes no ``eval_cost_unknown`` line."""
+    with patch.object(token_count_helper, "logger") as logger:
+        _run()
+    logger.warning.assert_not_called()

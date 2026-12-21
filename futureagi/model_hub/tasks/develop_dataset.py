@@ -12,7 +12,10 @@ import structlog
 from django.db import transaction
 
 from accounts.models.organization import Organization
-from agentic_eval.core_evals.fi_utils.token_count_helper import usage_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+    usage_cost,
+)
 from model_hub.utils.compare_cleanup import (
     sweep_local_compare_root,
     sweep_remote_compare_prefixes,
@@ -699,7 +702,11 @@ def create_synthetic_dataset(
                     llm_usage_properties = lambda obj: {}
 
                 cost = getattr(agent, "cost", None)
-                if not (cost or {}).get("total_cost") and hasattr(agent, "llm"):
+                if (
+                    not (cost or {}).get("total_cost")
+                    and not cost_is_unknown(cost)
+                    and hasattr(agent, "llm")
+                ):
                     cost = getattr(agent.llm, "cost", None)
                 actual_cost, cost_flag = usage_cost(cost, source="synthetic_dataset")
                 credits = 0
