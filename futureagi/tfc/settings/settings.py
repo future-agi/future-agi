@@ -2737,6 +2737,13 @@ RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = env_datetime(
     "RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF", "2026-10-28T00:00:00Z"
 )
 
+# A site newly covered by the shared usage-check helper
+# (tfc/temporal/simulate/usage_precheck.py) only logs `usage_precheck_would_refuse`
+# while this is false. Set it true to make that site refuse a run over its limit.
+SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
+    "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", "false"
+).strip().lower() in ("true", "1", "yes")
+
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;
 # tfc/channel_layers.py explains how auto chooses.
