@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 from django.contrib.auth import get_user_model
-from rest_framework.test import APIClient
 from structlog.testing import capture_logs
 
 from accounts.models.organization_membership import OrganizationMembership
