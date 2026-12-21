@@ -158,6 +158,9 @@
     "marketplaceResumeNotice": "您的 Google Cloud Marketplace 注册仍在进行中。要完成注册，请再次使用 Google 或 GitHub 继续，或使用您的姓名和邮箱注册。",
     "marketplaceOtherAccountNotice": "您的 Google Cloud Marketplace 注册仍在进行中。要完成注册，请使用其他 Google 或 GitHub 账户继续，或使用其他邮箱注册。",
     "marketplaceUnverifiedNotice": "您的 Google Cloud Marketplace 注册仍在进行中。要完成注册，请先在服务商处验证邮箱，再使用 Google 或 GitHub 继续，或使用您的姓名和邮箱注册。",
-    "marketplaceSignInNotice": "登录现有账户不会完成您的 Google Cloud Marketplace 注册。"
+    "marketplaceSignInNotice": "登录现有账户不会完成您的 Google Cloud Marketplace 注册。",
+    "accountDeactivatedAdmin": "您的账户已被停用，请联系您的管理员。",
+    "passwordResetSuccess": "新密码设置成功",
+    "passwordInviteSetSuccess": "密码设置成功，请登录。"
   }
 }

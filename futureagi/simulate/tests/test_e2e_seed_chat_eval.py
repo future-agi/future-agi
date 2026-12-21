@@ -273,3 +273,60 @@ def test_the_seed_refuses_an_eval_it_cannot_write(
         _seed_module()._finished_chat_calls(
             environment, agent_definition, DOCUMENTS, calls, chat_eval
         )
+
+
+def test_harness_managed_eval_uses_real_ingestion_helper(
+    run_test, organization, workspace, monkeypatch
+):
+    """The harness_managed_eval option delegates to _get_or_create_harness_eval_config."""
+    import simulate.services.alk_simulate_ingestion as ingestion
+
+    calls = []
+    real_helper = ingestion._get_or_create_harness_eval_config
+
+    def spy(rt, template, name):
+        calls.append((rt.id, template.id, name))
+        return real_helper(rt, template, name)
+
+    monkeypatch.setattr(ingestion, "_get_or_create_harness_eval_config", spy)
+    env = SimpleNamespace(
+        run_test=run_test,
+        run_test_id=run_test.id,
+        organization=organization,
+        workspace=workspace,
+    )
+    name = f"e2e-harness-col-{uuid.uuid4().hex[:6]}"
+
+    config = _seed_module()._harness_managed_eval_config(env, {"name": name})
+
+    assert len(calls) == 1
+    assert calls[0] == (run_test.id, config.eval_template_id, name)
+    assert config.run_test_id == run_test.id
+    assert config.name == name
+    assert config.harness_managed is True
+    assert config.mapping == {}
+    assert config.eval_template.organization_id == organization.id
+    assert config.eval_template.workspace_id == workspace.id
+
+
+@pytest.mark.parametrize(
+    "bad_eval",
+    [{}, {"name": ""}, {"name": "   "}, "not-a-dict"],
+    ids=["missing-name", "empty-name", "blank-name", "not-a-dict"],
+)
+def test_seed_environment_refuses_invalid_harness_managed_eval_before_writing(
+    organization, workspace, bad_eval
+):
+    from simulate.models import HostedHarnessJob
+
+    before = HostedHarnessJob.no_workspace_objects.count()
+
+    with pytest.raises(ValueError, match="harness_managed_eval"):
+        _seed_module().seed_environment(
+            organization,
+            workspace,
+            suffix=uuid.uuid4().hex[:6],
+            harness_managed_eval=bad_eval,
+        )
+
+    assert HostedHarnessJob.no_workspace_objects.count() == before

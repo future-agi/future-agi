@@ -59,8 +59,8 @@ class Repo:
         )
         return result.stdout.strip()
 
-    def commit(self, tag=None):
-        self.git("commit", "-q", "--allow-empty", "-m", "c")
+    def commit(self, tag=None, message="c"):
+        self.git("commit", "-q", "--allow-empty", "-m", message)
         if tag:
             self.git("tag", tag)
         return self.git("rev-parse", "HEAD")
@@ -181,7 +181,9 @@ class UpdateSafetyBaseTest(unittest.TestCase):
 
             # 4. Unrelated orphan commit at origin/dev -> falls back safely.
             repo.git("checkout", "--orphan", "other-history", "-q")
-            orphan = repo.commit()
+            # An empty root commit with the first commit's message, author and
+            # second would be that same commit; a distinct message keeps it apart.
+            orphan = repo.commit(message="orphan")
             repo.git("checkout", "work", "-q")
             repo.origin_ref("dev", orphan)
             rc, out, err = resolve_result(

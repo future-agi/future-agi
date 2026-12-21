@@ -1088,6 +1088,28 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
             custom_url,
         )
 
+        dist_disabled = _compose_config(
+            dist_files,
+            "--profile",
+            "omega",
+            env={**OVERLAY_ENV, "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL": ""},
+        )
+        self.assertEqual(
+            dist_disabled["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
+            ],
+            "",
+        )
+
+        # Base Standalone install (without Omega overlay) keeps Redis loopback-only.
+        standalone_base = _compose_config(["docker-compose.yml"])
+        self.assertNotIn(
+            "REDIS_BIND", standalone_base["services"]["app"]["environment"]
+        )
+
+        # Standalone Omega overlay auto-wires omega-gateway to app's password-protected
+        # Redis DB 0 and mounts the shared host-events keyring into app so Django signs
+        # the revocation heartbeat and accepts gateway HMAC batch requests by default.
         standalone_files = [
             "docker-compose.yml",
             "deploy/docker-compose.omega.standalone.yml",
@@ -1099,8 +1121,67 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
             standalone_default["services"]["omega-gateway"]["environment"][
                 "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
             ],
+            "redis://:local-dev-only-redis-password@app:6379/0",
+        )
+        app_env = standalone_default["services"]["app"]["environment"]
+        self.assertEqual(app_env["REDIS_BIND"], "0.0.0.0")
+        self.assertEqual(
+            app_env["OMEGA_HOST_EVENTS_SECRETS_FILE"],
+            "/etc/futureagi/secrets/omega-host-events-secrets.json",
+        )
+        self.assertEqual(
+            app_env["OMEGA_HOST_EVENTS_KEY_ID"],
+            standalone_default["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID"
+            ],
+        )
+        app_mounts = {
+            v["target"]: v for v in standalone_default["services"]["app"]["volumes"]
+        }
+        self.assertIn(
+            "/etc/futureagi/secrets/omega-host-events-secrets.json", app_mounts
+        )
+        self.assertEqual(
+            app_mounts["/etc/futureagi/secrets/omega-host-events-secrets.json"][
+                "source"
+            ],
+            OVERLAY_ENV["OMEGA_HOST_EVENTS_SECRETS_FILE"],
+        )
+        self.assertTrue(
+            app_mounts["/etc/futureagi/secrets/omega-host-events-secrets.json"][
+                "read_only"
+            ]
+        )
+
+        # Custom REDIS_PASSWORD propagates into Standalone's default revocation Redis URL.
+        standalone_custom_pw = _compose_config(
+            standalone_files,
+            "--profile",
+            "omega",
+            env={**OVERLAY_ENV, "REDIS_PASSWORD": "custom-standalone-pw"},
+        )
+        self.assertEqual(
+            standalone_custom_pw["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
+            ],
+            "redis://:custom-standalone-pw@app:6379/0",
+        )
+
+        # Explicit empty string disables assertion pooling instead of falling back to default.
+        standalone_disabled = _compose_config(
+            standalone_files,
+            "--profile",
+            "omega",
+            env={**OVERLAY_ENV, "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL": ""},
+        )
+        self.assertEqual(
+            standalone_disabled["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
+            ],
             "",
         )
+
+        # Explicit TLS/external Redis URL overrides the Standalone default cleanly.
         standalone_override = _compose_config(
             standalone_files,
             "--profile",
@@ -1112,6 +1193,87 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
                 "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
             ],
             custom_url,
+        )
+
+    def test_standalone_bin_start_redis_bind_guards_and_keyring_staging(self) -> None:
+        start_script = ROOT / "deploy/standalone/bin/start"
+        # Default stays 127.0.0.1 even with empty password.
+        default_proc = subprocess.run(
+            [
+                "bash",
+                "-ec",
+                (
+                    f"source {str(start_script)!r}; unset REDIS_BIND REDIS_PASSWORD; "
+                    'resolve_standalone_redis_bind; printf %s "$REDIS_BIND"'
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(default_proc.returncode, 0, default_proc.stderr)
+        self.assertEqual(default_proc.stdout, "127.0.0.1")
+
+        # 0.0.0.0 succeeds when REDIS_PASSWORD is set.
+        pw_proc = subprocess.run(
+            [
+                "bash",
+                "-ec",
+                (
+                    f"source {str(start_script)!r}; REDIS_BIND=0.0.0.0 REDIS_PASSWORD=pw123; "
+                    'resolve_standalone_redis_bind; printf %s "$REDIS_BIND"'
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(pw_proc.returncode, 0, pw_proc.stderr)
+        self.assertEqual(pw_proc.stdout, "0.0.0.0")
+
+        # 0.0.0.0 fails closed when REDIS_PASSWORD is empty.
+        nopw_proc = subprocess.run(
+            [
+                "bash",
+                "-ec",
+                (
+                    f"source {str(start_script)!r}; REDIS_BIND=0.0.0.0 REDIS_PASSWORD=; "
+                    "resolve_standalone_redis_bind"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(nopw_proc.returncode, 0)
+        self.assertIn("requires a non-empty REDIS_PASSWORD", nopw_proc.stderr)
+
+        # Invalid bind address fails closed.
+        bad_proc = subprocess.run(
+            [
+                "bash",
+                "-ec",
+                (
+                    f"source {str(start_script)!r}; REDIS_BIND=10.0.0.1 REDIS_PASSWORD=pw123; "
+                    "resolve_standalone_redis_bind"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(bad_proc.returncode, 0)
+        self.assertIn("REDIS_BIND must be 127.0.0.1 or 0.0.0.0", bad_proc.stderr)
+
+        # bin/start stages omega-host-events-secrets.json for uid 10001 and rewrites the env var.
+        script_text = start_script.read_text(encoding="utf-8")
+        self.assertIn(
+            'stage_secret omega-host-events-secrets.json "$STANDALONE_UID" "$STANDALONE_GID"',
+            script_text,
+        )
+        self.assertIn(
+            "OMEGA_HOST_EVENTS_SECRETS_FILE=$(secret_path omega-host-events-secrets.json)",
+            script_text,
         )
 
     def test_no_profile_overlay_render_keeps_dev_defaults_intact(self) -> None:
