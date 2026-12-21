@@ -71,6 +71,10 @@ class AuditAction:
     EVAL_TEMPLATE_UPDATED = "eval_template.updated"
     EVAL_TEMPLATE_DELETED = "eval_template.deleted"
 
+    # Eval task sampling config changes (tracer/views/eval_task.py, error_analysis.py).
+    # Not in CHOICES: `action` has no DB constraint, so no accounts migration is needed.
+    EVAL_TASK_SAMPLING_UPDATED = "eval_task.sampling_updated"
+
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
     # `action` is a CharField with no DB constraint, so no accounts migration is needed.
     ROLLOUT_STAGE_CHANGED = "omega_rollout.stage_changed"
