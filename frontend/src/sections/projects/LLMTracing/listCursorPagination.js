@@ -1011,8 +1011,18 @@ export const loadExactListPage = async ({
         pagination.mode() !== UNKNOWN_MODE ||
         !isLegacyListCursorValidationError(error)
       ) {
-        if (error && typeof error === "object" && error.transportCalls === undefined) {
-          error.transportCalls = transportCalls;
+        if (
+          error &&
+          typeof error === "object" &&
+          error.transportCalls === undefined &&
+          Object.isExtensible(error)
+        ) {
+          Object.defineProperty(error, "transportCalls", {
+            value: transportCalls,
+            configurable: true,
+            writable: true,
+            enumerable: false,
+          });
         }
         throw error;
       }
