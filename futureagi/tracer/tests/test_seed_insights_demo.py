@@ -2,16 +2,20 @@
 saved explanation and the report all read the seeded story back, and a reset
 rebuilds the same rows without touching anything else."""
 
+import importlib.util
 import math
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from io import StringIO
+from pathlib import Path
 
 import pytest
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from model_hub.models.ai_model import AIModel
@@ -827,6 +831,102 @@ def test_reset_rebuilds_the_same_rows_and_leaves_the_rest(organization, workspac
     assert Topic.no_workspace_objects.filter(pk=own_topic.pk).exists()
     assert TopicSessionFact.no_workspace_objects.filter(pk=own_fact.pk).exists()
     assert ChangeMarker.no_workspace_objects.filter(pk=own_marker.pk).exists()
+
+
+def _statements(captured, table: str) -> list[str]:
+    return [
+        query["sql"].lstrip()
+        for query in captured.captured_queries
+        if f'"{table}"' in query["sql"]
+    ]
+
+
+def test_a_reset_deletes_the_topics_rows_through_the_orm(organization, workspace):
+    """A reset deletes a seeded project's map points and assignments through
+    the ORM in one statement each, reading none of their rows, and its
+    facts, which the cascade reads, a batch at a time by id. Another
+    project's rows stay."""
+    seeded, other = (
+        Project.no_workspace_objects.create(
+            name=name,
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+        for name in ("seeded", "other")
+    )
+    for project in (seeded, other):
+        for n in range(5):
+            fact = TopicSessionFact.no_workspace_objects.create(
+                project=project, unit_id=f"unit-{n}"
+            )
+            for model in (TopicAssignment, TopicMapPoint):
+                model._base_manager.create(
+                    project=project, lens="want", fact=fact, unit_id=fact.unit_id
+                )
+    for model, table in (
+        (TopicMapPoint, "tracer_topic_map_point"),
+        (TopicAssignment, "tracer_topic_assignment"),
+    ):
+        with CaptureQueriesContext(connection) as captured:
+            assert seed._delete_project_rows(model, seeded.pk, 2) == 5
+        statements = _statements(captured, table)
+        assert len(statements) == 1
+        assert statements[0].upper().startswith("DELETE")
+    with CaptureQueriesContext(connection) as captured:
+        assert seed._delete_project_rows(TopicSessionFact, seeded.pk, 2) == 5
+    removals = [
+        sql
+        for sql in _statements(captured, "tracer_topic_session_fact")
+        if sql.upper().startswith("DELETE")
+    ]
+    # Five facts two at a time: three batches.
+    assert len(removals) == 3
+    for model in (TopicMapPoint, TopicAssignment, TopicSessionFact):
+        assert not _n(model, project_id=seeded.pk)
+        assert _n(model, project_id=other.pk) == 5
+
+
+# The update-safety gate (scripts/check_update_safety.py) asks a person to
+# review any changed file holding a schema or mutation statement.
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SEED_SOURCES = sorted(
+    (REPO_ROOT / "futureagi/tracer/management/commands").glob("*insights_demo*.py")
+)
+
+
+def _update_safety():
+    spec = importlib.util.spec_from_file_location(
+        "check_update_safety_for_seed_tests",
+        REPO_ROOT / "scripts/check_update_safety.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The one seed module that holds statements of its own: the ClickHouse
+# removals of a reseed (the project's traces and rollup rows, and on a roomy
+# server its spans, sessions and end users), each scoped to the project.
+CLICKHOUSE_REMOVER = "_insights_demo_spans.py"
+
+
+def test_only_the_clickhouse_removals_hold_mutation_statements():
+    """The gate's own scan, docstrings included, finds no statement in any
+    seed module but the ClickHouse removals: the Postgres Topics rows go
+    through the ORM. Those removals are exactly the four project-scoped
+    templates, so any statement added to the seed shows here first."""
+    gate = _update_safety()
+    sources = {path.name: path for path in SEED_SOURCES}
+    assert {"seed_insights_demo.py", CLICKHOUSE_REMOVER} <= set(sources)
+    for name, path in sources.items():
+        if name == CLICKHOUSE_REMOVER:
+            continue
+        assert gate.schema_statements(path.read_bytes()) == [], name
+    statements = gate.schema_statements(sources[CLICKHOUSE_REMOVER].read_bytes())
+    found = sorted(row["keyword"] for row in statements)
+    assert found == ["ALTER TABLE", "DELETE FROM", "DELETE FROM", "DELETE FROM"]
 
 
 def test_a_project_of_the_same_name_is_never_taken_over(organization, workspace):

@@ -1249,15 +1249,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
-    "tracer.management.commands.seed_insights_demo": {
-        "_delete_project_rows": filed(
-            NOT_A_USER_READ,
-            why=(
-                "the Insights demo seed: deletes the Topics rows of a project it "
-                "created, in Postgres, before it seeds the project again"
-            ),
-        ),
-    },
     "tracer.management.commands.backfill_eval_score": {
         "_AFFECTED_COUNT": filed(
             NO_SPAN_TABLE,
