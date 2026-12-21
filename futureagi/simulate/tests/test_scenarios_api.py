@@ -14,7 +14,7 @@ Tests cover:
 
 import uuid
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.utils import timezone
@@ -1694,6 +1694,46 @@ class TestAddScenarioRowsDispatchFailure:
             Cell.objects.filter(value="generated", status=CellStatus.PASS.value).count()
             == 1
         )
+
+    def test_a_failed_start_leaves_an_earlier_add_rows_still_running(
+        self, auth_client, scenario, dataset_with_rows
+    ):
+        """Only the failed request's own rows end: an add-rows already in flight is not touched."""
+        scenario.dataset = dataset_with_rows
+        scenario.save()
+        old_cells = set(
+            Cell.objects.filter(dataset=dataset_with_rows).values_list("id", flat=True)
+        )
+        url = f"/simulate/scenarios/{scenario.id}/add-rows/"
+        body = {"num_rows": 10, "description": "more"}
+
+        with patch(
+            "simulate.views.scenarios.start_add_scenario_rows_workflow_sync",
+            side_effect=[MagicMock(), RuntimeError("temporal down")],
+        ):
+            first = auth_client.post(url, body, format="json")
+            in_flight = set(
+                Cell.objects.filter(dataset=dataset_with_rows)
+                .exclude(id__in=old_cells)
+                .values_list("id", flat=True)
+            )
+            second = auth_client.post(url, body, format="json")
+
+        assert first.status_code == status.HTTP_202_ACCEPTED
+        assert second.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert len(in_flight) == 10 * 2
+        # The first request's cells are still waiting for its workflow
+        assert set(
+            Cell.objects.filter(id__in=in_flight).values_list("status", flat=True)
+        ) == {CellStatus.RUNNING.value}
+        # The second request's own cells ended
+        second_cells = Cell.objects.filter(dataset=dataset_with_rows).exclude(
+            id__in=old_cells | in_flight
+        )
+        assert second_cells.count() == 10 * 2
+        assert set(second_cells.values_list("status", flat=True)) == {
+            CellStatus.ERROR.value
+        }
 
 
 # ============================================================================
