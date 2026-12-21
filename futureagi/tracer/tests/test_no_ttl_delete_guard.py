@@ -239,12 +239,6 @@ MUTATION_ALLOWLIST = {
         "counts live rows as they arrive and a deleted copy never subtracts. "
         "NEW, not yet owner-reviewed",
     ),
-    "futureagi/tracer/management/commands/seed_insights_demo.py": (
-        {_DELETE_FROM: 1},
-        "PostgreSQL: the demo seed's reset deletes the Topics map points, "
-        "assignments and session facts of one of its own projects, one statement "
-        "per table. NEW, not yet owner-reviewed",
-    ),
     # Table / database drops and TRUNCATE found once the guard counted those
     # kinds. Present before the guard; each reason says whether the owner has
     # ruled on it or the statement is text only.
