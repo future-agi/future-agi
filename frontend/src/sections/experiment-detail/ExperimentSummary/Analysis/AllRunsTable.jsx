@@ -55,6 +55,7 @@ import SpiderChartExperiment from "../ExperimentSummaryChart/SpiderChartExperime
 import RankWithIndexRenderer from "../CustomRenderers/RankWithIndexRenderer";
 import {
   allRunsCatalog,
+  buildAllRunsCsv,
   costText,
   deltaInfo,
   HEADER_HELP,
@@ -66,6 +67,19 @@ import {
   tokensText,
   allRunsChartWord,
 } from "./allRunsModel";
+
+function downloadCsvFile(data, name) {
+  const blob = new Blob([data], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  return blob;
+}
 
 const cellBox = {
   display: "flex",
@@ -971,6 +985,20 @@ const AllRunsTable = ({
           {view === "table" && (
             <ColumnsMenu layout={layout} buttonVariant="label" />
           )}
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            data-testid="all-runs-export-csv"
+            disabled={!analysis.runs?.length}
+            startIcon={<Iconify icon="solar:download-linear" width={16} />}
+            onClick={() =>
+              downloadCsvFile(buildAllRunsCsv(analysis, evals), "all-runs.csv")
+            }
+            sx={{ typography: "s2", borderColor: "divider" }}
+          >
+            Export CSV
+          </Button>
           <CustomTooltip
             show={view !== "table"}
             size="small"

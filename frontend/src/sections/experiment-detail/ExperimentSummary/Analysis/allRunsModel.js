@@ -11,6 +11,9 @@ import {
   fmtRate,
   fmtTokens,
 } from "src/sections/common/format/fmt";
+import { toCsv } from "src/sections/common/export/writers";
+import { formatValue } from "src/sections/common/Metrics/metricFormat";
+import { aggOf } from "src/sections/common/Analysis/MetricCard";
 import { wilson } from "src/sections/common/Analysis/runStats";
 import { displayCost } from "./verdictItems";
 import { fmtPrice } from "./summaryPrice";
@@ -252,3 +255,64 @@ export function allRunsCatalog({ evals = [], maxTrials = 1, hasRank = false }) {
  */
 export const allRunsChartWord = (evalCount) =>
   Number(evalCount) >= 4 ? "Radar" : "Bars";
+
+const csvText = (value) => (value && value !== EMPTY ? value : "");
+
+const totalSpentOf = (run) =>
+  Number.isFinite(Number(run?.actual?.usd)) && run?.actual?.usd != null
+    ? Number(run.actual.usd)
+    : run?.cost_total ?? null;
+
+/**
+ * Build RFC-4180 CSV for the Experiment Summary All Runs table via the shared
+ * `toCsv` writer (includes formula-injection neutralization).
+ */
+export function buildAllRunsCsv(analysis, evals = []) {
+  const runs = analysis?.runs ?? [];
+  const evalList =
+    evals?.length > 0
+      ? evals
+      : (analysis?.metrics ?? []).filter((m) => m.family === "eval");
+
+  const columns = [
+    { key: "run", label: "Run" },
+    { key: "status", label: "Status" },
+    { key: "success_rate", label: "Success rate" },
+    { key: "cost_per_row", label: "Cost per task" },
+    { key: "average_response_time", label: "Time per task" },
+    { key: "pass_rate", label: "Passes every eval" },
+    { key: "errored_rows", label: "Errors" },
+    { key: "latency_p99", label: "Time p99" },
+    { key: "total_token", label: "Tokens per task" },
+    { key: "cost_total", label: "Total cost" },
+    ...evalList.map((m) => ({
+      key: `eval:${m.key}`,
+      label: m.name ?? m.key,
+    })),
+  ];
+
+  const rows = runs.map((run) => {
+    const spent = totalSpentOf(run);
+    const row = {
+      run: run.label || run.name || run.run_id || "",
+      status: run.status ?? "",
+      success_rate: csvText(successText(run).text),
+      cost_per_row: csvText(costText(run).text),
+      average_response_time: csvText(timeText(run).text),
+      pass_rate: csvText(passesEveryEvalText(run).text),
+      errored_rows: isNum(run?.errored_rows) ? run.errored_rows : "",
+      latency_p99: isNum(run?.latency_p99_ms) ? fmtMs(run.latency_p99_ms) : "",
+      total_token: csvText(tokensText(run).text),
+      cost_total: isNum(spent) ? fmtPrice(spent) : "",
+    };
+    evalList.forEach((metric) => {
+      const stats = metric.per_run?.find((p) => p.run_id === run.run_id);
+      row[`eval:${metric.key}`] = stats?.n
+        ? formatValue(metric, stats.value, { agg: aggOf(metric) })
+        : "";
+    });
+    return row;
+  });
+
+  return toCsv(rows, columns);
+}
