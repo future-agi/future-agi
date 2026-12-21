@@ -1438,8 +1438,7 @@ async def test_drop_that_keeps_failing_ends_the_run_with_its_own_error(monkeypat
     The drop runs under a bounded retry policy; once Temporal gives up it raises
     an ActivityError, and the run still ends with the batch's own error.
     """
-    from temporalio.common import RetryState
-    from temporalio.exceptions import ActivityError, ApplicationError
+    from temporalio.exceptions import ActivityError, ApplicationError, RetryState
 
     from tfc.temporal.backfill import minimal_backfill as mb
 
@@ -1453,9 +1452,7 @@ async def test_drop_that_keeps_failing_ends_the_run_with_its_own_error(monkeypat
         activity_id="2",
         retry_state=RetryState.MAXIMUM_ATTEMPTS_REACHED,
     )
-    runtime = _FakeWorkflowRuntime(batch_error, drop=drop_gave_up).install(
-        monkeypatch
-    )
+    runtime = _FakeWorkflowRuntime(batch_error, drop=drop_gave_up).install(monkeypatch)
     with pytest.raises(ApplicationError) as raised:
         await VapiMinimalBackfillWorkflow().run(_observability_input())
     assert raised.value is batch_error
