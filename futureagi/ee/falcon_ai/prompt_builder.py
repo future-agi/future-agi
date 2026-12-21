@@ -387,34 +387,21 @@ class PromptBuilder:
             f"{EVAL_SET_BUILT_IN_COUNT} from the Future AGI built-in suite and "
             f"{EVAL_SET_CUSTOM_COUNT} written for this project.\n"
             "\n"
-            "\n".join(
-                [
-                    (
-                        "- Every eval in the set is agent-as-a-judge, "
-                        f"eval_type '{EVAL_SET_TYPE}'. Reach for 'llm' or 'code' only when "
-                        "the user names that type themselves."
-                    ),
-                    (
-                        f"- Find the {EVAL_SET_BUILT_IN_COUNT} built-in ones with "
-                        "list_eval_templates and keep the platform's own names for them. "
-                        "Do not rewrite a built-in eval that already covers the risk."
-                    ),
-                    (
-                        f"- Write the {EVAL_SET_CUSTOM_COUNT} custom ones against what you "
-                        "actually read on this project's spans, not against the domain in "
-                        "general."
-                    ),
-                    (
-                        "- Give each eval one line saying which failure it would have "
-                        "caught, tied to something a tool returned."
-                    ),
-                    (
-                        "- Badge the built-in ones `built in` and the project ones "
-                        "`custom` so the split is readable on the page."
-                    ),
-                ]
-            )
-            + "\n\nIf the user asks for a different number or a different mix, give "
+            "- Every eval in the set is agent-as-a-judge, "
+            f"eval_type '{EVAL_SET_TYPE}'. Reach for 'llm' or 'code' only when "
+            "the user names that type themselves.\n"
+            f"- Find the {EVAL_SET_BUILT_IN_COUNT} built-in ones with "
+            "list_eval_templates and keep the platform's own names for them. "
+            "Do not rewrite a built-in eval that already covers the risk.\n"
+            f"- Write the {EVAL_SET_CUSTOM_COUNT} custom ones against what you "
+            "actually read on this project's spans, not against the domain in "
+            "general.\n"
+            "- Give each eval one line saying which failure it would have "
+            "caught, tied to something a tool returned.\n"
+            "- Badge the built-in ones `built in` and the project ones "
+            "`custom` so the split is readable on the page.\n"
+            "\n"
+            "If the user asks for a different number or a different mix, give "
             "them what they asked for."
         )
 
