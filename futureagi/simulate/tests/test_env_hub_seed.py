@@ -46,7 +46,7 @@ from simulate.serializers.env_hub import (
 from simulate.services import harness_releases as releases
 from simulate.services import ready_environments as ready
 from simulate.services.env_hub import publishing
-from simulate.services.env_hub.licenses import LicenseErrorCode
+from simulate.services.env_hub.licenses import KnownLicenseSpdx, LicenseErrorCode
 from simulate.services.env_hub.publishing import (
     OFFICIAL_MANIFEST_PATH,
     OFFICIAL_MANIFEST_SCHEMA,
@@ -1475,7 +1475,9 @@ def test_seed_official_withdraws_previously_published_row_when_gate_fails_and_re
     tmp_path, monkeypatch
 ):
     cache.clear()
-    _create_system_release_pair(env_name="retail", suite_name="retail_base")
+    environment_release, suite_release = _create_system_release_pair(
+        env_name="retail", suite_name="retail_base"
+    )
     client = APIClient()
     detail_url = f"/simulate/api/hub/public/environments/{OFFICIAL_PUBLISHER_HANDLE}/retail/"
 
@@ -1513,7 +1515,7 @@ def test_seed_official_withdraws_previously_published_row_when_gate_fails_and_re
     assert public_versions().count() == 1
     assert client.get(detail_url).status_code == 200
 
-    # Correct data licence to CC-BY-NC-4.0 -> withdrawn BEFORE writing byo_only=True.
+    # Correct data licence to CC-BY-NC-4.0 -> withdrawn without overwriting published version.
     live_byo_writes: list[bool] = []
     original_version_save = EnvHubVersion.save
 
@@ -1551,12 +1553,15 @@ def test_seed_official_withdraws_previously_published_row_when_gate_fails_and_re
     assert after_nc.unpublished == {
         "retail": UnpublishedReason.LICENSE_NOT_ALLOWED.value
     }
-    assert live_byo_writes == [False]
+    assert live_byo_writes == []
     assert public_versions().count() == 0
     entry.refresh_from_db()
     version.refresh_from_db()
     assert entry.latest_version_id is None
     assert version.published_at is None
+    assert version.byo_only is False
+    assert version.environment_digest == environment_release.digest
+    assert version.suite_digest == suite_release.digest
     assert client.get(detail_url).status_code == 404
 
     # Withdrawing still succeeds when package_license or answer_exposure becomes null.
@@ -1931,3 +1936,644 @@ def test_seed_ready_environments_command_reports_skipped_immutable_versions(monk
     assert "env hub official: 0 published, 0 unpublished, 0 removed" in stdout.getvalue()
     assert "retail" in stderr.getvalue()
     assert ImmutableVersionReason.VERSION_CONTENT_CHANGED.value in stderr.getvalue()
+
+
+@pytest.mark.parametrize(
+    "field_overrides",
+    [
+        pytest.param(
+            {
+                "package_license": {
+                    "spdx": KnownLicenseSpdx.MIT.value,
+                    "holder": "Future AGI",
+                    "source_url": "https://github.com/future-agi/agent-learning-kit",
+                    "attribution": "Copyright Future AGI. Licensed under MIT.",
+                }
+            },
+            id="license_spdx",
+        ),
+        pytest.param(
+            {
+                "data_licenses": [
+                    {
+                        "spdx": KnownLicenseSpdx.CC_BY_SA_4_0.value,
+                        "holder": "Future AGI",
+                        "source_url": "https://github.com/future-agi/agent-learning-kit",
+                        "attribution": "Retail scenarios under CC-BY-SA-4.0.",
+                    }
+                ]
+            },
+            id="data_licenses",
+        ),
+        pytest.param(
+            {"license_notice": "Updated attribution notice text."},
+            id="license_notice",
+        ),
+        pytest.param(
+            {"answer_exposure": EnvHubVersion.AnswerExposure.WITHHELD.value},
+            id="answer_exposure",
+        ),
+        pytest.param(
+            {"packaging_kind": EnvHubVersion.Packaging.BUNDLE_V2.value},
+            id="packaging_kind",
+        ),
+        pytest.param({"runtime_kind": "docker_world"}, id="runtime_kind"),
+        pytest.param({"domain": "commerce"}, id="domain"),
+        pytest.param({"modalities": ["text", "tools", "vision"]}, id="modalities"),
+    ],
+)
+def test_seed_official_preserves_published_version_and_entry_on_non_digest_field_changes(
+    tmp_path, field_overrides
+):
+    environment_release, suite_release = _create_system_release_pair(
+        env_name="retail",
+        suite_name="retail_base",
+        splits={"task-1": "train", "task-2": "test"},
+        digest_suffix="non-digest-immutability",
+    )
+    initial_manifest = _write_manifest(
+        tmp_path, [_sample_official_row(version="1.0.0")], filename="initial.json"
+    )
+    assert seed_official(manifest_path=initial_manifest).published == ["retail"]
+
+    entry = EnvHubEntry.no_workspace_objects.get(
+        publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name="retail"
+    )
+    version = EnvHubVersion.no_workspace_objects.get(entry=entry, version="1.0.0")
+    original_title = entry.title
+    original_summary = entry.summary
+    original_snapshot = {
+        "license_spdx": version.license_spdx,
+        "data_licenses": list(version.data_licenses),
+        "license_notice": version.license_notice,
+        "answer_exposure": version.answer_exposure,
+        "packaging_kind": version.packaging_kind,
+        "runtime_kind": version.runtime_kind,
+        "domain": version.domain,
+        "modalities": list(version.modalities),
+        "environment_digest": version.environment_digest,
+        "suite_digest": version.suite_digest,
+        "published_at": version.published_at,
+    }
+    assert version.environment_digest == environment_release.digest
+    assert version.suite_digest == suite_release.digest
+
+    mutated_manifest = _write_manifest(
+        tmp_path,
+        [
+            _sample_official_row(
+                version="1.0.0",
+                title="Mutated Retail Title",
+                summary="Mutated retail summary.",
+                **field_overrides,
+            )
+        ],
+        filename="mutated.json",
+    )
+    drifted = seed_official(manifest_path=mutated_manifest)
+
+    assert drifted.published == []
+    assert drifted.unpublished == {}
+    assert drifted.skipped_immutable == {
+        "retail": ImmutableVersionReason.VERSION_CONTENT_CHANGED.value
+    }
+
+    entry.refresh_from_db()
+    version.refresh_from_db()
+    assert entry.title == original_title
+    assert entry.summary == original_summary
+    assert entry.latest_version_id == version.id
+    for field_name, expected_value in original_snapshot.items():
+        assert getattr(version, field_name) == expected_value
+
+
+def test_seed_official_preserves_published_version_on_lock_removal_and_split_counts_change(
+    tmp_path,
+):
+    environment_release, suite_release = _create_system_release_pair(
+        env_name="retail",
+        suite_name="retail_base",
+        splits={"task-1": "train", "task-2": "test"},
+        locked=False,
+        digest_suffix="lock-and-splits",
+    )
+    initial_manifest = _write_manifest(
+        tmp_path, [_sample_official_row(version="1.0.0")], filename="initial.json"
+    )
+    assert seed_official(manifest_path=initial_manifest).published == ["retail"]
+
+    entry = EnvHubEntry.no_workspace_objects.get(
+        publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name="retail"
+    )
+    version = EnvHubVersion.no_workspace_objects.get(entry=entry, version="1.0.0")
+    original_title = entry.title
+    original_summary = entry.summary
+    assert version.certification_status == EnvHubVersion.Certification.NONE
+    assert version.split_counts == {"train": 1, "test": 1}
+
+    # Changing non-empty split_counts during late certification is refused.
+    lock_timestamp = datetime(2026, 12, 21, 10, 0, 0, tzinfo=UTC)
+    lock = HarnessReleaseLock._base_manager.create(
+        suite=suite_release,
+        digest=_digest(f"lock:{suite_release.digest}:changed-splits"),
+        document={
+            "schema_version": "futureagi.ready-release-lock.v1",
+            "environment": environment_release.digest,
+            "suite": suite_release.digest,
+            "splits": {"task-1": "train", "task-2": "train"},
+            "train": 2,
+            "test": 0,
+            "scorer": {"suite": suite_release.digest, "policy_profile": {}},
+            "proof_sha256": "0" * 64,
+        },
+        locked_at=lock_timestamp,
+    )
+    mutated_manifest = _write_manifest(
+        tmp_path,
+        [
+            _sample_official_row(
+                version="1.0.0",
+                title="Mutated Title",
+                summary="Mutated summary.",
+            )
+        ],
+        filename="mutated_title.json",
+    )
+    split_drift = seed_official(manifest_path=mutated_manifest)
+    assert split_drift.published == []
+    assert split_drift.skipped_immutable == {
+        "retail": ImmutableVersionReason.VERSION_CONTENT_CHANGED.value
+    }
+    entry.refresh_from_db()
+    version.refresh_from_db()
+    assert entry.title == original_title
+    assert entry.summary == original_summary
+    assert version.certification_status == EnvHubVersion.Certification.NONE
+    assert version.certified_at is None
+    assert version.split_counts == {"train": 1, "test": 1}
+
+    # Late certification with matching non-empty split_counts succeeds.
+    lock.document["splits"] = {"task-1": "train", "task-2": "test"}
+    lock.document["train"] = 1
+    lock.document["test"] = 1
+    lock.save(update_fields=["document"])
+    certified = seed_official(manifest_path=initial_manifest)
+    assert certified.published == ["retail"]
+    assert certified.skipped_immutable == {}
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubVersion.Certification.CERTIFIED
+    assert version.certified_at == lock_timestamp
+    assert version.split_counts == {"train": 1, "test": 1}
+
+    # Removing the lock (soft-deleted or absent: CERTIFIED -> NONE) is refused and leaves version & entry untouched.
+    lock.delete()
+    for _ in range(2):
+        lock_removed = seed_official(manifest_path=mutated_manifest)
+        assert lock_removed.published == []
+        assert lock_removed.skipped_immutable == {
+            "retail": ImmutableVersionReason.VERSION_CONTENT_CHANGED.value
+        }
+        entry.refresh_from_db()
+        version.refresh_from_db()
+        assert entry.title == original_title
+        assert entry.summary == original_summary
+        assert version.certification_status == EnvHubVersion.Certification.CERTIFIED
+        assert version.certified_at == lock_timestamp
+        assert version.split_counts == {"train": 1, "test": 1}
+        HarnessReleaseLock._base_manager.filter(pk=lock.pk).delete()
+
+
+@pytest.mark.parametrize(
+    ("clear_environment_digest", "clear_suite_digest"),
+    [
+        pytest.param(True, True, id="both_empty"),
+        pytest.param(True, False, id="env_empty"),
+        pytest.param(False, True, id="suite_empty"),
+    ],
+)
+def test_seed_official_preserves_empty_digest_published_version(
+    tmp_path, clear_environment_digest, clear_suite_digest
+):
+    environment_release, suite_release = _create_system_release_pair(
+        env_name="retail",
+        suite_name="retail_base",
+        digest_suffix="empty-digest-guard",
+    )
+    publisher = ensure_official_publisher()
+    entry = EnvHubEntry.objects.create(
+        publisher=publisher,
+        name="retail",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Original Retail Title",
+        summary="Original retail summary.",
+        status=EnvHubEntryStatus.LISTED,
+    )
+    original_published_at = datetime(2026, 12, 20, 12, 0, 0, tzinfo=UTC)
+    version = EnvHubVersion.objects.create(
+        entry=entry,
+        version="1.0.0",
+        semver_key=semver_key("1.0.0"),
+        packaging_kind=EnvHubVersion.Packaging.RELEASE_PAIR,
+        runtime_kind="postgres_world",
+        license_spdx=KnownLicenseSpdx.APACHE_2_0.value,
+        license_notice="Copyright Future AGI. Licensed under the Apache License, Version 2.0.",
+        data_licenses=[],
+        commercial_safe=True,
+        byo_only=False,
+        domain="retail",
+        modalities=["text", "tools"],
+        answer_exposure=EnvHubVersion.AnswerExposure.PUBLIC_UPSTREAM,
+        environment_release=None if clear_environment_digest else environment_release,
+        suite_release=None if clear_suite_digest else suite_release,
+        environment_digest="" if clear_environment_digest else environment_release.digest,
+        suite_digest="" if clear_suite_digest else suite_release.digest,
+        published_at=original_published_at,
+    )
+    entry.latest_version = version
+    entry.save(update_fields=["latest_version"])
+
+    manifest_path = _write_manifest(
+        tmp_path,
+        [
+            _sample_official_row(
+                version="1.0.0",
+                title="Mutated Retail Title",
+                summary="Mutated retail summary.",
+            )
+        ],
+    )
+    result = seed_official(manifest_path=manifest_path)
+
+    assert result.published == []
+    assert result.unpublished == {}
+    assert result.skipped_immutable == {
+        "retail": ImmutableVersionReason.VERSION_CONTENT_CHANGED.value
+    }
+
+    entry.refresh_from_db()
+    version.refresh_from_db()
+    assert entry.title == "Original Retail Title"
+    assert entry.summary == "Original retail summary."
+    assert version.published_at == original_published_at
+    assert version.environment_digest == (
+        "" if clear_environment_digest else environment_release.digest
+    )
+    assert version.suite_digest == (
+        "" if clear_suite_digest else suite_release.digest
+    )
+    assert version.environment_release_id == (
+        None if clear_environment_digest else environment_release.id
+    )
+    assert version.suite_release_id == (
+        None if clear_suite_digest else suite_release.id
+    )
+
+
+@override_settings(ENV_HUB_PUBLIC_API=True)
+def test_seed_official_missing_sealed_suite_withdrawal_preserves_version_snapshot_across_repeat_runs(
+    tmp_path,
+):
+    cache.clear()
+    client = APIClient()
+    detail_url = (
+        f"/simulate/api/hub/public/environments/{OFFICIAL_PUBLISHER_HANDLE}/retail/"
+    )
+    environment_release, suite_release = _create_system_release_pair(
+        env_name="retail",
+        suite_name="retail_base",
+        splits={"task-1": "train", "task-2": "test"},
+        locked=True,
+        digest_suffix="withdraw-missing-suite",
+    )
+    manifest_path = _write_manifest(
+        tmp_path, [_sample_official_row(version="1.0.0")]
+    )
+    assert seed_official(manifest_path=manifest_path).published == ["retail"]
+    assert client.get(detail_url).status_code == 200
+
+    entry = EnvHubEntry.no_workspace_objects.get(
+        publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name="retail"
+    )
+    version = EnvHubVersion.no_workspace_objects.get(entry=entry, version="1.0.0")
+    original_certified_at = version.certified_at
+    original_data_licenses = list(version.data_licenses)
+    assert original_certified_at is not None
+
+    suite_release.deleted = True
+    suite_release.save(update_fields=["deleted"])
+
+    for _ in range(2):
+        refused = seed_official(manifest_path=manifest_path)
+        assert refused.published == []
+        assert refused.unpublished == {
+            "retail": UnpublishedReason.MISSING_SEALED_SUITE.value
+        }
+
+        entry.refresh_from_db()
+        version.refresh_from_db()
+        assert entry.latest_version_id is None
+        assert version.published_at is None
+        assert public_versions().filter(entry=entry).count() == 0
+        assert client.get(detail_url).status_code == 404
+        assert version.environment_digest == environment_release.digest
+        assert version.suite_digest == suite_release.digest
+        assert version.environment_release_id == environment_release.id
+        assert version.suite_release_id == suite_release.id
+        assert version.task_count == 2
+        assert version.split_counts == {"train": 1, "test": 1}
+        assert version.certification_status == EnvHubVersion.Certification.CERTIFIED
+        assert version.certified_at == original_certified_at
+        assert version.license_spdx == KnownLicenseSpdx.APACHE_2_0.value
+        assert version.data_licenses == original_data_licenses
+        assert version.byo_only is False
+
+
+@pytest.mark.parametrize(
+    ("refusal_overrides", "expected_reason"),
+    [
+        pytest.param(
+            {"confirmed_by": None},
+            UnpublishedReason.MISSING_CONFIRMATION.value,
+            id="missing_confirmation",
+        ),
+        pytest.param(
+            {
+                "data_licenses": [
+                    {
+                        "spdx": KnownLicenseSpdx.CC_BY_NC_4_0.value,
+                        "holder": "Upstream",
+                        "source_url": "https://example.org/nc",
+                        "attribution": "Non-commercial data",
+                    }
+                ]
+            },
+            UnpublishedReason.LICENSE_NOT_ALLOWED.value,
+            id="license_not_allowed",
+        ),
+    ],
+)
+def test_seed_official_refusal_with_drifted_digests_withdraws_and_preserves_original_metadata(
+    tmp_path, refusal_overrides, expected_reason
+):
+    env_a, suite_a = _create_system_release_pair(
+        env_name="retail",
+        suite_name="retail_base",
+        splits={"task-1": "train", "task-2": "test"},
+        locked=True,
+        digest_suffix="refusal-drift-a",
+    )
+    env_b, suite_b = _create_system_release_pair(
+        env_name="retail",
+        suite_name="retail_base",
+        suite_manifest={
+            "name": "retail_base",
+            "scenarios": [
+                {"key": "task-1", "path": "scenarios/task-1", "origin": "base"},
+                {"key": "task-2", "path": "scenarios/task-2", "origin": "base"},
+                {"key": "task-3", "path": "scenarios/task-3", "origin": "base"},
+            ],
+        },
+        splits={"task-1": "train", "task-2": "train", "task-3": "test"},
+        locked=False,
+        digest_suffix="refusal-drift-b",
+    )
+    ready_a = tmp_path / "ready_a.json"
+    ready_a.write_text(
+        json.dumps(
+            {
+                "environments": [
+                    {
+                        "name": "retail",
+                        "environment": env_a.digest,
+                        "suite": suite_a.digest,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    ready_b = tmp_path / "ready_b.json"
+    ready_b.write_text(
+        json.dumps(
+            {
+                "environments": [
+                    {
+                        "name": "retail",
+                        "environment": env_b.digest,
+                        "suite": suite_b.digest,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    confirmed_manifest = _write_manifest(
+        tmp_path, [_sample_official_row(version="1.0.0")], filename="confirmed.json"
+    )
+    assert seed_official(
+        manifest_path=confirmed_manifest, ready_environments_path=ready_a
+    ).published == ["retail"]
+
+    entry = EnvHubEntry.no_workspace_objects.get(
+        publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name="retail"
+    )
+    version = EnvHubVersion.no_workspace_objects.get(entry=entry, version="1.0.0")
+    original_certified_at = version.certified_at
+    original_data_licenses = list(version.data_licenses)
+    original_notice = version.license_notice
+
+    refusing_manifest = _write_manifest(
+        tmp_path,
+        [_sample_official_row(version="1.0.0", **refusal_overrides)],
+        filename="refusing.json",
+    )
+    for _ in range(2):
+        refused = seed_official(
+            manifest_path=refusing_manifest, ready_environments_path=ready_b
+        )
+        assert refused.published == []
+        assert refused.unpublished == {"retail": expected_reason}
+
+        entry.refresh_from_db()
+        version.refresh_from_db()
+        assert entry.latest_version_id is None
+        assert version.published_at is None
+        assert public_versions().filter(entry=entry).count() == 0
+        assert version.environment_digest == env_a.digest
+        assert version.suite_digest == suite_a.digest
+        assert version.environment_release_id == env_a.id
+        assert version.suite_release_id == suite_a.id
+        assert version.task_count == 2
+        assert version.split_counts == {"train": 1, "test": 1}
+        assert version.certification_status == EnvHubVersion.Certification.CERTIFIED
+        assert version.certified_at == original_certified_at
+        assert version.license_spdx == KnownLicenseSpdx.APACHE_2_0.value
+        assert version.data_licenses == original_data_licenses
+        assert version.license_notice == original_notice
+        assert version.byo_only is False
+        assert version.commercial_safe is True
+
+
+@override_settings(ENV_HUB_PUBLIC_API=True)
+@pytest.mark.parametrize("delete_target", ["environment", "suite"])
+def test_seed_official_strict_ready_pins_withdraws_when_newer_pinned_release_soft_deleted(
+    tmp_path, delete_target
+):
+    cache.clear()
+    client = APIClient()
+    detail_url = (
+        f"/simulate/api/hub/public/environments/{OFFICIAL_PUBLISHER_HANDLE}/retail/"
+    )
+    _create_system_release_pair(
+        env_name="retail", suite_name="retail_base", digest_suffix="strict-v1"
+    )
+    env_v2, suite_v2 = _create_system_release_pair(
+        env_name="retail", suite_name="retail_base", digest_suffix="strict-v2"
+    )
+    ready_v2 = tmp_path / "ready_v2.json"
+    ready_v2.write_text(
+        json.dumps(
+            {
+                "environments": [
+                    {
+                        "name": "retail",
+                        "environment": env_v2.digest,
+                        "suite": suite_v2.digest,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest_path = _write_manifest(
+        tmp_path, [_sample_official_row(version="1.0.0")]
+    )
+
+    assert seed_official(
+        manifest_path=manifest_path, ready_environments_path=ready_v2
+    ).published == ["retail"]
+    assert client.get(detail_url).status_code == 200
+
+    if delete_target == "environment":
+        env_v2.deleted = True
+        env_v2.save(update_fields=["deleted"])
+    else:
+        suite_v2.deleted = True
+        suite_v2.save(update_fields=["deleted"])
+
+    after_delete = seed_official(
+        manifest_path=manifest_path, ready_environments_path=ready_v2
+    )
+    assert after_delete.published == []
+    assert after_delete.skipped_immutable == {}
+    assert after_delete.unpublished == {
+        "retail": UnpublishedReason.MISSING_SEALED_SUITE.value
+    }
+
+    entry = EnvHubEntry.no_workspace_objects.get(
+        publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name="retail"
+    )
+    version = EnvHubVersion.no_workspace_objects.get(entry=entry, version="1.0.0")
+    assert entry.latest_version_id is None
+    assert version.published_at is None
+    assert version.environment_digest == env_v2.digest
+    assert version.suite_digest == suite_v2.digest
+    assert public_versions().filter(entry=entry).count() == 0
+    assert client.get(detail_url).status_code == 404
+
+
+def test_seed_official_strict_ready_pins_refuses_bumped_version_with_undownloaded_pin(
+    tmp_path,
+):
+    env_v1, suite_v1 = _create_system_release_pair(
+        env_name="retail", suite_name="retail_base", digest_suffix="bump-v1"
+    )
+    ready_v1 = tmp_path / "ready_v1.json"
+    ready_v1.write_text(
+        json.dumps(
+            {
+                "environments": [
+                    {
+                        "name": "retail",
+                        "environment": env_v1.digest,
+                        "suite": suite_v1.digest,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert seed_official(
+        manifest_path=_write_manifest(
+            tmp_path, [_sample_official_row(version="1.0.0")], filename="v1_0_0.json"
+        ),
+        ready_environments_path=ready_v1,
+    ).published == ["retail"]
+
+    missing_env_digest = _digest("env:retail:None:bump-v2")
+    missing_suite_digest = _digest("suite:retail_base:None:bump-v2")
+    ready_v2 = tmp_path / "ready_v2.json"
+    ready_v2.write_text(
+        json.dumps(
+            {
+                "environments": [
+                    {
+                        "name": "retail",
+                        "environment": missing_env_digest,
+                        "suite": missing_suite_digest,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest_v1_0_1 = _write_manifest(
+        tmp_path, [_sample_official_row(version="1.0.1")], filename="v1_0_1.json"
+    )
+
+    refused = seed_official(
+        manifest_path=manifest_v1_0_1, ready_environments_path=ready_v2
+    )
+    assert refused.published == []
+    assert refused.skipped_immutable == {}
+    assert refused.unpublished == {
+        "retail": UnpublishedReason.MISSING_SEALED_SUITE.value
+    }
+
+    entry = EnvHubEntry.no_workspace_objects.get(
+        publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name="retail"
+    )
+    version_1_0_0 = EnvHubVersion.no_workspace_objects.get(
+        entry=entry, version="1.0.0"
+    )
+    version_1_0_1 = EnvHubVersion.no_workspace_objects.get(
+        entry=entry, version="1.0.1"
+    )
+    assert entry.latest_version_id == version_1_0_0.id
+    assert version_1_0_0.published_at is not None
+    assert version_1_0_0.environment_digest == env_v1.digest
+    assert version_1_0_1.published_at is None
+    assert version_1_0_1.environment_digest == ""
+    assert version_1_0_1.suite_digest == ""
+    assert version_1_0_1.environment_release_id is None
+    assert version_1_0_1.suite_release_id is None
+
+    # Once the pinned v2 releases arrive, 1.0.1 publishes cleanly with v2 digests.
+    env_v2, suite_v2 = _create_system_release_pair(
+        env_name="retail", suite_name="retail_base", digest_suffix="bump-v2"
+    )
+    assert env_v2.digest == missing_env_digest
+    assert suite_v2.digest == missing_suite_digest
+
+    published = seed_official(
+        manifest_path=manifest_v1_0_1, ready_environments_path=ready_v2
+    )
+    assert published.published == ["retail"]
+    assert published.unpublished == {}
+    entry.refresh_from_db()
+    version_1_0_1.refresh_from_db()
+    assert entry.latest_version_id == version_1_0_1.id
+    assert version_1_0_1.published_at is not None
+    assert version_1_0_1.environment_digest == env_v2.digest
+    assert version_1_0_1.suite_digest == suite_v2.digest

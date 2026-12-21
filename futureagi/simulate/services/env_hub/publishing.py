@@ -609,7 +609,7 @@ def read_suite_facts(
         else None
     )
 
-    lock = HarnessReleaseLock._base_manager.filter(suite=suite_release).first()
+    lock = HarnessReleaseLock.no_workspace_objects.filter(suite=suite_release).first()
     suite_manifest = (
         suite_release.manifest if isinstance(suite_release.manifest, Mapping) else {}
     )
@@ -954,6 +954,8 @@ def _load_pinned_ready_digests(
 def _resolve_system_releases_for_row(
     row: OfficialRow,
     ready_digests_by_name: Mapping[str, tuple[str, str]],
+    *,
+    strict_ready_pins: bool = False,
 ) -> tuple[HarnessEnvironmentRelease | None, HarnessSuiteRelease | None]:
     if row.source_kind == OfficialSourceKind.READY_ENVIRONMENT:
         pinned = ready_digests_by_name.get(row.source_name)
@@ -973,6 +975,8 @@ def _resolve_system_releases_for_row(
                 ).first()
                 if suite_release is not None:
                     return env_release, suite_release
+            if strict_ready_pins:
+                return None, None
 
         env_release = (
             HarnessEnvironmentRelease.no_workspace_objects.filter(
@@ -1092,19 +1096,26 @@ def _upsert_official_entry(
     return existing
 
 
-def _published_version_content_changed(
+def _allows_published_version_update(
     existing: EnvHubVersion,
-    suite_facts: SuiteFacts,
+    desired_fields: Mapping[str, Any],
+    changed_fields: Sequence[str],
 ) -> bool:
-    if existing.published_at is None:
+    if not existing.environment_digest or not existing.suite_digest:
         return False
-    return (
-        bool(existing.environment_digest)
-        and suite_facts.environment_digest != existing.environment_digest
-    ) or (
-        bool(existing.suite_digest)
-        and suite_facts.suite_digest != existing.suite_digest
+    if existing.certification_status == EnvHubCertification.CERTIFIED.value:
+        return False
+    if (
+        desired_fields["certification_status"] != EnvHubCertification.CERTIFIED.value
+        or desired_fields["certified_at"] is None
+    ):
+        return False
+    allowed_fields = (
+        {"certification_status", "certified_at", "split_counts"}
+        if not existing.split_counts
+        else {"certification_status", "certified_at"}
     )
+    return set(changed_fields).issubset(allowed_fields)
 
 
 def _withdraw_official_versions(
@@ -1146,10 +1157,6 @@ def _upsert_official_version(
         )
         .first()
     )
-    if existing is not None and _published_version_content_changed(
-        existing, suite_facts
-    ):
-        return existing, ImmutableVersionReason.VERSION_CONTENT_CHANGED
 
     stored_licenses = _stored_licenses_for_row(row)
     decision = evaluate_licenses(
@@ -1190,13 +1197,22 @@ def _upsert_official_version(
             None,
         )
 
-    changed_fields: list[str] = []
-    for field_name, desired_value in desired_fields.items():
-        if getattr(existing, field_name) != desired_value:
-            setattr(existing, field_name, desired_value)
-            changed_fields.append(field_name)
-    if changed_fields:
-        existing.save(update_fields=[*changed_fields, "updated_at"])
+    changed_fields = [
+        field_name
+        for field_name, desired_value in desired_fields.items()
+        if getattr(existing, field_name) != desired_value
+    ]
+    if not changed_fields:
+        return existing, None
+
+    if existing.published_at is not None and not _allows_published_version_update(
+        existing, desired_fields, changed_fields
+    ):
+        return existing, ImmutableVersionReason.VERSION_CONTENT_CHANGED
+
+    for field_name in changed_fields:
+        setattr(existing, field_name, desired_fields[field_name])
+    existing.save(update_fields=[*changed_fields, "updated_at"])
     return existing, None
 
 
@@ -1211,8 +1227,8 @@ def seed_official(
     Refuses to publish any row missing package licence, data licences, `answer_exposure`,
     `confirmed_by`, `confirmed_on`, a sealed suite, or failing licence checks (withdrawing any
     previously published version that fails the gate); preserves `REMOVED` and `QUARANTINED`
-    entries and immutable published versions on digest drift; reads `data_source` and
-    `task_count` strictly from sealed suites; and publishes exclusively via `publish_version()`.
+    entries and immutable published versions on content or metadata drift; reads `data_source`
+    and `task_count` strictly from sealed suites; and publishes exclusively via `publish_version()`.
     """
     rows = load_official_manifest(
         manifest_path if manifest_path is not None else OFFICIAL_MANIFEST_PATH
@@ -1221,6 +1237,7 @@ def seed_official(
         publisher if publisher is not None else ensure_official_publisher()
     )
     ready_digests_by_name = _load_pinned_ready_digests(ready_environments_path)
+    strict_ready_pins = ready_environments_path is not None
     result = SeedOfficialResult()
 
     for row in rows:
@@ -1247,7 +1264,9 @@ def seed_official(
                 continue
 
             environment_release, suite_release = _resolve_system_releases_for_row(
-                row, ready_digests_by_name
+                row,
+                ready_digests_by_name,
+                strict_ready_pins=strict_ready_pins,
             )
             suite_facts = read_suite_facts(suite_release, environment_release)
             result.data_sources[row.name] = suite_facts.data_source
@@ -1260,19 +1279,33 @@ def seed_official(
                 or suite_facts.data_source is None
             ):
                 refusal = UnpublishedReason.MISSING_SEALED_SUITE
-            entry = _upsert_official_entry(
-                official_publisher, row, existing=existing_entry
-            )
             if refusal is not None:
-                if existing_entry is not None:
-                    _withdraw_official_versions(entry, row.version, refusal=refusal)
-                _upsert_official_version(
-                    entry,
-                    row,
-                    environment_release=environment_release,
-                    suite_release=suite_release,
-                    suite_facts=suite_facts,
+                entry = _upsert_official_entry(
+                    official_publisher, row, existing=existing_entry
                 )
+                target_had_published_or_digests = False
+                if existing_entry is not None:
+                    existing_target = (
+                        EnvHubVersion.no_workspace_objects.select_for_update(
+                            of=("self",)
+                        )
+                        .filter(entry=existing_entry, version=row.version)
+                        .first()
+                    )
+                    target_had_published_or_digests = existing_target is not None and (
+                        existing_target.published_at is not None
+                        or bool(existing_target.environment_digest)
+                        or bool(existing_target.suite_digest)
+                    )
+                    _withdraw_official_versions(entry, row.version, refusal=refusal)
+                if not target_had_published_or_digests:
+                    _upsert_official_version(
+                        entry,
+                        row,
+                        environment_release=environment_release,
+                        suite_release=suite_release,
+                        suite_facts=suite_facts,
+                    )
                 result.unpublished[row.name] = refusal.value
                 logger.info(
                     "env_hub_official_row_unpublished",
@@ -1281,6 +1314,11 @@ def seed_official(
                 )
                 continue
 
+            entry = (
+                existing_entry
+                if existing_entry is not None
+                else _upsert_official_entry(official_publisher, row, existing=None)
+            )
             version, immutable_reason = _upsert_official_version(
                 entry,
                 row,
@@ -1320,6 +1358,10 @@ def seed_official(
                     reason=reason,
                 )
                 continue
+            if existing_entry is not None:
+                entry = _upsert_official_entry(
+                    official_publisher, row, existing=existing_entry
+                )
 
             with _official_seed_context():
                 publish_version(version)
