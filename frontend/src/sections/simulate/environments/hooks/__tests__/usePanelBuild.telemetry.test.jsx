@@ -85,20 +85,23 @@ describe("usePanelBuild funnel telemetry", () => {
       draft: { provider: "github", parallelism: 1 },
       credentialValues: {},
     });
-    preflightState.data = {
-      ready_to_submit: true,
-      credentials: { probe: [] },
-      checks: [],
-    };
+    mutatePreflight.mockImplementation(() => {
+      preflightState.data = {
+        ready_to_submit: true,
+        credentials: { probe: [] },
+        checks: [],
+      };
+    });
     mutateBuild.mockImplementation((_payload, callbacks) => {
       callbacks.onSuccess({ envId: "env-99", skipped: false });
     });
 
-    const { result } = renderHook(() => usePanelBuild());
+    const { result, rerender } = renderHook(() => usePanelBuild());
 
     await act(async () => {
       await result.current.runPreflight({ provider: "github", repo: "acme/app" });
     });
+    rerender();
 
     expect(mockTrackEvent).toHaveBeenCalledWith(
       Events.simulateBuildSourcePrepared,
@@ -133,20 +136,23 @@ describe("usePanelBuild funnel telemetry", () => {
       draft: { provider: "github", parallelism: 1 },
       credentialValues: {},
     });
-    preflightState.data = {
-      ready_to_submit: true,
-      credentials: { probe: [] },
-      checks: [],
-    };
+    mutatePreflight.mockImplementation(() => {
+      preflightState.data = {
+        ready_to_submit: true,
+        credentials: { probe: [] },
+        checks: [],
+      };
+    });
     mutateBuild.mockImplementation((_payload, callbacks) => {
       callbacks.onError({ response: { status: 502 } });
     });
 
-    const { result } = renderHook(() => usePanelBuild());
+    const { result, rerender } = renderHook(() => usePanelBuild());
 
     await act(async () => {
       await result.current.runPreflight({ provider: "github", repo: "acme/app" });
     });
+    rerender();
     await act(async () => {
       result.current.commitBuild();
     });
