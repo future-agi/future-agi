@@ -46,11 +46,11 @@ vi.mock("../../Common/ConfiguredEvaluationType/ConfiguredEvaluationType", () => 
 }));
 vi.mock("../../Common/EvaluationConfigure/EvaluationConfigureForm", () => ({
   // eslint-disable-next-line react/prop-types
-  default: ({ handleFormSave }) => (
+  default: ({ onFormSave }) => (
     <button
       type="button"
       onClick={() =>
-        handleFormSave({
+        onFormSave({
           name: "Accuracy",
           config: { mapping: { output: "col-1" } },
           run: false,
