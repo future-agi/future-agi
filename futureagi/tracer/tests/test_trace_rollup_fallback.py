@@ -232,9 +232,7 @@ def test_all_failed_tool_calls_mark_trace_status_error(root_status):
         (None, None),
     ],
 )
-def test_mixed_or_absent_tool_calls_preserve_root_status(
-    tool_count, failed_tool_count
-):
+def test_mixed_or_absent_tool_calls_preserve_root_status(tool_count, failed_tool_count):
     row = _root_row(status="OK")
     apply_trace_rollup(
         row,
