@@ -860,7 +860,7 @@ SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
     WHERE left(COALESCE(e.value ->> 'subject', ''), {worker_prefix_length}) <> '{worker_prefix}'), '')
   ELSE ce.eval_outputs::text END,
   ce.ended_reason, ce.error_message,
-  (ce.eval_outputs IS NULL OR ce.eval_outputs = '{}'::jsonb),
+  (ce.eval_outputs IS NULL OR ce.eval_outputs = '{{}}'::jsonb),
   NULLIF(s.metadata ->> 'use_case', ''), NULLIF(s.metadata ->> 'goal', ''), s.name,
   {scoring}
 FROM (
@@ -1358,7 +1358,7 @@ SELECT ce.test_execution_id, ce.id, ce.status, ce.row_id, ce.scenario_id,
 FROM (
   SELECT id, test_execution_id, status, row_id, scenario_id,
     ended_reason, error_message,
-    (eval_outputs IS NULL OR eval_outputs = '{}'::jsonb) AS has_no_eval_outputs,
+    (eval_outputs IS NULL OR eval_outputs = '{{}}'::jsonb) AS has_no_eval_outputs,
     -- Decompress each large JSON column once per row, not once per reference.
     jsonb_path_query_first(call_metadata, '$') AS call_metadata,
     CASE WHEN status = 'completed'

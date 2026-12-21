@@ -179,7 +179,7 @@ class TestConcurrencyLimitCallSurfacing:
             eval_outputs={},
         )
 
-        py_outcome = call_outcome(call)
+        py_outcome = call_outcome(call, {})
         sql_outcome = (
             run_calls_queryset(execution)
             .filter(id=call.id)
