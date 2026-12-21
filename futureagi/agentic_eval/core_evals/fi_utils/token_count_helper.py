@@ -257,6 +257,14 @@ def _per_1k_character_costs(
     return prompt_cost, completion_cost
 
 
+def cost_is_unknown(cost: dict | None) -> bool:
+    """Whether a cost dict is for a model with no known price: no total and the
+    source ``"unknown"``. Billing bills such a cost as 0 (``known_total_cost``)
+    and flags the usage event with this."""
+    cost = cost or {}
+    return cost.get("total_cost") is None and cost.get("pricing_source") == "unknown"
+
+
 def known_total_cost(cost: dict | None, **log_fields: Any) -> float:
     """The ``total_cost`` of a cost dict as a number billing can add to.
 

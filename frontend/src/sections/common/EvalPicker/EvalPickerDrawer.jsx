@@ -296,6 +296,7 @@ const EvalPickerDrawer = ({
   sourceId = "",
   sourceRowType = null,
   sourceColumns = [],
+  excludeModels = null,
   onSourceColumnSearchChange,
   sourceColumnInventoryControls,
   extraColumns = [],
@@ -404,6 +405,7 @@ const EvalPickerDrawer = ({
         sourceId={sourceId}
         sourceRowType={sourceRowType}
         sourceColumns={sourceColumns}
+        excludeModels={excludeModels}
         onSourceColumnSearchChange={onSourceColumnSearchChange}
         sourceColumnInventoryControls={sourceColumnInventoryControls}
         extraColumns={extraColumns}
@@ -448,6 +450,7 @@ EvalPickerDrawer.propTypes = {
   sourceId: PropTypes.string,
   sourceRowType: PropTypes.string,
   sourceColumns: PropTypes.array,
+  excludeModels: PropTypes.arrayOf(PropTypes.string),
   onSourceColumnSearchChange: PropTypes.func,
   sourceColumnInventoryControls: PropTypes.node,
   extraColumns: PropTypes.array,

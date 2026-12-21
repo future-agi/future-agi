@@ -23,6 +23,7 @@ import DeleteEval from "../Common/AddEvaluation/DeleteEval";
 import PromptEvaluationListPage from "./PromptEvaluationListPage";
 import HelperText from "../Common/HelperText";
 import { displayEvalDescription } from "../Common/EvaluationConfigure/instanceDescription";
+import { getEvalRunErrorMessage } from "src/sections/evals/evalRunError";
 
 const EvaluationListPage = ({
   onClose,
@@ -66,7 +67,7 @@ const EvaluationListPage = ({
       },
       onError: (error) => {
         setErrorMessage(
-          error?.response?.data?.message || "Failed to run evaluations",
+          getEvalRunErrorMessage(error, "Failed to run evaluations"),
         );
       },
     });
@@ -89,7 +90,7 @@ const EvaluationListPage = ({
       },
       onError: (error) => {
         setErrorMessage(
-          error?.response?.data?.message || "Failed to run evaluations",
+          getEvalRunErrorMessage(error, "Failed to run evaluations"),
         );
       },
     });

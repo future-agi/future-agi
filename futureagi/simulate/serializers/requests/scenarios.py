@@ -1,7 +1,10 @@
 from rest_framework import serializers
 
 from common.utils.page_limits import PageSizeIntegerField
-from model_hub.models.choices import DataTypeChoices, SourceChoices
+from model_hub.models.choices import (
+    EXCLUDED_SCENARIO_SOURCES,
+    DataTypeChoices,
+)
 from simulate.models import Scenarios
 from simulate.serializers.requests.query_params import (
     MAX_JSON_ARRAY_QUERY_ITEMS,
@@ -100,6 +103,15 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
     description = serializers.CharField(required=False, allow_blank=True)
     dataset_id = serializers.UUIDField(required=False)
+    selected_column_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        allow_empty=True,
+        help_text=(
+            "Optional list of source dataset column IDs to import when kind is "
+            "'dataset'. If omitted, all eligible columns are imported."
+        ),
+    )
     kind = serializers.ChoiceField(
         choices=Scenarios.ScenarioTypes.choices,
         required=False,
@@ -398,10 +410,39 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
                     }
                 )
 
+            source_cols = Column.objects.filter(
+                dataset=source_dataset, deleted=False
+            ).exclude(source__in=EXCLUDED_SCENARIO_SOURCES)
+
+            selected_column_ids = data.get("selected_column_ids")
+            if selected_column_ids is not None:
+                deduped_ids = list(dict.fromkeys(selected_column_ids))
+                if not deduped_ids:
+                    raise serializers.ValidationError(
+                        {
+                            "selected_column_ids": (
+                                "Select at least one column to import."
+                            )
+                        }
+                    )
+                eligible_ids = set(source_cols.values_list("id", flat=True))
+                invalid_ids = [cid for cid in deduped_ids if cid not in eligible_ids]
+                if invalid_ids:
+                    raise serializers.ValidationError(
+                        {
+                            "selected_column_ids": (
+                                "One or more selected columns do not belong to "
+                                "the source dataset."
+                            )
+                        }
+                    )
+                effective_cols = source_cols.filter(id__in=deduped_ids)
+                data["selected_column_ids"] = [str(cid) for cid in deduped_ids]
+            else:
+                effective_cols = source_cols
+
             # 0.1.2 — persona column data type
-            persona_col = Column.objects.filter(
-                dataset=source_dataset, name="persona", deleted=False
-            ).first()
+            persona_col = effective_cols.filter(name="persona").first()
             if persona_col and persona_col.data_type != DataTypeChoices.PERSONA.value:
                 raise serializers.ValidationError(
                     {
@@ -414,16 +455,7 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
                 )
 
             # 0.1.3 — duplicate column names in source dataset
-            source_cols = Column.objects.filter(
-                dataset=source_dataset, deleted=False
-            ).exclude(
-                source__in=[
-                    SourceChoices.EXPERIMENT.value,
-                    SourceChoices.EXPERIMENT_EVALUATION.value,
-                    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-                ]
-            )
-            col_names = [c.name for c in source_cols]
+            col_names = [c.name for c in effective_cols]
             dupes = {n for n in col_names if col_names.count(n) > 1}
             if dupes:
                 raise serializers.ValidationError(
