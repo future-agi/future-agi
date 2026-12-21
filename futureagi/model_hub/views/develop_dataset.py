@@ -12307,22 +12307,17 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
         try:
             # Replace variables in condition with actual values
             if isinstance(condition, str) and re.search(r"\{{.*?\}}", condition):
+                from model_hub.views.dynamic_columns import AddApiColumnView
+
                 matches = re.findall(r"\{{(.*?)\}}", condition)
                 for match in matches:
                     try:
-                        cell = Cell.objects.get(column__id=match, row=row)
-                        value = cell.value
-                        if value:
-                            try:
-                                json_data = json.loads(value)
-                                value = json.dumps(
-                                    json_data
-                                )  # Keep JSON data as string for evaluation
-                            except json.JSONDecodeError:
-                                value = str(value).strip().lower()
+                        resolved_value = AddApiColumnView._resolve_cell_value(
+                            match, row
+                        )
                         condition = condition.replace(
                             f"{{{{{match}}}}}",
-                            str(cell.value) if cell.value is not None else "",
+                            str(resolved_value) if resolved_value is not None else "",
                         )
                     except Exception as e:
                         logger.error(f"Error replacing variable in condition: {str(e)}")
@@ -17255,14 +17250,18 @@ class GetCompareEvalsListView(APIView):
 
             user_evals = user_evals.filter(normalize_search_for_name(search_text))
 
-        # Count occurrences of eval names across datasets
-        eval_name_count = defaultdict(int)
+        # Track distinct datasets per eval name so duplicate metric rows or
+        # repeated dataset_ids do not drop shared evaluations from the list.
+        unique_dataset_ids = set(dataset_ids)
+        eval_datasets_by_name = defaultdict(set)
         for eval in user_evals:
-            eval_name_count[eval.name] += 1
+            eval_datasets_by_name[eval.name].add(str(eval.dataset_id))
 
-        # Identify eval names present in all datasets
+        # Identify eval names present in all requested datasets
         common_eval_names = {
-            name for name, count in eval_name_count.items() if count == len(dataset_ids)
+            name
+            for name, ds_ids in eval_datasets_by_name.items()
+            if unique_dataset_ids.issubset(ds_ids)
         }
 
         # Filter evaluations to only those with common names (in memory)

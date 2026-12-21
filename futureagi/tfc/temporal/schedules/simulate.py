@@ -199,4 +199,11 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         queue="default",
         description="Retire expired sandbox gateway keys and retry unconfirmed revokes",
     ),
+    ScheduleConfig(
+        schedule_id="cleanup-unused-uploaded-bundles",
+        activity_name="cleanup_unused_uploaded_bundles",
+        interval_seconds=3600,
+        queue="default",
+        description="Delete expired, unreferenced hosted harness bundle uploads from object storage",
+    ),
 ]

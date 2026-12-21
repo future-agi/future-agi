@@ -11,6 +11,7 @@ from .eval_summary_tasks import *  # noqa: F403
 from .evidence_drafts import *  # noqa: F403
 from .harness_agent_changes import *  # noqa: F403
 from .harness_agent_versions import *  # noqa: F403
+from .harness_bundle_upload import *  # noqa: F403
 from .harness_nudges import *  # noqa: F403
 from .hosted_harness_conversation import *  # noqa: F403
 from .hosted_harness_key_retirement import *  # noqa: F403

@@ -59873,6 +59873,11 @@ export interface HarnessFailureApi {
    * @maxLength 2000
    */
   message: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  cause?: string;
 }
 
 export type HarnessBenchmarkVerdictApiSchemaVersion =

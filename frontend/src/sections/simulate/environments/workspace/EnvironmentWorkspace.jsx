@@ -495,8 +495,9 @@ export default function EnvironmentWorkspace() {
     env,
     jobQuery.isPending,
   );
-  // Where runs go through the run plan.
-  const planned = source === "harness" && Boolean(env?.versioning?.enabled);
+  // Where runs go through the run plan (every harness environment, whether
+  // versioning is enabled or not).
+  const planned = source === "harness";
   // The review of the unsaved changes; WorkspaceDraftBar keeps it in the URL.
   const [searchParams, setSearchParams] = useSearchParams();
   const changesReviewOpen = searchParams.has("reviewChanges");
@@ -772,29 +773,18 @@ export default function EnvironmentWorkspace() {
       return;
     }
     if (versioningPending) return;
-    if (env?.versioning?.enabled) {
-      runMutation.reset();
-      findSubmittedRunMutation.reset();
-      runRequests.current += 1;
-      setRunDialog({
-        ids,
-        exclude,
-        trials: effectiveTrials,
-        initialPicks,
-        seed,
-        maxCredits,
-        rerun,
-        request: runRequests.current,
-      });
-      return;
-    }
-    dispatchRun({
+    runMutation.reset();
+    findSubmittedRunMutation.reset();
+    runRequests.current += 1;
+    setRunDialog({
       ids,
-      trials: effectiveTrials,
-      seed,
       exclude,
+      trials: effectiveTrials,
+      initialPicks,
+      seed,
       maxCredits,
       rerun,
+      request: runRequests.current,
     });
   };
   // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
@@ -843,7 +833,7 @@ export default function EnvironmentWorkspace() {
     setReviewFoldedPlan(false);
   }, [changesReviewOpen, reviewFoldedPlan]);
   const fixChat = useFixInChat(env?.id, {
-    enabled: planned,
+    enabled: source === "harness" && Boolean(env?.versioning?.enabled),
     turns: chat.turns,
     locked: !roleCanRun,
     onOpenPlan: openRunPlan,

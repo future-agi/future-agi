@@ -2009,13 +2009,18 @@ class TestExecutionCancelView(APIView):
                     hosted_job.id,
                     exc,
                 )
+            from simulate.services.live_view_flag import live_view_enabled
             from simulate.tasks.hosted_harness_cancel import (
                 schedule_deferred_harness_cancel,
             )
 
-            # Cleanup is retried by a deferred workflow; when it cannot be
-            # scheduled, it runs directly here.
-            if not schedule_deferred_harness_cancel(str(hosted_job.id), reason=reason):
+            # With live view on, cleanup is retried by a deferred workflow; otherwise
+            # (or when it cannot be scheduled) it runs here.
+            if not live_view_enabled(
+                org=getattr(hosted_job, "organization_id", None)
+            ) or not schedule_deferred_harness_cancel(
+                str(hosted_job.id), reason=reason
+            ):
                 from simulate.services.hosted_harness_gateway import (
                     HostedHarnessGateway,
                 )
@@ -2829,6 +2834,14 @@ class RunTestKPIsView(APIView):
                 # A hosted run whose calls have not been made yet: its job knows how many scenarios it runs.
                 scenario_count = planned_scenario_count(test_execution_id)
 
+            include_debug_counts = str(
+                request.query_params.get("include_debug_counts", "true")
+            ).strip().lower() not in {"0", "false", "no"}
+            compute_debug_counts = (
+                include_debug_counts
+                and test_executor.status in _FINISHED_EXECUTION_STATUSES
+            )
+
             # Prepare response
             kpi_data = {
                 "total_calls": total_calls,
@@ -2878,19 +2891,17 @@ class RunTestKPIsView(APIView):
                 # which `connected_calls` above is not.
                 "debug_failures_connected_calls": (
                     connected_call_count(test_executor)
-                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
+                    if compute_debug_counts
                     else None
                 ),
                 "failing_calls": (
-                    failing_call_count(test_executor)
-                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
-                    else None
+                    failing_call_count(test_executor) if compute_debug_counts else None
                 ),
                 # Debug failures opens a run's earlier analysis even when the rule
                 # would refuse a new one.
                 "has_debug_failures_analysis": (
                     has_debug_failures_analysis(test_executor)
-                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
+                    if compute_debug_counts
                     else None
                 ),
                 "total_duration": total_duration,

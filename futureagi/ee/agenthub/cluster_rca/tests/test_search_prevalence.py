@@ -539,11 +539,13 @@ class TestSearchPredicateConsistency:
 
         def _eval_sql(sql: str, params: dict, **kwargs) -> list:
             q = params["q"].lower()
+            # The predicate, not the projection (the span page names the column).
+            checks_status = "positionCaseInsensitive(status_message" in sql
             matched = (
                 q in span["input"].lower()
                 or q in span["output"].lower()
                 or q in span["name"].lower()
-                or ("status_message" in sql and q in span["status_message"].lower())
+                or (checks_status and q in span["status_message"].lower())
             )
             if "uniqExact(id), uniqExact(trace_id)" in sql:
                 return [(1, 1)] if matched else [(0, 0)]

@@ -35,6 +35,7 @@ from simulate.models import (
     SimulationRunShareLink,
     TestExecution,
 )
+from simulate.selectors.live_run import _resolve_scored_receipt_verdict
 from simulate.selectors.live_run_status import (
     derive_canceled_live_run_status,
     fallback_transcript_turn_counts,
@@ -645,6 +646,8 @@ def _derive_trial_outcome(
     outcome: str,
     receipt_body: Mapping[str, Any],
     job: HostedHarnessJob | None,
+    eval_configs: dict[str, SimulateEvalConfig] | None = None,
+    eval_specs: dict[str, Any] | None = None,
 ) -> tuple[LiveTrialState, LiveTrialVerdict | None, SharedTrialEndedReason | None]:
     receipt_failure = (
         receipt_body.get("failure")
@@ -715,20 +718,26 @@ def _derive_trial_outcome(
         harness_outcome = (
             str(call_meta.get("harness_outcome_status") or "").strip().lower()
         )
-        if (
-            outcome == "inconclusive"
-            and receipt_status == "passed"
-            and harness_outcome
-            not in {
-                "unmeasured",
-                "no_score",
-                "inconclusive",
-                "error",
-                "errored",
-                "skipped",
-            }
-        ):
+        verdict = _resolve_scored_receipt_verdict(
+            receipt_status=receipt_status,
+            harness_outcome=harness_outcome,
+            failure_domain=receipt_failure_domain,
+            call_execution=cast(Any, call),
+            eval_configs=eval_configs or {},
+            eval_specs=eval_specs if eval_specs is not None else {},
+        )
+        if verdict == LiveTrialVerdict.PASSED:
             return LiveTrialState.DONE, LiveTrialVerdict.PASSED, None
+        if verdict == LiveTrialVerdict.FAILED:
+            failed_reason = (
+                _safe_ended_reason(
+                    code=str(receipt_failure.get("code") or "agent_failed"),
+                    domain=str(receipt_failure.get("domain") or "agent"),
+                )
+                if receipt_failure is not None
+                else None
+            )
+            return LiveTrialState.DONE, LiveTrialVerdict.FAILED, failed_reason
         unmeasured_reason = (
             _safe_ended_reason(
                 code=str(receipt_failure.get("code") or outcome),
@@ -954,6 +963,7 @@ def _build_shared_report_in_context(
     )
     critical = SharedRunCriticalCounts(total=0, passed=0, failed=0)
     sortable_trials: list[tuple[tuple[Any, ...], SharedTrialRow]] = []
+    eval_specs: dict[str, Any] = {}
 
     for call in calls:
         metadata = call.call_metadata if isinstance(call.call_metadata, Mapping) else {}
@@ -965,13 +975,15 @@ def _build_shared_report_in_context(
         )
         receipt_body = receipt_bodies_by_call[call.id]
         shared_columns = row_level_columns(call, harness_scenarios, dimensions)
-        outcome = call_outcome(call, live_eval_configs)
+        outcome = call_outcome(call, live_eval_configs, eval_specs)
 
         state, verdict, ended_reason = _derive_trial_outcome(
             call=call,
             outcome=outcome,
             receipt_body=receipt_body,
             job=job,
+            eval_configs=live_eval_configs,
+            eval_specs=eval_specs,
         )
 
         scenario_key = (

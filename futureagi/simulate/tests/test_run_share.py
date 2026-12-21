@@ -1817,3 +1817,98 @@ def test_shared_run_report_view_caches_valid_report_invalidates_on_revoke_and_th
         r2 = api_client.get(public_url_3)
         r3 = api_client.get(public_url_3)
     assert (r1.status_code, r2.status_code, r3.status_code) == (200, 200, 429)
+
+
+def test_derive_trial_outcome_errored_eval_with_passed_receipt_stays_unmeasured():
+    """When evals are configured and one errored (call_outcome=inconclusive), share report matches live view (unmeasured) even if receipt passed."""
+    from types import SimpleNamespace
+
+    from simulate.constants.live_view import LiveTrialState, LiveTrialVerdict
+    from simulate.models import CallExecution
+    from simulate.selectors.live_run import _resolve_scored_receipt_verdict
+    from simulate.selectors.run_share import _derive_trial_outcome
+
+    eval_id = str(uuid.uuid4())
+    eval_cfg = SimpleNamespace(
+        id=eval_id,
+        name="Goal check",
+        eval_template=SimpleNamespace(
+            config={"eval_type": "binary", "threshold": 0.5},
+            eval_type="binary",
+            name="Goal check",
+        ),
+        config={},
+        weight=1.0,
+    )
+    call = SimpleNamespace(
+        status=CallExecution.CallStatus.COMPLETED,
+        started_at=timezone.now(),
+        eval_outputs={eval_id: {"status": "error", "reason": "provider timeout"}},
+        call_metadata={
+            "hosted_harness_receipt": {"status": "passed"},
+        },
+    )
+    eval_configs = {eval_id: eval_cfg}
+    eval_specs = {}
+
+    live_verdict = _resolve_scored_receipt_verdict(
+        receipt_status="passed",
+        harness_outcome="",
+        failure_domain="",
+        call_execution=call,
+        eval_configs=eval_configs,
+        eval_specs=eval_specs,
+    )
+    state, share_verdict, _reason = _derive_trial_outcome(
+        call=call,
+        outcome="inconclusive",
+        receipt_body={"status": "passed"},
+        job=None,
+        eval_configs=eval_configs,
+        eval_specs=eval_specs,
+    )
+
+    assert live_verdict == LiveTrialVerdict.UNMEASURED
+    assert state == LiveTrialState.DONE
+    assert share_verdict == LiveTrialVerdict.UNMEASURED
+
+
+def test_derive_trial_outcome_no_evals_receipt_passed_returns_passed():
+    """When no evals are configured/output and receipt passed (no harness_outcome_status), share report and live view both return passed."""
+    from types import SimpleNamespace
+
+    from simulate.constants.live_view import LiveTrialState, LiveTrialVerdict
+    from simulate.models import CallExecution
+    from simulate.selectors.live_run import _resolve_scored_receipt_verdict
+    from simulate.selectors.run_share import _derive_trial_outcome
+
+    call = SimpleNamespace(
+        status=CallExecution.CallStatus.COMPLETED,
+        started_at=timezone.now(),
+        eval_outputs={},
+        call_metadata={
+            "hosted_harness_receipt": {"status": "passed"},
+        },
+    )
+
+    live_verdict = _resolve_scored_receipt_verdict(
+        receipt_status="passed",
+        harness_outcome="",
+        failure_domain="",
+        call_execution=call,
+        eval_configs={},
+        eval_specs={},
+    )
+    state, share_verdict, reason = _derive_trial_outcome(
+        call=call,
+        outcome="inconclusive",
+        receipt_body={"status": "passed"},
+        job=None,
+        eval_configs={},
+        eval_specs={},
+    )
+
+    assert live_verdict == LiveTrialVerdict.PASSED
+    assert state == LiveTrialState.DONE
+    assert share_verdict == LiveTrialVerdict.PASSED
+    assert reason is None

@@ -2938,7 +2938,14 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
 
       const button = screen.getByRole("button", { name: "Debug failures" });
       expect(button).toBeDisabled();
-      // The reason reaches the keyboard through the focusable wrapper.
+      // The reason is visible without hover and linked via aria-describedby.
+      const visibleReason = screen.getByText(reason);
+      expect(visibleReason).toBeVisible();
+      expect(button.parentElement).toHaveAttribute(
+        "aria-describedby",
+        visibleReason.id,
+      );
+      // The reason also reaches the keyboard through the focusable wrapper.
       expect(button.parentElement).toHaveAttribute("tabindex", "0");
       await user.hover(button.parentElement);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
@@ -2947,6 +2954,46 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
       expect(hook.request).not.toHaveBeenCalled();
     },
   );
+
+  it("disables Debug failures with a loading indicator while the run summary or existing diagnosis check loads", () => {
+    useRunDetail.mockReturnValue({
+      identity: null,
+      stats: {},
+      isLoading: true,
+      error: null,
+    });
+    unanalyzed();
+    const { unmount } = renderDetail();
+
+    const loadingButton = screen.getByRole("button", {
+      name: "Debug failures",
+    });
+    expect(loadingButton).toBeDisabled();
+    expect(loadingButton).toHaveAttribute("aria-busy", "true");
+    expect(within(loadingButton).getByRole("progressbar")).toBeInTheDocument();
+    unmount();
+
+    withCounts(14, 4);
+    useDebugAnalysis.mockReturnValue(
+      debugHook(
+        { ...ANALYSIS, status: "not_requested", goals: [], oneOffs: [] },
+        { isLoading: true },
+      ),
+    );
+    renderDetail();
+
+    const checkingButton = screen.getByRole("button", {
+      name: "Debug failures",
+    });
+    expect(checkingButton).toBeDisabled();
+    expect(checkingButton).toHaveAttribute("aria-busy", "true");
+    expect(within(checkingButton).getByRole("progressbar")).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "You need at least 15 connected calls to debug failures.",
+      ),
+    ).toBeNull();
+  });
 
   it("does not offer a new diagnosis without its authoritative count", () => {
     withCounts(15, undefined);

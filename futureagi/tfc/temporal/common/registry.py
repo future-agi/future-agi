@@ -104,6 +104,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.hosted_harness_submit",
     "simulate.tasks.live_view_retention",
     "simulate.tasks.hosted_harness_key_retirement",
+    "simulate.tasks.harness_bundle_upload",
     "simulate.tasks.agent_scans",
     "simulate.tasks.stranded_runs_sweep",
     # The ask's job and its later settle
