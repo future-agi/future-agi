@@ -35,6 +35,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.models.user import User
+from accounts.permissions import RefusesMcpKey
 from model_hub.models.annotation_queues import (
     FULL_ACCESS_QUEUE_ROLES,
     PROJECT_SCOPED_QUEUE_FKS,
@@ -4547,6 +4548,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         detail=True,
         methods=["get"],
         url_path=r"export-jobs/(?P<job_id>[^/.]+)/download",
+        permission_classes=[IsAuthenticated, RefusesMcpKey],
     )
     @primary_required
     def export_download(self, request, pk=None, job_id=None):
