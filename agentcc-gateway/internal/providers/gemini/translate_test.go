@@ -1461,6 +1461,18 @@ func TestTranslateRequest_FunctionResponseTurnTakesNoText(t *testing.T) {
 			messages: []models.Message{ask, call("a"), result("a"), text("system", "reminder"), text("user", "next")},
 			want:     []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: reminder next"},
 		},
+		// A history cut off above the assistant's call: there is no call to
+		// put the result after, so it keeps the caller's order.
+		{
+			name:     "tool result with only user text before it",
+			messages: []models.Message{ask, result("a")},
+			want:     []string{"user: ask", "user: fr:a"},
+		},
+		{
+			name:     "tool result after a reply that made no call",
+			messages: []models.Message{ask, text("assistant", "hi"), text("user", "more"), result("a")},
+			want:     []string{"user: ask", "model: hi", "user: more", "user: fr:a"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gr, _ := translateRequest(&models.ChatCompletionRequest{Messages: tc.messages})
