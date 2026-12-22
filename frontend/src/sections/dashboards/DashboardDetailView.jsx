@@ -41,6 +41,7 @@ import {
   useUpdateWidget,
   useDeleteWidget,
   useDeleteDashboard,
+  useExportDashboard,
   useReorderWidgets,
   useDuplicateWidget,
   useCreateWidget,
@@ -76,6 +77,7 @@ import {
   buildWidgetAlertCreateUrl,
   canCreateAlertFromWidget,
 } from "./widgetAlertPrefill";
+import { downloadDashboardJson } from "./dashboardExportImport";
 import {
   DndContext,
   DragOverlay,
@@ -830,6 +832,7 @@ export default function DashboardDetailView() {
   const updateWidget = useUpdateWidget();
   const deleteWidget = useDeleteWidget();
   const deleteDashboard = useDeleteDashboard();
+  const exportDashboard = useExportDashboard();
   const reorderWidgets = useReorderWidgets();
   const duplicateWidget = useDuplicateWidget();
   const createWidget = useCreateWidget();
@@ -961,6 +964,21 @@ export default function DashboardDetailView() {
   // The time filter only acts on widgets — hide the bar until one exists
   // (an interactive-but-inert bar on an empty dashboard reads as broken).
   const hasWidgets = widgets.length > 0;
+
+  const handleExportDashboard = useCallback(async () => {
+    if (exportDashboard.isPending || !dashboardId) return;
+    try {
+      const res = await exportDashboard.mutateAsync(dashboardId);
+      const payload = res?.data?.result;
+      if (!payload) {
+        throw new Error("Empty export payload");
+      }
+      downloadDashboardJson(payload, dashboard?.name);
+      enqueueSnackbar("Dashboard exported as JSON", { variant: "success" });
+    } catch {
+      enqueueSnackbar("Failed to export dashboard", { variant: "error" });
+    }
+  }, [dashboard?.name, dashboardId, enqueueSnackbar, exportDashboard]);
 
   const handleRefreshDashboard = useCallback(() => {
     const queryableWidgetIds = widgets
@@ -1520,6 +1538,23 @@ export default function DashboardDetailView() {
               {isRefreshing ? "Refreshing" : "Refresh"}
             </Button>
           )}
+          <Tooltip title="Export dashboard as JSON">
+            <span>
+              <IconButton
+                size="small"
+                aria-label="Export dashboard as JSON"
+                onClick={handleExportDashboard}
+                disabled={exportDashboard.isPending}
+                sx={{ color: "text.secondary" }}
+              >
+                {exportDashboard.isPending ? (
+                  <CircularProgress size={16} color="inherit" />
+                ) : (
+                  <Iconify icon="solar:download-minimalistic-linear" width={18} />
+                )}
+              </IconButton>
+            </span>
+          </Tooltip>
           <Tooltip title="Share dashboard">
             <IconButton
               size="small"
