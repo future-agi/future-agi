@@ -1180,7 +1180,7 @@ def sync_keys(org=None):
     all_gw_ids = [gk["id"] for gk in org_gateway_keys if gk.get("id")]
     existing_qs = AgentccAPIKey.no_workspace_objects.filter(
         gateway_key_id__in=all_gw_ids,
-    )
+    ).select_related("workspace")
     if org is not None:
         existing_qs = existing_qs.filter(organization=org)
     existing_keys = {k.gateway_key_id: k for k in existing_qs}
@@ -1245,6 +1245,16 @@ def sync_keys(org=None):
             if local_key.status == AgentccAPIKey.ACTIVE and gw_status == "revoked":
                 local_key.status = AgentccAPIKey.REVOKED
                 update_fields.append("status")
+            elif (
+                local_key.status == AgentccAPIKey.ACTIVE
+                and local_key.workspace is not None
+                and not local_key.workspace.is_active
+            ):
+                # A key of a deleted workspace: it is revoked on the gateway and
+                # never pushed back. Unconfirmed, it stays for the next sync.
+                if _revoke_on_gateway(client, gateway_key_id):
+                    local_key.status = AgentccAPIKey.REVOKED
+                    update_fields.append("status")
             elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":
                 # A revoke the gateway missed (it was unreachable at the time).
                 _revoke_on_gateway(client, gateway_key_id)
