@@ -1598,6 +1598,28 @@ def _loads(text):
     return None if text is None else json.loads(text)
 
 
+def _newest(scope, limit: int):
+    """``(the newest limit assignments of scope, whether older ones were
+    left out)``. Over the limit the newest are the scope from the
+    limit-th newest start on, a bound the window index reads directly,
+    so a big week reads only them and not every assignment of the table
+    by id. Only when the next older assignment started at that same
+    instant do they stay the limit newest by id."""
+    from tracer.models.topics import TopicAssignment
+
+    edge = list(
+        scope.order_by("-started_at").values_list("started_at", flat=True)[
+            limit - 1 : limit + 1
+        ]
+    )
+    if len(edge) < 2:
+        return scope, False
+    if edge[1] < edge[0]:
+        return scope.filter(started_at__gte=edge[0]), True
+    newest = scope.order_by("-started_at").values("pk")[:limit]
+    return TopicAssignment.no_workspace_objects.filter(pk__in=newest), True
+
+
 def _grouped_live(
     project,
     *,
@@ -1617,7 +1639,6 @@ def _grouped_live(
     from django.db import connections
     from django.db.models import F
 
-    from tracer.models.topics import TopicAssignment
     from tracer.services.topics import store
 
     plan = _group_plan(measure)
@@ -1635,10 +1656,7 @@ def _grouped_live(
     )
     # Counted on the assignments alone, as the unit reads count them: a scope
     # over the limit reads only its newest assignments.
-    truncated = scope.order_by().values("pk")[: limit + 1].count() > limit
-    if truncated:
-        newest = scope.order_by("-started_at").values("pk")[:limit]
-        scope = TopicAssignment.no_workspace_objects.filter(pk__in=newest)
+    scope, truncated = _newest(scope, limit)
     assignments = store.with_fact_scope(scope, project, window).filter(fact__unit=unit)
 
     wanted = {str(t) for t in topic_ids or []}

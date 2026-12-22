@@ -1574,6 +1574,18 @@ def topics_stamp(project, lens: str) -> str:
     return digest.hexdigest()
 
 
+def lens_stamp(project, lens: str) -> str:
+    """The lens's ``data_stamp`` read now: the newest read, the taxonomy
+    version and ``topics_stamp``. A read kept under it (``shared_read``)
+    reads again once a batch is read, a sorting finishes or a topic or
+    session is edited."""
+    return data_stamp(
+        _latest_read(project),
+        _taxonomy_version(project, lens),
+        topics_stamp(project, lens),
+    )
+
+
 def _cache_key(project, lens, payload, last_sorted_at) -> str:
     raw = json.dumps(payload, sort_keys=True, default=str)
     digest = hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()

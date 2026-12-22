@@ -39,6 +39,7 @@ from tracer.serializers.topics_split import (
     TopicSplitSuggestResponseSerializer,
 )
 from tracer.services import instant_eval_rows
+from tracer.services.topics import analytics
 from tracer.services.topics import split as split_service
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
@@ -231,6 +232,63 @@ def suggest_cache_key(scope: _Scope, topic_id) -> str:
     return f"{SUGGEST_CACHE_PREFIX}{digest}"
 
 
+def split_payload(scope: _Scope, data) -> dict:
+    """Everything besides the lens and its data stamp that a live split's
+    answer depends on, the key its copy is kept under: the property as
+    asked (its label and value type reach the answer), the measure, the
+    exact window, the unit, the topics asked for, the filters (read again
+    for the answer's notes) and the units they keep."""
+    topic_ids = data.get("topic_ids") or None
+    return {
+        "property": dict(data["property"]),
+        "measure": scope.measure,
+        "window": [_iso_utc(scope.window[0]), _iso_utc(scope.window[1])],
+        "unit": scope.unit,
+        "source": scope.source,
+        "topic_ids": [str(t) for t in topic_ids] if topic_ids else None,
+        "filters": scope.filters,
+        "ids": analytics.ids_digest(scope.unit_ids),
+    }
+
+
+def _iso_utc(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat()
+
+
+def _split(scope: _Scope, data) -> dict:
+    """The split itself (``split.split``) of a scope."""
+    return split_service.split(
+        scope.project,
+        lens=scope.lens,
+        prop=dict(data["property"]),
+        measure_id=scope.measure,
+        window=scope.window,
+        unit_ids=scope.unit_ids,
+        topic_ids=data.get("topic_ids") or None,
+        source=scope.source,
+        run_id=str(scope.run.id) if scope.run is not None else None,
+        filters=scope.filters,
+    )
+
+
+def shared_split(scope: _Scope, data) -> dict:
+    """A live split kept as the overview keeps its reads (``shared_read``):
+    OVERVIEW_CACHE_S under ``split_payload`` and the lens's data stamp, so a
+    new batch, a finished sorting or an edit reads again at once, and
+    concurrent asks for the same split read it once. A report run's split
+    is read every time."""
+    if scope.source != split_service.LIVE:
+        return _split(scope, data)
+    return analytics.shared_read(
+        "split",
+        scope.project,
+        scope.lens,
+        split_payload(scope, data),
+        lambda: _split(scope, data),
+        stamp=analytics.lens_stamp(scope.project, scope.lens),
+    )
+
+
 # A read: it groups what Topics already stored and writes nothing, so it is
 # open to Viewers.
 @workspace_read_only
@@ -257,19 +315,7 @@ class TopicSplitView(TopicsLicenseRequired, APIView):
         refused = _narrow(self._gm, request, scope)
         if refused is not None:
             return refused
-        result = split_service.split(
-            scope.project,
-            lens=scope.lens,
-            prop=dict(data["property"]),
-            measure_id=scope.measure,
-            window=scope.window,
-            unit_ids=scope.unit_ids,
-            topic_ids=data.get("topic_ids") or None,
-            source=scope.source,
-            run_id=str(scope.run.id) if scope.run is not None else None,
-            filters=scope.filters,
-        )
-        return self._gm.success_response(result)
+        return self._gm.success_response(shared_split(scope, data))
 
 
 # A read like the split: open to Viewers.
