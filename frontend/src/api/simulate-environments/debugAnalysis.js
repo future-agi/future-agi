@@ -168,15 +168,14 @@ export function useDebugAnalysis(executionId, { poll = true } = {}) {
   });
 
   const requestMutation = useMutation({
-    mutationFn: ({ force = false } = {}) =>
-      axios
-        // The route's contract is an explicit empty object, not a missing body.
-        .post(
-          endpoints.testExecutions.debugAnalysis(executionId),
-          {},
-          force ? { params: { force: "true" } } : undefined,
-        )
-        .then((res) => res.data),
+    mutationFn: ({ force = false } = {}) => {
+      const url = endpoints.testExecutions.debugAnalysis(executionId);
+      // The route's contract is an explicit empty object, not a missing body.
+      const req = force
+        ? axios.post(url, {}, { params: { force: "true" } })
+        : axios.post(url, {});
+      return req.then((res) => res.data);
+    },
     // A read still on its way (a reopen re-enables the query) was sent before
     // this request; if it landed after, it would overwrite the new status.
     onMutate: () => queryClient.cancelQueries({ queryKey }),
