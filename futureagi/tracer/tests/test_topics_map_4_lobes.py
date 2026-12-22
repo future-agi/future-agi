@@ -190,6 +190,90 @@ def test_a_part_as_old_as_its_group_never_says_since():
     assert "since" not in found["A"][0]["why"]
 
 
+def _earlier(cid="A", *, v24_days=(), v23_days=range(7)):
+    return {
+        cid: [
+            pt(f"e24-{n}", cid, attrs={"prompt_version": "v2.4"}, day=d)
+            for n, d in enumerate(v24_days)
+        ]
+        + [
+            pt(f"e23-{n}", cid, attrs={"prompt_version": "v2.3"}, day=d)
+            for n, d in enumerate(v23_days)
+        ]
+    }
+
+
+def test_the_week_before_dates_a_part_from_the_day_it_began():
+    # The part began the day before this week (a release on day 6): its
+    # "since" is that day, not the first day of the week received.
+    points = base_cluster(s_day=lambda i: 7 + i % 7, r_day=lambda i: 7 + i % 7)
+    earlier = _earlier(v24_days=(6, 6))
+
+    found = map_lobes.lobes_for(None, "want", {"A": points}, days=DAYS, earlier=earlier)
+
+    (lobe,) = found["A"]
+    assert lobe["since_day"] == 6
+    assert lobe["why"].endswith(" · since Nov 24")
+    # The earlier dots only date the part: never members, never counted.
+    assert all(p["lobe_id"] is None for p in earlier["A"])
+    assert lobe["dots"] == 20
+
+
+def test_a_part_is_dated_by_its_first_units_own_date():
+    # QA: Refund's v2.4 part (released 23:59 on Dec 12) read "since Dec 14",
+    # the name of the map's day that runs from the evening of Dec 13, where
+    # its first units started. It is dated by those units' own date.
+    points = base_cluster(s_day=lambda i: 7 + i % 7, r_day=lambda i: 7 + i % 7)
+    earlier = _earlier(v24_days=(6, 6))
+    for point, date in zip(earlier["A"][:2], ("2026-11-23", "2026-11-24"), strict=True):
+        point["date"] = date
+
+    found = map_lobes.lobes_for(None, "want", {"A": points}, days=DAYS, earlier=earlier)
+
+    (lobe,) = found["A"]
+    assert lobe["since_day"] == 6
+    assert lobe["since_date"] == "2026-11-23"
+    assert lobe["why"].endswith(" · since Nov 23")
+
+
+def test_a_stray_early_dot_never_dates_a_part():
+    # Two lone v2.4 dots last week: the part still begins this week, the
+    # first day its share reaches half its share now, two days running.
+    points = base_cluster(s_day=lambda i: 7 + i % 7, r_day=lambda i: 7 + i % 7)
+
+    found = map_lobes.lobes_for(
+        None, "want", {"A": points}, days=DAYS, earlier=_earlier(v24_days=(0, 3))
+    )
+
+    assert found["A"][0]["since_day"] == 7
+    assert found["A"][0]["why"].endswith(" · since Nov 25")
+
+
+def test_a_part_there_from_the_start_of_the_range_has_no_since():
+    points = base_cluster(s_day=lambda i: 7 + i % 7, r_day=lambda i: 7 + i % 7)
+    earlier = _earlier(v24_days=tuple(range(7)), v23_days=tuple(range(7)) * 2)
+
+    found = map_lobes.lobes_for(None, "want", {"A": points}, days=DAYS, earlier=earlier)
+
+    assert found["A"][0]["since_day"] is None
+    assert "since" not in found["A"][0]["why"]
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "name"),
+    [
+        ("prompt_version", "v2.4", "Prompt v2.4 part"),
+        ("gen_ai.agent.version", "1.9", "Agent 1.9 part"),
+        ("org_plan", "plus", "Plus plan part"),
+        ("service_version", "Concierge 3.1", "On Concierge 3.1"),
+        ("model", "claude-sonnet-5-5", "Model claude-sonnet-5-5"),
+        ("metadata.repo_language", "Go", "Repo language Go"),
+    ],
+)
+def test_a_part_named_by_a_bare_value_carries_its_attribute(key, value, name):
+    assert map_lobes._part_name(key, value) == name
+
+
 @pytest.mark.parametrize(
     ("case", "clusters"),
     [
@@ -421,6 +505,13 @@ def test_a_part_spread_across_its_group_is_scattered():
     assert lobe["scattered"] is True
 
 
+def test_a_catch_all_value_never_names_a_part():
+    """An attribute whose value is itself "Other" says nothing a part could
+    be named by: it is never a candidate."""
+    point = {"attrs": {"clinic": "Other", "language": "Spanish", "plan": " other "}}
+    assert list(map_lobes._attr_values(point, set())) == [("language", "Spanish")]
+
+
 def test_other_and_suggestions_are_never_given_parts():
     clusters = {"other": base_cluster("other"), "sug:x": base_cluster("sug:x")}
 
@@ -516,3 +607,132 @@ def test_names_and_unit_words_come_from_the_database(observe_project):
     TopicConfig.objects.create(project=observe_project, unit="traces")
 
     assert REAL_UNIT_MANY(observe_project) == "calls"
+
+
+# ─── The support story's failing part ────────────────────────────────────────
+def release_group():
+    """Refund status after a release: 85 of 100 dots on Prompt v2.4, 15 on
+    v2.3. 30 of the v2.4 dots said done while the tool said pending (27
+    bad); the other 55 v2.4 dots fail 5 times, v2.3 once."""
+    points = []
+    for i in range(30):
+        points.append(
+            pt(
+                f"done{i}",
+                "A",
+                outcome=BAD if i < 27 else OK,
+                attrs={"prompt_version": "v2.4"},
+                links={"short": TID},
+            )
+        )
+    for i in range(55):
+        points.append(
+            pt(
+                f"new{i}",
+                "A",
+                outcome=BAD if i < 5 else OK,
+                attrs={"prompt_version": "v2.4"},
+                links={"short": None},
+            )
+        )
+    for i in range(15):
+        points.append(
+            pt(
+                f"old{i}",
+                "A",
+                outcome=BAD if i < 1 else OK,
+                attrs={"prompt_version": "v2.3"},
+                links={"short": None},
+            )
+        )
+    return points
+
+
+def test_a_value_on_most_of_a_group_is_its_body_not_a_part(monkeypatch):
+    monkeypatch.setattr(
+        map_lobes, "_topic_names", lambda project, ids: {TID: LINK_NAME}
+    )
+    points = release_group()
+
+    found = map_lobes.lobes_for(None, "want", {"A": points})
+
+    # Prompt v2.4 is on 85% of the group: the failing part is the slice that
+    # said done while pending, and every one of its dots is drawn in it.
+    (lobe,) = found["A"]
+    assert lobe["name"] == LINK_NAME
+    assert lobe["rule"] == {"source": "link", "key": "short", "v": TID}
+    assert lobe["dots"] == 30
+    tagged = {p["id"] for p in points if p["lobe_id"] == "A:fail"}
+    assert tagged == {f"done{i}" for i in range(30)}
+    # Its fact is the attribute on all of its dots, against the whole map.
+    assert lobe["why"] == "Prompt v2.4 100% here vs 85% overall · 90% failed"
+    lead = next(r for r in lobe["top_attrs"] if r["key"] == "prompt_version")
+    assert lead["share"] == 1.0 and lead["overall"] == 0.85
+
+
+def test_parts_rank_by_how_much_more_they_fail():
+    # Tool a: 40 dots, 60% bad against 20% (3×, the bigger score). Tool b:
+    # 12 dots, all bad against 27% (3.7×). Tool c: 48 dots, none bad.
+    points = [
+        pt(f"a{i}", "A", outcome=BAD if i < 24 else OK, attrs={"tool_name": "a"})
+        for i in range(40)
+    ]
+    points += [
+        pt(f"b{i}", "A", outcome=BAD, attrs={"tool_name": "b"}) for i in range(12)
+    ]
+    points += [pt(f"c{i}", "A", attrs={"tool_name": "c"}) for i in range(48)]
+
+    found = map_lobes.lobes_for(None, "want", {"A": points})
+
+    assert [lobe["name"] for lobe in found["A"]] == ["Tool b part", "Tool a part"]
+    assert all(p["lobe_id"] == "A:fail" for p in points if p["id"].startswith("b"))
+    assert all(p["lobe_id"] == "A:fail2" for p in points if p["id"].startswith("a"))
+
+
+def test_a_part_inside_a_better_part_is_dropped():
+    # Tool refund: 30 dots, 27 bad. Its 12 email dots all fail, but every one
+    # is inside the refund part, so drawing it would show no dots of its own.
+    points = []
+    for i in range(30):
+        channel = "email" if i < 12 else "chat"
+        points.append(
+            pt(
+                f"r{i}",
+                "A",
+                outcome=BAD if i < 27 else OK,
+                attrs={"tool_name": "refund", "channel": channel},
+            )
+        )
+    for i in range(70):
+        points.append(
+            pt(
+                f"l{i}",
+                "A",
+                outcome=BAD if i < 7 else OK,
+                attrs={"tool_name": "lookup", "channel": "chat"},
+            )
+        )
+
+    found = map_lobes.lobes_for(None, "want", {"A": points})
+
+    assert [lobe["name"] for lobe in found["A"]] == ["Tool refund part"]
+
+
+def test_a_hand_over_is_not_a_failure_where_it_is_expected():
+    # 30 dots that all escalate against 70 that escalate 20 times.
+    points = [
+        pt(f"h{i}", "H", outcome="escalated", attrs={"tool_name": "chat"})
+        for i in range(30)
+    ]
+    points += [
+        pt(
+            f"o{i}",
+            "H",
+            outcome="escalated" if i < 20 else OK,
+            attrs={"tool_name": "lookup"},
+        )
+        for i in range(70)
+    ]
+
+    assert map_lobes.lobes_for(None, "want", {"H": copy.deepcopy(points)})
+    assert map_lobes.lobes_for(None, "want", {"H": points}, handoff={"H"}) == {}

@@ -52,6 +52,7 @@ from tracer.serializers.topics_setup import (
     TopicConfigV2ResponseSerializer,
 )
 from tracer.services.topics import setup_preview
+from tracer.services.topics.enable_state import STALLED_REASON, start_stalled
 from tracer.services.topics.gate import topics_gated
 from tracer.utils.workspace_scope import (
     get_request_organization,
@@ -69,6 +70,10 @@ ERROR_RESPONSES = {
 }
 ENABLE_UNAVAILABLE = "topics_enable_unavailable"
 UNIT_LOCKED = "topics_unit_locked"
+# A grouping switched back on whose sort could not start: it is off again.
+SORT_NOT_RESUMED = (
+    "Settings saved, but the grouping couldn't be switched back on. Try again shortly."
+)
 # Settings a PUT saves as they come. The last three are columns of the
 # Topics buildout migration; a model without them yet leaves them out.
 SETTINGS = (
@@ -155,10 +160,11 @@ def _lens_item(lens, progress: dict | None = None) -> dict:
     its own settings. ``progress`` is the lens's entry in
     ``backfill_progress["lenses"]`` while a new lens is sorted."""
     progress = progress if isinstance(progress, dict) else None
-    sorting = _sorting(progress)
     failed = bool(progress and progress.get("failed"))
     lens_id = str(lens.get("id") or "") if isinstance(lens, dict) else str(lens)
     enabled = bool(lens.get("enabled", True)) if isinstance(lens, dict) else True
+    # A grouping switched off is not sorting: its sort stopped with it.
+    sorting = _sorting(progress) if enabled else None
     if not isinstance(lens, dict) or lens_id in BUILTIN_LENSES:
         return {
             "id": lens_id,
@@ -196,6 +202,91 @@ def _stored_lens(lens: dict, existing: dict | None = None):
         return lens["id"] if enabled else {"id": lens["id"], "enabled": False}
     kept = dict(existing) if isinstance(existing, dict) else {}
     return {**kept, **lens, "enabled": enabled}
+
+
+def _resumed_sorts(config: TopicConfig, before: dict) -> dict[str, dict]:
+    """The groupings this save switches back on whose first sort had not
+    finished (switching one off stops its sort), with their progress as it
+    was, by id. Their progress starts over on what is left, the units that
+    still lack their reading, and the caller starts their sort again. The
+    sort's 30 days now end at the switch-on, so the units read while the
+    grouping was off (the live sort left them out) are sorted too.
+    ``before`` is the stored lenses by id."""
+    progress = dict(config.backfill_progress or {})
+    entries = dict(progress.get("lenses") or {})
+    now = timezone.now().isoformat()
+    resumed: dict[str, dict] = {}
+    for lens in config.lenses or []:
+        if not isinstance(lens, dict) or lens.get("enabled") is False:
+            continue
+        lens_id = str(lens.get("id") or "")
+        was = before.get(lens_id)
+        entry = entries.get(lens_id)
+        if not (isinstance(was, dict) and was.get("enabled") is False):
+            continue
+        if (
+            not isinstance(entry, dict)
+            or entry.get("finished_at")
+            or entry.get("failed")
+        ):
+            continue
+        entries[lens_id] = {
+            **entry,
+            "done": 0,
+            "total": None,
+            "started_at": now,
+            "finished_at": None,
+        }
+        resumed[lens_id] = entry
+    if resumed:
+        progress["lenses"] = entries
+        config.backfill_progress = progress
+    return resumed
+
+
+def _resume_sorts(project, resumed: dict[str, dict]) -> list[str]:
+    """Starts the sorts again, ending any still running (it pages a window
+    that no longer holds). A grouping whose sort could not start is switched
+    off again with its progress as it was, as a new grouping that could not
+    start is taken back. Returns the ids not resumed."""
+    from tracer.views.topics.lenses import _start_lens_backfill
+
+    failed = []
+    for lens_id in resumed:
+        try:
+            _start_lens_backfill(
+                str(project.id), str(project.organization_id), lens_id, restart=True
+            )
+        except Exception:
+            logger.exception(
+                "topics_lens_sort_not_resumed", project_id=str(project.id), lens=lens_id
+            )
+            failed.append(lens_id)
+    if failed:
+        _switch_back_off(project, {lens_id: resumed[lens_id] for lens_id in failed})
+    return failed
+
+
+def _switch_back_off(project, entries: dict[str, dict]) -> None:
+    """Switches the groupings off again and puts back their progress."""
+    with transaction.atomic():
+        config = (
+            TopicConfig._base_manager.select_for_update()
+            .filter(project=project)
+            .first()
+        )
+        if config is None:
+            return
+        lenses = []
+        for stored in config.lenses or []:
+            if isinstance(stored, dict) and stored.get("id") in entries:
+                stored = {**stored, "enabled": False}
+            lenses.append(stored)
+        config.lenses = lenses
+        progress = dict(config.backfill_progress or {})
+        progress["lenses"] = {**(progress.get("lenses") or {}), **entries}
+        config.backfill_progress = progress
+        config.save(update_fields=["lenses", "backfill_progress", "updated_at"])
 
 
 def _taxonomy_versions(project_id) -> dict[str, int]:
@@ -395,16 +486,25 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
         if project is None:
             return self._gm.not_found("Project not found")
         config = TopicConfig.objects.filter(project=project).first()
-        return self._gm.success_response(
-            _config_item(
-                config
-                or TopicConfig(project=project, basic_only=True, reading_mode="basic"),
-                project=project,
-                organization=get_request_organization(request),
-                user=request.user,
-                saved=config is not None,
-            )
+        item = _config_item(
+            config
+            or TopicConfig(project=project, basic_only=True, reading_mode="basic"),
+            project=project,
+            organization=get_request_organization(request),
+            user=request.user,
+            saved=config is not None,
         )
+        if config is not None and start_stalled(config):
+            # A first sort whose workflow ended without marking it live or
+            # off reads as the failed start it is, so the setup page offers
+            # Turn on again (which records it so and starts over).
+            item.update(
+                enabled=False,
+                status=TopicConfigStatus.OFF,
+                paused_reason=STALLED_REASON,
+                backfill=None,
+            )
+        return self._gm.success_response(item)
 
     @topics_gated
     @validated_request(
@@ -413,6 +513,7 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
             200: TopicConfigV2ResponseSerializer,
             409: ApiErrorResponseSerializer,
             415: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
             **ERROR_RESPONSES,
         },
     )
@@ -462,6 +563,7 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
                     code=ENABLE_UNAVAILABLE,
                 )
             fields = {"updated_at"}
+            resumed: dict[str, dict] = {}
             if "reading_mode" in data:
                 config.basic_only = data["reading_mode"] == "basic"
                 fields.add("basic_only")
@@ -494,6 +596,13 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
                     for lens in data["lenses"]
                 ]
                 fields.add("lenses")
+                if config.enabled and config.status in (
+                    TopicConfigStatus.LIVE,
+                    TopicConfigStatus.BACKFILLING,
+                ):
+                    resumed = _resumed_sorts(config, stored)
+                if resumed:
+                    fields.add("backfill_progress")
             for key in SETTINGS:
                 if key in data and (key in SETTINGS[:5] or _has_field(key)):
                     setattr(config, key, data[key])
@@ -502,6 +611,12 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
                 config.save()
             else:
                 config.save(update_fields=sorted(fields))
+        # A grouping switched back on sorts again what still lacks its
+        # reading; one whose sort could not start is switched off again.
+        if _resume_sorts(project, resumed):
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE, SORT_NOT_RESUMED
+            )
         return self._gm.success_response(
             _config_item(
                 config,

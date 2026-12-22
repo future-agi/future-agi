@@ -507,7 +507,8 @@ def provision_key(
                     "is_platform_key": bool(is_platform_key),
                     "encrypted_raw_key": encrypted_raw,
                     "deleted": False,
-                    **({"expires_at": expires_at} if expires_at is not None else {}),
+                    # Key metadata can set an expiry too: store the gateway's.
+                    "expires_at": expires_at or _gateway_expires_at(result),
                 },
             )
         # A workspace delete revokes its keys, deactivates the workspace, then
@@ -541,7 +542,12 @@ def provision_key(
 def update_key(api_key, **kwargs):
     """
     Update an API key on the Go gateway and update the local record.
-    Accepted kwargs: name, owner, models, providers, metadata.
+    Accepted kwargs: name, owner, allowed_models, allowed_providers, metadata,
+    metadata_enforcement, expires_at.
+
+    The gateway's update call takes no expiry: every replica reads a changed
+    ``expires_at`` from the key list on its next successful key sync, normally
+    within about a minute.
     """
     if "metadata" in kwargs:
         # The gateway merges metadata into the key, so every update re-sends
@@ -602,12 +608,22 @@ def update_key(api_key, **kwargs):
         "allowed_providers",
         "metadata",
         "metadata_enforcement",
+        "expires_at",
     ):
         if field in kwargs:
             setattr(api_key, field, kwargs[field])
             update_fields.append(field)
 
-    api_key.save(update_fields=update_fields)
+    if "expires_at" not in kwargs:
+        api_key.save(update_fields=update_fields)
+        return api_key
+
+    from agentcc.services import deployment_grants
+
+    with transaction.atomic():
+        deployment_grants.lock_grant_of(api_key)
+        api_key.save(update_fields=update_fields)
+        deployment_grants.key_expiry_changed(api_key)
     return api_key
 
 
@@ -899,6 +915,7 @@ def expire_previous_secrets(now=None):
                 target_id=key.id,
                 changes={},
                 metadata={
+                    "key_name": key.name,
                     "key_prefix": key.key_prefix,
                     "gateway_key_id": key.gateway_key_id,
                     "previous_key_prefix": key.previous_key_prefix,
@@ -958,6 +975,7 @@ def _audit_unconfirmed_retirement(api_key, error, *, resend=False):
     from tfc.utils.audit import log_audit
 
     metadata = {
+        "key_name": api_key.name,
         "gateway_key_id": api_key.gateway_key_id,
         "gateway_unconfirmed": True,
         "gateway_error_class": type(error).__name__,

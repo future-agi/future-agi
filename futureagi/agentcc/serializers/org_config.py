@@ -1,8 +1,10 @@
 import contextlib
 import contextvars
 import copy
+import ipaddress
 import re
 import secrets
+import string
 import time
 import uuid
 from collections import Counter
@@ -97,6 +99,53 @@ def mcp_server_id_error(mcp: object, *, stored_mcp: object = None) -> str | None
                 f"mcp.servers.{server_id}: "
                 f"a server id must match {_MCP_SERVER_ID.pattern}"
             )
+    return None
+
+
+def _gateway_reads_ip(entry: object) -> bool:
+    """Whether the gateway's IP list parser (ipacl.go parseCIDROrIP) reads ``entry``."""
+    if not isinstance(entry, str):
+        return False
+    address, slash, prefix = entry.strip(string.whitespace).partition("/")
+    # Python also reads an IPv6 zone and a netmask after the slash; Go does not.
+    if "%" in address or (slash and not (prefix.isascii() and prefix.isdigit())):
+        return False
+    try:
+        ipaddress.ip_network(f"{address}{slash}{prefix}", strict=False)
+    except ValueError:
+        return False
+    return True
+
+
+def ip_acl_error(
+    ip_acl: object,
+    *,
+    remedy: str = "Remove it, or enter it like 203.0.113.7 or 203.0.113.0/24.",
+) -> str | None:
+    """Return an error naming the first entry the gateway cannot use.
+
+    A list that is turned off is not checked: it blocks nothing, and one stored
+    with a bad entry must stay possible to turn off.
+    """
+    if not isinstance(ip_acl, dict):
+        return None
+    try:
+        enabled = _ENABLED.validate_python(ip_acl.get("enabled"))
+    except ValueError:
+        # Null is off; the gateway contract refuses any other value.
+        enabled = False
+    if not enabled:
+        return None
+    for key in ("allow", "deny"):
+        entries = ip_acl.get(key)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not _gateway_reads_ip(entry):
+                return (
+                    f"The IP {key} list has an entry that is not an IP address or "
+                    f"CIDR range: '{str(entry)[:64]}'. {remedy}"
+                )
     return None
 
 
@@ -1147,6 +1196,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_ip_acl(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("ip_acl must be a JSON object")
+        if reason := ip_acl_error(value):
+            raise serializers.ValidationError(reason)
         return value
 
     def validate_alerting(self, value):

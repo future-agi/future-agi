@@ -187,6 +187,18 @@ func (p *Provider) SupportsNativeTextCompletion() bool {
 	return !p.isChatOnlyCompat()
 }
 
+// acceptsMessagePrefix reports whether the upstream documents `prefix` on a
+// message: Mistral, and DeepSeek on its beta base URL only.
+func (p *Provider) acceptsMessagePrefix() bool {
+	switch p.baseURLHost {
+	case "api.mistral.ai":
+		return true
+	case "api.deepseek.com":
+		return strings.Contains(p.endpoint("/v1/chat/completions"), "/beta/")
+	}
+	return strings.EqualFold(strings.TrimSpace(p.configType), "mistral")
+}
+
 // prepareChatRequest builds the per-dispatch outbound request copy without
 // mutating the caller's request (which may be reused across retries/fallbacks).
 func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream bool) models.ChatCompletionRequest {
@@ -194,6 +206,11 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 	reqCopy.Model = resolveModelName(req.Model)
 	reqCopy.Stream = stream
 	p.normalizeMaxTokens(&reqCopy)
+	if p.acceptsMessagePrefix() {
+		for i := range reqCopy.Messages {
+			reqCopy.Messages[i].Prefix = req.Messages[i].Prefix
+		}
+	}
 	if p.isChatOnlyCompat() {
 		if _, hasMeta := reqCopy.Extra["metadata"]; hasMeta {
 			extra := make(map[string]json.RawMessage, len(reqCopy.Extra)-1)
