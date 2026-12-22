@@ -197,6 +197,7 @@ from agentcc.services.guardrail_sync import (
     lock_ui_guardrails_policy,
     mirror_quick_editor_checks,
     org_config_versions,
+    policy_owner_for_check,
     strip_guardrails_internal_keys,
     submitted_guardrail_secret_keys,
 )
@@ -217,6 +218,7 @@ from agentcc.services.org_config_secrets import (
 from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import (
     Lookups,
+    alert_rule_windows_error,
     alerting_settings_error,
     guardrail_secret_reference_error,
     guardrail_settings_error,
@@ -644,6 +646,31 @@ def _guardrail_check_fields(guardrail_config):
     if "threshold" in guardrail_config:
         fields["confidence_threshold"] = guardrail_config["threshold"]
     return fields
+
+
+def _refuse_policy_owned_guardrail(
+    org: Any,
+    guardrails: object,
+    guardrail_name: str,
+    *,
+    target_field: str | None = None,
+) -> None:
+    """Raise SettingsRefused if ``guardrail_name`` is owned by a named policy."""
+    owner = policy_owner_for_check(
+        org, guardrails, guardrail_name, target_field=target_field
+    )
+    if owner is None:
+        return
+    _, policy_name = owner
+    if policy_name:
+        raise SettingsRefused(
+            f"Guardrail '{guardrail_name}' is owned by policy '{policy_name}'. "
+            "Edit the owning policy instead."
+        )
+    raise SettingsRefused(
+        f"Guardrail '{guardrail_name}' is owned by a policy. "
+        "Edit the owning policy instead."
+    )
 
 
 def _require_supported_remediation(entry, name):
@@ -1229,6 +1256,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_org_sections_enforced = None
             gateway_org_sections_not_enforced = None
             gateway_operator_guardrails: list[dict[str, Any]] = []
+            gateway_guardrail_pipeline: dict[str, Any] | None = None
             gateway_node_logging: dict[str, Any] | None = None
             gateway_node_batch: dict[str, Any] | None = None
             gateway_surface_caps: dict[str, Any] = (
@@ -1267,16 +1295,27 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 if isinstance(health, dict):
                     probe_sources.append(health)
                 for src in probe_sources:
-                    if not gateway_operator_guardrails:
-                        gp_info = src.get("guardrail_pipeline")
-                        if isinstance(gp_info, dict) and isinstance(
-                            gp_info.get("operator_checks"), list
-                        ):
-                            gateway_operator_guardrails = [
-                                c
-                                for c in gp_info["operator_checks"]
-                                if isinstance(c, dict)
+                    gp_info = src.get("guardrail_pipeline")
+                    if (
+                        gateway_guardrail_pipeline is None
+                        and isinstance(gp_info, dict)
+                        and isinstance(gp_info.get("enabled"), bool)
+                    ):
+                        gateway_guardrail_pipeline = {"enabled": gp_info["enabled"]}
+                        if isinstance(gp_info.get("fail_open"), bool):
+                            gateway_guardrail_pipeline["fail_open"] = gp_info[
+                                "fail_open"
                             ]
+                        if isinstance(gp_info.get("mode"), str):
+                            gateway_guardrail_pipeline["mode"] = gp_info["mode"]
+                    if (
+                        not gateway_operator_guardrails
+                        and isinstance(gp_info, dict)
+                        and isinstance(gp_info.get("operator_checks"), list)
+                    ):
+                        gateway_operator_guardrails = [
+                            c for c in gp_info["operator_checks"] if isinstance(c, dict)
+                        ]
                     enforced = src.get("org_sections_enforced")
                     if gateway_org_sections_enforced is None and isinstance(
                         enforced, list
@@ -1340,6 +1379,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 result["org_sections_not_enforced"] = gateway_org_sections_not_enforced
             if gateway_operator_guardrails:
                 gateway_info["operator_guardrails"] = gateway_operator_guardrails
+            if gateway_guardrail_pipeline is not None:
+                result["guardrail_pipeline"] = gateway_guardrail_pipeline
             gateway_info.update(gateway_surface_caps)
             result["gateway"] = gateway_info
             return self._gm.success_response(result)
@@ -1569,6 +1610,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         )
                     elif field == "alerting":
                         reason = alerting_settings_error(value, lookups=lookups)
+                        reason = reason or alert_rule_windows_error(value)
                     elif field == "budgets":
                         # The limits this request sends: a bad one already
                         # stored does not block another change.
@@ -1884,6 +1926,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 except AgentccProviderCredential.DoesNotExist:
                     cred = None
                 if create_only and cred is not None:
+                    if not cred.is_active:
+                        return self._gm.bad_request(
+                            "A provider with this name already exists but is turned "
+                            "off. Re-enable or remove it before adding it again."
+                        )
                     return self._gm.bad_request(
                         "A provider with this name already exists. "
                         "Edit that provider instead."
@@ -2196,6 +2243,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 # The deadline starts once the row lock is held.
                 lookups = Lookups(org, request.user)
                 guardrails = cfg.guardrails or {}
+                _refuse_policy_owned_guardrail(org, guardrails, guardrail_name)
                 checks = _guardrail_checks_map(guardrails)
                 if checks is not None:
                     # Same upsert defaults as a new rule below
@@ -2389,6 +2437,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 merged_lookups = Lookups(org, request.user)
                 merged_lookups.reasons.update(lookups.reasons)
                 guardrails = cfg.guardrails or {}
+                _refuse_policy_owned_guardrail(org, guardrails, guardrail_name)
                 checks = _guardrail_checks_map(guardrails)
                 if checks is not None:
                     # Merge, so _policy and fields the payload leaves out stay.

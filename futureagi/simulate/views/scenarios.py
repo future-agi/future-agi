@@ -39,6 +39,7 @@ from model_hub.models.choices import (
     StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.utils.workspace_scope import request_organization
 
 try:
     from ee.voice.constants.voice_mapper import get_personas_by_language
@@ -161,7 +162,7 @@ def convert_personas_to_property_list(persona_ids):
 def _scenario_add_columns_serializer_context(request, scenario_id=None):
     """Attach the scenario when available so duplicate-column validation stays in the serializer."""
 
-    organization = getattr(request, "organization", None) or request.user.organization
+    organization = request_organization(request)
     scenario = None
     if scenario_id and organization:
         scenario = (
@@ -177,7 +178,7 @@ def _scenario_add_columns_serializer_context(request, scenario_id=None):
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 ENVIRONMENT_OWNED_SCENARIO_MESSAGE = (
@@ -239,9 +240,7 @@ class ScenariosListView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = _request_organization(request)
 
             if not user_organization:
                 return self._gm.not_found("Organization not found for the user.")
@@ -383,6 +382,8 @@ class CreateScenarioView(APIView):
         from tfc.ee_gating import EEFeature, check_ee_feature
 
         org = _request_organization(request)
+        if org is None:
+            return self.gm.not_found("Organization not found for the user.")
         check_ee_feature(EEFeature.SYNTHETIC_DATA, org_id=str(org.id))
 
         try:
@@ -785,11 +786,15 @@ class DeleteScenarioView(APIView):
         Soft delete a scenario by setting deleted=True
         """
         try:
+            org = _request_organization(request)
+            if org is None:
+                return self._gm.not_found("Organization not found for the user.")
+
             # Get the scenario
             scenario = get_object_or_404(
                 Scenarios,
                 id=scenario_id,
-                organization=_request_organization(request),
+                organization=org,
                 deleted=False,
             )
 
@@ -847,11 +852,15 @@ class EditScenarioView(APIView):
         Update scenario name and description
         """
         try:
+            org = _request_organization(request)
+            if org is None:
+                return self.gm.not_found("Organization not found for the user.")
+
             # Get the scenario
             scenario = get_object_or_404(
                 Scenarios,
                 id=scenario_id,
-                organization=_request_organization(request),
+                organization=org,
                 deleted=False,
             )
 
@@ -948,11 +957,15 @@ class EditScenarioPromptsView(APIView):
         Update scenario prompts
         """
         try:
+            org = _request_organization(request)
+            if org is None:
+                return self.gm.not_found("Organization not found for the user.")
+
             # Get the scenario
             scenario = get_object_or_404(
                 Scenarios,
                 id=scenario_id,
-                organization=_request_organization(request),
+                organization=org,
                 deleted=False,
             )
 
@@ -1083,6 +1096,8 @@ class AddScenarioRowsView(APIView):
         from tfc.ee_gating import EEFeature, check_ee_feature
 
         org = _request_organization(request)
+        if org is None:
+            return self.gm.not_found("Organization not found for the user.")
         check_ee_feature(EEFeature.AGENTIC_EVAL, org_id=str(org.id))
 
         try:
@@ -1090,7 +1105,7 @@ class AddScenarioRowsView(APIView):
             scenario = get_object_or_404(
                 Scenarios,
                 id=scenario_id,
-                organization=_request_organization(request),
+                organization=org,
                 deleted=False,
             )
 
@@ -1258,6 +1273,10 @@ class AddScenarioColumnsView(APIView):
         }
         """
         try:
+            org = _request_organization(request)
+            if org is None:
+                return self.gm.not_found("Organization not found for the user.")
+
             try:
                 try:
                     from ee.usage.services.entitlements import Entitlements
@@ -1265,7 +1284,6 @@ class AddScenarioColumnsView(APIView):
                     Entitlements = None
 
                 if Entitlements is not None:
-                    org = _request_organization(request)
                     feat_check = Entitlements.check_feature(
                         str(org.id), "has_agentic_eval"
                     )
@@ -1278,7 +1296,7 @@ class AddScenarioColumnsView(APIView):
             scenario = get_object_or_404(
                 Scenarios,
                 id=scenario_id,
-                organization=_request_organization(request),
+                organization=org,
                 deleted=False,
             )
 

@@ -180,6 +180,12 @@ class GatewayConfigLoggingSerializer(serializers.Serializer):
     content_mode = serializers.CharField(required=False, allow_blank=True)
 
 
+class GatewayGuardrailPipelineSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    fail_open = serializers.BooleanField(required=False)
+    mode = serializers.CharField(required=False)
+
+
 class GatewayConfigResultSerializer(serializers.Serializer):
     id = serializers.UUIDField(required=False)
     organization = serializers.UUIDField(required=False)
@@ -208,6 +214,7 @@ class GatewayConfigResultSerializer(serializers.Serializer):
     updated_at = serializers.DateTimeField(required=False)
     providers = serializers.DictField(child=GatewayConfigProviderSerializer())
     logging = GatewayConfigLoggingSerializer(required=False)
+    guardrail_pipeline = GatewayGuardrailPipelineSerializer(required=False)
     gateway = GatewayStatusSerializer()
 
 

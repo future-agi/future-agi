@@ -161,6 +161,7 @@ import { viewSeed } from "../observeScope";
 import { useLLMTracingFilters } from "./useLLMTracingFilters";
 import {
   isTraceListProjectReady,
+  resolveEffectiveProjectSource,
   resolveTraceListSources,
 } from "./projectSourceMode";
 import {
@@ -1356,12 +1357,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     isPlaceholderData: projectDetailIsPlaceholder,
     isSuccess: projectDetailIsSuccess,
     isError: projectDetailIsError,
-  } = useGetProjectDetails(observeId, !isUserMode, true);
+  } = useGetProjectDetails(observeId, !isUserMode, true, {
+    includeHasVoiceCalls: true,
+  });
   // User mode: behave like an OBSERVE project so the many projectSource
   // checks stay on the happy path.
   const projectSource = isUserMode
     ? PROJECT_SOURCE.OBSERVE
-    : projectDetail?.source;
+    : resolveEffectiveProjectSource(projectDetail);
   // The source this browser last read for the project. It only gates the
   // trace/span lists until project detail resolves (see projectSourceHint).
   const rememberedProjectSource = useMemo(
@@ -1370,13 +1373,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   );
   useEffect(() => {
     if (isUserMode || projectDetailIsPlaceholder) return;
-    rememberProjectSource(observeId, projectDetail?.source);
-  }, [
-    isUserMode,
-    observeId,
-    projectDetail?.source,
-    projectDetailIsPlaceholder,
-  ]);
+    rememberProjectSource(observeId, projectSource);
+  }, [isUserMode, observeId, projectSource, projectDetailIsPlaceholder]);
   // A remembered simulator project will list voice calls: fetch that grid's
   // code alongside project detail instead of after it. Same loader as the
   // lazy CallLogsGrid, so it is the same chunk.

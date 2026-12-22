@@ -1,0 +1,153 @@
+eval_id: 252
+name: talk_listen_ratio
+display_name: "Talk Listen Ratio"
+description: Computes agent speech share (agent speech time divided by total speech time) and scores balance against ideal bounds.
+criteria: Measures whether the agent maintains a balanced talk-to-listen ratio within configured bounds; balanced calls score 1.0.
+eval_tags:
+- Voice
+- Latency
+- Call Metrics
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  function_params_schema:
+    min_ratio:
+      type: number
+      default: 0.25
+      minimum: 0
+      maximum: 1
+    max_ratio:
+      type: number
+      default: 0.65
+      minimum: 0
+      maximum: 1
+  config_params_desc:
+    output: Transcript JSON list or call payload dict (or injected via call_metrics).
+    min_ratio: Lower bound of ideal agent speech share in [0, 1] (default 0.25).
+    max_ratio: Upper bound of ideal agent speech share in [0, 1] (default 0.65).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _parse_num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        min_ratio = _parse_num(kwargs.get("min_ratio", 0.25), "min_ratio")
+        max_ratio = _parse_num(kwargs.get("max_ratio", 0.65), "max_ratio")
+        if min_ratio < 0 or max_ratio > 1 or min_ratio > max_ratio:
+            raise ValueError("Invalid bounds: require 0 <= min_ratio <= max_ratio <= 1")
+
+        metrics = _load_json(kwargs.get("call_metrics") or kwargs.get("_call_metrics"))
+        payload = _load_json(output)
+        if metrics is None and isinstance(payload, dict):
+            metrics = payload.get("call_metrics")
+
+        agent_time = None
+        user_time = None
+        if isinstance(metrics, dict):
+            if metrics.get("agent_speech_seconds") is not None:
+                agent_time = _parse_num(
+                    metrics["agent_speech_seconds"], "agent_speech_seconds"
+                )
+            elif metrics.get("agent_talk_ms") is not None:
+                agent_time = _parse_num(metrics["agent_talk_ms"], "agent_talk_ms") / 1000.0
+            if metrics.get("user_speech_seconds") is not None:
+                user_time = _parse_num(
+                    metrics["user_speech_seconds"], "user_speech_seconds"
+                )
+            elif metrics.get("user_talk_ms") is not None:
+                user_time = _parse_num(metrics["user_talk_ms"], "user_talk_ms") / 1000.0
+
+        if agent_time is None or user_time is None:
+            turns = payload.get("transcript") if isinstance(payload, dict) else payload
+            if isinstance(turns, list):
+                a_sum = 0.0
+                u_sum = 0.0
+                has_timing = False
+                for turn in turns:
+                    if not isinstance(turn, dict):
+                        continue
+                    role = str(turn.get("role") or "").strip().lower()
+                    dur = None
+                    if turn.get("duration_ms") is not None:
+                        dur = _parse_num(turn["duration_ms"], "duration_ms") / 1000.0
+                    elif turn.get("start_ms") is not None and turn.get("end_ms") is not None:
+                        dur = (
+                            _parse_num(turn["end_ms"], "end_ms")
+                            - _parse_num(turn["start_ms"], "start_ms")
+                        ) / 1000.0
+                    if dur is None:
+                        continue
+                    if dur < 0:
+                        raise ValueError("Turn duration must be non-negative")
+                    has_timing = True
+                    if role in ("assistant", "agent"):
+                        a_sum += dur
+                    elif role in ("user", "caller"):
+                        u_sum += dur
+                if has_timing:
+                    agent_time = a_sum
+                    user_time = u_sum
+
+        if agent_time is None or user_time is None:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): agent and user speech durations are required",
+            }
+        if agent_time < 0 or user_time < 0:
+            raise ValueError("Speech durations must be non-negative")
+
+        total = agent_time + user_time
+        if total <= 0:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): total speech duration is zero",
+            }
+
+        ratio = agent_time / total
+        if min_ratio <= ratio <= max_ratio:
+            score = 1.0
+        elif ratio < min_ratio:
+            score = ratio / min_ratio if min_ratio > 0 else 1.0
+        else:
+            score = (1.0 - ratio) / (1.0 - max_ratio) if max_ratio < 1.0 else 1.0
+        score = round(max(0.0, min(1.0, score)), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Talk-listen ratio: agent {ratio:.1%} "
+                f"({agent_time:.1f}s / {total:.1f}s; ideal [{min_ratio:.0%}, {max_ratio:.0%}], "
+                f"score {score:.4f})"
+            ),
+        }

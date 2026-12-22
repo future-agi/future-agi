@@ -189,7 +189,7 @@ rotate_published_api_secret_pepper() {
 # the generated bin/lib/secrets-manifest.sh (scripts/secrets_manifest.py).
 # FI_API_SECRET_PEPPER is handled separately below (generated fresh on new
 # installs; rotated with the previous value retired on upgrades).
-. "$(dirname "${BASH_SOURCE[0]}")/secrets-manifest.sh"
+. "${BASH_SOURCE[0]%/*}/secrets-manifest.sh"
 INSTALL_SECRETS=("${MANIFEST_FRESH_SECRETS[@]}")
 
 # Sets _CLICKHOUSE_RUNNING_PASSWORD to the container's value, or empty on

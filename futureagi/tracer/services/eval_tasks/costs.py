@@ -1,0 +1,117 @@
+"""Eval-task cost ledger: what each task entry's evaluator execution cost.
+
+``spend_gate`` reads these rows before every run of a task that has a weekly
+spend limit. They are written synchronously at the evaluator boundary, so the
+next entry's gate sees a charge at once; the usage pipeline is asynchronous
+and is not keyed by task or entry.
+"""
+
+import json
+from decimal import Decimal, InvalidOperation
+from uuid import NAMESPACE_URL, uuid5
+
+import structlog
+from django.utils import timezone
+
+logger = structlog.get_logger(__name__)
+
+_LEDGER_NAMESPACE = uuid5(NAMESPACE_URL, "futureagi:eval-task-cost-ledger")
+_MAX_AMOUNT = Decimal("1e12")
+
+
+def ledger_run_id(owner, custom_eval_config_id, run=None):
+    """The ledger id of one execution of one eval config for a task entry.
+
+    ``run`` is the claim the execution runs under (the entry's run epoch).
+    Recording the same execution again gives the same id, so it is one row.
+    Every claim of an entry is a new execution that is billed again (a
+    reconcile requeue after an edit, a requeue after a lost worker), so it is
+    recorded again; a Recalculate or a Delete & rerun is a new entry.
+    """
+    task_id, entry_id = owner
+    run_key = run.isoformat() if hasattr(run, "isoformat") else str(run or "")
+    parts = [str(task_id), str(entry_id), run_key, str(custom_eval_config_id or "")]
+    return uuid5(_LEDGER_NAMESPACE, json.dumps(parts, separators=(",", ":")))
+
+
+def _amount(value):
+    """``value`` as a finite, non-negative Decimal, or None."""
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if not amount.is_finite() or amount < 0 or amount >= _MAX_AMOUNT:
+        return None
+    return amount
+
+
+def billable_eval_cost(cost, evaluator=None):
+    """USD charged for one evaluator execution, or None when it is unknown.
+
+    The same amount the usage event bills: the evaluator's reported cost plus
+    the per-run eval fee, or the fee alone for a Jev evaluator. Without the
+    billing module there is no fee and the reported cost is the charge. An
+    evaluator that reports no cost (code and local evaluators) costs the fee.
+    A model with no known price, or an invalid amount, is unknown rather than
+    free, and so is a failure reading the fee.
+    """
+    from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
+
+    if cost is not None and not isinstance(cost, dict):
+        return None
+    if cost_is_unknown(cost):
+        return None
+    total = (cost or {}).get("total_cost")
+    reported = Decimal("0") if total is None else _amount(total)
+    if reported is None:
+        return None
+    try:
+        from ee.usage.services.config import BillingConfig
+    except ImportError:
+        return reported
+    try:
+        from sdk.utils.helpers import _is_jev_evaluator
+
+        fee = _amount(BillingConfig.get().get_eval_per_run_fee())
+        if fee is None:
+            return None
+        return fee if _is_jev_evaluator(evaluator) else reported + fee
+    except Exception as exc:  # noqa: BLE001 - fail closed on any fee read error
+        # A pricing failure must not record a lower spend than was charged. The
+        # unknown cost closes a limited task's gate for the week, so say why.
+        logger.warning("eval_task_cost_fee_unreadable", error_type=type(exc).__name__)
+        return None
+
+
+def record_eval_cost(amount, *, custom_eval_config_id, owner=None, run=None):
+    """Record ``amount`` USD for one execution of a task entry, once.
+
+    ``owner`` is ``(task_id, entry_id)`` and ``run`` the execution's claim;
+    without an owner, the entry and claim the eval-task engine is running, and
+    nothing is recorded outside the engine. A row already recorded for the
+    same execution and config is kept as it is: its cost and time are never
+    replaced. None records an unknown cost, which keeps a limited task's
+    spend gate closed for the week.
+    """
+    if owner is None:
+        from tracer.services.eval_tasks.entries import (
+            engine_cost_owner,
+            engine_run_epoch,
+        )
+
+        owner, run = engine_cost_owner(), engine_run_epoch()
+    if owner is None:
+        return None
+    from tracer.models.eval_task import EvalTaskCost
+
+    task_id, entry_id = owner
+    row, _ = EvalTaskCost.objects.using("default").get_or_create(
+        billable_run_id=ledger_run_id(owner, custom_eval_config_id, run),
+        defaults={
+            "task_id": task_id,
+            "entry_id": entry_id,
+            "cost": None if amount is None else _amount(amount),
+            "incurred_at": timezone.now(),
+        },
+    )
+    return row

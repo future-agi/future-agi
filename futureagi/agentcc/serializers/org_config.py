@@ -61,6 +61,7 @@ from agentcc.services.org_config_secrets import (
 )
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
+    alert_rule_windows_error,
     alerting_settings_error,
     guardrail_settings_error,
 )
@@ -1158,7 +1159,9 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
         if not isinstance(value, dict):
             raise serializers.ValidationError("alerting must be a JSON object")
         lookups = self.context.get("lookups")
-        if reason := alerting_settings_error(value, lookups=lookups):
+        reason = alerting_settings_error(value, lookups=lookups)
+        reason = reason or alert_rule_windows_error(value)
+        if reason:
             raise serializers.ValidationError(reason)
         return value
 

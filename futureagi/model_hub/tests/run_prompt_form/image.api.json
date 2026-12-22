@@ -1,0 +1,111 @@
+{
+  "model_type": "image",
+  "row": {
+    "model_name": "hd/1024-x-1792/dall-e-3",
+    "providers": "openai",
+    "is_available": true,
+    "logo_url": null,
+    "best_for": [
+      "professional creative assets"
+    ],
+    "use_case": null,
+    "cutoff": null,
+    "rate_limits": {
+      "requests_per_minute": 10
+    },
+    "latency": 90,
+    "pricing": {
+      "per_image": 0.12
+    },
+    "type": "image_generation"
+  },
+  "model_params": {
+    "dropdowns": [
+      {
+        "label": "size",
+        "options": [
+          "1024x1024",
+          "1792x1024",
+          "1024x1792"
+        ],
+        "default": "1024x1024"
+      },
+      {
+        "label": "quality",
+        "options": [
+          "standard",
+          "hd"
+        ],
+        "default": "standard"
+      },
+      {
+        "label": "style",
+        "options": [
+          "vivid",
+          "natural"
+        ],
+        "default": "vivid"
+      }
+    ]
+  },
+  "saved": {
+    "dataset_id": "dataset-1",
+    "name": "Answer 2",
+    "model": "hd/1024-x-1792/dall-e-3",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "Reply to {{Question}}",
+            "type": "text"
+          }
+        ]
+      }
+    ],
+    "temperature": null,
+    "frequency_penalty": null,
+    "presence_penalty": null,
+    "max_tokens": null,
+    "top_p": null,
+    "response_format": "text",
+    "tool_choice": null,
+    "tools": [],
+    "output_format": "image",
+    "concurrency": 5,
+    "run_prompt_config": {
+      "type": "image_generation",
+      "cutoff": null,
+      "latency": 90,
+      "logoUrl": "/icons/settings/openai.png",
+      "pricing": {
+        "per_image": 0.12
+      },
+      "best_for": [
+        "professional creative assets"
+      ],
+      "booleans": {},
+      "logo_url": "/icons/settings/openai.png",
+      "use_case": null,
+      "dropdowns": {
+        "size": "1024x1024",
+        "style": "vivid",
+        "quality": "standard"
+      },
+      "modelName": "hd/1024-x-1792/dall-e-3",
+      "modelType": "",
+      "providers": "openai",
+      "model_name": "hd/1024-x-1792/dall-e-3",
+      "model_type": "image",
+      "isAvailable": true,
+      "rate_limits": {
+        "requests_per_minute": 10
+      },
+      "is_available": true,
+      "temperature": null,
+      "frequency_penalty": null,
+      "presence_penalty": null,
+      "top_p": null
+    }
+  }
+}
