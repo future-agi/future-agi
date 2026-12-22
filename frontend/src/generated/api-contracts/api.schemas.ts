@@ -14382,6 +14382,7 @@ export const ScoreApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type ScoreApiLabelSettings = { [key: string]: unknown };
@@ -31069,6 +31070,7 @@ export const CreateScoreApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export interface CreateScoreApi {
@@ -31107,6 +31109,7 @@ export const BulkCreateScoreItemApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type BulkCreateScoreItemApiValue = { [key: string]: unknown };
@@ -31141,6 +31144,69 @@ export interface BulkCreateScoresResponseApi {
   result: BulkCreateScoresResultApi;
 }
 
+export type FeedbackTokenApiSourceType =
+  (typeof FeedbackTokenApiSourceType)[keyof typeof FeedbackTokenApiSourceType];
+
+export const FeedbackTokenApiSourceType = {
+  trace: "trace",
+  span: "span",
+} as const;
+
+export interface FeedbackTokenApi {
+  source_type: FeedbackTokenApiSourceType;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  source_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  key: string;
+  /**
+   * @minimum 1
+   * @maximum 604800
+   */
+  expires_in?: number;
+}
+
+export interface FeedbackTokenResultApi {
+  /** @minLength 1 */
+  token: string;
+  /** @minLength 1 */
+  url_path: string;
+  expires_at: string;
+}
+
+export interface FeedbackTokenResponseApi {
+  status?: boolean;
+  result: FeedbackTokenResultApi;
+}
+
+export type SubmitFeedbackApiValue = { [key: string]: unknown };
+
+export interface SubmitFeedbackApi {
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  token: string;
+  score?: number;
+  value?: SubmitFeedbackApiValue;
+  /** @maxLength 10000 */
+  comment?: string;
+}
+
+export interface FeedbackAcceptedResultApi {
+  accepted: boolean;
+}
+
+export interface FeedbackAcceptedResponseApi {
+  status?: boolean;
+  result: FeedbackAcceptedResultApi;
+}
+
 export type ScoreForSourceResponseApiSpanNotesItem = { [key: string]: unknown };
 
 export interface ScoreForSourceResponseApi {
@@ -31159,6 +31225,7 @@ export const UpdateScoreApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export interface UpdateScoreApi {
@@ -81891,6 +81958,7 @@ export const PublicScoreApiSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 /**
@@ -105606,6 +105674,7 @@ export const TracerPublicV1ScoresListSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type TracerPublicV1ScoresListWindowOn =
@@ -105853,6 +105922,7 @@ export const ScoreAnalyticsRetrieveScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type ScoreAnalyticsRetrieveSourceType =
