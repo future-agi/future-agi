@@ -269,7 +269,9 @@ def test_reading_sandbox_gets_run_token_and_temporary_key_in_secrets_file_only(
             {"run_id": "r1"},
             {"futureagi.reading": "test"},
             organization_id=READING_ORG,
-        ) as (_sbx, ready_env, _timeout, secrets_material):
+        ) as ready:
+            ready_env = ready.env
+            secrets_material = ready.secrets_material
             token = ready_env["AGENTCC_API_KEY"]
             assert token.startswith(reading_model_credentials.TOKEN_PREFIX)
             assert ready_env["ALK_CLAUDE_GATEWAY_API_KEY"] == token
