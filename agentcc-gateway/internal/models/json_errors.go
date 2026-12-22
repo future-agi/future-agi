@@ -12,23 +12,27 @@ import (
 // decoding it with encoding/json, refused, in the terms of the JSON the
 // caller sent: never a Go type, struct or package name. A field of the
 // wrong type is named by its JSON path ("messages", "tools.0.function"),
-// with the kind of value it takes and the kind it got; a syntax error keeps
-// encoding/json's own description, which names only the JSON.
+// with the kind of value it takes and the kind it got; a number that does
+// not fit its field is told apart from another kind of value; a syntax error
+// keeps encoding/json's own description, which names only the JSON.
 func DescribeJSONError(err error) string {
 	var typeErr *json.UnmarshalTypeError
 	if errors.As(err, &typeErr) {
 		want := jsonKind(typeErr.Type)
-		got := typeErr.Value
-		if i := strings.IndexByte(got, ' '); i > 0 {
-			got = got[:i] // "number -5" is a number
-		}
+		subject := "the body"
 		if field := jsonFieldPath(typeErr.Field); field != "" {
-			return fmt.Sprintf("%q must be %s, not %s.", field, want, withArticle(got))
-		}
-		if want == "an object" {
+			subject = fmt.Sprintf("%q", field)
+		} else if want == "an object" {
 			want = "a JSON object"
 		}
-		return fmt.Sprintf("the body must be %s, not %s.", want, withArticle(got))
+		got, literal, _ := strings.Cut(typeErr.Value, " ") // "number -5" is a number
+		if got == "number" && (want == "an integer" || want == "a number") {
+			if want == "an integer" && strings.ContainsAny(literal, ".eE") {
+				return subject + " must be a whole number without a decimal point or exponent."
+			}
+			return subject + " is out of range."
+		}
+		return fmt.Sprintf("%s must be %s, not %s.", subject, want, withArticle(got))
 	}
 	var syntaxErr *json.SyntaxError
 	if errors.As(err, &syntaxErr) {

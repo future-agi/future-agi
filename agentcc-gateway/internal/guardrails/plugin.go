@@ -1568,7 +1568,9 @@ func withholdAnswer(rc *models.RequestContext, err *models.APIError) {
 	if rc.Response == nil {
 		return
 	}
-	rc.WithheldUsage = rc.Response.Usage
+	if !rc.Flags.CacheHit {
+		rc.WithheldUsage = rc.Response.Usage
+	}
 	rc.Response = nil
 	rc.Flags.AnswerRefused = true
 	rc.AddError(err)

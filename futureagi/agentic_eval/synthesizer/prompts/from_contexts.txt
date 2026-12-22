@@ -1,0 +1,10 @@
+Generate evaluation queries grounded in the provided context passage.
+
+Target language: {language}
+Requested query count: {count}
+
+Context:
+{context}
+
+Return a JSON array of objects, each with keys "input" (string query) and "expected" (string expected answer).
+Respond with valid JSON only.

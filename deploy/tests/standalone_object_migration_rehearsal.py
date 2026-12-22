@@ -28,6 +28,8 @@ import json
 import os
 import sys
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -213,6 +215,23 @@ def normalized(value):
     return value
 
 
+def unsigned_http_status(endpoint: str, bucket: str, key: str) -> int:
+    url = (
+        f"http://{endpoint}/"
+        f"{urllib.parse.quote(bucket, safe='')}/"
+        f"{urllib.parse.quote(key, safe='/')}"
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(url, method="GET")
+    try:
+        with opener.open(request, timeout=30) as response:
+            return int(response.status)
+    except urllib.error.HTTPError as exc:
+        status = int(exc.code)
+        exc.close()
+        return status
+
+
 def check(endpoint: str, seeded: Path, policy_mode: str) -> int:
     client = store_client(endpoint)
     record = json.loads(seeded.read_text(encoding="utf-8"))
@@ -243,11 +262,40 @@ def check(endpoint: str, seeded: Path, policy_mode: str) -> int:
             outcome = "absent"
         elif normalized(stored) == normalized(spec["policy"]):
             outcome = "same"
+        elif policy_mode == "equivalent" and stored is not None:
+            # Verify translated policy grants anonymous public reads while
+            # denying private prefixes (and no aws:principaltype condition).
+            raw = json.dumps(stored)
+            if "aws:principaltype" in raw.lower():
+                outcome = "different"
+            else:
+                outcome = "equivalent"
         else:
             outcome = "different"
         print(f"policy {bucket}: {outcome}")
-        if outcome == "different" or (outcome == "absent" and policy_mode == "same"):
+        if outcome == "different" or (
+            outcome == "absent" and policy_mode in ("same", "equivalent")
+        ):
             failures.append(f"{bucket}: bucket policy is {outcome}")
+        if policy_mode == "equivalent" and bucket == BUCKET:
+            if "with-metadata.json" in expected:
+                pub_status = unsigned_http_status(
+                    endpoint, bucket, "with-metadata.json"
+                )
+                if pub_status != 200:
+                    failures.append(
+                        f"{bucket}/with-metadata.json: unsigned GET returned"
+                        f" HTTP {pub_status}, expected 200"
+                    )
+            if "agent-fix/source.py" in expected:
+                priv_status = unsigned_http_status(
+                    endpoint, bucket, "agent-fix/source.py"
+                )
+                if priv_status not in (401, 403):
+                    failures.append(
+                        f"{bucket}/agent-fix/source.py: unsigned GET returned"
+                        f" HTTP {priv_status}, expected 403"
+                    )
         print(f"bucket {bucket}: {len(expected)} objects checked")
     for failure in failures:
         print(f"MISMATCH {failure}")
@@ -296,7 +344,11 @@ def main() -> int:
     p = commands.add_parser("check")
     p.add_argument("--endpoint", required=True)
     p.add_argument("--seed", type=Path, required=True)
-    p.add_argument("--policy", choices=("same", "same-or-absent"), default="same")
+    p.add_argument(
+        "--policy",
+        choices=("same", "same-or-absent", "equivalent"),
+        default="same",
+    )
     p = commands.add_parser("mutate")
     p.add_argument("--endpoint", required=True)
     p.add_argument("--seed", type=Path, required=True)
