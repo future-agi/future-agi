@@ -24,10 +24,12 @@ from omega_hub.models import Publisher
 from omega_hub.permissions import can_act_for_publisher, is_maintainer, org_level
 from simulate.models.env_hub import (
     EnvHubAnswerExposure,
+    EnvHubEntryStatus,
     EnvHubEvalCard,
     EnvHubReplay,
     EnvHubReplayOutcome,
     EnvHubVersion,
+    EnvHubVisibility,
 )
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.hosted_harness import (
@@ -222,6 +224,9 @@ class EvidenceErrorCode(StrEnum):
     INVALID_REQUEST = "invalid_request"
     CLIENT_CARD_FORBIDDEN = "client_card_forbidden"
     VERSION_NOT_FOUND = "version_not_found"
+    PUBLISHER_INACTIVE = "publisher_inactive"
+    ENTRY_NOT_PUBLISHABLE = "entry_not_publishable"
+    VERSION_YANKED = "version_yanked"
     EVALUATION_NOT_FOUND = "evaluation_not_found"
     EVALUATION_NOT_COMPLETED = "evaluation_not_completed"
     DIGEST_MISMATCH = "digest_mismatch"
@@ -421,6 +426,46 @@ def _load_version(version_id: uuid.UUID) -> EnvHubVersion:
             status_code=404,
         )
     return version
+
+
+def _require_publishable_version(
+    version: EnvHubVersion,
+    *,
+    source_org_id: uuid.UUID,
+) -> None:
+    entry = version.entry
+    publisher = entry.publisher
+    if (
+        publisher.deleted
+        or publisher.suspended_at is not None
+        or publisher.erased_at is not None
+    ):
+        raise EvidenceError(
+            EvidenceErrorCode.PUBLISHER_INACTIVE,
+            "Evidence cannot be published for a suspended, erased, or deleted publisher.",
+            status_code=403,
+        )
+    if entry.status in {EnvHubEntryStatus.REMOVED, EnvHubEntryStatus.QUARANTINED}:
+        raise EvidenceError(
+            EvidenceErrorCode.ENTRY_NOT_PUBLISHABLE,
+            "Evidence cannot be published for a removed or quarantined entry.",
+            status_code=403,
+        )
+    if version.yanked_at is not None:
+        raise EvidenceError(
+            EvidenceErrorCode.VERSION_YANKED,
+            "Evidence cannot be published for a yanked environment version.",
+            status_code=400,
+        )
+    if (
+        entry.visibility == EnvHubVisibility.PRIVATE
+        and entry.owner_org_id != source_org_id
+    ):
+        raise EvidenceError(
+            EvidenceErrorCode.FORBIDDEN,
+            "Private environment entries only accept evidence from their owning organization.",
+            status_code=403,
+        )
 
 
 def _version_digests(version: EnvHubVersion) -> tuple[str, str]:
@@ -1208,6 +1253,10 @@ def publish_eval_card(
         bound_org_id=bound_org_id,
         hub_token_publisher_id=hub_token_publisher_id,
     )
+    _require_publishable_version(
+        version,
+        source_org_id=evaluation.organization_id,
+    )
 
     if evaluation.state != RlEvaluation.State.COMPLETED:
         raise EvidenceError(
@@ -1657,7 +1706,7 @@ def _validate_replay_media(
     if media_artifact_id is not None:
         artifact = (
             HostedHarnessArtifact.no_workspace_objects.select_related("job")
-            .filter(id=media_artifact_id, deleted=False)
+            .filter(id=media_artifact_id, deleted=False, job__deleted=False)
             .first()
         )
         if artifact is None or artifact.job.organization_id != session.organization_id:
@@ -1678,6 +1727,7 @@ def _validate_replay_media(
                 object_key=cleaned_key,
                 job__organization_id=session.organization_id,
                 deleted=False,
+                job__deleted=False,
             )
             .first()
         )
@@ -1694,15 +1744,15 @@ def _validate_replay_media(
             EvidenceErrorCode.MEDIA_NOT_ALLOWED,
             "Replay media artifact must reside under harness-trial-media/.",
         )
-    if artifact.job.split == TaskSplit.TEST:
+    if artifact.job.split != TaskSplit.TRAIN or artifact.job.verify_of_id is not None:
         raise EvidenceError(
             EvidenceErrorCode.MEDIA_NOT_ALLOWED,
-            "Held-out test split media cannot be attached to a public replay.",
+            "Replay media must come from a non-verification train-split job.",
         )
-    if artifact.scenario_key and artifact.scenario_key != session.task:
+    if (artifact.scenario_key or "").strip() != session.task:
         raise EvidenceError(
             EvidenceErrorCode.MEDIA_NOT_ALLOWED,
-            "Replay media artifact belongs to a different task than the session.",
+            "Replay media artifact must match the session's task.",
         )
 
     normalized_content_type = (
@@ -1800,6 +1850,10 @@ def _prepare_replay(
         source_org_id=session.organization_id,
         bound_org_id=bound_org_id,
         hub_token_publisher_id=hub_token_publisher_id,
+    )
+    _require_publishable_version(
+        version,
+        source_org_id=session.organization_id,
     )
 
     if session.test_evaluation_id is not None:

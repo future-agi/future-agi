@@ -1838,3 +1838,371 @@ def test_evidence_endpoint_enforces_org_admin_and_refuses_viewers_members_ws_adm
         format="json",
     )
     assert maint_resp.status_code == 200, maint_resp.content
+
+
+def test_hub_token_errors_return_structured_401_and_403_never_500():
+    organization, workspace = _create_org_and_workspace("hub-token-errs")
+    publisher = _create_publisher(organization, handle="tok-pub")
+    hub_version = _create_hub_version(publisher, name="tok-env")
+    evaluation = _create_evaluation(organization, workspace, test_tasks=1, total=1)
+    _create_trial(evaluation, task="t1", reward=1.0)
+    org_admin = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.ADMIN,
+        org_level=Level.ADMIN,
+        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+        ws_level=Level.WORKSPACE_ADMIN,
+        prefix="tok-admin",
+    )
+    payload = {
+        "action": EvidenceAction.PUBLISH_EVAL_CARD.value,
+        "version_id": str(hub_version.id),
+        "evaluation_id": str(evaluation.id),
+        "model_label": "tok-model",
+    }
+    header_name = f"HTTP_{TOKEN_HEADER.upper().replace('-', '_')}"
+
+    # Malformed token -> 401
+    malformed_client = APIClient()
+    malformed_client.credentials(**{header_name: "not-a-hub-token"})
+    malformed_resp = malformed_client.post(EVIDENCE_URL, payload, format="json")
+    assert malformed_resp.status_code == 401
+    assert malformed_resp.json()["error"]["code"] == "OMEGA_HUB_UNAUTHENTICATED"
+
+    # Expired token -> 401
+    expired_raw = new_token()
+    HubToken.objects.create(
+        user=org_admin,
+        publisher=publisher,
+        name="expired-tok",
+        token_hash=hash_token(expired_raw),
+        prefix=expired_raw[:8],
+        expires_at=timezone.now() - timedelta(minutes=5),
+    )
+    expired_client = APIClient()
+    expired_client.credentials(**{header_name: expired_raw})
+    expired_resp = expired_client.post(EVIDENCE_URL, payload, format="json")
+    assert expired_resp.status_code == 401
+    assert expired_resp.json()["error"]["code"] == "OMEGA_HUB_UNAUTHENTICATED"
+
+    # Revoked token -> 401
+    revoked_raw = new_token()
+    HubToken.objects.create(
+        user=org_admin,
+        publisher=publisher,
+        name="revoked-tok",
+        token_hash=hash_token(revoked_raw),
+        prefix=revoked_raw[:8],
+        expires_at=timezone.now() + timedelta(hours=1),
+        revoked_at=timezone.now(),
+    )
+    revoked_client = APIClient()
+    revoked_client.credentials(**{header_name: revoked_raw})
+    revoked_resp = revoked_client.post(EVIDENCE_URL, payload, format="json")
+    assert revoked_resp.status_code == 401
+    assert revoked_resp.json()["error"]["code"] == "OMEGA_HUB_UNAUTHENTICATED"
+
+    # Suspended publisher token -> 403
+    active_raw = new_token()
+    HubToken.objects.create(
+        user=org_admin,
+        publisher=publisher,
+        name="suspended-pub-tok",
+        token_hash=hash_token(active_raw),
+        prefix=active_raw[:8],
+        expires_at=timezone.now() + timedelta(hours=1),
+    )
+    publisher.suspended_at = timezone.now()
+    publisher.save(update_fields=["suspended_at"])
+    suspended_client = APIClient()
+    suspended_client.credentials(**{header_name: active_raw})
+    suspended_resp = suspended_client.post(EVIDENCE_URL, payload, format="json")
+    assert suspended_resp.status_code == 403
+    assert suspended_resp.json()["error"]["code"] == "OMEGA_HUB_PUBLISHER_SUSPENDED"
+
+
+def test_publish_refuses_inactive_publishers_removed_quarantined_yanked_and_cross_org_private_entries(
+    settings,
+):
+    org_a, ws_a = _create_org_and_workspace("pub-state-a")
+    org_b, ws_b = _create_org_and_workspace("pub-state-b")
+    dual_admin = _make_workspace_user(
+        org_a,
+        ws_a,
+        org_role=OrganizationRoles.ADMIN,
+        org_level=Level.ADMIN,
+        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+        ws_level=Level.WORKSPACE_ADMIN,
+        prefix="dual-org-admin",
+    )
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
+    org_b_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=dual_admin,
+        organization=org_b,
+        defaults={
+            "role": OrganizationRoles.ADMIN,
+            "level": Level.ADMIN,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=dual_admin,
+        workspace=ws_b,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_ADMIN,
+            "level": Level.WORKSPACE_ADMIN,
+            "organization_membership": org_b_membership,
+            "is_active": True,
+        },
+    )
+    client_a = _jwt_client(dual_admin, org_a, ws_a)
+
+    eval_a = _create_evaluation(org_a, ws_a, test_tasks=1, total=1)
+    _create_trial(eval_a, task="t1", reward=1.0)
+    session_a = _create_session(org_a, ws_a, task="train-001")
+
+    # 1. Suspended publisher via JWT -> 403 PUBLISHER_INACTIVE
+    suspended_pub = _create_publisher(org_a, handle="susp-pub")
+    suspended_ver = _create_hub_version(suspended_pub, name="susp-env")
+    # Publish a card before suspension so we also verify withdrawal remains allowed!
+    pre_resp = client_a.post(
+        EVIDENCE_URL,
+        {
+            "action": EvidenceAction.PUBLISH_EVAL_CARD.value,
+            "version_id": str(suspended_ver.id),
+            "evaluation_id": str(eval_a.id),
+            "model_label": "before-suspend",
+        },
+        format="json",
+    )
+    assert pre_resp.status_code == 201
+    pre_card_id = pre_resp.json()["eval_card"]["id"]
+
+    suspended_pub.suspended_at = timezone.now()
+    suspended_pub.save(update_fields=["suspended_at"])
+    for action_payload in (
+        {
+            "action": EvidenceAction.PUBLISH_EVAL_CARD.value,
+            "version_id": str(suspended_ver.id),
+            "evaluation_id": str(eval_a.id),
+            "model_label": "after-suspend",
+        },
+        {
+            "action": EvidenceAction.PREVIEW_REPLAY.value,
+            "version_id": str(suspended_ver.id),
+            "session_id": str(session_a.id),
+        },
+    ):
+        resp = client_a.post(EVIDENCE_URL, action_payload, format="json")
+        assert resp.status_code == 403
+        assert resp.json()["error"]["code"] == EvidenceErrorCode.PUBLISHER_INACTIVE.value
+
+    # Withdrawal MUST still succeed on a suspended publisher / yanked version
+    withdraw_resp = client_a.post(
+        EVIDENCE_URL,
+        {
+            "action": EvidenceAction.WITHDRAW_EVAL_CARD.value,
+            "card_id": pre_card_id,
+        },
+        format="json",
+    )
+    assert withdraw_resp.status_code == 200
+
+    # 2. Erased publisher via JWT (even by a maintainer) -> 403 PUBLISHER_INACTIVE
+    settings.OMEGA_HUB_MAINTAINER_ORG_ID = str(org_a.id)
+    dual_admin.user_permissions.add(maintainer_permission())
+    erased_pub = Publisher.objects.create(
+        handle="erased-pub-check",
+        kind=Publisher.Kind.ORGANIZATION,
+        owner_org=None,
+        display_name="Erased Pub",
+        erased_at=timezone.now(),
+    )
+    erased_ver = _create_hub_version(erased_pub, name="erased-env")
+    erased_resp = client_a.post(
+        EVIDENCE_URL,
+        {
+            "action": EvidenceAction.PUBLISH_EVAL_CARD.value,
+            "version_id": str(erased_ver.id),
+            "evaluation_id": str(eval_a.id),
+            "model_label": "erased-model",
+        },
+        format="json",
+    )
+    assert erased_resp.status_code == 403
+    assert erased_resp.json()["error"]["code"] == EvidenceErrorCode.PUBLISHER_INACTIVE.value
+
+    # 3. Removed & Quarantined entries -> 403 ENTRY_NOT_PUBLISHABLE
+    active_pub = _create_publisher(org_a, handle="active-state-pub")
+    for blocked_status in (EnvHubEntryStatus.REMOVED, EnvHubEntryStatus.QUARANTINED):
+        ver = _create_hub_version(active_pub, name=f"env-{blocked_status.value}")
+        ver.entry.status = blocked_status
+        ver.entry.save(update_fields=["status"])
+        resp = client_a.post(
+            EVIDENCE_URL,
+            {
+                "action": EvidenceAction.PUBLISH_EVAL_CARD.value,
+                "version_id": str(ver.id),
+                "evaluation_id": str(eval_a.id),
+                "model_label": "blocked-status",
+            },
+            format="json",
+        )
+        assert resp.status_code == 403
+        assert (
+            resp.json()["error"]["code"]
+            == EvidenceErrorCode.ENTRY_NOT_PUBLISHABLE.value
+        )
+
+    # 4. Yanked version -> 400 VERSION_YANKED
+    yanked_ver = _create_hub_version(active_pub, name="yanked-env")
+    yanked_ver.yanked_at = timezone.now()
+    yanked_ver.save(update_fields=["yanked_at"])
+    yanked_resp = client_a.post(
+        EVIDENCE_URL,
+        {
+            "action": EvidenceAction.PUBLISH_EVAL_CARD.value,
+            "version_id": str(yanked_ver.id),
+            "evaluation_id": str(eval_a.id),
+            "model_label": "yanked-model",
+        },
+        format="json",
+    )
+    assert yanked_resp.status_code == 400
+    assert yanked_resp.json()["error"]["code"] == EvidenceErrorCode.VERSION_YANKED.value
+
+    # 5. Cross-org PRIVATE entry: dual-org admin of Org A & Org B cannot attach Org B eval/session to Org A private entry!
+    private_entry = EnvHubEntry.objects.create(
+        publisher=active_pub,
+        name="private-org-a-env",
+        visibility=EnvHubVisibility.PRIVATE,
+        owner_org=org_a,
+        title="Private Org A Env",
+        status=EnvHubEntryStatus.LISTED,
+    )
+    private_ver = EnvHubVersion.objects.create(
+        entry=private_entry,
+        version="1.0.0",
+        semver_key=semver_key("1.0.0"),
+        packaging_kind=EnvHubPackaging.RELEASE_PAIR,
+        runtime_kind="postgres_world",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="retail",
+        modalities=["text"],
+        environment_digest=ENV_DIGEST,
+        suite_digest=SUITE_DIGEST,
+        answer_exposure=EnvHubAnswerExposure.WITHHELD,
+        published_at=timezone.now(),
+    )
+    eval_b = _create_evaluation(org_b, ws_b, test_tasks=1, total=1)
+    _create_trial(eval_b, task="t1", reward=1.0)
+    session_b = _create_session(org_b, ws_b, task="train-001")
+
+    for cross_payload in (
+        {
+            "action": EvidenceAction.PUBLISH_EVAL_CARD.value,
+            "version_id": str(private_ver.id),
+            "evaluation_id": str(eval_b.id),
+            "model_label": "cross-org-card",
+        },
+        {
+            "action": EvidenceAction.PREVIEW_REPLAY.value,
+            "version_id": str(private_ver.id),
+            "session_id": str(session_b.id),
+        },
+    ):
+        cross_resp = client_a.post(EVIDENCE_URL, cross_payload, format="json")
+        assert cross_resp.status_code == 403
+        assert cross_resp.json()["error"]["code"] == EvidenceErrorCode.FORBIDDEN.value
+
+
+def test_replay_media_fails_closed_on_unsplit_verify_of_deleted_job_and_unbound_scenario(
+    storage,
+):
+    organization, workspace = _create_org_and_workspace("replay-media-failclosed")
+    publisher = _create_publisher(organization)
+    hub_version = _create_hub_version(publisher)
+    admin_client = _admin_client(organization, workspace)
+    session = _create_session(organization, workspace, task="train-001")
+
+    # 1. split=None job -> refused 400 MEDIA_NOT_ALLOWED
+    unsplit_job = _create_hosted_job(organization, workspace, split=None)
+    unsplit_artifact = _create_video_artifact(unsplit_job, scenario_key="train-001")
+    unsplit_resp = admin_client.post(
+        EVIDENCE_URL,
+        {
+            "action": EvidenceAction.PREVIEW_REPLAY.value,
+            "version_id": str(hub_version.id),
+            "session_id": str(session.id),
+            "media_artifact_id": str(unsplit_artifact.id),
+        },
+        format="json",
+    )
+    assert unsplit_resp.status_code == 400
+    assert (
+        unsplit_resp.json()["error"]["code"] == EvidenceErrorCode.MEDIA_NOT_ALLOWED.value
+    )
+
+    # 2. verify_of job (even if split=TRAIN!) -> refused 400 MEDIA_NOT_ALLOWED
+    parent_job = _create_hosted_job(organization, workspace, split=TaskSplit.TRAIN)
+    verify_job = _create_hosted_job(organization, workspace, split=TaskSplit.TRAIN)
+    verify_job.verify_of = parent_job
+    verify_job.save(update_fields=["verify_of"])
+    verify_artifact = _create_video_artifact(verify_job, scenario_key="train-001")
+    verify_resp = admin_client.post(
+        EVIDENCE_URL,
+        {
+            "action": EvidenceAction.PREVIEW_REPLAY.value,
+            "version_id": str(hub_version.id),
+            "session_id": str(session.id),
+            "media_artifact_id": str(verify_artifact.id),
+        },
+        format="json",
+    )
+    assert verify_resp.status_code == 400
+    assert (
+        verify_resp.json()["error"]["code"] == EvidenceErrorCode.MEDIA_NOT_ALLOWED.value
+    )
+
+    # 3. scenario_key=None (task-unbound artifact) -> refused 400 MEDIA_NOT_ALLOWED
+    train_job = _create_hosted_job(organization, workspace, split=TaskSplit.TRAIN)
+    unbound_artifact = _create_video_artifact(train_job, scenario_key=None)
+    unbound_resp = admin_client.post(
+        EVIDENCE_URL,
+        {
+            "action": EvidenceAction.PREVIEW_REPLAY.value,
+            "version_id": str(hub_version.id),
+            "session_id": str(session.id),
+            "media_artifact_id": str(unbound_artifact.id),
+        },
+        format="json",
+    )
+    assert unbound_resp.status_code == 400
+    assert (
+        unbound_resp.json()["error"]["code"] == EvidenceErrorCode.MEDIA_NOT_ALLOWED.value
+    )
+
+    # 4. soft-deleted job -> refused 404 MEDIA_NOT_FOUND
+    deleted_job = _create_hosted_job(organization, workspace, split=TaskSplit.TRAIN)
+    deleted_artifact = _create_video_artifact(deleted_job, scenario_key="train-001")
+    deleted_job.deleted = True
+    deleted_job.save(update_fields=["deleted"])
+    deleted_resp = admin_client.post(
+        EVIDENCE_URL,
+        {
+            "action": EvidenceAction.PREVIEW_REPLAY.value,
+            "version_id": str(hub_version.id),
+            "session_id": str(session.id),
+            "media_artifact_id": str(deleted_artifact.id),
+        },
+        format="json",
+    )
+    assert deleted_resp.status_code == 404
+    assert (
+        deleted_resp.json()["error"]["code"] == EvidenceErrorCode.MEDIA_NOT_FOUND.value
+    )

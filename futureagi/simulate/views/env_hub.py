@@ -1967,6 +1967,21 @@ class EnvHubEvidenceView(APIView):
     renderer_classes = [JSONRenderer]
     http_method_names = ["post", "options"]
 
+    def handle_exception(self, exc: Exception) -> Response:
+        if isinstance(exc, HubError):
+            return Response(
+                {
+                    "error": {
+                        "code": exc.code,
+                        "message": exc.message or exc.code,
+                        "details": dict(exc.extra),
+                    }
+                },
+                status=exc.status,
+                headers=exc.headers,
+            )
+        return super().handle_exception(exc)
+
     def post(self, request: Request) -> Response:
         if uses_org_api_key(request):
             return Response(
