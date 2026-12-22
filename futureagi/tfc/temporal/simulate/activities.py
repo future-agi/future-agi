@@ -34,6 +34,11 @@ from simulate.services.scenario_failure import (
     apply_failure_reason,
     record_failure_reason,
 )
+from tfc.temporal.simulate.usage_precheck import (
+    UsageCheckUnavailable,
+    check_synthetic_data_usage,
+    observe_new_sites,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -230,34 +235,21 @@ async def generate_synthetic_data_activity(
     """
     from django.db import close_old_connections
 
+    from tfc.telemetry import otel_sync_to_async
     from tfc.temporal.common.heartbeat import Heartbeater
     from tfc.temporal.common.shutdown import ShutdownMonitor
 
     try:
         close_old_connections()
 
-        if input.organization_id:
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.services.metering import check_usage
-            except ImportError:
-                check_usage = None
-
-            usage_check = check_usage(
-                input.organization_id, BillingEventType.SYNTHETIC_DATA_GENERATION
-            )
-            if not usage_check.allowed:
-                return GenerateSyntheticDataOutput(
-                    status="FAILED",
-                    error=usage_check.reason or "Usage limit exceeded",
-                )
-        else:
-            logger.warning(
-                "usage_check_skipped_no_org_id",
-                activity="generate_synthetic_data_activity",
+        # The usage check reads the database when its cache is cold, so it runs
+        # on a worker thread, not on the event loop.
+        usage_check = await otel_sync_to_async(
+            check_synthetic_data_usage, thread_sensitive=False
+        )("generate_synthetic_data_activity", input.organization_id)
+        if not usage_check.allowed:
+            return GenerateSyntheticDataOutput(
+                status="FAILED", error=usage_check.reason
             )
 
         try:
@@ -298,6 +290,10 @@ async def generate_synthetic_data_activity(
                 except ImportError:
                     BillingConfig = None
                 try:
+                    from ee.usage.schemas.event_types import BillingEventType
+                except ImportError:
+                    BillingEventType = None
+                try:
                     from ee.usage.services.emitter import emit
                 except ImportError:
                     emit = None
@@ -334,6 +330,9 @@ async def generate_synthetic_data_activity(
             data=data,
         )
 
+    except UsageCheckUnavailable:
+        # A store the check reads is down: fail the attempt so Temporal retries it.
+        raise
     except Exception as e:
         activity.logger.exception(f"generate_synthetic_data_activity failed: {e}")
         return GenerateSyntheticDataOutput(
@@ -638,35 +637,20 @@ async def generate_column_data_activity(
     """
     from django.db import close_old_connections
 
+    from tfc.telemetry import otel_sync_to_async
     from tfc.temporal.common.heartbeat import Heartbeater
     from tfc.temporal.common.shutdown import ShutdownMonitor
 
     try:
         close_old_connections()
 
-        if input.organization_id:
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.services.metering import check_usage
-            except ImportError:
-                check_usage = None
-
-            usage_check = check_usage(
-                input.organization_id, BillingEventType.SYNTHETIC_DATA_GENERATION
-            )
-            if not usage_check.allowed:
-                return GenerateColumnDataOutput(
-                    status="FAILED",
-                    error=usage_check.reason or "Usage limit exceeded",
-                )
-        else:
-            logger.warning(
-                "usage_check_skipped_no_org_id",
-                activity="generate_column_data_activity",
-            )
+        # The usage check reads the database when its cache is cold, so it runs
+        # on a worker thread, not on the event loop.
+        usage_check = await otel_sync_to_async(
+            check_synthetic_data_usage, thread_sensitive=False
+        )("generate_column_data_activity", input.organization_id)
+        if not usage_check.allowed:
+            return GenerateColumnDataOutput(status="FAILED", error=usage_check.reason)
 
         try:
             from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (
@@ -707,6 +691,10 @@ async def generate_column_data_activity(
                 except ImportError:
                     BillingConfig = None
                 try:
+                    from ee.usage.schemas.event_types import BillingEventType
+                except ImportError:
+                    BillingEventType = None
+                try:
                     from ee.usage.services.emitter import emit
                 except ImportError:
                     emit = None
@@ -741,6 +729,9 @@ async def generate_column_data_activity(
             data=data,
         )
 
+    except UsageCheckUnavailable:
+        # A store the check reads is down: fail the attempt so Temporal retries it.
+        raise
     except Exception as e:
         activity.logger.exception(f"generate_column_data_activity failed: {e}")
         return GenerateColumnDataOutput(
@@ -863,6 +854,63 @@ async def persist_column_cells_activity(
         )
 
 
+def _end_unfinished_columns(
+    dataset_id: str, column_ids: list[str], *, raise_on_error: bool = False
+) -> None:
+    """End the new columns and their cells that no generation is going to fill.
+
+    The view creates them as Running before it starts the workflow. When the
+    activity stops before the task that would end them (a usage refusal, or an
+    outage that used up the retries) nothing else will. Only columns and cells
+    still running are touched. Both steps are tried; a database error in one is
+    logged and does not stop the other. With ``raise_on_error`` the first such
+    error is raised afterwards, so a caller that Temporal retries gets its retry;
+    the refusal path leaves it off so the refusal is the error that leaves.
+    """
+    from django.db import Error as DjangoDBError
+    from django.db import close_old_connections
+
+    from simulate.tasks.scenario_tasks import _end_running_cells
+
+    first_error: DjangoDBError | None = None
+    close_old_connections()
+    try:
+        for step, end in (
+            ("end the new cells", lambda: _end_running_cells(dataset_id, column_ids)),
+            (
+                "fail the new columns",
+                lambda: Column.objects.filter(
+                    dataset_id=dataset_id,
+                    id__in=column_ids,
+                    status=StatusType.RUNNING.value,
+                ).update(status=StatusType.FAILED.value),
+            ),
+        ):
+            try:
+                end()
+            except DjangoDBError as exc:
+                logger.exception(
+                    "unfinished_columns_cleanup_failed",
+                    step=step,
+                    dataset_id=dataset_id,
+                )
+                first_error = first_error or exc
+    finally:
+        close_old_connections()
+    if raise_on_error and first_error is not None:
+        raise first_error
+
+
+@activity.defn
+async def end_unfinished_columns_activity(input: AddScenarioColumnsInput) -> None:
+    """Run by the add-columns workflow once its activity has failed for good."""
+    from tfc.telemetry import otel_sync_to_async
+
+    await otel_sync_to_async(_end_unfinished_columns, thread_sensitive=False)(
+        input.dataset_id, input.column_ids, raise_on_error=True
+    )
+
+
 @activity.defn
 async def add_scenario_columns_activity(
     input: AddScenarioColumnsInput,
@@ -888,34 +936,22 @@ async def add_scenario_columns_activity(
     )
 
     try:
-        # Usage pre-check
-        try:
-            from django.db import close_old_connections as _close_check
-
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.services.metering import check_usage
-            except ImportError:
-                check_usage = None
-
-            _close_check()
-            _asc_scenario = Scenarios.objects.get(id=input.scenario_id)
-            _asc_org_id = str(_asc_scenario.organization.id)
-            usage_check = check_usage(
-                _asc_org_id, BillingEventType.SYNTHETIC_DATA_GENERATION
+        # Usage pre-check. The lookup and the check read the database, so both run
+        # on a worker thread.
+        usage_check = await otel_sync_to_async(
+            check_synthetic_data_usage, thread_sensitive=False
+        )(
+            "add_scenario_columns_activity",
+            lambda: Scenarios.objects.get(id=input.scenario_id).organization.id,
+            observe=observe_new_sites(),
+        )
+        if not usage_check.allowed:
+            # The view made the new columns and their cells Running; nothing else
+            # will end them now
+            await otel_sync_to_async(_end_unfinished_columns, thread_sensitive=False)(
+                input.dataset_id, input.column_ids
             )
-            if not usage_check.allowed:
-                raise ApplicationError(
-                    usage_check.reason or "Usage limit exceeded",
-                    non_retryable=True,
-                )
-        except ApplicationError:
-            raise
-        except Exception:
-            logger.warning("usage_precheck_failed", exc_info=True)
+            raise ApplicationError(usage_check.reason, non_retryable=True)
 
         async with Heartbeater() as heartbeater:
             heartbeater.details = ("generating_columns", len(input.columns_info))
@@ -1344,30 +1380,12 @@ def _create_dataset_scenario_sync(
             )
 
         # Usage pre-check
-        _cds_org_id = None
-        try:
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.services.metering import check_usage
-            except ImportError:
-                check_usage = None
-
-            _cds_org_id = str(scenario.organization.id)
-            usage_check = check_usage(
-                _cds_org_id, BillingEventType.SYNTHETIC_DATA_GENERATION
-            )
-            if not usage_check.allowed:
-                raise ApplicationError(
-                    usage_check.reason or "Usage limit exceeded",
-                    non_retryable=True,
-                )
-        except ApplicationError:
-            raise
-        except Exception:
-            logger.warning("usage_precheck_failed", exc_info=True)
+        _cds_org_id = str(scenario.organization.id)
+        usage_check = check_synthetic_data_usage(
+            "_create_dataset_scenario_sync", _cds_org_id
+        )
+        if not usage_check.allowed:
+            raise ApplicationError(usage_check.reason, non_retryable=True)
 
         # Scope by scenario.organization: the workspace-context thread-local is
         # unset inside Temporal workers, and user.organization can differ from it.
@@ -2101,29 +2119,12 @@ def _create_script_scenario_sync(
         scenario = Scenarios.objects.get(id=scenario_id)
 
         # Usage pre-check
-        try:
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.services.metering import check_usage
-            except ImportError:
-                check_usage = None
-
-            _org_id = str(scenario.organization.id)
-            usage_check = check_usage(
-                _org_id, BillingEventType.SYNTHETIC_DATA_GENERATION
-            )
-            if not usage_check.allowed:
-                raise ApplicationError(
-                    usage_check.reason or "Usage limit exceeded",
-                    non_retryable=True,
-                )
-        except ApplicationError:
-            raise
-        except Exception:
-            logger.warning("usage_precheck_failed", exc_info=True)
+        _org_id = str(scenario.organization.id)
+        usage_check = check_synthetic_data_usage(
+            "_create_script_scenario_sync", _org_id
+        )
+        if not usage_check.allowed:
+            raise ApplicationError(usage_check.reason, non_retryable=True)
 
         no_of_rows = validated_data.get("no_of_rows", 20)
         script_url = validated_data.get("script_url")
@@ -2194,6 +2195,10 @@ def _create_script_scenario_sync(
                     from ee.usage.services.config import BillingConfig
                 except ImportError:
                     BillingConfig = None
+                try:
+                    from ee.usage.schemas.event_types import BillingEventType
+                except ImportError:
+                    BillingEventType = None
                 try:
                     from ee.usage.services.emitter import emit
                 except ImportError:
@@ -2525,29 +2530,10 @@ def _create_graph_scenario_sync(
         scenario = Scenarios.objects.get(id=scenario_id)
 
         # Usage pre-check
-        try:
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.services.metering import check_usage
-            except ImportError:
-                check_usage = None
-
-            _org_id = str(scenario.organization.id)
-            usage_check = check_usage(
-                _org_id, BillingEventType.SYNTHETIC_DATA_GENERATION
-            )
-            if not usage_check.allowed:
-                raise ApplicationError(
-                    usage_check.reason or "Usage limit exceeded",
-                    non_retryable=True,
-                )
-        except ApplicationError:
-            raise
-        except Exception:
-            logger.warning("usage_precheck_failed", exc_info=True)
+        _org_id = str(scenario.organization.id)
+        usage_check = check_synthetic_data_usage("_create_graph_scenario_sync", _org_id)
+        if not usage_check.allowed:
+            raise ApplicationError(usage_check.reason, non_retryable=True)
 
         agent_definition_id = validated_data.get("agent_definition_id")
         source_type = validated_data.get("source_type", "agent_definition")
@@ -2764,6 +2750,10 @@ def _create_graph_scenario_sync(
                 except ImportError:
                     BillingConfig = None
                 try:
+                    from ee.usage.schemas.event_types import BillingEventType
+                except ImportError:
+                    BillingEventType = None
+                try:
                     from ee.usage.services.emitter import emit
                 except ImportError:
                     emit = None
@@ -2962,30 +2952,12 @@ def _setup_graph_scenario_sync(
         scenario = Scenarios.objects.get(id=scenario_id)
 
         # Usage pre-check
-        _sgs_org_id = None
-        try:
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.services.metering import check_usage
-            except ImportError:
-                check_usage = None
-
-            _sgs_org_id = str(scenario.organization.id)
-            usage_check = check_usage(
-                _sgs_org_id, BillingEventType.SYNTHETIC_DATA_GENERATION
-            )
-            if not usage_check.allowed:
-                raise ApplicationError(
-                    usage_check.reason or "Usage limit exceeded",
-                    non_retryable=True,
-                )
-        except ApplicationError:
-            raise
-        except Exception:
-            logger.warning("usage_precheck_failed", exc_info=True)
+        _sgs_org_id = str(scenario.organization.id)
+        usage_check = check_synthetic_data_usage(
+            "_setup_graph_scenario_sync", _sgs_org_id
+        )
+        if not usage_check.allowed:
+            raise ApplicationError(usage_check.reason, non_retryable=True)
 
         agent_definition_id = validated_data.get("agent_definition_id")
         source_type = validated_data.get("source_type", "agent_definition")
@@ -3338,33 +3310,12 @@ def _extract_intents_sync(
         close_old_connections()
 
         # Usage pre-check
-        _ei_org_id = None
-        try:
-            from simulate.models.scenario_graph import ScenarioGraph
+        from simulate.models.scenario_graph import ScenarioGraph
 
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.services.metering import check_usage
-            except ImportError:
-                check_usage = None
-
-            _ei_graph = ScenarioGraph.objects.get(id=graph_id)
-            _ei_org_id = str(_ei_graph.organization.id)
-            usage_check = check_usage(
-                _ei_org_id, BillingEventType.SYNTHETIC_DATA_GENERATION
-            )
-            if not usage_check.allowed:
-                raise ApplicationError(
-                    usage_check.reason or "Usage limit exceeded",
-                    non_retryable=True,
-                )
-        except ApplicationError:
-            raise
-        except Exception:
-            logger.warning("usage_precheck_failed", exc_info=True)
+        _ei_org_id = str(ScenarioGraph.objects.get(id=graph_id).organization.id)
+        usage_check = check_synthetic_data_usage("_extract_intents_sync", _ei_org_id)
+        if not usage_check.allowed:
+            raise ApplicationError(usage_check.reason, non_retryable=True)
 
         agent_description = agent_definition_data.get("description", "")
 
@@ -3645,33 +3596,12 @@ def _process_branches_sync(
         close_old_connections()
 
         # Usage pre-check
-        _pb_org_id = None
-        try:
-            from simulate.models.scenario_graph import ScenarioGraph
+        from simulate.models.scenario_graph import ScenarioGraph
 
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.services.metering import check_usage
-            except ImportError:
-                check_usage = None
-
-            _pb_graph = ScenarioGraph.objects.get(id=graph_id)
-            _pb_org_id = str(_pb_graph.organization.id)
-            usage_check = check_usage(
-                _pb_org_id, BillingEventType.SYNTHETIC_DATA_GENERATION
-            )
-            if not usage_check.allowed:
-                raise ApplicationError(
-                    usage_check.reason or "Usage limit exceeded",
-                    non_retryable=True,
-                )
-        except ApplicationError:
-            raise
-        except Exception:
-            logger.warning("usage_precheck_failed", exc_info=True)
+        _pb_org_id = str(ScenarioGraph.objects.get(id=graph_id).organization.id)
+        usage_check = check_synthetic_data_usage("_process_branches_sync", _pb_org_id)
+        if not usage_check.allowed:
+            raise ApplicationError(usage_check.reason, non_retryable=True)
 
         # Reconstruct agent from serialized data
         agent = EnhancedScenariosAgent.from_serialized_agent_definition(
@@ -3840,6 +3770,9 @@ async def generate_cases_for_intent_activity(
             error=result.get("error"),
         )
 
+    except UsageCheckUnavailable:
+        # A store the check reads is down: fail the attempt so Temporal retries it.
+        raise
     except Exception as e:
         activity.logger.exception(
             f"Failed to generate cases for intent {input.intent_id}: {e}"
@@ -3878,38 +3811,20 @@ def _generate_cases_for_intent_sync(
         close_old_connections()
 
         # Usage pre-check
-        try:
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.services.metering import check_usage
-            except ImportError:
-                check_usage = None
-
-            _gc_org_id = (
-                agent_context.get("organization_id")
-                if agent_context
-                else (
-                    agent_definition_data.get("organization_id")
-                    if isinstance(agent_definition_data, dict)
-                    else None
-                )
+        _gc_org_id = (
+            agent_context.get("organization_id")
+            if agent_context
+            else (
+                agent_definition_data.get("organization_id")
+                if isinstance(agent_definition_data, dict)
+                else None
             )
-            if _gc_org_id:
-                usage_check = check_usage(
-                    str(_gc_org_id), BillingEventType.SYNTHETIC_DATA_GENERATION
-                )
-                if not usage_check.allowed:
-                    raise ApplicationError(
-                        usage_check.reason or "Usage limit exceeded",
-                        non_retryable=True,
-                    )
-        except ApplicationError:
-            raise
-        except Exception:
-            logger.warning("usage_precheck_failed", exc_info=True)
+        )
+        usage_check = check_synthetic_data_usage(
+            "_generate_cases_for_intent_sync", _gc_org_id
+        )
+        if not usage_check.allowed:
+            raise ApplicationError(usage_check.reason, non_retryable=True)
 
         if agent_context:
             # v3 path: use service (no ESA, no DB queries)
@@ -3988,6 +3903,10 @@ def _generate_cases_for_intent_sync(
                     except ImportError:
                         BillingConfig = None
                     try:
+                        from ee.usage.schemas.event_types import BillingEventType
+                    except ImportError:
+                        BillingEventType = None
+                    try:
                         from ee.usage.services.emitter import emit
                     except ImportError:
                         emit = None
@@ -4023,6 +3942,9 @@ def _generate_cases_for_intent_sync(
 
     except ValueError as e:
         return {"status": "FAILED", "error": str(e)}
+    except UsageCheckUnavailable:
+        # Leave it to the activity, which lets Temporal retry the attempt.
+        raise
     except Exception as e:
         logger.exception(f"System error in _generate_cases_for_intent_sync: {e}")
         return {
@@ -4521,29 +4443,21 @@ async def create_graph_scenario_activity(
     try:
         from simulate.models import Scenarios
 
-        try:
-            from ee.usage.schemas.event_types import BillingEventType
-        except ImportError:
-            BillingEventType = None
-        try:
-            from ee.usage.services.metering import check_usage
-        except ImportError:
-            check_usage = None
-
-        scenario = Scenarios.objects.select_related("dataset__organization").get(
-            id=input.scenario_id
-        )
-        org_id = str(scenario.dataset.organization.id) if scenario.dataset else None
-        if org_id:
-            usage_check = check_usage(
-                org_id, BillingEventType.SYNTHETIC_DATA_GENERATION
+        def _organization_id() -> str | None:
+            scenario = Scenarios.objects.select_related("dataset__organization").get(
+                id=input.scenario_id
             )
-            if not usage_check.allowed:
-                return CreateGraphScenarioWorkflowOutput(
-                    scenario_id=input.scenario_id,
-                    status="FAILED",
-                    error=usage_check.reason or "Usage limit exceeded",
-                )
+            return str(scenario.dataset.organization.id) if scenario.dataset else None
+
+        usage_check = await otel_sync_to_async(
+            check_synthetic_data_usage, thread_sensitive=False
+        )("create_graph_scenario_activity", _organization_id)
+        if not usage_check.allowed:
+            return CreateGraphScenarioWorkflowOutput(
+                scenario_id=input.scenario_id,
+                status="FAILED",
+                error=usage_check.reason,
+            )
 
         async with Heartbeater():
             result = await otel_sync_to_async(
@@ -4863,29 +4777,11 @@ def _process_single_branch_sync(
 
         # Usage pre-check
         _psb_org_id = agent_context.get("organization_id")
-        try:
-            if _psb_org_id:
-                try:
-                    from ee.usage.schemas.event_types import BillingEventType
-                except ImportError:
-                    BillingEventType = None
-                try:
-                    from ee.usage.services.metering import check_usage
-                except ImportError:
-                    check_usage = None
-
-                usage_check = check_usage(
-                    str(_psb_org_id), BillingEventType.SYNTHETIC_DATA_GENERATION
-                )
-                if not usage_check.allowed:
-                    raise ApplicationError(
-                        usage_check.reason or "Usage limit exceeded",
-                        non_retryable=True,
-                    )
-        except ApplicationError:
-            raise
-        except Exception:
-            logger.warning("usage_precheck_failed", exc_info=True)
+        usage_check = check_synthetic_data_usage(
+            "_process_single_branch_sync", _psb_org_id
+        )
+        if not usage_check.allowed:
+            raise ApplicationError(usage_check.reason, non_retryable=True)
 
         adapter = _build_agent_adapter(agent_context)
         graph_generator = ConversationGraphGenerator(
@@ -5422,6 +5318,9 @@ async def prepare_scenario_activity(
             num_branches=len(result.get("selected_metadata") or []),
         )
 
+    except UsageCheckUnavailable:
+        # A store the check reads is down: fail the attempt so Temporal retries it.
+        raise
     except Exception as e:
         activity.logger.exception(f"Failed to prepare scenario: {e}")
         return PrepareScenarioOutput(
@@ -5448,34 +5347,21 @@ def _prepare_scenario_sync(
 
     from django.db import close_old_connections
 
+    # Only the first check may fail the attempt for a retry: once setup has run, a
+    # retry would generate the graph again, so a later outage comes back FAILED.
+    first_check_passed = False
+
     try:
         close_old_connections()
 
         # Usage pre-check
-        try:
-            try:
-                from ee.usage.schemas.event_types import BillingEventType
-            except ImportError:
-                BillingEventType = None
-            try:
-                from ee.usage.services.metering import check_usage
-            except ImportError:
-                check_usage = None
-
-            _ps_scenario = Scenarios.objects.get(id=scenario_id)
-            _ps_org_id = str(_ps_scenario.organization.id)
-            usage_check = check_usage(
-                _ps_org_id, BillingEventType.SYNTHETIC_DATA_GENERATION
-            )
-            if not usage_check.allowed:
-                raise ApplicationError(
-                    usage_check.reason or "Usage limit exceeded",
-                    non_retryable=True,
-                )
-        except ApplicationError:
-            raise
-        except Exception:
-            logger.warning("usage_precheck_failed", exc_info=True)
+        usage_check = check_synthetic_data_usage(
+            "_prepare_scenario_sync",
+            lambda: Scenarios.objects.get(id=scenario_id).organization.id,
+        )
+        if not usage_check.allowed:
+            raise ApplicationError(usage_check.reason, non_retryable=True)
+        first_check_passed = True
 
         # Step 1: Setup (load scenario, generate graph, build agent context)
         setup_result = _setup_graph_scenario_sync(scenario_id, validated_data)
@@ -5599,6 +5485,20 @@ def _prepare_scenario_sync(
             "branch_metadata_lookup": select_result.get("branch_metadata_lookup"),
         }
 
+    except UsageCheckUnavailable as e:
+        if not first_check_passed:
+            # Leave it to the activity, which lets Temporal retry the attempt.
+            raise
+        logger.exception(
+            "usage_check_unavailable_after_setup",
+            scenario_id=scenario_id,
+            error=str(e),
+        )
+        return {
+            "scenario_id": scenario_id,
+            "status": "FAILED",
+            "error": f"Scenario preparation failed: {str(e)}",
+        }
     except Exception as e:
         logger.exception(f"System error in _prepare_scenario_sync: {e}")
         record_failure_reason(scenario_id, e)
@@ -5626,6 +5526,7 @@ ALL_ACTIVITIES = [
     generate_scenario_rows_activity,
     # Add Columns (uses complete add_scenario_columns_task function)
     add_scenario_columns_activity,
+    end_unfinished_columns_activity,
     # Legacy Add Columns activities (kept for backwards compatibility)
     setup_columns_activity,
     generate_column_data_activity,
@@ -5663,6 +5564,7 @@ __all__ = [
     "generate_scenario_rows_activity",
     # Add Columns Activity
     "add_scenario_columns_activity",
+    "end_unfinished_columns_activity",
     # Legacy Add Columns Activities
     "setup_columns_activity",
     "generate_column_data_activity",
