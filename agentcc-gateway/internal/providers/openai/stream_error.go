@@ -30,7 +30,7 @@ func streamErrorEnvelope(data []byte, secrets ...string) (*models.APIError, mode
 	if json.Unmarshal(envelope.Error.Code, &code) == nil && code >= 400 && code <= 599 {
 		status = code
 	}
-	message := common.RedactProviderText(envelope.Error.Message, secrets...)
+	message := withoutFailedGeneration(common.RedactProviderText(envelope.Error.Message, secrets...))
 	if message == "" {
 		message = "upstream stream failed"
 	}

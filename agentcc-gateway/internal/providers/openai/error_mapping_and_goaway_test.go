@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -177,4 +179,66 @@ func TestOpenAIProvider_RetriesOnceOnPreResponseConnectionDrop(t *testing.T) {
 	if gotChunks == 0 || attempts.Load() != 2 {
 		t.Fatalf("stream gotChunks=%d attempts=%d, want >0 and 2", gotChunks, attempts.Load())
 	}
+}
+
+// Groq's message points at failed_generation, a field the gateway does not
+// relay.
+func TestProviderErrorDropsTheFailedGenerationPointer(t *testing.T) {
+	const body = `{"error":{"message":"Failed to generate JSON. Please adjust your prompt. See 'failed_generation' for more details.","type":"invalid_request_error","code":"json_validate_failed","failed_generation":"{"}}`
+	const want = "Failed to generate JSON. Please adjust your prompt."
+	if e := parseProviderError(http.StatusBadRequest, []byte(body)); e.Message != want || e.Code != "json_validate_failed" {
+		t.Errorf("error = %+v, want message %q", e, want)
+	}
+	if e, _ := streamErrorEnvelope([]byte(body)); e == nil || e.Message != want {
+		t.Errorf("stream error = %+v, want message %q", e, want)
+	}
+}
+
+// OpenAI retired the Assistants API, so its 404 is no missing object. A
+// compatible upstream's 404 still is one, and vector stores are still served.
+func TestAssistantsOn404NamesTheRetiredAPIForOpenAIOnly(t *testing.T) {
+	for _, c := range []struct {
+		name, baseURL string
+		call          func(*Provider) error
+		wantCode      string
+	}{
+		{"openai", "https://api.openai.com", proxyAssistants, "route_not_supported_upstream"},
+		{"openai stream", "https://api.openai.com", streamAssistants, "route_not_supported_upstream"},
+		{"compatible upstream", "https://assistants.example.com", proxyAssistants, "missing"},
+		{"compatible upstream stream", "https://assistants.example.com", streamAssistants, "missing"},
+		{"openai vector stores", "https://api.openai.com", proxyVectorStores, "missing"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := New("openai", config.ProviderConfig{BaseURL: c.baseURL, APIKey: "k"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.httpClient.Transport = w2B3Transport(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{},
+					Body: io.NopCloser(strings.NewReader(`{"error":{"message":"No such object","type":"invalid_request_error","code":"missing"}}`))}, nil
+			})
+			var apiErr *models.APIError
+			if !errors.As(c.call(p), &apiErr) || apiErr.Code != c.wantCode {
+				t.Fatalf("error = %+v, want code %s", apiErr, c.wantCode)
+			}
+			if c.wantCode != "missing" && (apiErr.Status != http.StatusBadRequest || !strings.Contains(apiErr.Message, "/v1/responses")) {
+				t.Errorf("error = %+v, want a 400 naming /v1/responses", apiErr)
+			}
+		})
+	}
+}
+
+func proxyAssistants(p *Provider) error {
+	_, _, _, err := p.ProxyAssistantsRequest(context.Background(), http.MethodGet, "/v1/assistants", nil, nil)
+	return err
+}
+
+func streamAssistants(p *Provider) error {
+	_, _, _, err := p.StreamAssistantsRequest(context.Background(), http.MethodPost, "/v1/threads/runs", []byte(`{}`), nil)
+	return err
+}
+
+func proxyVectorStores(p *Provider) error {
+	_, _, _, err := p.ProxyVectorStoresRequest(context.Background(), http.MethodGet, "/v1/vector_stores/vs_1", nil, nil)
+	return err
 }
