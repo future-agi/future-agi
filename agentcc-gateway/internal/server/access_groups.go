@@ -35,8 +35,10 @@ func (h *Handlers) enforceAccessGroups(w http.ResponseWriter, r *http.Request, r
 		matchedGroup, allowed := h.accessGroupChecker.Check(rc.Model, keyGroups)
 		if !allowed {
 			desc := h.accessGroupChecker.DescribeAllowed(keyGroups)
-			models.WriteError(w, models.ErrForbidden(
-				fmt.Sprintf("Model %q is not available for this API key. %s", rc.Model, desc)))
+			apiErr := models.ErrForbidden(
+				fmt.Sprintf("Model %q is not available for this API key. %s", rc.Model, desc))
+			models.WriteError(w, apiErr)
+			h.observeRejection(rc, rejectReasonAccessGroup, apiErr)
 			return false
 		}
 		if matchedGroup != "" {
@@ -56,13 +58,17 @@ func (h *Handlers) enforceQualifiedModelAccess(w http.ResponseWriter, ctx contex
 		return true
 	}
 	if isScheduledReplay(ctx) {
-		models.WriteError(w, models.ErrForbidden(scheduled.ErrNotAuthorized.Error()))
+		apiErr := models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
+		models.WriteError(w, apiErr)
+		h.observeRejection(rc, rejectReasonAccessGroup, apiErr)
 		return false
 	}
 	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
-	models.WriteError(w, models.ErrForbidden(fmt.Sprintf(
+	apiErr := models.ErrForbidden(fmt.Sprintf(
 		"Model %q is not available for this API key. %s",
-		providers.ResolveModelName(rc.Model), h.accessGroupChecker.DescribeAllowed(keyGroups))))
+		providers.ResolveModelName(rc.Model), h.accessGroupChecker.DescribeAllowed(keyGroups)))
+	models.WriteError(w, apiErr)
+	h.observeRejection(rc, rejectReasonAccessGroup, apiErr)
 	return false
 }
 

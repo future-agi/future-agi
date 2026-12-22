@@ -42,9 +42,13 @@ func syncOnStartup(ctx context.Context, baseURL, adminToken string, store *Store
 			reqCtx, cancel := context.WithTimeout(ctx, startupSyncTimeout)
 			if err := SyncFromControlPlane(reqCtx, baseURL, adminToken, store); err != nil {
 				errs = append(errs, err)
+				if ctx.Err() == nil {
+					recordSyncFailure(syncKindOrgs)
+				}
 			} else {
 				orgsSynced = true
 				loaded.orgs.Store(true)
+				recordSyncSuccess(syncKindOrgs)
 			}
 			cancel()
 		}
@@ -52,9 +56,13 @@ func syncOnStartup(ctx context.Context, baseURL, adminToken string, store *Store
 			reqCtx, cancel := context.WithTimeout(ctx, startupSyncTimeout)
 			if err := auth.SyncKeysFromControlPlane(reqCtx, baseURL, adminToken, keyStore); err != nil {
 				errs = append(errs, err)
+				if ctx.Err() == nil {
+					recordSyncFailure(syncKindKeys)
+				}
 			} else {
 				keysSynced = true
 				loaded.keys.Store(true)
+				recordSyncSuccess(syncKindKeys)
 			}
 			cancel()
 		}
