@@ -440,11 +440,12 @@ def test_every_lobed_topics_parts_are_counted_as_each_topic_counted_them(
         }
     reads = []
     real = map_read._pair_counts
-    monkeypatch.setattr(
-        map_read,
-        "_pair_counts",
-        lambda *args: reads.append(args[3]) or real(*args),
-    )
+
+    def noted(*args):
+        reads.append(args[3])
+        return real(*args)
+
+    monkeypatch.setattr(map_read, "_pair_counts", noted)
 
     map_read._count_parts(
         live_project,
@@ -486,6 +487,16 @@ def _lapse(project):
     cache.delete(f"{_key(project)}:{map_read.FRESH_STAMP}")
 
 
+def _noting(started):
+    """``_start_rebuild`` that notes the work it is given, without running it."""
+
+    def start(work):
+        started.append(work)
+        return True
+
+    return start
+
+
 def test_a_lapsed_build_is_served_while_one_rebuild_runs(
     live_project, no_map_lobes, monkeypatch
 ):
@@ -493,9 +504,7 @@ def test_a_lapsed_build_is_served_while_one_rebuild_runs(
     maps.layout(live_project, "want")
     maps.group(live_project, "want", refunds, 6, prefix="r")
     started = []
-    monkeypatch.setattr(
-        map_read, "_start_rebuild", lambda work: started.append(work) or True
-    )
+    monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
 
     def size(result):
         cluster = next(c for c in result["clusters"] if c["id"] == str(refunds.id))
@@ -537,9 +546,7 @@ def test_a_read_after_an_edit_never_gets_the_last_build(
     maps.layout(live_project, "want")
     maps.group(live_project, "want", refunds, 6, prefix="r")
     started = []
-    monkeypatch.setattr(
-        map_read, "_start_rebuild", lambda work: started.append(work) or True
-    )
+    monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
     maps.model_for(live_project)
 
     refunds.name = "Refunds and returns"
