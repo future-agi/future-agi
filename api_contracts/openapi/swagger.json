@@ -311854,6 +311854,15 @@
                     "type": "string",
                     "maxLength": 255,
                     "minLength": 1
+                },
+                "allowed_egress_domains": {
+                    "description": "Public hostnames allowed for outbound network access during agent runs.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^(?:[A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$",
+                        "minLength": 1
+                    }
                 }
             }
         },
