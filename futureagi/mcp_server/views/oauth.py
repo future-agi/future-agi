@@ -1,5 +1,6 @@
 """OAuth 2.0 authorization code flow endpoints for MCP Server."""
 
+from datetime import datetime
 from urllib.parse import urlencode
 
 import structlog
@@ -23,7 +24,6 @@ from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.oauth_revocation import (
     connection_api_key_is_usable,
-    connection_generation_matches,
     ensure_active_grant_connection,
     ensure_connection_generation,
     get_legacy_code_binding,
@@ -43,6 +43,7 @@ from mcp_server.oauth_utils import (
     verify_client_secret,
     verify_pkce_code_verifier,
 )
+from mcp_server.refresh_tokens import issue_refresh_token, rotate_refresh_token
 from mcp_server.serializers.contracts import (
     MCPErrorResponseSerializer,
     MCPOAuthAuthorizeResponseSerializer,
@@ -847,7 +848,21 @@ class MCPOAuthTokenView(APIView):
                 else None
             )
 
-            # Generate tokens bound to this active connection row.
+            # Start a durable DB-backed refresh-token family bound to this
+            # active connection row, then bind the access token to that family.
+            issued_refresh = issue_refresh_token(
+                connection,
+                client_id=client_id,
+                user_id=auth_code.user.id,
+                org_id=auth_code.organization.id,
+                scope=auth_code.scope,
+                session_hash=session_hash,
+                connection_generation=connection_generation,
+                api_key_id=bound_api_key_id,
+                mint_token=generate_refresh_token,
+            )
+            refresh_token = issued_refresh.token
+
             access_token, expires_at = generate_oauth_token(
                 user_id=auth_code.user.id,
                 org_id=auth_code.organization.id,
@@ -859,16 +874,7 @@ class MCPOAuthTokenView(APIView):
                 connection_generation=connection_generation,
                 api_key_id=bound_api_key_id,
                 db_backed=True,
-            )
-            refresh_token = generate_refresh_token(
-                user_id=auth_code.user.id,
-                org_id=auth_code.organization.id,
-                client_id=client_id,
-                scope=auth_code.scope,
-                session_hash=session_hash,
-                connection_id=connection.pk,
-                connection_generation=connection_generation,
-                api_key_id=bound_api_key_id,
+                refresh_family_id=issued_refresh.family_id,
             )
 
             updated = MCPConnection.no_workspace_objects.filter(
@@ -884,6 +890,7 @@ class MCPOAuthTokenView(APIView):
                 updated_at=timezone.now(),
             )
             if not updated:
+                transaction.set_rollback(True)
                 log_token_warning(
                     request,
                     "mcp_oauth_code_revoked",
@@ -965,39 +972,38 @@ class MCPOAuthTokenView(APIView):
                 reason="refresh_token_client_mismatch",
             )
 
-        user_id = payload["user_id"]
-        org_id = payload["org_id"]
-
-        # Find the active connection holding this refresh token and its workspace.
-        connection = (
-            MCPConnection.no_workspace_objects.select_related("user", "organization")
-            .filter(
-                user_id=user_id,
-                organization_id=org_id,
-                oauth_refresh_token_encrypted=refresh_token,
-                is_active=True,
-                deleted=False,
-            )
-            .first()
-        )
-        if connection is None:
+        user_id = payload.get("user_id")
+        org_id = payload.get("org_id")
+        if not user_id or not org_id:
             return self._invalid_token_response(
                 request,
                 error="invalid_grant",
                 status=400,
-                reason="refresh_connection_not_found",
-            )
-
-        if not connection.user.is_active or not session_hash_matches(
-            connection.user, payload.get("session_hash")
-        ):
-            return self._invalid_token_response(
-                request,
-                error="invalid_grant",
-                status=400,
-                reason="refresh_session_invalidated",
+                reason="invalid_refresh_token",
                 error_description="Authorize again to renew this grant",
             )
+
+        token_expires_at = None
+        raw_expires_at = payload.get("expires_at")
+        if raw_expires_at is not None:
+            if not isinstance(raw_expires_at, str):
+                return self._invalid_token_response(
+                    request,
+                    error="invalid_grant",
+                    status=400,
+                    reason="invalid_refresh_token",
+                    error_description="Authorize again to renew this grant",
+                )
+            try:
+                token_expires_at = datetime.fromisoformat(raw_expires_at)
+            except ValueError:
+                return self._invalid_token_response(
+                    request,
+                    error="invalid_grant",
+                    status=400,
+                    reason="invalid_refresh_token",
+                    error_description="Authorize again to renew this grant",
+                )
 
         if org_is_gated(org_id):
             return self._invalid_token_response(
@@ -1015,186 +1021,38 @@ class MCPOAuthTokenView(APIView):
                 error_description="Authorize again to renew this grant",
             )
 
-        if connection.workspace_id is None:
+        rotation = rotate_refresh_token(
+            refresh_token,
+            client_id=client_id,
+            user_id=user_id,
+            org_id=org_id,
+            scope=scope,
+            session_hash=payload.get("session_hash"),
+            expected_connection_id=payload.get("connection_id"),
+            expected_generation=payload.get("connection_generation"),
+            expected_api_key_id=payload.get("api_key_id"),
+            token_expires_at=token_expires_at,
+            mint_access_token=generate_oauth_token,
+            mint_refresh_token=generate_refresh_token,
+        )
+        if not rotation.ok:
+            if rotation.count_invalid_attempt:
+                return self._invalid_token_response(
+                    request,
+                    error="invalid_grant",
+                    status=400,
+                    reason=rotation.error_reason,
+                    error_description=rotation.error_description,
+                )
             log_token_warning(
                 request,
                 "mcp_oauth_refresh_revoked",
-                reason="connection_missing_workspace",
+                reason=rotation.error_reason,
             )
-            return Response(
-                {
-                    "error": "invalid_grant",
-                    "error_description": "Authorize again to renew this grant",
-                },
-                status=400,
-            )
-
-        expected_connection_id = payload.get("connection_id")
-        expected_generation = payload.get("connection_generation")
-        expected_api_key_id = payload.get("api_key_id")
-
-        workspace, workspace_ok = resolve_accessible_workspace(
-            connection.user,
-            connection.organization,
-            connection.workspace_id,
-        )
-        if (
-            not connection.user.is_active
-            or connection.user.get_membership_level(connection.organization) is None
-            or not workspace_ok
-            or workspace is None
-            or (
-                expected_connection_id is not None
-                and str(connection.pk) != str(expected_connection_id)
-            )
-            or (
-                expected_generation is not None
-                and not connection_generation_matches(
-                    connection.pk, expected_generation, connection=connection
-                )
-            )
-            or not connection_api_key_is_usable(
-                connection, expected_api_key_id=expected_api_key_id
-            )
-        ):
-            log_token_warning(
-                request,
-                "mcp_oauth_refresh_revoked",
-                reason="grant_no_longer_active",
-            )
-            return Response(
-                {
-                    "error": "invalid_grant",
-                    "error_description": "Authorize again to renew this grant",
-                },
-                status=400,
-            )
-
-        active_generation = (
-            str(expected_generation)
-            if expected_generation is not None
-            else ensure_connection_generation(connection.pk, connection=connection)
-        )
-        if expected_api_key_id is not None:
-            active_api_key_id: str | None = str(expected_api_key_id)
-        elif connection.api_key_id is not None:
-            active_api_key_id = str(connection.api_key_id)
-        else:
-            active_api_key_id = None
-
-        # Generate the new access token, then lock and conditionally update the
-        # row so an in-flight refresh cannot complete after revocation commits.
-        access_token, expires_at = generate_oauth_token(
-            user_id=user_id,
-            org_id=org_id,
-            workspace_id=str(workspace.id),
-            client_id=client_id,
-            scope=scope,
-            session_hash=connection.user.get_session_auth_hash(),
-            connection_id=connection.pk,
-            connection_generation=active_generation,
-            api_key_id=active_api_key_id,
-            db_backed=True,
-        )
-        new_refresh_token = generate_refresh_token(
-            user_id=user_id,
-            org_id=org_id,
-            client_id=client_id,
-            scope=scope,
-            session_hash=connection.user.get_session_auth_hash(),
-            connection_id=connection.pk,
-            connection_generation=active_generation,
-            api_key_id=active_api_key_id,
-        )
-
-        with transaction.atomic():
-            locked = (
-                MCPConnection.no_workspace_objects.select_for_update(of=("self",))
-                .select_related("user", "organization")
-                .filter(
-                    pk=connection.pk,
-                    user_id=user_id,
-                    organization_id=org_id,
-                    workspace_id=connection.workspace_id,
-                    oauth_refresh_token_encrypted=refresh_token,
-                    is_active=True,
-                    deleted=False,
-                )
-                .first()
-            )
-            if locked is None or locked.workspace_id is None:
-                log_token_warning(
-                    request,
-                    "mcp_oauth_refresh_revoked",
-                    reason="connection_revoked_in_flight",
-                )
-                return Response(
-                    {
-                        "error": "invalid_grant",
-                        "error_description": "Authorize again to renew this grant",
-                    },
-                    status=400,
-                )
-            locked_workspace, locked_workspace_ok = resolve_accessible_workspace(
-                locked.user,
-                locked.organization,
-                locked.workspace_id,
-            )
-            if (
-                not locked.user.is_active
-                or not session_hash_matches(locked.user, payload.get("session_hash"))
-                or locked.user.get_membership_level(locked.organization) is None
-                or not locked_workspace_ok
-                or locked_workspace is None
-                or (
-                    expected_generation is not None
-                    and not connection_generation_matches(
-                        locked.pk, expected_generation, connection=locked
-                    )
-                )
-                or not connection_api_key_is_usable(
-                    locked, expected_api_key_id=expected_api_key_id
-                )
-            ):
-                log_token_warning(
-                    request,
-                    "mcp_oauth_refresh_revoked",
-                    reason="principal_revoked_in_flight",
-                )
-                return Response(
-                    {
-                        "error": "invalid_grant",
-                        "error_description": "Authorize again to renew this grant",
-                    },
-                    status=400,
-                )
-            updated = MCPConnection.no_workspace_objects.filter(
-                pk=locked.pk,
-                user_id=user_id,
-                organization_id=org_id,
-                workspace_id=locked.workspace_id,
-                oauth_refresh_token_encrypted=refresh_token,
-                is_active=True,
-                deleted=False,
-            ).update(
-                oauth_token_encrypted=access_token,
-                oauth_token_expires_at=expires_at,
-                oauth_refresh_token_encrypted=new_refresh_token,
-                updated_at=timezone.now(),
-            )
-            if not updated:
-                log_token_warning(
-                    request,
-                    "mcp_oauth_refresh_revoked",
-                    reason="connection_revoked_during_update",
-                )
-                return Response(
-                    {
-                        "error": "invalid_grant",
-                        "error_description": "Authorize again to renew this grant",
-                    },
-                    status=400,
-                )
+            body = {"error": "invalid_grant"}
+            if rotation.error_description:
+                body["error_description"] = rotation.error_description
+            return Response(body, status=400)
 
         clear_invalid_token_attempts(request)
 
@@ -1207,10 +1065,10 @@ class MCPOAuthTokenView(APIView):
 
         return Response(
             {
-                "access_token": access_token,
-                "refresh_token": new_refresh_token,
+                "access_token": rotation.access_token,
+                "refresh_token": rotation.refresh_token,
                 "token_type": "Bearer",
                 "expires_in": 3600,
-                "scope": ",".join(scope),
+                "scope": ",".join(rotation.consented_scope),
             }
         )
