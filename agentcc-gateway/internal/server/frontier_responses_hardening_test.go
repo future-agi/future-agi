@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/realtime"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
@@ -346,58 +348,94 @@ func TestServerShutdown_DrainsActiveRealtimeSessions(t *testing.T) {
 }
 
 // Failover does not send a background request to a target that would run it
-// synchronously: the answer is the failed primary's error.
+// synchronously. The answer is the error of the provider that was tried, a 503
+// when the one that takes background requests could not be tried, and a 400
+// when the model has none.
 func TestResponses_BackgroundFailoverSkipsATargetWithoutBackground(t *testing.T) {
-	for _, stream := range []string{"", `,"stream":true`} {
-		t.Run("background"+stream, func(t *testing.T) {
-			var primaryHits, backupHits atomic.Int32
-			upstream := func(hits *atomic.Int32, status int, body string) string {
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.Method == http.MethodPost {
-						hits.Add(1)
+	for name, tc := range map[string]struct {
+		first                 string // the provider of the target that is picked first
+		primaryStatus         int
+		primaryOpen, noOthers bool
+		status                int
+		want                  string
+		primaryCalled         bool
+	}{
+		"primary fails":         {first: "primary", primaryStatus: 503, want: `"code":"provider_503"`, primaryCalled: true},
+		"unsupported is first":  {first: "openrouter", primaryStatus: 200, status: 200, want: `"background":true`, primaryCalled: true},
+		"primary circuit open":  {first: "primary", primaryStatus: 200, primaryOpen: true, status: 503, want: "support background=true on /v1/responses are unavailable"},
+		"no target supports it": {first: "openrouter", primaryStatus: 200, noOthers: true, status: 400, want: "background_not_supported"},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, stream %t", name, stream), func(t *testing.T) {
+				var primaryHits, backupHits atomic.Int32
+				upstream := func(hits *atomic.Int32, status int, background bool) string {
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.Method == http.MethodPost {
+							hits.Add(1)
+						}
+						response := fmt.Sprintf(`{"id":"resp_1","object":"response","status":"queued","background":%t,"output":[]}`, background)
+						w.Header().Set("Content-Type", "application/json")
+						switch {
+						case status != http.StatusOK:
+							w.WriteHeader(status)
+							fmt.Fprint(w, `{"error":{"message":"overloaded","type":"server_error"}}`)
+						case stream && r.Method == http.MethodPost:
+							w.Header().Set("Content-Type", "text/event-stream")
+							fmt.Fprintf(w, "event: response.queued\ndata: {\"type\":\"response.queued\",\"response\":%s}\n\n", response)
+						default:
+							fmt.Fprint(w, response)
+						}
+					}))
+					t.Cleanup(srv.Close)
+					return srv.URL
+				}
+				cfg := config.DefaultConfig()
+				cfg.Auth.Enabled = false
+				cfg.Providers["primary"] = config.ProviderConfig{
+					BaseURL: upstream(&primaryHits, tc.primaryStatus, true),
+					APIKey:  "k1", APIFormat: "openai", Models: []string{"gpt-5"},
+				}
+				cfg.Providers["openrouter"] = config.ProviderConfig{
+					BaseURL: upstream(&backupHits, http.StatusOK, false),
+					APIKey:  "k2", APIFormat: "openai", Models: []string{"gpt-5"},
+				}
+				second := map[string]string{"primary": "openrouter", "openrouter": "primary"}[tc.first]
+				if tc.noOthers {
+					second = tc.first
+				}
+				cfg.Routing.DefaultStrategy = "weighted"
+				cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"gpt-5": {
+					{Provider: tc.first, Weight: 1000000}, {Provider: second, Weight: 1},
+				}}
+				cfg.Routing.Failover.Enabled = true
+				cfg.Routing.Failover.MaxAttempts = 2
+				cfg.Routing.CircuitBreaker.Enabled = true
+				registry, err := providers.NewRegistry(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { registry.Close() })
+				srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+				releaseTestServer(t, srv)
+				srv.ready.Store(true)
+				if tc.primaryOpen {
+					cb := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get(routing.BreakerKey("primary", "gpt-5", ""))
+					for range 20 {
+						cb.RecordFailure(0, errors.New("the provider failed"))
 					}
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(status)
-					fmt.Fprint(w, body)
-				}))
-				t.Cleanup(srv.Close)
-				return srv.URL
-			}
-			cfg := config.DefaultConfig()
-			cfg.Auth.Enabled = false
-			cfg.Providers["primary"] = config.ProviderConfig{
-				BaseURL: upstream(&primaryHits, http.StatusServiceUnavailable, `{"error":{"message":"overloaded","type":"server_error"}}`),
-				APIKey:  "k1", APIFormat: "openai", Models: []string{"gpt-5"},
-			}
-			cfg.Providers["openrouter"] = config.ProviderConfig{
-				BaseURL: upstream(&backupHits, http.StatusOK, `{"id":"resp_1","object":"response","status":"completed","background":false,"output":[]}`),
-				APIKey:  "k2", APIFormat: "openai", Models: []string{"gpt-5"},
-			}
-			cfg.Routing.DefaultStrategy = "weighted"
-			cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"gpt-5": {
-				{Provider: "primary", Weight: 1000000}, {Provider: "openrouter", Weight: 1},
-			}}
-			cfg.Routing.Failover.Enabled = true
-			cfg.Routing.Failover.MaxAttempts = 2
-			registry, err := providers.NewRegistry(cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { registry.Close() })
-			srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
-			releaseTestServer(t, srv)
-			srv.ready.Store(true)
+				}
 
-			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-5","input":"hi","background":true`+stream+`}`))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			srv.httpServer.Handler.ServeHTTP(w, req)
-			if primaryHits.Load() == 0 || backupHits.Load() != 0 {
-				t.Errorf("primary called %d times, openrouter %d; want the primary only", primaryHits.Load(), backupHits.Load())
-			}
-			if !strings.Contains(w.Body.String(), `"code":"provider_503"`) {
-				t.Errorf("answer = %d %s, want the primary's 503", w.Code, w.Body.String())
-			}
-		})
+				req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(fmt.Sprintf(`{"model":"gpt-5","input":"hi","background":true,"stream":%t}`, stream)))
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(w, req)
+				if (primaryHits.Load() > 0) != tc.primaryCalled || backupHits.Load() != 0 {
+					t.Errorf("primary called %d times, openrouter %d; want openrouter never", primaryHits.Load(), backupHits.Load())
+				}
+				if (tc.status != 0 && w.Code != tc.status) || !strings.Contains(w.Body.String(), tc.want) {
+					t.Errorf("answer = %d %s, want %d with %s", w.Code, w.Body.String(), tc.status, tc.want)
+				}
+			})
+		}
 	}
 }

@@ -269,8 +269,9 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	// Refuse background:true upfront when the routed provider does not support
 	// asynchronous background Responses execution (OpenRouter, Groq), rather
-	// than silently executing synchronously and dropping the flag.
-	if req.Background != nil && *req.Background && responsesBackgroundUnsupported(rc.Provider, provider) {
+	// than silently executing synchronously and dropping the flag. Failover
+	// picks its own targets and skips such a provider itself.
+	if background && responsesBackgroundUnsupported(rc.Provider, provider) && h.responsesFailover(rc, orgCfg, !orgModelResolved) == nil {
 		models.WriteError(w, models.ErrBadRequest(
 			"background_not_supported",
 			fmt.Sprintf("Provider %q does not support background=true on /v1/responses", rc.Provider),
@@ -299,6 +300,28 @@ func responsesBackgroundUnsupported(providerID string, provider providers.Provid
 		}
 	}
 	return false
+}
+
+// responsesSkippedError is the answer to a failover run that skipped targets
+// and got no provider's error: 400 when every target of the model is in
+// withoutBackground, the providers skipped for a background request, and 503
+// when another one could not be tried. Any other err is returned.
+func (h *Handlers) responsesSkippedError(model string, err error, withoutBackground map[string]bool) error {
+	if _, prev, skipped := routing.SkippedHop(err); !skipped || prev != nil {
+		return err
+	}
+	if len(withoutBackground) == 0 {
+		return models.ErrServiceUnavailable(fmt.Sprintf("the providers of model %q that serve /v1/responses are unavailable", model))
+	}
+	others := false
+	_, _ = h.registry.Router().ExcludeTargets(model, func(id string) error {
+		others = others || !withoutBackground[id]
+		return nil
+	})
+	if others {
+		return models.ErrServiceUnavailable(fmt.Sprintf("the providers of model %q that support background=true on /v1/responses are unavailable", model))
+	}
+	return models.ErrBadRequest("background_not_supported", fmt.Sprintf("No provider of model %q supports background=true on /v1/responses", model))
 }
 
 // responsesFailover returns the active Failover handler for a Responses API
@@ -473,14 +496,20 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			return err
 		}
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
+			withoutBackground := map[string]bool{}
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
-				if !ok || (background && responsesBackgroundUnsupported(providerID, p)) {
+				if !ok {
+					return routing.SkipHop(nil, models.ReasonPolicy)
+				}
+				if background && responsesBackgroundUnsupported(providerID, p) {
+					withoutBackground[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
 				return dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
 			})
 			if err != nil {
+				err = h.responsesSkippedError(callRC.Model, err, withoutBackground)
 				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}
@@ -663,14 +692,20 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			return err
 		}
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
+			withoutBackground := map[string]bool{}
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
-				if !ok || (background && responsesBackgroundUnsupported(providerID, p)) {
+				if !ok {
+					return routing.SkipHop(nil, models.ReasonPolicy)
+				}
+				if background && responsesBackgroundUnsupported(providerID, p) {
+					withoutBackground[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
 				return openSingle(foCtx, callRC, targetRP, providerID, modelOverride)
 			})
 			if err != nil {
+				err = h.responsesSkippedError(callRC.Model, err, withoutBackground)
 				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}

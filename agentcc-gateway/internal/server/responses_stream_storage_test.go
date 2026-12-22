@@ -19,7 +19,7 @@ func newStoredStreamGateway(t *testing.T, event, response string, block bool) *p
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_stream_stored\",\"status\":\"in_progress\"}}\n\n")
+		fmt.Fprint(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_stream_stored\",\"status\":\"in_progress\",\"store\":false}}\n\n")
 		w.(http.Flusher).Flush()
 		if event != "" {
 			terminal := fmt.Sprintf("event: %s\ndata: {\"type\":%q,\"response\":%s}\n\n", event, event, response)
@@ -117,8 +117,12 @@ func TestResponsesStream_DoesNotStoreUnretainedAnswers(t *testing.T) {
 			if tc.block && (!strings.Contains(created.Body.String(), "content_blocked") || strings.Contains(created.Body.String(), "response.completed")) {
 				t.Fatalf("output policy did not withhold the completed response: %s", created.Body.String())
 			}
-			if strings.Contains(created.Body.String(), `"store":true`) {
-				t.Errorf("a response that is not kept says store true: %s", created.Body.String())
+			// The first event says what the client asked for (a blocked answer has
+			// none). The last one never says that a response which is not kept is
+			// stored.
+			first, last, _ := strings.Cut(created.Body.String(), "\n\n")
+			if asked := tc.requestStore == "" && !tc.block; strings.Contains(first, `"store":true`) != asked || strings.Contains(last, `"store":true`) {
+				t.Errorf("store in the first event should be %t, and never true in the last: %s", asked, created.Body.String())
 			}
 			path := "/v1/responses/resp_stream_stored"
 			if got := objCall(t, g.srv, http.MethodGet, path, postBlockKey, "", nil); got.Code != http.StatusNotFound {
