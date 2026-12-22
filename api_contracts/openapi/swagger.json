@@ -234209,6 +234209,12 @@
                     "title": "Huggingface dataset split",
                     "type": "string",
                     "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "description": "Hub branch, tag or commit to read; send the resolved commit.",
+                    "type": "string",
+                    "maxLength": 200
                 }
             }
         },
@@ -235031,6 +235037,12 @@
                     "title": "Dataset path",
                     "type": "string",
                     "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "description": "Hub branch, tag or commit to read; send the resolved commit.",
+                    "type": "string",
+                    "maxLength": 200
                 }
             }
         },
@@ -236032,6 +236044,12 @@
                     "title": "Huggingface dataset split",
                     "type": "string",
                     "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "description": "Hub branch, tag or commit to read; send the resolved commit.",
+                    "type": "string",
+                    "maxLength": 200
                 }
             }
         },
@@ -365619,6 +365637,11 @@
                     "type": "object",
                     "x-json-value": true,
                     "description": "Any valid JSON value."
+                },
+                "ran_on_label": {
+                    "title": "Ran on label",
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },
