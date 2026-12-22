@@ -111,7 +111,9 @@ class PortCrudViewSet(ModelViewSet):
                 try:
                     sync_dataset_columns(graph, version)
                 except Exception:
-                    logger.warning("Column sync failed after port update", exc_info=True)
+                    logger.warning(
+                        "Column sync failed after port update", exc_info=True
+                    )
 
             port = (
                 self.get_queryset().using("default").filter(id=port.id).first() or port
