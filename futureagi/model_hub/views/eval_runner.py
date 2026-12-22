@@ -5573,7 +5573,7 @@ class CustomEvalTemplateCreateView(CreateAPIView):
         try:
             organization = _request_organization(request)
             if organization is None:
-                return self._gm.forbidden("Organization context is required.")
+                return self._gm.forbidden_response("Organization context is required.")
             validated_data = request.validated_data
             if (
                 EvalTemplate.objects.filter(
@@ -5695,7 +5695,7 @@ class EvalTemplateCreateView(CreateAPIView):
         try:
             organization = _request_organization(request)
             if organization is None:
-                return self._gm.forbidden("Organization context is required.")
+                return self._gm.forbidden_response("Organization context is required.")
             workspace = getattr(request, "workspace", None)
             validated_data = request.validated_data
             owner = validated_data.get("owner", OwnerChoices.USER.value)
