@@ -109,6 +109,25 @@ def _metadata_matches_any(key, values):
     return match
 
 
+# Query param: column of the log entry v2 list filters.
+V2_LIST_FILTERS = {
+    "credential_type": "credential_type",
+    "agent_id": "agent_id",
+    "run_id": "agent_run_id",
+    "step": "agent_step",
+    "policy_variant": "policy_variant",
+    "env": "agent_env",
+}
+
+
+def _error_category_q(categories):
+    """Rows in any of the categories: the column, or the metadata key that
+    rows stored before the column existed carry."""
+    return Q(error_category__in=categories) | Q(
+        metadata__error_category__in=categories
+    )
+
+
 def _apply_search(queryset, raw_query):
     """Apply request-log search semantics shared by list/search/export paths."""
     q = (raw_query or "").strip()
@@ -200,9 +219,22 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
 
         billing_modes = _parse_csv(params.get("billing_mode"))
         if billing_modes:
+            # A log entry v2 stores the mode in its column; an older row
+            # carries it only in metadata.
             queryset = queryset.filter(
-                _metadata_matches_any("billing_mode", billing_modes)
+                Q(billing_mode__in=billing_modes)
+                | _metadata_matches_any("billing_mode", billing_modes)
             )
+
+        error_categories = _parse_csv(params.get("error_category"))
+        if error_categories:
+            queryset = queryset.filter(_error_category_q(error_categories))
+
+        # Log entry v2 filters: any listed value matches.
+        for param, column in V2_LIST_FILTERS.items():
+            values = _parse_csv(params.get(param))
+            if values:
+                queryset = queryset.filter(**{f"{column}__in": values})
 
         if self._status_codes is not None:
             queryset = queryset.filter(status_code__in=self._status_codes)
@@ -473,20 +505,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 request.query_params
             )
             queryset = self.get_queryset()
-            raw_categories = request.query_params.get("error_category")
-            if raw_categories:
-                categories = [c.strip() for c in raw_categories.split(",") if c.strip()]
-                if categories:
-                    has_col = any(
-                        f.name == "error_category"
-                        for f in queryset.model._meta.get_fields()
-                    )
-                    if has_col:
-                        queryset = queryset.filter(error_category__in=categories)
-                    else:
-                        queryset = queryset.filter(
-                            metadata__error_category__in=categories
-                        )
+            # get_queryset applied the error_category filter.
             result = get_request_volume(
                 queryset,
                 period_start,
