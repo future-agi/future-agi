@@ -306,6 +306,10 @@ an empty page or exhausted cursor is not backfill-completion evidence. Pickers
 do not probe source spans, infer coverage from the oldest observation, or require
 an arrival-time index. Actual catalog read failures still return errors.
 
+Deleting a trace or span does not remove its values from the indexes, so they can
+still be suggested. A value that holds a URL is checked against the stored spans
+each time it is read, and is left out once the spans that hold it are deleted.
+
 Run the span backfill for each project over your retention window before you rely
 on the new pickers.
 
@@ -358,7 +362,13 @@ publication receipts deliberately report `consumer_visibility_verified: false`.
 Resuming with the same `--checkpoint` is safe; a checkpoint written by an older
 oldest-first build is rejected rather than resumed in the wrong direction.
 
-A fresh install needs none of this: there is no history to recover.
+A fresh install needs none of this for spans sent to the collector: there is no
+history to recover. Spans the backend stores itself, created through the REST span
+endpoints (one by one or in bulk) or sent to the Langfuse-compatible ingestion
+endpoint, do not pass through the collector, so the indexes never see them. They
+can be filtered as usual. To have their attributes suggested, run the same
+backfill for those projects, and run it again, with a new checkpoint file, for the
+time range of later spans.
 
 ### Saved tags (041, off by default)
 
