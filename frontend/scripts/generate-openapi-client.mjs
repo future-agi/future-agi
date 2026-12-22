@@ -173,7 +173,13 @@ export function normalizeSwaggerSchema(schema) {
   if (!nullable) return result;
   // Orval otherwise emits invalid `interface Name { ... } | null` for named
   // objects. An explicit union produces a type alias and preserves object shape.
-  if (result.properties || result.$ref || result.oneOf || result.anyOf) {
+  if (
+    result.properties ||
+    result.$ref ||
+    result.oneOf ||
+    result.anyOf ||
+    result.allOf
+  ) {
     const annotations = {};
     for (const key of ["default", "description", "readOnly"]) {
       if (Object.hasOwn(result, key)) {
@@ -181,7 +187,13 @@ export function normalizeSwaggerSchema(schema) {
         delete result[key];
       }
     }
-    return { ...annotations, anyOf: [result, { type: "null" }] };
+    const nonNullBranch =
+      Array.isArray(result.allOf) &&
+      result.allOf.length === 1 &&
+      Object.keys(result).length === 1
+        ? result.allOf[0]
+        : result;
+    return { ...annotations, anyOf: [nonNullBranch, { type: "null" }] };
   }
   return { ...result, nullable: true };
 }
@@ -333,6 +345,18 @@ const RUN_BUDGET_NULLABLE_REFS = {
   SimulationRunPolicyWrite: [],
   RunLimitRefusal: [],
 };
+const RL_UI_NULLABLE_REFS = {
+  RlUiAttemptDetail: ["weighted_reward"],
+  RlUiAttemptRow: ["weighted_reward"],
+  RlUiCompareRun: ["held_out"],
+  RlUiHeldOutStartRequest: ["harness"],
+  RlUiRunDetail: ["lock"],
+  RlUiRunRow: ["lock", "held_out"],
+  RlUiScenarioRow: ["most_common_failure"],
+  RlUiSupport: ["lock"],
+  RlUiWeightedReward: ["progress", "score"],
+  RlUiWorkspaceRunRow: ["active_lock", "run"],
+};
 // Existing definitions where only the listed fields should become nullable,
 // keeping the rest of each definition's schema unchanged.
 const NULLABLE_FIELDS_ONLY = {
@@ -340,6 +364,7 @@ const NULLABLE_FIELDS_ONLY = {
   HarnessJobRead: ["cost"],
   HarnessRunCreate: ["max_credits"],
   HarnessRunCreateResponse: ["max_credits"],
+  HarnessRunSubmitResponse: ["max_credits"],
   ExecuteRunTest: ["max_credits"],
   RunTestExecutionResponse: ["max_credits"],
   CallExecutionRerun: ["max_credits"],
@@ -362,6 +387,7 @@ const NULLABLE_REFS = {
   ...HARNESS_READINESS_NULLABLE_REFS,
   ...ASK_LISTING_NULLABLE_REFS,
   ...RUN_BUDGET_NULLABLE_REFS,
+  ...RL_UI_NULLABLE_REFS,
   // No nested refs; listed so a member's issue ids and a last page's next keep null.
   HarnessSuiteMember: [],
   HarnessSuiteMemberPage: [],
@@ -429,6 +455,7 @@ function hasNullableFields(name) {
     name === "AgentccAPIKeyListItem" ||
     name.startsWith("SimulationEvidence") ||
     name.startsWith("AgentFixIssue") ||
+    name.startsWith("RlUi") ||
     name in NULLABLE_REFS ||
     // A group with no root span in the window has no mean latency.
     name === "WhyAlsoMoved" ||
@@ -600,7 +627,18 @@ function normalizeManagementSpec(spec) {
             "HarnessCompareChange",
           ].includes(name)
             ? normalizeHostStatusSchema(schema)
-            : featureSchemas.has(name)
+            : featureSchemas.has(name) ||
+                name.startsWith("Live") ||
+                name.startsWith("SimulationRunGroup") ||
+                name.startsWith("RunShare") ||
+                name.startsWith("SharedRunReport") ||
+                name.startsWith("RunCost") ||
+                name.startsWith("RunResumePlan") ||
+                name.startsWith("ResumePlanTrial") ||
+                name.startsWith("RunByIdempotencyKey") ||
+                name.startsWith("RunNotCreatedError") ||
+                name === "HarnessRunPlanBlocker" ||
+                name === "HarnessRunPlanReadinessLine"
               ? normalizeSwaggerSchema(schema)
               : sharedSchema(name, withNullableFields(name, schema)),
         ]),

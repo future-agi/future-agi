@@ -251,6 +251,7 @@ def test_caller_without_a_workspace_cannot_use_another_organizations_template(
     """With no current workspace the organization's templates and the
     built-in ones are visible, never another organization's."""
     from rest_framework.test import APIClient
+    from rest_framework.views import APIView
 
     client = APIClient()
     client.force_authenticate(user=user)
@@ -259,10 +260,18 @@ def test_caller_without_a_workspace_cannot_use_another_organizations_template(
         organization=other_org_workspace.organization,
         workspace=other_org_workspace,
     )
+    original_initial = APIView.initial
 
-    response = client.post(
-        CREATE_URL, create_payload("no-workspace-copy", source.id), format="json"
-    )
+    def bind_org_without_workspace(view_self, request, *args, **kwargs):
+        request.organization = organization
+        request.workspace = None
+        request._authenticated_request_scope = (organization, None)
+        return original_initial(view_self, request, *args, **kwargs)
+
+    with patch.object(APIView, "initial", bind_org_without_workspace):
+        response = client.post(
+            CREATE_URL, create_payload("no-workspace-copy", source.id), format="json"
+        )
 
     assert_not_found(response, source)
     assert not EvalTemplate.no_workspace_objects.filter(

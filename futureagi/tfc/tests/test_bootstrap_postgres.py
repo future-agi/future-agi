@@ -34,6 +34,7 @@ def test_migrate_and_seed_postgres_runs_steps_in_entrypoint_order(monkeypatch):
         ("seed_system_evals", {}),
         ("seed_system_personas", {}),
         ("seed_ready_environments", {"lock": True}),
+        ("seed_rl_catalog", {"download_bundles": True}),
     ]
 
 
@@ -45,7 +46,11 @@ def test_migrate_and_seed_postgres_treats_createcachetable_and_ready_envs_as_non
 
     def fake_call(command, log, **options):
         seen.append((command, options))
-        if command in {"createcachetable", "seed_ready_environments"}:
+        if command in {
+            "createcachetable",
+            "seed_ready_environments",
+            "seed_rl_catalog",
+        }:
             raise RuntimeError(f"{command} warning")
 
     monkeypatch.setattr(bootstrap_postgres, "call", fake_call)
@@ -60,9 +65,11 @@ def test_migrate_and_seed_postgres_treats_createcachetable_and_ready_envs_as_non
         ("seed_system_evals", {}),
         ("seed_system_personas", {}),
         ("seed_ready_environments", {"lock": True}),
+        ("seed_rl_catalog", {"download_bundles": True}),
     ]
     assert any("createcachetable failed (continuing)" in line for line in logs)
     assert any("ready environments skipped" in line for line in logs)
+    assert any("rl catalog skipped:" in line for line in logs)
 
 
 def test_seed_ready_environments_reraises_authorization_refusal(monkeypatch):
@@ -73,6 +80,16 @@ def test_seed_ready_environments_reraises_authorization_refusal(monkeypatch):
 
     with pytest.raises(BootstrapError, match="not authorized"):
         bootstrap_postgres.seed_ready_environments(lambda _msg: None)
+
+
+def test_seed_rl_catalog_reraises_authorization_refusal(monkeypatch):
+    def fake_call(command, log, **options):
+        raise BootstrapError("not authorized")
+
+    monkeypatch.setattr(bootstrap_postgres, "call", fake_call)
+
+    with pytest.raises(BootstrapError, match="not authorized"):
+        bootstrap_postgres.seed_rl_catalog(lambda _msg: None)
 
 
 def test_migrate_and_seed_postgres_reraises_authorization_refusal(monkeypatch):

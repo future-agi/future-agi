@@ -1937,12 +1937,22 @@ ReelTabs.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
+const HOSTED_VOICE_GRAPH_HIDDEN_PROVIDERS = new Set(["retell", "vapi"]);
+
+export function isHostedVoiceProvider(voiceProvider) {
+  if (typeof voiceProvider !== "string") return false;
+  return HOSTED_VOICE_GRAPH_HIDDEN_PROVIDERS.has(
+    voiceProvider.trim().toLowerCase(),
+  );
+}
+
 function TraceEvidence({
   evidence,
   trace,
   traceId,
   workingTraceId,
   projectId,
+  hideAgentGraph = false,
   onInspectSpan,
   onClaimClick,
 }) {
@@ -1950,11 +1960,20 @@ function TraceEvidence({
   const [activeReel, setActiveReel] = useState("fail");
   const [splitView, setSplitView] = useState(false);
 
+  useEffect(() => {
+    if (hideAgentGraph && viewMode !== "breadcrumb") {
+      setViewMode("breadcrumb");
+    }
+  }, [hideAgentGraph, viewMode]);
+
+  const effectiveViewMode = hideAgentGraph ? "breadcrumb" : viewMode;
   const supportsSplit =
-    viewMode === "breadcrumb" ||
-    viewMode === "agentgraph" ||
-    viewMode === "agentpath";
-  const isGraphMode = viewMode === "agentgraph" || viewMode === "agentpath";
+    effectiveViewMode === "breadcrumb" ||
+    effectiveViewMode === "agentgraph" ||
+    effectiveViewMode === "agentpath";
+  const isGraphMode =
+    !hideAgentGraph &&
+    (effectiveViewMode === "agentgraph" || effectiveViewMode === "agentpath");
 
   const failReel = evidence.fail_reel || [];
   const passReel = evidence.pass_reel || [];
@@ -1962,7 +1981,7 @@ function TraceEvidence({
 
   const steps = activeReel === "fail" ? failReel : passReel;
   const isFailActive = activeReel === "fail";
-  const isBreadcrumb = viewMode === "breadcrumb";
+  const isBreadcrumb = effectiveViewMode === "breadcrumb";
 
   const summary = trace?.summary ?? {};
   const deep = trace?.omega_deep ?? null;
@@ -2026,7 +2045,9 @@ function TraceEvidence({
           overflowX: "auto",
         }}
       >
-        <ViewModeToggle value={viewMode} onChange={setViewMode} />
+        {!hideAgentGraph && (
+          <ViewModeToggle value={effectiveViewMode} onChange={setViewMode} />
+        )}
 
         <Box sx={{ flex: 1, minWidth: 8 }} />
 
@@ -2166,13 +2187,13 @@ function TraceEvidence({
               <TraceGraphCompare
                 failingTraceId={traceId}
                 workingTraceId={workingTraceId}
-                mode={viewMode === "agentpath" ? "path" : "graph"}
+                mode={effectiveViewMode === "agentpath" ? "path" : "graph"}
                 projectId={projectId}
               />
             ) : (
               <TraceGraphView
                 traceId={traceId}
-                mode={viewMode === "agentpath" ? "path" : "graph"}
+                mode={effectiveViewMode === "agentpath" ? "path" : "graph"}
                 projectId={projectId}
               />
             )
@@ -2299,6 +2320,7 @@ TraceEvidence.propTypes = {
   traceId: PropTypes.string,
   workingTraceId: PropTypes.string,
   projectId: PropTypes.string,
+  hideAgentGraph: PropTypes.bool,
   onInspectSpan: PropTypes.func,
   onClaimClick: PropTypes.func,
 };
@@ -2815,6 +2837,9 @@ export default function OverviewTab({
     return idx >= 0 ? idx : 0;
   }, [traces, selectedTraceId]);
   const trace = traces[traceIndex];
+  const voiceProvider =
+    currentError?.voice_provider ?? overview?.voice_provider ?? null;
+  const hideAgentGraph = isVoice && isHostedVoiceProvider(voiceProvider);
 
   // Seed store so sidebar reads the same trace the Overview shows at index 0.
   useEffect(() => {
@@ -3166,6 +3191,7 @@ export default function OverviewTab({
               traceId={trace.id}
               workingTraceId={currentError?.success_trace?.trace_id}
               projectId={currentError?.project_id}
+              hideAgentGraph={hideAgentGraph}
               onInspectSpan={openNativeTraceDrawer}
               onClaimClick={(anchorEl, phrase, prov) =>
                 setClaimPopover({ anchorEl, phrase, prov })
@@ -3289,6 +3315,7 @@ OverviewTab.propTypes = {
     project_id: PropTypes.string,
     source: PropTypes.string,
     modality: PropTypes.string,
+    voice_provider: PropTypes.string,
     description: PropTypes.string,
     users_affected: PropTypes.number,
     rca: PropTypes.shape({

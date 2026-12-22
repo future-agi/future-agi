@@ -275,6 +275,7 @@ from model_hub.services.derived_variable_service import (
     rename_derived_variables_in_run_prompter,
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
+from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
@@ -752,12 +753,7 @@ def _scoped_eval_template(request: Any, template_id: object) -> EvalTemplate | N
     template_uuid = _uuid_or_none(template_id)
     if organization is None or template_uuid is None:
         return None
-    return EvalTemplate.no_workspace_objects.filter(
-        Q(organization=organization)
-        | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
-        id=template_uuid,
-        deleted=False,
-    ).first()
+    return scoped_eval_template(organization, template_uuid)
 
 
 def _datasets_in_request_scope(request: Any, dataset_ids: list[Any]) -> bool:
@@ -11662,7 +11658,7 @@ Remember, accuracy and adherence to the specified format are crucial. Your task 
         try:
             column_id = request.data.get("column_id")
             instruction = request.data.get("instruction")
-            model = request.data.get("language_model_id", "gpt-4")
+            model = request.data.get("language_model_id", "gpt-4o")
             concurrency = request.data.get("concurrency", 5)
             new_column_name = request.data.get("new_column_name")
 
@@ -12461,6 +12457,14 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
                 )
 
             elif output_type == "run_prompt":
+                from model_hub.views.dynamic_columns import _resolve_branch_tools
+
+                try:
+                    resolved_tools = _resolve_branch_tools(
+                        config.get("tools"), row.dataset
+                    )
+                except ValueError as e:
+                    return None, {"reason": str(e)}
                 executor = RunPrompt(
                     model=config.get("model"),
                     organization_id=org_id,
@@ -12480,7 +12484,7 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
                         "response_format"
                     ),  # Default response format
                     tool_choice=config.get("tool_choice"),  # Default tool choice
-                    tools=config.get("tools"),  # Default tools
+                    tools=resolved_tools,
                     output_format=config.get("output_format"),  # Default output format
                     workspace_id=(
                         row.dataset.workspace.id if row.dataset.workspace else None

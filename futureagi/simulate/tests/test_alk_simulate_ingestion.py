@@ -8899,7 +8899,9 @@ class TestHostedRunnerActivityHelpers:
         monkeypatch.setenv("ALK_RUNNER_PYTHON", "/venv/bin/python")
         monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-current")
         monkeypatch.setenv("AGENTCC_ADMIN_TOKEN_PREVIOUS", "admin-previous")
+        monkeypatch.setenv("LIVEKIT_URL", "wss://livekit.example")
         monkeypatch.setenv("LIVEKIT_API_KEY", "lk-key")
+        monkeypatch.setenv("LIVEKIT_API_SECRET", "lk-secret")
         monkeypatch.setenv("SIM_SLOT_LEASE_STORE", "/infra/leases")
         monkeypatch.setattr(hr.asyncio, "create_subprocess_exec", fake_exec)
 
@@ -8912,7 +8914,9 @@ class TestHostedRunnerActivityHelpers:
             assert "AGENTCC_ADMIN_TOKEN" not in env
             assert "AGENTCC_ADMIN_TOKEN_PREVIOUS" not in env
             assert "ALK_SIM_SLOT_LEASE_SCRIPT" not in env
-            assert env["LIVEKIT_API_KEY"] == "lk-key"
+            assert "LIVEKIT_URL" not in env
+            assert "LIVEKIT_API_KEY" not in env
+            assert "LIVEKIT_API_SECRET" not in env
             assert env["SIM_SLOT_LEASE_STORE"] == "/infra/leases"
 
     def test_lease_helper_allowlist_pins_the_helper_specific_names(self):
@@ -8920,13 +8924,14 @@ class TestHostedRunnerActivityHelpers:
 
         # The names beyond interpreter and runtime basics are the ones the
         # lease helper (lease_sim_slot.py, in the livekit-infra repo, run via
-        # ALK_SIM_SLOT_LEASE_SCRIPT) reads from its environment. That repo is
-        # not in this tree, so the list is pinned here: a new read in the
-        # helper needs an entry in both places, and this assert fails until
+        # ALK_SIM_SLOT_LEASE_SCRIPT) actually reads from its environment. That
+        # repo is not in this tree, so the list is pinned here: a new read in
+        # the helper needs an entry in both places, and this assert fails until
         # the two agree.
-        helper_names = {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
-        helper_names.add("SIM_SLOT_LEASE_STORE")
-        helper_names.add("SIM_SLOT_LEASE_STORE_TELNYX")
+        helper_names = {
+            "SIM_SLOT_LEASE_STORE",
+            "SIM_SLOT_LEASE_STORE_TELNYX",
+        }
         extra = {
             name
             for name in hr._DID_LEASE_ENV_ALLOW_EXACT

@@ -13,7 +13,7 @@ from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 from django.conf import settings
@@ -101,6 +101,8 @@ _CSV_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
 
 # Optional caller-supplied diagnostic deadlines retain these phase hints.
 # Public reads pass no admission deadline: latency targets are not abort caps.
+# The one server cap a numbered page always carries is the candidate wall
+# below (``USER_LIST_NUMBERED_CANDIDATE_WALL_MS``), never these.
 USER_LIST_PRESENCE_TIMEOUT_MS = 8_000
 USER_LIST_QUERY_TIMEOUT_MS = 8_000
 USER_LIST_ENRICHMENT_TIMEOUT_MS = 8_000
@@ -128,6 +130,22 @@ USER_LIST_ATTRIBUTE_SEED_TIMEOUT_MS = 1_500
 # for the wall it owns on the filtered page it serves (a plain-text exact
 # filter, or a number/boolean filter that is the only item on its key).
 USER_LIST_PAGE_WALL_MS = settings.USER_LIST_PAGE_WALL_MS
+# A numbered page (also every sorted page) cannot stop early and resume, and
+# the Users view starts no request wall for it. Its whole-window statements,
+# the seeded survivor map and the candidate page, run under this dedicated
+# wall measured from the presence probe, and each asks ClickHouse to stop at
+# what is left of it (``server_execution_cap_ms``: ``max_execution_time`` with
+# ``timeout_overflow_mode=throw``). It is a runaway stop, not a latency target:
+# it is at least 60 s (120 s by default), above the 38-41 s a slow page that
+# still returns takes today, so it stops the multi-minute statements that run
+# on after the client has gone, not those pages. A stopped statement is ``ReadDeadlineExceeded``, which
+# the view answers with its sanitized 503; before, the statement read on for
+# minutes after the client had gone. Only those two statements carry it: the
+# presence probe and the page enrichment are unchanged. On a profile locked at
+# ``readonly=1`` no setting reaches ClickHouse, so the cap does not apply there.
+USER_LIST_NUMBERED_CANDIDATE_WALL_MS = int(
+    cast(Any, settings).USER_LIST_NUMBERED_CANDIDATE_WALL_MS
+)
 
 _USER_LIST_READ_SETTINGS = {
     "max_threads": 1,
@@ -862,6 +880,7 @@ class UsersListManager:
         # its shape, before any read, whether or not the window has user spans.
         query, params = builder.build_candidate_page_query()
         physical_query, physical_params = builder.build_physical_user_presence_query()
+        candidate_wall = ReadDeadline.start(USER_LIST_NUMBERED_CANDIDATE_WALL_MS)
         physical_presence = analytics.execute_ch_query(
             physical_query,
             physical_params,
@@ -886,6 +905,7 @@ class UsersListManager:
                         if deadline
                         else None
                     ),
+                    server_execution_cap_ms=candidate_wall.remaining_ms(),
                 )
                 if builder.bind_seeded_remap_pairs(pairs):
                     query, params = builder.build_candidate_page_query()
@@ -896,6 +916,7 @@ class UsersListManager:
             timeout_ms=(
                 deadline.remaining_ms(USER_LIST_QUERY_TIMEOUT_MS) if deadline else None
             ),
+            server_execution_cap_ms=candidate_wall.remaining_ms(),
             settings=_read_settings(max_result_rows=result_row_cap),
         )
         formatted = builder.format_rows(result.data)

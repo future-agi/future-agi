@@ -617,7 +617,14 @@ def apply_eval_group_to_simulate(
         raise Exception("Run test not found") from e
 
     # Imported here: the simulate services import model_hub at load time.
-    from simulate.services.harness_evals import with_hosted_call_context
+    from simulate.services.harness_evals import (
+        EvalSelectionRefused,
+        harness_artifact_level,
+        require_recording_if_mapped,
+        with_hosted_call_context,
+    )
+
+    artifact_level = harness_artifact_level(run_test.id)
 
     eval_templates = _get_eval_templates_for_group(eval_group, deselected_evals)
 
@@ -645,6 +652,10 @@ def apply_eval_group_to_simulate(
             eval_group,
             template_names_count.get(str(eval_template.id), 0),
         )
+        try:
+            require_recording_if_mapped(name, parsed_mapping, artifact_level)
+        except EvalSelectionRefused as refused:
+            raise ValueError(str(refused)) from refused
 
         simulate_eval_metrics.append(
             SimulateEvalConfig(
