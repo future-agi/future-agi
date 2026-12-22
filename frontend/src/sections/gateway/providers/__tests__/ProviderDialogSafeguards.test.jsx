@@ -19,7 +19,7 @@ vi.mock("../hooks/useGatewayConfig", () => ({
   useFetchProviderModels: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
-vi.mock("../../models/hooks/useManagedCatalog", () => ({
+vi.mock("../../models/hooks/useManagedModels", () => ({
   useManagedCatalog: () => ({ data: null }),
 }));
 
