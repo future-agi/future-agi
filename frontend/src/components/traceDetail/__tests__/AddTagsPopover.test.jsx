@@ -76,8 +76,7 @@ const addTag = async (name) => {
   await user.type(screen.getByPlaceholderText("Add tag..."), `${name}{Enter}`);
 };
 
-const tagNames = (body) =>
-  body.tags.map((item) => (typeof item === "string" ? item : item.name));
+const tagNames = (body) => body.tags.map((item) => item.name);
 
 // The Observe grids hand the popover their selection as
 // bulkItems and never pass a traceId or spanId. A one-row selection must be
@@ -113,7 +112,7 @@ describe("AddTagsPopover with a one-row selection", () => {
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     const [url, body] = patch.mock.calls[0];
     expect(url).toBe(traceTagsUrl("trace-1"));
-    expect(body.tags).toEqual(["vip", "billing", "escalate"]);
+    expect(tagNames(body)).toEqual(["vip", "billing", "escalate"]);
     expect(mocks.snackbarCalls).not.toContainEqual([
       "Failed to update tags",
       { variant: "error" },
@@ -215,7 +214,7 @@ describe("AddTagsPopover project tag suggestions", () => {
 
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(patch).toHaveBeenCalledWith(TRACE_TAGS_URL, {
-      tags: ["billing", "Production"],
+      tags: [tag("billing"), tag("Production")],
     });
     expect(
       screen.getAllByTestId("tag-chip").map((chip) => chip.textContent),
@@ -231,14 +230,14 @@ describe("AddTagsPopover project tag suggestions", () => {
 
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(patch).toHaveBeenCalledWith(TRACE_TAGS_URL, {
-      tags: ["billing", "Project Beta"],
+      tags: [tag("billing"), tag("Project Beta")],
     });
     expect(
       screen.getAllByTestId("tag-chip").map((chip) => chip.textContent),
     ).toEqual(["billing", "Project Beta"]);
   });
 
-  it("offers a stored tag object by its name and saves tag name strings", async () => {
+  it("offers a stored tag object by its name and saves it with its colour", async () => {
     const user = userEvent.setup();
     const storedColor = TAG_COLORS.find((c) => c !== hashColor("Release"));
     mocks.projectTags = [
@@ -252,7 +251,7 @@ describe("AddTagsPopover project tag suggestions", () => {
 
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(patch).toHaveBeenCalledWith(TRACE_TAGS_URL, {
-      tags: ["billing", "Release"],
+      tags: [tag("billing"), { name: "Release", color: storedColor }],
     });
   });
 
@@ -272,7 +271,7 @@ describe("AddTagsPopover project tag suggestions", () => {
     await user.keyboard("{ArrowDown}{Enter}");
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(patch).toHaveBeenLastCalledWith(TRACE_TAGS_URL, {
-      tags: ["billing", "billing-eu"],
+      tags: [tag("billing"), tag("billing-eu")],
     });
 
     // Both matches are now applied, so nothing is offered, and typing an

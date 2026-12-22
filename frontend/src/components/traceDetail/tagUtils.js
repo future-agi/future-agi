@@ -58,18 +58,3 @@ export function normalizeTags(tags) {
 export function tagName(tag) {
   return typeof tag === "string" ? tag : tag?.name || "";
 }
-
-/** Extract deduplicated tag name strings for /tracer/trace/{id}/tags/ PATCH. */
-export function traceTagNames(tags) {
-  if (!Array.isArray(tags)) return [];
-  const seen = new Set();
-  const names = [];
-  for (const tag of tags) {
-    const name = tagName(tag).trim();
-    if (name && !seen.has(name)) {
-      seen.add(name);
-      names.push(name);
-    }
-  }
-  return names;
-}
