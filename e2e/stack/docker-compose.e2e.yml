@@ -207,6 +207,8 @@ services:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       # The app and worker must share one key to decrypt OAuth credentials.
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      # Test-stack Fernet key for outbound webhook secrets/URLs (SET-E2E-019).
+      WEBHOOKS_ENCRYPTION_KEYS: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       SLACK_CLIENT_ID: e2e-client
       SLACK_CLIENT_SECRET: e2e-secret
       SLACK_OAUTH_AUTHORIZE_URL: http://localhost:28081/oauth/v2/authorize
@@ -291,6 +293,7 @@ services:
       SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      WEBHOOKS_ENCRYPTION_KEYS: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       SLACK_API_URL: http://mock-slack:8080/api
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Metric activities re-check the rollout flag at execution (see backend).
@@ -429,6 +432,7 @@ services:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       TEMPORAL_WORKER_RELOAD: "false"
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      WEBHOOKS_ENCRYPTION_KEYS: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       TEMPORAL_ALL_QUEUES: "false"
       TEMPORAL_TASK_QUEUE: simulation_runner
       TEMPORAL_EXCLUDED_QUEUES: ""
@@ -612,6 +616,7 @@ services:
       # The key the backend and workers above use, so the credentials this job
       # encrypts stay readable to them.
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      WEBHOOKS_ENCRYPTION_KEYS: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
   # Dedicated executor selection/fallback policy reuses the executor harness.
   # Its only networks are internal: no default route to real destinations.
