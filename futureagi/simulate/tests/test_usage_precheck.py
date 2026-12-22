@@ -89,6 +89,13 @@ def _run_activity(fn, activity_input):
 
 
 class TestTheHelper:
+    @pytest.fixture(autouse=True)
+    def no_connection_housekeeping(self, monkeypatch):
+        """These tests have no database access, and the real call needs it once an
+        earlier test in the same worker has left a connection open.
+        """
+        monkeypatch.setattr("django.db.close_old_connections", lambda: None)
+
     def test_the_guard_these_tests_rely_on_is_on(self):
         """Without this the activity tests below could pass with the guard off."""
 
