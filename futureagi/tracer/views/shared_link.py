@@ -408,7 +408,8 @@ def _check_shared_link_access(request, token):
     # would read cases whose reads are never counted, public link or not.
     org_api_key = getattr(request, "org_api_key", None)
     if (
-        getattr(org_api_key, "type", None) == "mcp"
+        org_api_key is not None
+        and getattr(org_api_key, "type", None) == "mcp"
         and link.organization_id != org_api_key.organization_id
     ):
         return None, _gm.forbidden_response(
