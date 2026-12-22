@@ -310,14 +310,18 @@ def recorded(project, start, end) -> dict:
 
 
 def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -> dict:
-    """Events and source states. A lane whose read runs out of budget is
-    reported unavailable and the others still answer; when at least one
-    ClickHouse lane ran and none of them answered, the budget error
-    propagates. A Postgres lane's budget error never does. A lane switched
-    off read nothing, so it neither answers nor fails."""
+    """Events, source states and the parts of a lane that were not checked.
+    A lane whose read runs out of budget is reported unavailable and the
+    others still answer; when at least one ClickHouse lane ran and none of
+    them answered, the budget error propagates. A Postgres lane's budget
+    error never does. A lane switched off read nothing, so it neither answers
+    nor fails. A lane that answered without one of its parts, whose read ran
+    out of budget, names that part in ``partial`` (the model lane's
+    ``speech``)."""
     run = run or clickhouse_rows
     start, end = whole_hours(start, end)
     claimed, unavailable, events = {}, set(), []
+    partial: set[str] = set()
     error, ran, answered = None, False, False
     for lane, collector in COLLECTORS.items():
         if kinds and lane not in kinds:
@@ -328,6 +332,10 @@ def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -
             if lane == "eval" and settings_since is not None:
                 origin, lane_events = collector(
                     project, start, end, run, settings_since=settings_since
+                )
+            elif lane == "model":
+                origin, lane_events = collector(
+                    project, start, end, run, partial=partial
                 )
             else:
                 origin, lane_events = collector(project, start, end, run)
@@ -364,4 +372,5 @@ def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -
     return {
         "sources": lanes.source_states(claimed, kinds, unavailable),
         "events": events,
+        "partial": sorted(partial),
     }

@@ -5,21 +5,41 @@ call's ``gen_ai.voice.stt.model`` and ``gen_ai.voice.tts.model``).
 A speech model is read from its own hourly ramp, the share of the voice spans
 that name it. It is never compared as an LLM model is: the comparison reads
 each trace's LLM models, which a speech model is not among. A speech read
-that cannot answer leaves the LLM models as the lane's answer.
+that cannot answer leaves the LLM models as the lane's answer, and the caller
+is told the speech part was not checked (``SPEECH_PART``).
+
+The speech read is skipped when the project's observed attribute catalog
+lists the project's keys and neither speech model key among them: no span of
+the project ever named one. A catalog that cannot answer, or holds no key of
+the project yet, says nothing, and the speech read runs.
 """
 
 import structlog
+from django.conf import settings
 
 from tracer.services.clickhouse.read_budget import (
+    ReadDeadline,
     is_clickhouse_api_read_unavailable_error,
 )
+from tracer.services.clickhouse.v2.property_catalog.reader import (
+    ObservedRead,
+    PropertyCatalogUnavailable,
+    observed_table,
+)
 from tracer.services.clickhouse.v2.query_builders.why_events import (
+    STT_MODEL,
+    TTS_MODEL,
     model_ramp_query,
     speech_ramp_query,
 )
 from tracer.services.why import lanes
 
 logger = structlog.get_logger(__name__)
+
+# The part of the lane a ``partial`` set names when its read could not answer.
+SPEECH_PART = "speech"
+# Wall-time cap for the catalog lookup that decides whether to read speech.
+CATALOG_CAP_MS = 2_000
 
 FROM_SPANS = "from span attribute model"
 FROM_STT = "from span attribute gen_ai.voice.stt.model"
@@ -61,15 +81,61 @@ def is_speech(event: dict) -> bool:
     return isinstance(diff, dict) and diff.get("part") in SPEECH
 
 
-def _speech_rows(project, start, end, run) -> list[dict]:
-    """The voice spans' hourly speech-model rows; none when the read cannot
-    answer, so the LLM models still do."""
+def speech_observed(project) -> bool | None:
+    """Whether the project's observed attribute catalog lists a speech model
+    key: False only when it lists keys of the project and neither of them.
+    None when it cannot say: the project has no workspace, the catalog
+    cannot answer, or it holds no key of the project (not filled yet)."""
+    organization_id = getattr(project, "organization_id", None)
+    workspace_id = getattr(project, "workspace_id", None)
+    if not (organization_id and workspace_id and project.pk):
+        return None
+    try:
+        reader = ObservedRead(
+            catalog_database=settings.PROPERTY_CATALOG_DATABASE,
+            deadline=ReadDeadline.start(CATALOG_CAP_MS),
+        )
+        table = observed_table(reader.database, "observed_attribute_keys")
+        sql = f"""
+SELECT count() AS keys, countIf(k.attribute_key IN %(speech_keys)s) AS speech
+FROM {table} AS k
+PREWHERE k.organization_id = %(organization_id)s
+  AND k.workspace_id = %(workspace_id)s AND k.project_id = %(project_id)s
+"""  # noqa: S608 - the table name is validated; values are bound
+        rows = reader.execute(
+            sql,
+            {
+                "organization_id": str(organization_id),
+                "workspace_id": str(workspace_id),
+                "project_id": str(project.pk),
+                "speech_keys": (STT_MODEL, TTS_MODEL),
+            },
+            1,
+        )
+    except (PropertyCatalogUnavailable, ValueError):
+        logger.info("why_speech_catalog_unavailable", project_id=str(project.pk))
+        return None
+    if not rows or not rows[0].get("keys"):
+        return None
+    return bool(rows[0].get("speech"))
+
+
+def _speech_rows(project, start, end, run, partial=None) -> list[dict]:
+    """The voice spans' hourly speech-model rows. None are read when the
+    catalog shows the project never sent a speech model. When the read
+    cannot answer there are none either, so the LLM models still do, and
+    ``partial`` (a set) gets ``SPEECH_PART``: the speech models were not
+    checked."""
+    if speech_observed(project) is False:
+        return []
     try:
         rows: list[dict] = run(*speech_ramp_query(project.id, start, end))
     except Exception as exc:
         if not is_clickhouse_api_read_unavailable_error(exc):
             raise
         logger.info("why_speech_ramp_unavailable", project_id=str(project.id))
+        if partial is not None:
+            partial.add(SPEECH_PART)
         return []
     return rows or []
 
@@ -94,9 +160,10 @@ def _speech_events(rows, start) -> tuple[str, list[dict]]:
     return origin, found
 
 
-def collect(project, start, end, run) -> tuple[str, list[dict]]:
+def collect(project, start, end, run, *, partial=None) -> tuple[str, list[dict]]:
     """The lane's origin ("" when neither an LLM span names a model nor a
-    voice span a speech model) and its events.
+    voice span a speech model) and its events. ``partial``, a set when
+    given, gets ``SPEECH_PART`` when the speech models could not be read.
 
     The ramps read from ``lanes.LOOKBACK`` before ``start``, so a model that
     already served then is not reported as new.
@@ -109,7 +176,7 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
             lanes.event("model", key, first, key, FROM_SPANS, key, ramp)
             for key, first, ramp in lanes.appeared(rows, _key, start)
         ]
-    speech = _speech_rows(project, start - lanes.LOOKBACK, end, run)
+    speech = _speech_rows(project, start - lanes.LOOKBACK, end, run, partial)
     speech_origin, speech_events = _speech_events(speech, start)
     if speech_events or speech_origin:
         origin = origin or speech_origin

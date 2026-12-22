@@ -86,6 +86,7 @@ import {
   countLine,
   eventRoles,
   noEffectChanges,
+  partialNote,
   sparkModel,
   unnamedChanges,
   useRecentChanges,
@@ -1088,6 +1089,26 @@ function CapNote() {
   );
 }
 
+// The week's changes were read without a part of a lane whose read was too
+// big ("Speech changes not checked: too much data"), so the list may lack
+// changes there.
+function PartialNote({ parts }) {
+  const note = partialNote(parts);
+  if (!note) return null;
+  return (
+    <Typography
+      variant="s3"
+      component="p"
+      data-testid="why-list-partial"
+      sx={{ m: 0, mb: 2, color: "text.tertiary" }}
+    >
+      {note}
+    </Typography>
+  );
+}
+
+PartialNote.propTypes = { parts: PropTypes.arrayOf(PropTypes.string) };
+
 export default function WhyListPage() {
   const { observeId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1322,7 +1343,12 @@ export default function WhyListPage() {
     />
   );
 
-  const stale = query.isError ? <StaleNote onRetry={retry} /> : null;
+  const stale = (
+    <>
+      {query.isError ? <StaleNote onRetry={retry} /> : null}
+      <PartialNote parts={recent.partial} />
+    </>
+  );
   const sizeOf = (group) => {
     if (group === GROUP.UNEXPLAINED) return unnamed.length;
     if (group === GROUP.NO_EFFECT) return noEffect.length;

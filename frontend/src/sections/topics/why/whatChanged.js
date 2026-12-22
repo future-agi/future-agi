@@ -118,23 +118,62 @@ const LAST = Number.MAX_SAFE_INTEGER;
  * instead of the render.
  */
 export async function fetchRecentChanges(projectId, range, signal) {
+  return (await fetchRecentRead(projectId, range, signal)).events;
+}
+
+// The parts of a lane the events read can leave unchecked when their read
+// was too big, and how the page names each one.
+export const PARTIAL_WORDS = { speech: "Speech" };
+
+/**
+ * The parts of a lane an events read answered without (its `partial`), as
+ * the page names them: ["Speech"]. Unknown parts are left out.
+ */
+export function partialParts(result) {
+  const partial = result?.partial;
+  if (!Array.isArray(partial)) return [];
+  return partial
+    .filter((part) => Object.hasOwn(PARTIAL_WORDS, part))
+    .map((part) => PARTIAL_WORDS[part]);
+}
+
+/**
+ * The note for a read that left parts unchecked: "Speech changes not
+ * checked: too much data". Null when every part was checked.
+ */
+export function partialNote(parts) {
+  if (!Array.isArray(parts) || parts.length === 0) return null;
+  const named = parts.join(" and ");
+  return `${named} changes not checked: too much data`;
+}
+
+/**
+ * `{ events, partial }`: the change events as fetchRecentChanges reads
+ * them, and the parts of a lane the read left unchecked (partialParts).
+ */
+export async function fetchRecentRead(projectId, range, signal) {
   const response = await axios.get(apiPath("/tracer/why/events/"), {
     params: { project_id: projectId, start: range.start, end: range.end },
     signal,
   });
-  const sources = response?.data?.result?.sources;
+  const result = response?.data?.result;
+  const partial = partialParts(result);
+  const sources = result?.sources;
   if (
     Array.isArray(sources) &&
     sources.some((source) => source?.state === "unavailable")
   ) {
-    return null;
+    return { events: null, partial };
   }
-  const events = response?.data?.result?.events;
+  const events = result?.events;
   // An answer with no list says nothing about the week: not known, not none.
-  if (!Array.isArray(events)) return null;
-  return events
-    .filter(hasId)
-    .sort((a, b) => (timeOf(a.at) ?? LAST) - (timeOf(b.at) ?? LAST));
+  if (!Array.isArray(events)) return { events: null, partial };
+  return {
+    events: events
+      .filter(hasId)
+      .sort((a, b) => (timeOf(a.at) ?? LAST) - (timeOf(b.at) ?? LAST)),
+    partial,
+  };
 }
 
 /**
@@ -142,7 +181,9 @@ export async function fetchRecentChanges(projectId, range, signal) {
  * events when they are not to be shown (not read, still reading, the read
  * failed, or a source could not be read). Null events once the read is done
  * mean whether there were changes is not known. `loading` is true while
- * they are being read, so a count of them is not given early.
+ * they are being read, so a count of them is not given early. `partial`
+ * names the parts of a lane the read left unchecked (partialParts), [] when
+ * none or not read.
  */
 export function useRecentChanges(projectId, { enabled = true } = {}) {
   const on = enabled && Boolean(projectId);
@@ -150,7 +191,7 @@ export function useRecentChanges(projectId, { enabled = true } = {}) {
   const query = useQuery({
     queryKey: recentChangeKeys.list(projectId, range.end),
     queryFn: ({ signal }) =>
-      fetchRecentChanges(projectId, readRange(range), signal),
+      fetchRecentRead(projectId, readRange(range), signal),
     enabled: on,
     staleTime: CHANGE_COUNT_STALE_MS,
     refetchOnWindowFocus: false,
@@ -160,9 +201,12 @@ export function useRecentChanges(projectId, { enabled = true } = {}) {
     // The page leaves the changes out itself: no toast.
     meta: { errorHandled: true },
   });
-  const read = on && query.status === "success" && Array.isArray(query.data);
+  const done = on && query.status === "success";
+  const events = done ? query.data?.events : null;
+  const partial = done ? query.data?.partial : null;
   return {
-    events: read ? query.data : null,
+    events: Array.isArray(events) ? events : null,
+    partial: Array.isArray(partial) ? partial : [],
     range,
     loading: on && query.status === "pending",
   };

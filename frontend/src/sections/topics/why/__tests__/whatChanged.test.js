@@ -19,9 +19,12 @@ import {
   countLine,
   eventRoles,
   fetchRecentChanges,
+  fetchRecentRead,
   movedCount,
   noEffectChanges,
   occurrenceOf,
+  partialNote,
+  partialParts,
   readRange,
   roleOf,
   sparkModel,
@@ -202,6 +205,47 @@ describe("fetchRecentChanges", () => {
       /not in generated contract/,
     );
     expect(axios.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("fetchRecentRead", () => {
+  it("names the parts of a lane the read left unchecked", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: {
+        result: {
+          sources: [{ source: "model", state: "connected" }],
+          events: [event("a", "model", "2026-11-25T00:00:00Z")],
+          partial: ["speech"],
+        },
+      },
+    });
+    const read = await fetchRecentRead("p1", RANGE);
+    expect(read.events.map((e) => e.id)).toEqual(["a"]);
+    expect(read.partial).toEqual(["Speech"]);
+    // The events alone read the same changes.
+    await expect(fetchRecentChanges("p1", RANGE)).resolves.toHaveLength(1);
+  });
+
+  it("names none for an answer without the field or with unknown parts", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { events: [], partial: ["voice-mail"] } },
+    });
+    await expect(fetchRecentRead("p1", RANGE)).resolves.toEqual({
+      events: [],
+      partial: [],
+    });
+    expect(partialParts({ events: [] })).toEqual([]);
+    expect(partialParts(null)).toEqual([]);
+  });
+});
+
+describe("partialNote", () => {
+  it("says which changes were not checked and why", () => {
+    expect(partialNote(["Speech"])).toBe(
+      "Speech changes not checked: too much data",
+    );
+    expect(partialNote([])).toBeNull();
+    expect(partialNote(undefined)).toBeNull();
   });
 });
 

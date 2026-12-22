@@ -519,6 +519,119 @@ def test_a_speech_read_over_budget_leaves_the_llm_models():
     assert [e["label"] for e in found] == ["anthropic/claude-x"]
 
 
+def test_a_speech_read_over_budget_is_reported_partial_not_dropped():
+    rows = [mrow(H0, "gpt-4o", "openai", 10), mrow(H1, "claude-x", "anthropic", 4)]
+
+    def run(query, params):
+        if "stt_model" in params:
+            raise ReadDeadlineExceeded("speech read")
+        return rows
+
+    partial: set[str] = set()
+    model.collect(Project(), *window(), run, partial=partial)
+    assert partial == {model.SPEECH_PART}
+    # The events read answers with the LLM models, the lane connected, and
+    # names the speech part it could not check.
+    result = events.collect(Project(), *window(), kinds={"model"}, run=run)
+    assert result["partial"] == ["speech"]
+    assert [row["state"] for row in result["sources"]] == [lanes.CONNECTED]
+    assert [event["label"] for event in result["events"]] == ["anthropic/claude-x"]
+    # A speech read that answers leaves nothing partial.
+    whole = events.collect(Project(), *window(), kinds={"model"}, run=lambda *_: rows)
+    assert whole["partial"] == []
+
+
+class Catalog:
+    """Stands in for the observed catalog read: answers ``rows`` or raises
+    ``error``, and keeps what it was asked."""
+
+    asked: list = []
+    rows: list = []
+    error: Exception | None = None
+
+    def __init__(self, executor=None, *, catalog_database, deadline=None):
+        self.database = catalog_database
+
+    def execute(self, sql, params, limit):
+        Catalog.asked.append((sql, params, limit))
+        if Catalog.error is not None:
+            raise Catalog.error
+        return Catalog.rows
+
+
+@pytest.fixture
+def catalog(monkeypatch):
+    monkeypatch.setattr(model, "ObservedRead", Catalog)
+    Catalog.asked, Catalog.rows, Catalog.error = [], [], None
+    return Catalog
+
+
+def scoped_project():
+    return Project(id=uuid4(), organization_id=uuid4(), workspace_id=uuid4())
+
+
+def test_the_speech_read_is_skipped_when_the_catalog_lists_no_speech_model(
+    catalog,
+):
+    project = scoped_project()
+    catalog.rows = [{"keys": 40, "speech": 0}]
+    reads = []
+
+    def run(query, params):
+        reads.append(params)
+        return [mrow(H0, "gpt-4o", "openai", 10)]
+
+    partial: set[str] = set()
+    origin, _ = model.collect(project, *window(), run, partial=partial)
+    assert origin == model.FROM_SPANS
+    # Only the LLM models' read ran, and nothing is partial: the project
+    # never sent a speech model.
+    assert ["stt_model" in params for params in reads] == [False]
+    assert partial == set()
+    (sql_text, params, limit) = catalog.asked[0]
+    assert params == {
+        "organization_id": str(project.organization_id),
+        "workspace_id": str(project.workspace_id),
+        "project_id": str(project.pk),
+        "speech_keys": (sql.STT_MODEL, sql.TTS_MODEL),
+    }
+    assert "observed_attribute_keys" in sql_text and limit == 1
+
+
+@pytest.mark.parametrize(
+    "rows, expected",
+    [
+        ([{"keys": 40, "speech": 1}], True),
+        ([{"keys": 40, "speech": 0}], False),
+        # The catalog holds no key of the project yet: it says nothing.
+        ([{"keys": 0, "speech": 0}], None),
+        ([], None),
+    ],
+)
+def test_the_catalog_says_whether_a_project_sent_a_speech_model(
+    catalog, rows, expected
+):
+    catalog.rows = rows
+    assert model.speech_observed(scoped_project()) is expected
+
+
+def test_the_speech_read_runs_when_the_catalog_cannot_say(catalog):
+    from tracer.services.clickhouse.v2.property_catalog.reader import (
+        PropertyCatalogUnavailable,
+    )
+
+    catalog.error = PropertyCatalogUnavailable("query_failed")
+    project = scoped_project()
+    assert model.speech_observed(project) is None
+    speech = [srow(EARLIER, 5, tts="aura-2"), srow(H1, 5, tts="aura-2")]
+    origin, _ = model.collect(project, *window(), speech_reads([], speech))
+    assert origin == model.FROM_TTS
+    # A project with no workspace is not looked up at all.
+    catalog.asked.clear()
+    assert model.speech_observed(Project(id=uuid4(), organization_id=uuid4())) is None
+    assert catalog.asked == []
+
+
 def test_the_speech_read_is_bounded_and_binds_its_attribute_names():
     start = datetime(2026, 11, 1, tzinfo=UTC)
     query, params = sql.speech_ramp_query("p1", start, start + timedelta(days=7))
@@ -889,6 +1002,7 @@ def test_events_api_needs_insights_and_a_project_in_scope(
     ok = auth_client.get(EVENTS, query)
     assert ok.status_code == status.HTTP_200_OK, ok.content
     assert len(ok.json()["result"]["sources"]) == 8
+    assert ok.json()["result"]["partial"] == []
 
     elsewhere_org = Organization.objects.create(name="Elsewhere")
     for org in (organization, elsewhere_org):
@@ -917,6 +1031,29 @@ def test_events_api_needs_insights_and_a_project_in_scope(
     assert b"read_budget_exceeded" in over.content
     assert b"cannot be read right now" in over.content
     assert b"shorter" not in over.content
+
+
+@pytest.mark.django_db
+def test_events_api_says_the_speech_models_were_not_checked(
+    auth_client, observe_project, licensed, monkeypatch
+):
+    def run(query, params):
+        if "stt_model" in params:
+            raise ReadDeadlineExceeded("speech read")
+        return []
+
+    monkeypatch.setattr(events, "clickhouse_rows", run)
+    monkeypatch.setattr(model, "speech_observed", lambda _project: None)
+    start, end = window()
+    query = {
+        "project_id": str(observe_project.id),
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+    }
+    response = auth_client.get(EVENTS, query)
+    # Still an answer, never a silent drop: the speech part is named.
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["partial"] == ["speech"]
 
 
 @pytest.mark.django_db

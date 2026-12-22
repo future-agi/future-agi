@@ -894,6 +894,36 @@ describe("What changed this week", () => {
     server.events = EVENTS;
   });
 
+  it("says the speech changes were not checked when their read was too big", async () => {
+    const base = vi.mocked(axios.get).getMockImplementation();
+    vi.mocked(axios.get).mockImplementation(async (url, options) => {
+      const reply = await base(url, options);
+      if (url !== EVENTS_PATH) return reply;
+      const result = { ...reply.data.result, partial: ["speech"] };
+      return { data: { ...reply.data, result } };
+    });
+    renderPage();
+    expect(await screen.findByTestId("why-list-partial")).toHaveTextContent(
+      /^Speech changes not checked: too much data$/,
+    );
+    // The changes it could read are still listed and counted.
+    await waitFor(() =>
+      expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+        /^4 changes · /,
+      ),
+    );
+  });
+
+  it("adds no note when every part of every lane was checked", async () => {
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+        /^4 changes · /,
+      ),
+    );
+    expect(screen.queryByTestId("why-list-partial")).toBeNull();
+  });
+
   it("says what each card is in its title's tooltip", async () => {
     renderPage();
     const title = await screen.findByRole("heading", {
