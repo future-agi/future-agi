@@ -196,12 +196,19 @@ def test_a_draft_above_the_active_version_loses_the_old_key(
     moved = _save(auth_client, agent, websocket_url=MOVED_URL, api_key=TYPED_KEY)
 
     assert moved.status_code == 200, moved.content
-    # The save writes to the active version; a run reads the newest one.
+    # The save writes the new key to the active version and clears the draft
+    # above it; an unpinned run reads the active version (with only the newly
+    # typed key), and a run pinned to the draft carries no secret at all.
     assert _key(active_row.pk) == TYPED_KEY
     assert _key(draft_row.pk) == ""
     agent.refresh_from_db()
     assert agent.latest_version == draft
-    assert _build_target(agent)["secret_refs"] == {}
+    active_target = _build_target(agent)
+    assert active_target["config"]["url"] == MOVED_URL
+    assert active_target["secret_refs"]["api_key"]["credential_id"] == str(
+        active_row.pk
+    )
+    assert _build_target(agent, agent_version=draft)["secret_refs"] == {}
 
 
 # ---------------------------------------------------------------------------

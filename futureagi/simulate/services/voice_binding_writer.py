@@ -886,6 +886,18 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
         )
     if version is not None:
         plan.apply(version)
+        if plan.successor is None:
+            snapshot = dict(version.configuration_snapshot or {})
+            changed_snapshot = False
+            for snap_key in ("provider", "agent_type", "websocket_url"):
+                if snap_key in values:
+                    new_val = getattr(agent, snap_key, "")
+                    if snapshot.get(snap_key) != new_val:
+                        snapshot[snap_key] = new_val
+                        changed_snapshot = True
+            if changed_snapshot:
+                version.configuration_snapshot = snapshot
+                version.save(update_fields=["configuration_snapshot", "updated_at"])
     # An in-place edit of the version's provider row (LiveKit settings, the
     # Vapi public key) changes no column of the definition, so the caller never
     # saved it; the agents list orders by when it was last used.

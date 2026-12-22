@@ -444,4 +444,13 @@ class AgentVersion(BaseModel):
                 providers=(previous_provider, agent.provider),
                 keep_definition_key=False,
             )
+            if not getattr(self, "_restored_version", None):
+                active = agent.active_version or agent.latest_version
+                if active is not None:
+                    active_snapshot = dict(active.configuration_snapshot or {})
+                    active_snapshot["provider"] = agent.provider
+                    active_snapshot["agent_type"] = agent.agent_type
+                    active_snapshot["websocket_url"] = agent.websocket_url or ""
+                    active.configuration_snapshot = active_snapshot
+                    active.save(update_fields=["configuration_snapshot", "updated_at"])
         return agent

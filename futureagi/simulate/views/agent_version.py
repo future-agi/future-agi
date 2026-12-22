@@ -508,8 +508,6 @@ class RestoreAgentVersionView(APIView):
             return _error_response(
                 error.message, status.HTTP_400_BAD_REQUEST, code=error.code
             )
-        except ValueError as e:
-            return _error_response(str(e), status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return unexpected_error_response(AgentOperation.RESTORE_VERSION, e)
 

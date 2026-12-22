@@ -719,8 +719,13 @@ def _chat_target_credentials(agent_definition, agent_version=None):
     agent_type = _chat_field("agent_type").lower()
     if provider != "others" or agent_type != "text":
         return None
+    latest_snap = getattr(latest_version, "configuration_snapshot", None)
+    latest_has_url = isinstance(latest_snap, dict) and bool(
+        str(latest_snap.get("websocket_url") or "").strip()
+    )
     endpoint_url = _chat_field(
-        "websocket_url", allow_definition_fallback=is_latest_version or legacy
+        "websocket_url",
+        allow_definition_fallback=is_latest_version or legacy or not latest_has_url,
     )
     if not endpoint_url.startswith(("http://", "https://")):
         return None
