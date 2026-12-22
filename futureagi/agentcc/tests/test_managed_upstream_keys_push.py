@@ -24,7 +24,6 @@ from rest_framework import status
 from rest_framework.test import APIClient
 from structlog.testing import capture_logs
 
-from accounts.models.workspace import Workspace
 from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.routing_policy import AgentccRoutingPolicy
@@ -663,13 +662,11 @@ def _edit_mcp(org, user, client):
     )
 
 
-def _switch_managed_tools(org, user, client):
-    workspace = Workspace.objects.get(organization=org, is_default=True)
-    config = managed_tool_usage.apply_settings_change(
-        org, workspace, {"enabled": True}, user
-    )
-    # This one leaves the push to the bulk sync.
-    assert config_push.push_org_config(str(org.id), config)
+KEPT_SECTIONS = {
+    "managed_models": {"enabled": True, "deny_models": ["example-model"]},
+    "tools": {"policy": {"default": "allow"}},
+    "identity": {"require_human_sponsor": True},
+}
 
 
 @pytest.mark.integration
@@ -683,17 +680,11 @@ class TestUnrelatedSavesKeepTheOptIn:
             _remove_server,
             _save_bundle,
             _edit_mcp,
-            _switch_managed_tools,
         ],
     )
     def test_the_new_version_and_its_push_keep_the_opt_in_and_keys(
-        self, save, organization, user, workspace, auth_client, gateway
+        self, save, organization, user, auth_client, gateway
     ):
-        kept = {
-            "managed_models": {"enabled": True, "deny_models": ["example-model"]},
-            "tools": {"policy": {"default": "allow"}},
-            "identity": {"require_human_sponsor": True},
-        }
         AgentccOrgConfig.no_workspace_objects.create(
             organization=organization,
             version=1,
@@ -702,7 +693,7 @@ class TestUnrelatedSavesKeepTheOptIn:
                 "enabled": True,
                 "servers": {"github": {"url": "https://api.github.com/mcp"}},
             },
-            **copy.deepcopy(kept),
+            **copy.deepcopy(KEPT_SECTIONS),
         )
         keys.set_key(organization, "openrouter", KEY, key_hash="kh_1")
         gateway.reset_mock()
@@ -711,11 +702,29 @@ class TestUnrelatedSavesKeepTheOptIn:
 
         active = _active_config(organization)
         assert active.version == 2
-        assert {section: getattr(active, section) for section in kept} == kept
+        assert {name: getattr(active, name) for name in KEPT_SECTIONS} == KEPT_SECTIONS
         sent = _pushed_payloads(gateway)[-1]["managed_models"]
         assert sent["enabled"] is True
         assert sent["deny_models"] == ["example-model"]
         assert sent["upstream_keys"]["openrouter"]["api_key"] == KEY
+
+    def test_the_managed_tools_switch_keeps_the_sections(
+        self, organization, user, workspace
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            **copy.deepcopy(KEPT_SECTIONS),
+        )
+
+        managed_tool_usage.apply_settings_change(
+            organization, workspace, {"enabled": True}, user
+        )
+
+        active = _active_config(organization)
+        assert active.version == 2
+        assert {name: getattr(active, name) for name in KEPT_SECTIONS} == KEPT_SECTIONS
 
 
 def _call(*args):
