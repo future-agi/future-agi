@@ -29,7 +29,6 @@ import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2"
 import { statusColors } from "src/utils/runStatus";
 import { seriesColor } from "src/theme/data-colors";
 import { useErrorFeedOverview } from "src/api/errorFeed/error-feed";
-import { useVoiceCallDetail } from "src/sections/agents/helper";
 import { useIssueTraceDetail } from "../useIssueTraceDetail";
 import { useSharedIssue } from "../sharedIssueContext";
 import EvalIOPanel from "./EvalIOPanel";
@@ -1940,18 +1939,11 @@ ReelTabs.propTypes = {
 
 const HOSTED_VOICE_GRAPH_HIDDEN_PROVIDERS = new Set(["retell", "vapi"]);
 
-export function isHostedVoiceProvider(voiceCallData, trace, currentError) {
-  const candidates = [
-    voiceCallData?.provider,
-    voiceCallData?.observation_span?.[0]?.provider,
-    trace?.provider,
-    currentError?.provider,
-    currentError?.voice_provider,
-  ];
-  return candidates.some((candidate) => {
-    if (typeof candidate !== "string") return false;
-    return HOSTED_VOICE_GRAPH_HIDDEN_PROVIDERS.has(candidate.trim().toLowerCase());
-  });
+export function isHostedVoiceProvider(voiceProvider) {
+  if (typeof voiceProvider !== "string") return false;
+  return HOSTED_VOICE_GRAPH_HIDDEN_PROVIDERS.has(
+    voiceProvider.trim().toLowerCase(),
+  );
 }
 
 function TraceEvidence({
@@ -2845,16 +2837,9 @@ export default function OverviewTab({
     return idx >= 0 ? idx : 0;
   }, [traces, selectedTraceId]);
   const trace = traces[traceIndex];
-  const { data: voiceCallData } = useVoiceCallDetail(trace?.id, {
-    enabled:
-      isVoice &&
-      !shared &&
-      currentError?.source !== "eval" &&
-      Boolean(trace?.id),
-    projectId: currentError?.project_id,
-  });
-  const hideAgentGraph =
-    isVoice && isHostedVoiceProvider(voiceCallData, trace, currentError);
+  const voiceProvider =
+    currentError?.voice_provider ?? overview?.voice_provider ?? null;
+  const hideAgentGraph = isVoice && isHostedVoiceProvider(voiceProvider);
 
   // Seed store so sidebar reads the same trace the Overview shows at index 0.
   useEffect(() => {
@@ -3330,6 +3315,7 @@ OverviewTab.propTypes = {
     project_id: PropTypes.string,
     source: PropTypes.string,
     modality: PropTypes.string,
+    voice_provider: PropTypes.string,
     description: PropTypes.string,
     users_affected: PropTypes.number,
     rca: PropTypes.shape({
