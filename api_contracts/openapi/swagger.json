@@ -9736,8 +9736,8 @@
         "/agent-playground/node-templates/": {
             "get": {
                 "operationId": "agent-playground_node-templates_list",
-                "summary": "List all node templates.",
-                "description": "Returns lightweight representation: id, name, display_name, description, icon, categories.",
+                "summary": "List all node templates, disabled ones included.",
+                "description": "Each entry carries the builder contract (presentation, form, ports,\navailability) from the code registry, ordered by palette_order, then\ndisplay_name.",
                 "parameters": [
                     {
                         "name": "page",
@@ -9758,32 +9758,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/NodeTemplateList"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/NodeTemplateListResponse"
                         }
                     },
                     "400": {
@@ -9862,6 +9837,68 @@
             "parameters": [
                 {
                     "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agent-playground/node-templates/{name}/derive-ports/": {
+            "post": {
+                "operationId": "agent-playground_node-templates_derive-ports_create",
+                "summary": "POST /agent-playground/node-templates/{name}/derive-ports/",
+                "description": "Preview the ports a config would give a node of this template. Stateless:\ntakes no node, graph or version ids and writes nothing.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DerivePortsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DerivePortsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agent-playground"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "name",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -16031,7 +16068,8 @@
         "/agentcc/guardrail-feedback/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_list",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "page",
@@ -16093,7 +16131,8 @@
             },
             "post": {
                 "operationId": "agentcc_guardrail-feedback_create",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16192,7 +16231,8 @@
         "/agentcc/guardrail-feedback/{id}/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_read",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -16214,7 +16254,8 @@
             },
             "put": {
                 "operationId": "agentcc_guardrail-feedback_update",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16245,7 +16286,8 @@
             },
             "patch": {
                 "operationId": "agentcc_guardrail-feedback_partial_update",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16276,7 +16318,8 @@
             },
             "delete": {
                 "operationId": "agentcc_guardrail-feedback_delete",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [],
                 "responses": {
                     "204": {
@@ -22109,6 +22152,62 @@
                         "type": "string"
                     },
                     {
+                        "name": "error_category",
+                        "in": "query",
+                        "description": "Comma-separated error categories (denied, budget, rate_limit, provider).",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "credential_type",
+                        "in": "query",
+                        "description": "Comma-separated credential types (managed, byok).",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "agent_id",
+                        "in": "query",
+                        "description": "Comma-separated agent ids.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "description": "Comma-separated agent run ids.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "step",
+                        "in": "query",
+                        "description": "Comma-separated agent steps.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "policy_variant",
+                        "in": "query",
+                        "description": "Comma-separated routing policy variants (stable, candidate).",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "env",
+                        "in": "query",
+                        "description": "Comma-separated agent environments.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
                         "name": "request_id",
                         "in": "query",
                         "required": false,
@@ -22656,6 +22755,62 @@
                         "type": "string"
                     },
                     {
+                        "name": "error_category",
+                        "in": "query",
+                        "description": "Comma-separated error categories to count, as in the Errors view.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "credential_type",
+                        "in": "query",
+                        "description": "Comma-separated credential types (managed, byok).",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "agent_id",
+                        "in": "query",
+                        "description": "Comma-separated agent ids.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "description": "Comma-separated agent run ids.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "step",
+                        "in": "query",
+                        "description": "Comma-separated agent steps.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "policy_variant",
+                        "in": "query",
+                        "description": "Comma-separated routing policy variants (stable, candidate).",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "env",
+                        "in": "query",
+                        "description": "Comma-separated agent environments.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
                         "name": "request_id",
                         "in": "query",
                         "required": false,
@@ -22784,14 +22939,6 @@
                     {
                         "name": "ordering",
                         "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    {
-                        "name": "error_category",
-                        "in": "query",
-                        "description": "Comma-separated error categories to count, as in the Errors view.",
                         "required": false,
                         "type": "string",
                         "minLength": 1
@@ -28011,6 +28158,61 @@
                     "type": "string"
                 }
             ]
+        },
+        "/integrations/destinations/": {
+            "get": {
+                "operationId": "integrations_destinations_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "kind",
+                        "in": "query",
+                        "description": "Only this kind, e.g. webhook or slack",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 50,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DestinationsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/IntegrationErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/IntegrationErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/IntegrationErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "integrations"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
         },
         "/integrations/github/install/": {
             "post": {
@@ -68157,15 +68359,45 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/PromptTemplate"
+                            "$ref": "#/definitions/PromptCreateDraftRequest"
                         }
                     }
                 ],
                 "responses": {
-                    "201": {
+                    "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/PromptTemplate"
+                            "$ref": "#/definitions/PromptCreateDraftResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
                         }
                     },
                     "default": {
@@ -68177,7 +68409,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -71357,6 +71591,139 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/BulkCreateScoresResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/scores/feedback-token/": {
+            "post": {
+                "operationId": "model-hub_scores_feedback_token",
+                "summary": "Mint a write-only, single-use capability for a trace/span feedback key.",
+                "description": "Keys reuse an unambiguous project label by name. New keys get a numeric\nlabel (ratings/thumbs can be numbers); structured values remain JSON.\nNeither the API key nor any trace content is included in the token.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/FeedbackToken"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FeedbackTokenResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/scores/feedback/": {
+            "post": {
+                "operationId": "model-hub_scores_feedback",
+                "description": "Accept only the signed capability; never return source or score data.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SubmitFeedback"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FeedbackAcceptedResponse"
                         }
                     },
                     "400": {
@@ -147215,7 +147582,8 @@
                             "human",
                             "api",
                             "auto",
-                            "imported"
+                            "imported",
+                            "end_user"
                         ]
                     },
                     {
@@ -149180,7 +149548,8 @@
                             "human",
                             "api",
                             "auto",
-                            "imported"
+                            "imported",
+                            "end_user"
                         ]
                     },
                     {
@@ -179971,6 +180340,12 @@
                     "readOnly": true,
                     "minLength": 1
                 },
+                "port_display_name": {
+                    "title": "Port display name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
                 "port_direction": {
                     "title": "Port direction",
                     "type": "string",
@@ -180022,6 +180397,13 @@
                     "type": "string",
                     "readOnly": true,
                     "minLength": 1
+                },
+                "node_template_name": {
+                    "title": "Node template name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "status": {
                     "title": "Status",
@@ -180951,6 +181333,11 @@
                     "type": "object",
                     "default": {}
                 },
+                "config": {
+                    "title": "Config",
+                    "type": "object",
+                    "default": {}
+                },
                 "source_node_id": {
                     "title": "Source node id",
                     "type": "string",
@@ -180959,11 +181346,6 @@
                 },
                 "prompt_template": {
                     "$ref": "#/definitions/PromptTemplateData"
-                },
-                "config": {
-                    "title": "Config",
-                    "type": "object",
-                    "default": {}
                 },
                 "ports": {
                     "type": "array",
@@ -181154,13 +181536,13 @@
                     "title": "Position",
                     "type": "object"
                 },
-                "prompt_template": {
-                    "$ref": "#/definitions/PromptTemplateData"
-                },
                 "config": {
                     "title": "Config",
                     "type": "object",
                     "x-nullable": true
+                },
+                "prompt_template": {
+                    "$ref": "#/definitions/PromptTemplateData"
                 },
                 "ref_graph_version_id": {
                     "title": "Ref graph version id",
@@ -181271,6 +181653,110 @@
                 }
             }
         },
+        "NodeTemplatePresentation": {
+            "required": [
+                "icon",
+                "color",
+                "palette_order",
+                "output_handles",
+                "port_label",
+                "run_output"
+            ],
+            "type": "object",
+            "properties": {
+                "icon": {
+                    "title": "Icon",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "color": {
+                    "title": "Color",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "palette_order": {
+                    "title": "Palette order",
+                    "type": "integer"
+                },
+                "output_handles": {
+                    "title": "Output handles",
+                    "type": "string",
+                    "enum": [
+                        "single",
+                        "per_port"
+                    ]
+                },
+                "port_label": {
+                    "title": "Port label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "run_output": {
+                    "title": "Run output",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "NodeTemplateForm": {
+            "required": [
+                "config_schema",
+                "ui_schema",
+                "default_config"
+            ],
+            "type": "object",
+            "properties": {
+                "config_schema": {
+                    "title": "Config schema",
+                    "type": "object"
+                },
+                "ui_schema": {
+                    "title": "Ui schema",
+                    "type": "object"
+                },
+                "default_config": {
+                    "title": "Default config",
+                    "type": "object"
+                }
+            }
+        },
+        "NodeTemplatePorts": {
+            "required": [
+                "derives_ports"
+            ],
+            "type": "object",
+            "properties": {
+                "derives_ports": {
+                    "title": "Derives ports",
+                    "type": "boolean"
+                }
+            }
+        },
+        "NodeTemplateAvailability": {
+            "required": [
+                "palette",
+                "editable",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "palette": {
+                    "title": "Palette",
+                    "type": "boolean"
+                },
+                "editable": {
+                    "title": "Editable",
+                    "type": "boolean"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
         "NodeTemplateList": {
             "type": "object",
             "properties": {
@@ -181310,6 +181796,53 @@
                     "title": "Categories",
                     "type": "object",
                     "readOnly": true
+                },
+                "contract_version": {
+                    "title": "Contract version",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "presentation": {
+                    "$ref": "#/definitions/NodeTemplatePresentation"
+                },
+                "form": {
+                    "$ref": "#/definitions/NodeTemplateForm"
+                },
+                "ports": {
+                    "$ref": "#/definitions/NodeTemplatePorts"
+                },
+                "availability": {
+                    "$ref": "#/definitions/NodeTemplateAvailability"
+                }
+            }
+        },
+        "NodeTemplateListResult": {
+            "required": [
+                "node_templates"
+            ],
+            "type": "object",
+            "properties": {
+                "node_templates": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/NodeTemplateList"
+                    }
+                }
+            }
+        },
+        "NodeTemplateListResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/NodeTemplateListResult"
                 }
             }
         },
@@ -181388,6 +181921,99 @@
                     "description": "JSON Schema for Node.config validation",
                     "type": "object",
                     "readOnly": true
+                }
+            }
+        },
+        "DerivePortsRequest": {
+            "required": [
+                "config"
+            ],
+            "type": "object",
+            "properties": {
+                "config": {
+                    "title": "Config",
+                    "type": "object"
+                }
+            }
+        },
+        "DerivedInputPort": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DerivedOutputPort": {
+            "required": [
+                "name",
+                "metadata"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object"
+                }
+            }
+        },
+        "DerivePortsResult": {
+            "required": [
+                "derives_ports",
+                "inputs",
+                "outputs",
+                "errors"
+            ],
+            "type": "object",
+            "properties": {
+                "derives_ports": {
+                    "title": "Derives ports",
+                    "type": "boolean"
+                },
+                "inputs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DerivedInputPort"
+                    }
+                },
+                "outputs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DerivedOutputPort"
+                    }
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "DerivePortsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/DerivePortsResult"
                 }
             }
         },
@@ -182776,6 +183402,27 @@
                     "readOnly": true,
                     "minLength": 1
                 },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_source": {
+                    "title": "Error source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_category": {
+                    "title": "Error category",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "cache_hit": {
                     "title": "Cache hit",
                     "type": "boolean",
@@ -182850,6 +183497,121 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                },
+                "generation_id": {
+                    "title": "Generation id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "attempt_count": {
+                    "title": "Attempt count",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "billing_mode": {
+                    "title": "Billing mode",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "credential_type": {
+                    "title": "Credential type",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "cost_source": {
+                    "title": "Cost source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "usage_estimated": {
+                    "title": "Usage estimated",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_framework": {
+                    "title": "Agent framework",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_run_id": {
+                    "title": "Agent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_parent_run_id": {
+                    "title": "Agent parent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_root_run_id": {
+                    "title": "Agent root run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_workflow": {
+                    "title": "Agent workflow",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_step": {
+                    "title": "Agent step",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_env": {
+                    "title": "Agent env",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "policy_version": {
+                    "title": "Policy version",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "policy_variant": {
+                    "title": "Policy variant",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "auto_routed": {
+                    "title": "Auto routed",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
@@ -188499,6 +189261,16 @@
                 },
                 "model_map": {
                     "title": "Model map",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "managed_models": {
+                    "title": "Managed models",
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
@@ -195919,6 +196691,184 @@
                 }
             }
         },
+        "AgentccRequestBilling": {
+            "required": [
+                "mode",
+                "credential_type",
+                "billed",
+                "cost_source",
+                "usage_estimated"
+            ],
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "credential_type": {
+                    "title": "Credential type",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "billed": {
+                    "title": "Billed",
+                    "type": "string",
+                    "format": "decimal"
+                },
+                "cost_source": {
+                    "title": "Cost source",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "usage_estimated": {
+                    "title": "Usage estimated",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentccRequestAgent": {
+            "required": [
+                "framework",
+                "agent_id",
+                "agent_version",
+                "run_id",
+                "parent_run_id",
+                "root_run_id",
+                "task_id",
+                "workflow",
+                "step",
+                "step_source",
+                "turn",
+                "env",
+                "budget_scope",
+                "identity_source"
+            ],
+            "type": "object",
+            "properties": {
+                "framework": {
+                    "title": "Framework",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_version": {
+                    "title": "Agent version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "parent_run_id": {
+                    "title": "Parent run id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "root_run_id": {
+                    "title": "Root run id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "workflow": {
+                    "title": "Workflow",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "step": {
+                    "title": "Step",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "step_source": {
+                    "title": "Step source",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "turn": {
+                    "title": "Turn",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "env": {
+                    "title": "Env",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "budget_scope": {
+                    "title": "Budget scope",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "identity_source": {
+                    "title": "Identity source",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentccRequestRouting": {
+            "required": [
+                "policy_version",
+                "policy_variant",
+                "catalog_snapshot_id",
+                "auto_routed"
+            ],
+            "type": "object",
+            "properties": {
+                "policy_version": {
+                    "title": "Policy version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "policy_variant": {
+                    "title": "Policy variant",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "catalog_snapshot_id": {
+                    "title": "Catalog snapshot id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "auto_routed": {
+                    "title": "Auto routed",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
         "AgentccRequestLogDetail": {
             "type": "object",
             "properties": {
@@ -196005,6 +196955,27 @@
                     "type": "string",
                     "readOnly": true,
                     "minLength": 1
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_source": {
+                    "title": "Error source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_category": {
+                    "title": "Error category",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "cache_hit": {
                     "title": "Cache hit",
@@ -196110,6 +197081,189 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                },
+                "generation_id": {
+                    "title": "Generation id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "attempt_count": {
+                    "title": "Attempt count",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "billing_mode": {
+                    "title": "Billing mode",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "credential_type": {
+                    "title": "Credential type",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "cost_source": {
+                    "title": "Cost source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "usage_estimated": {
+                    "title": "Usage estimated",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_framework": {
+                    "title": "Agent framework",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_run_id": {
+                    "title": "Agent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_parent_run_id": {
+                    "title": "Agent parent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_root_run_id": {
+                    "title": "Agent root run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_workflow": {
+                    "title": "Agent workflow",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_step": {
+                    "title": "Agent step",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_env": {
+                    "title": "Agent env",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "policy_version": {
+                    "title": "Policy version",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "policy_variant": {
+                    "title": "Policy variant",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "auto_routed": {
+                    "title": "Auto routed",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "cache_write_tokens": {
+                    "title": "Cache write tokens",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "reasoning_tokens": {
+                    "title": "Reasoning tokens",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "served_upstream_provider": {
+                    "title": "Served upstream provider",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "content_mode": {
+                    "title": "Content mode",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "app_title": {
+                    "title": "App title",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "app_referer": {
+                    "title": "App referer",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "end_user": {
+                    "title": "End user",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "tags": {
+                    "title": "Tags",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "billing": {
+                    "$ref": "#/definitions/AgentccRequestBilling"
+                },
+                "agent": {
+                    "$ref": "#/definitions/AgentccRequestAgent"
+                },
+                "routing": {
+                    "$ref": "#/definitions/AgentccRequestRouting"
                 }
             }
         },
@@ -210746,6 +211900,223 @@
                 }
             }
         },
+        "DestinationHealthOut": {
+            "required": [
+                "state",
+                "reason",
+                "since"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "healthy",
+                        "failing",
+                        "slow",
+                        "off",
+                        "blocked",
+                        "unknown"
+                    ]
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "since": {
+                    "title": "Since",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "DestinationUseOut": {
+            "required": [
+                "kind",
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DestinationStatsOut": {
+            "description": "Webhook endpoints: deliveries made in the last 24 hours",
+            "required": [
+                "total",
+                "succeeded",
+                "failed"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "succeeded": {
+                    "title": "Succeeded",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                }
+            }
+        },
+        "DestinationOut": {
+            "required": [
+                "kind",
+                "id",
+                "name",
+                "health",
+                "used_by",
+                "last_used_at"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "health": {
+                    "$ref": "#/definitions/DestinationHealthOut"
+                },
+                "used_by": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DestinationUseOut"
+                    }
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "org_wide": {
+                    "title": "Org wide",
+                    "type": "boolean"
+                },
+                "stats_24h": {
+                    "$ref": "#/definitions/DestinationStatsOut"
+                }
+            }
+        },
+        "WebhooksAccessOut": {
+            "required": [
+                "available",
+                "reasons",
+                "can_view",
+                "can_manage",
+                "can_admin",
+                "org_admin",
+                "workspace_id"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "description": "False: the Webhooks section is absent on this install",
+                    "type": "boolean"
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "can_view": {
+                    "title": "Can view",
+                    "type": "boolean"
+                },
+                "can_manage": {
+                    "title": "Can manage",
+                    "description": "Create, edit, test and redeliver in the current workspace",
+                    "type": "boolean"
+                },
+                "can_admin": {
+                    "title": "Can admin",
+                    "description": "Workspace admin: run targeting, bulk redeliver, resume, the workspace policy",
+                    "type": "boolean"
+                },
+                "org_admin": {
+                    "title": "Org admin",
+                    "description": "Org-wide endpoints and the org policy",
+                    "type": "boolean"
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "DestinationsOut": {
+            "required": [
+                "destinations",
+                "webhooks"
+            ],
+            "type": "object",
+            "properties": {
+                "destinations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DestinationOut"
+                    }
+                },
+                "webhooks": {
+                    "$ref": "#/definitions/WebhooksAccessOut"
+                }
+            }
+        },
+        "DestinationsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/DestinationsOut"
+                }
+            }
+        },
         "GitHubInstallResult": {
             "required": [
                 "install_url"
@@ -211335,6 +212706,11 @@
                 "is_active": {
                     "title": "Is active",
                     "type": "boolean"
+                },
+                "reconnect_required": {
+                    "title": "Reconnect required",
+                    "type": "boolean",
+                    "readOnly": true
                 },
                 "client_name": {
                     "title": "Client name",
@@ -216397,7 +217773,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ],
                     "default": "human"
                 },
@@ -234070,6 +235447,44 @@
                 }
             }
         },
+        "ManualDatasetColumn": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "text",
+                        "integer",
+                        "float",
+                        "boolean",
+                        "json",
+                        "array",
+                        "datetime"
+                    ],
+                    "default": "text"
+                },
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "enum": [
+                        "input",
+                        "expected",
+                        "metadata"
+                    ],
+                    "default": "metadata"
+                }
+            }
+        },
         "ManualDatasetCreateRequest": {
             "required": [
                 "dataset_name"
@@ -234079,19 +235494,46 @@
                 "dataset_name": {
                     "title": "Dataset name",
                     "type": "string",
+                    "maxLength": 2000,
                     "minLength": 1
                 },
                 "number_of_rows": {
                     "title": "Number of rows",
                     "type": "integer",
                     "default": 1,
-                    "minimum": 1
+                    "maximum": 100,
+                    "minimum": 0
                 },
                 "number_of_columns": {
                     "title": "Number of columns",
                     "type": "integer",
-                    "default": 1,
+                    "maximum": 100,
                     "minimum": 1
+                },
+                "columns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ManualDatasetColumn"
+                    }
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "rows",
+                        "task_suite"
+                    ]
+                },
+                "environment": {
+                    "title": "Environment",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -256515,6 +257957,210 @@
                 }
             }
         },
+        "PromptCreateDraftRequest": {
+            "required": [
+                "prompt_config"
+            ],
+            "type": "object",
+            "properties": {
+                "prompt_config": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "default": "",
+                    "x-nullable": true
+                },
+                "is_draft": {
+                    "title": "Is draft",
+                    "type": "boolean",
+                    "default": true
+                },
+                "variable_names": {
+                    "title": "Variable names",
+                    "type": "object",
+                    "default": {},
+                    "x-nullable": true
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": "",
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "default": {},
+                    "x-nullable": true
+                },
+                "prompt_base_template": {
+                    "title": "Prompt base template",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "prompt_folder": {
+                    "title": "Prompt folder",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "PromptCreateDraftResult": {
+            "required": [
+                "template_version",
+                "created_version",
+                "name",
+                "description",
+                "root_template"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "template_version": {
+                    "title": "Template version",
+                    "type": "string",
+                    "maxLength": 50,
+                    "minLength": 1
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "prompt_config_snapshot": {
+                    "title": "Prompt config snapshot",
+                    "description": "\nGet prompt_config_snapshot with backward compatibility for modelDetail.\nIf modelDetail is missing from configuration, generate it from the model name.\n",
+                    "type": "object",
+                    "readOnly": true
+                },
+                "template_name": {
+                    "title": "Template name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "original_template": {
+                    "title": "Original template",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "variable_names": {
+                    "title": "Variable names",
+                    "type": "object",
+                    "readOnly": true
+                },
+                "evaluation_results": {
+                    "title": "Evaluation results",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "evaluation_configs": {
+                    "title": "Evaluation configs",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "is_default": {
+                    "title": "Is default",
+                    "type": "boolean"
+                },
+                "commit_message": {
+                    "title": "Commit message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "is_draft": {
+                    "title": "Is draft",
+                    "type": "boolean"
+                },
+                "labels": {
+                    "title": "Labels",
+                    "type": "object",
+                    "readOnly": true
+                },
+                "placeholders": {
+                    "title": "Placeholders",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "prompt_base_template": {
+                    "title": "Prompt base template",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "created_version": {
+                    "title": "Created version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "root_template": {
+                    "title": "Root template",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "PromptCreateDraftResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/PromptCreateDraftResult"
+                }
+            }
+        },
         "DerivedVariablePreviewRequest": {
             "required": [
                 "content"
@@ -259953,7 +261599,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ],
                     "default": "human"
                 },
@@ -260009,7 +261656,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ],
                     "default": "human"
                 }
@@ -260114,6 +261762,139 @@
                 }
             }
         },
+        "FeedbackToken": {
+            "required": [
+                "source_type",
+                "source_id",
+                "key"
+            ],
+            "type": "object",
+            "properties": {
+                "source_type": {
+                    "title": "Source type",
+                    "type": "string",
+                    "enum": [
+                        "trace",
+                        "span"
+                    ]
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "expires_in": {
+                    "title": "Expires in",
+                    "type": "integer",
+                    "default": 86400,
+                    "maximum": 604800,
+                    "minimum": 1
+                }
+            }
+        },
+        "FeedbackTokenResult": {
+            "required": [
+                "token",
+                "url_path",
+                "expires_at"
+            ],
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "url_path": {
+                    "title": "Url path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "FeedbackTokenResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedbackTokenResult"
+                }
+            }
+        },
+        "SubmitFeedback": {
+            "required": [
+                "token"
+            ],
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "type": "string",
+                    "maxLength": 8192,
+                    "minLength": 1
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "number"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object"
+                },
+                "comment": {
+                    "title": "Comment",
+                    "type": "string",
+                    "maxLength": 10000
+                }
+            }
+        },
+        "FeedbackAcceptedResult": {
+            "required": [
+                "accepted"
+            ],
+            "type": "object",
+            "properties": {
+                "accepted": {
+                    "title": "Accepted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "FeedbackAcceptedResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedbackAcceptedResult"
+                }
+            }
+        },
         "ScoreForSourceResponse": {
             "required": [
                 "result"
@@ -260158,7 +261939,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ]
                 }
             }
@@ -310085,6 +311867,15 @@
                     "type": "string",
                     "maxLength": 255,
                     "minLength": 1
+                },
+                "allowed_egress_domains": {
+                    "description": "Public hostnames allowed for outbound network access during agent runs.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^(?:[A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -382661,7 +384452,8 @@
                         "human",
                         "api",
                         "auto",
-                        "imported"
+                        "imported",
+                        "end_user"
                     ]
                 },
                 "trace_id": {

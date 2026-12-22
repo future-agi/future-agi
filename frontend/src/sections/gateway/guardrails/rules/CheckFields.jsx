@@ -295,7 +295,15 @@ CheckField.propTypes = {
     placeholder: PropTypes.string,
     helperText: PropTypes.string,
     defaultValue: PropTypes.any,
-    options: PropTypes.arrayOf(PropTypes.string),
+    options: PropTypes.arrayOf(
+      PropTypes.oneOfType([
+        PropTypes.string,
+        PropTypes.shape({
+          value: PropTypes.string.isRequired,
+          label: PropTypes.string.isRequired,
+        }),
+      ]),
+    ),
     closedOptions: PropTypes.bool,
     min: PropTypes.number,
     max: PropTypes.number,
