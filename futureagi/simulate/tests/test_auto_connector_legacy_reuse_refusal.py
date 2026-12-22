@@ -15,6 +15,7 @@ def _fake_runtime(*, legacy: bool, names: list[str]) -> SimpleNamespace:
         id="rt-1",
         agent_version_id="ver-1",
         agent_definition_id="def-1",
+        preflight_status="passed",
         credential_names=names,
         credential_fingerprints={},
         credential_blob=b"" if legacy else b"encrypted-blob",
