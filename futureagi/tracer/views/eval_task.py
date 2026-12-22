@@ -2665,6 +2665,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 .only(
                     "id",
                     "project_id",
+                    "created_at",
+                    "updated_at",
                     "start_time",
                     "end_time",
                     "status",
@@ -2771,9 +2773,26 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 group_limit=self._WARNING_GROUPS_LIMIT,
             )
 
+            start_time = eval_task.start_time
+            end_time = eval_task.end_time
+            if eval_task.run_type != RunType.CONTINUOUS and eval_task.status in (
+                EvalTaskStatus.COMPLETED,
+                EvalTaskStatus.FAILED,
+            ):
+                if start_time is None:
+                    start_time = eval_task.created_at
+                if end_time is None:
+                    end_time = eval_task.updated_at
+                if (
+                    start_time is not None
+                    and end_time is not None
+                    and end_time < start_time
+                ):
+                    end_time = start_time
+
             result = {
-                "start_time": eval_task.start_time,
-                "end_time": eval_task.end_time,
+                "start_time": start_time,
+                "end_time": end_time,
                 # Task status travels with the counts (same response) so the
                 # frontend can keep polling until it observes a terminal status,
                 # and the fetch that first sees "completed" already carries the
