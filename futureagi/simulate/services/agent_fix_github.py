@@ -307,6 +307,9 @@ def _causes(candidate: AgentFixCandidate) -> list[str]:
     return [str(cause).strip() for cause in causes if str(cause).strip()]
 
 
+_EPOCH_PREFIX_RE = re.compile(r"^epoch(?:\s*\([^)]*\))?:\s*", re.IGNORECASE)
+
+
 def _clean_pr_title(raw: Any, *, name: str) -> str | None:
     """Normalize an engine-supplied PR title onto one line within _TITLE_CHARS."""
     if not isinstance(raw, str):
@@ -314,10 +317,9 @@ def _clean_pr_title(raw: Any, *, name: str) -> str | None:
     body = " ".join(raw.split())
     if not body:
         return None
-    for leading in (f"{name}:", "epoch:"):
-        if body.lower().startswith(leading.lower()):
-            body = body[len(leading) :].strip()
-            break
+    body = _EPOCH_PREFIX_RE.sub("", body).strip()
+    if body.lower().startswith(f"{name.lower()}:"):
+        body = body[len(name) + 1 :].strip()
     if not body:
         return None
     prefix = f"{name}: "

@@ -58,7 +58,9 @@ def test_title_trims_overlong_pr_title_within_char_budget() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("bad_title", [None, "", "   \n\t  ", "Epoch:", 123])
+@pytest.mark.parametrize(
+    "bad_title", [None, "", "   \n\t  ", "Epoch:", "Epoch (recheck):", 123]
+)
 def test_title_falls_back_to_count_wording_when_pr_title_absent_or_blank(
     bad_title,
 ) -> None:
@@ -132,3 +134,18 @@ def test_apply_report_keeps_verdict_none_when_unchecked_with_pr_title() -> None:
 
     candidate_qs.update.assert_called_once()
     assert candidate_qs.update.call_args.kwargs["verdict"] is None
+
+
+@pytest.mark.unit
+def test_title_strips_leading_epoch_prefix_with_marks() -> None:
+    candidate = _candidate(
+        verdict={"pr_title": "Epoch (unverified): fix refund eligibility guard"}
+    )
+    assert (
+        agent_fix_github._title(candidate, [("agent.py", 1, 0)], "recheck")
+        == "Epoch (recheck): fix refund eligibility guard"
+    )
+    assert (
+        agent_fix_github._title(candidate, [("agent.py", 1, 0)], "")
+        == "Epoch: fix refund eligibility guard"
+    )
