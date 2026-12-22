@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
-	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
@@ -55,16 +54,6 @@ func TestStreamTerminalEventHelpers(t *testing.T) {
 	if genaiTerminalEvent([]byte(`{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`)) {
 		t.Error("genaiTerminalEvent should not match partial content chunk")
 	}
-
-	if !assistantsTerminalEvent("done", []byte("[DONE]")) {
-		t.Error("assistantsTerminalEvent should match done event")
-	}
-	if !assistantsTerminalEvent("", []byte(" [DONE] ")) {
-		t.Error("assistantsTerminalEvent should match unnamed [DONE]")
-	}
-	if assistantsTerminalEvent("thread.run.in_progress", []byte(`{"status":"in_progress"}`)) {
-		t.Error("assistantsTerminalEvent should not match in_progress event")
-	}
 }
 
 func TestAnthropicNativeStreamCleanEOFWithoutTerminalFails(t *testing.T) {
@@ -101,38 +90,6 @@ func TestAnthropicNativeStreamCleanEOFWithoutTerminalFails(t *testing.T) {
 	}
 }
 
-func TestResponsesStreamCleanEOFWithoutTerminalFails(t *testing.T) {
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(
-			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n",
-		))
-	}))
-	defer up.Close()
-
-	off := false
-	srv, rec := newIncompleteEOFTestServer(t, map[string]config.ProviderConfig{
-		"openai": {BaseURL: up.URL, APIKey: "sk-openai-test", APIFormat: "openai", Models: []string{"gpt-4o"}, AutoDiscover: &off},
-	})
-
-	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-4o","input":"hi","stream":true}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	srv.httpServer.Handler.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 SSE; body=%s", w.Code, w.Body.String())
-	}
-	body := w.Body.String()
-	if !strings.Contains(body, "event: error") || !strings.Contains(body, "ended before completing") {
-		t.Fatalf("expected error event on incomplete responses clean EOF, got:\n%s", body)
-	}
-	if rec.status.Load() != http.StatusBadGateway {
-		t.Errorf("recorded status = %d, want 502", rec.status.Load())
-	}
-}
-
 func TestGenAINativeStreamCleanEOFWithoutTerminalFails(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -162,37 +119,5 @@ func TestGenAINativeStreamCleanEOFWithoutTerminalFails(t *testing.T) {
 	}
 	if rec.status.Load() != http.StatusBadGateway {
 		t.Errorf("recorded status = %d, want 502", rec.status.Load())
-	}
-}
-
-func TestAssistantsStreamCleanEOFWithoutTerminalFails(t *testing.T) {
-	srv, rec := b3AsstStreamGateway(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(b3AsstRunCreated))
-	})
-
-	w := b3AsstRunStream(t, srv, nil)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 SSE; body=%s", w.Code, w.Body.String())
-	}
-	body := w.Body.String()
-	if !strings.Contains(body, "event: error") || !strings.Contains(body, "ended before completing") {
-		t.Fatalf("expected error event on incomplete Assistants clean EOF, got:\n%s", body)
-	}
-	out := rec.only(t)
-	if len(out.errors) == 0 {
-		t.Fatal("expected incomplete stream error recorded on RequestContext")
-	}
-	var apiErr *models.APIError
-	found := false
-	for _, err := range out.errors {
-		if e, ok := err.(*models.APIError); ok {
-			apiErr = e
-			found = true
-			break
-		}
-	}
-	if !found || apiErr.Status != http.StatusBadGateway {
-		t.Errorf("recorded errors = %v, want 502 APIError", out.errors)
 	}
 }

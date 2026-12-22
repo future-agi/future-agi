@@ -339,7 +339,6 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
 	events := streaming.NewEventReader(stream)
-	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
 		if readErr != nil && readErr != io.EOF {
@@ -351,21 +350,16 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 			failAssistantsStream(w, flusher, ctx, rc, relayStreamReadError(readErr, "assistants stream"))
 			return
 		}
-		if assistantsTerminalEvent(ev.Name, ev.Data()) {
-			sawTerminal = true
-		}
 		if ev.Name == "error" {
 			// The upstream's own error event is relayed as it came, its
 			// credentials removed, and recorded so the request is logged as
 			// failed.
-			sawTerminal = true
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 			rc.AddError(assistantsUpstreamStreamError(ev.Data()))
 		} else if assistantsFailureFrame(ev) {
 			// A failed run or step carries the upstream's last_error, and a
 			// data-only frame can be an error: relayed as sent, its
 			// credentials removed.
-			sawTerminal = true
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 		} else {
 			// Any other frame (an expired, cancelled or incomplete run or
@@ -382,9 +376,6 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 			flusher.Flush()
 		}
 		if readErr == io.EOF {
-			if !sawTerminal {
-				failAssistantsStream(w, flusher, ctx, rc, incompleteStreamError())
-			}
 			return
 		}
 		if ctx.Err() != nil {

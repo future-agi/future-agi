@@ -543,7 +543,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)
-		var sawFinishReason bool
+		var sawFinishReason, sawOutput bool
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -584,7 +584,18 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			for _, c := range chunk.Choices {
 				if c.FinishReason != nil && *c.FinishReason != "" {
 					sawFinishReason = true
-					break
+				}
+				if (c.Delta.Content != nil && *c.Delta.Content != "") ||
+					(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
+					(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
+					len(c.Delta.Images) > 0 {
+					sawOutput = true
+				}
+				for _, tc := range c.Delta.ToolCalls {
+					if tc.Function.Name != "" || tc.Function.Arguments != "" {
+						sawOutput = true
+						break
+					}
 				}
 			}
 
@@ -605,11 +616,15 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 			return
 		}
-		// Clean EOF without [DONE]: allow OpenAI-compatible upstreams that
-		// signal completion via finish_reason without a trailing [DONE]
-		// sentinel, but fail streams that ended before any terminal signal.
-		if ctx.Err() == nil && !sawFinishReason {
-			errs <- models.ErrUpstreamProvider(0, "upstream stream ended before completing")
+		// Clean EOF without [DONE]:
+		// - Streams that closed before sending any model output are left to
+		//   waitForManagedStreamStart / awaitCanonicalStreamStart so pre-output
+		//   clean closes stay void (502) rather than network-drop (provider_0).
+		// - OpenAI-compatible upstreams that emitted finish_reason without a
+		//   trailing [DONE] sentinel still complete normally.
+		// - Mid-generation clean EOF without [DONE] or finish_reason fails.
+		if ctx.Err() == nil && sawOutput && !sawFinishReason {
+			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
 		}
 	}()
 

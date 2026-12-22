@@ -26,9 +26,9 @@ func TestStreamChatCompletionCleanEOFRequiresTerminalSignal(t *testing.T) {
 			wantChunks: 1,
 		},
 		{
-			name:       "empty_stream_without_done",
+			name:       "empty_stream_closes_cleanly_for_start_gate",
 			body:       "",
-			wantErr:    true,
+			wantErr:    false,
 			wantChunks: 0,
 		},
 		{

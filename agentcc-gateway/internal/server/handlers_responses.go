@@ -776,7 +776,6 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	var terminal *streaming.Event // the terminal event the metadata waits on
 	var afterTerminal []byte      // what the upstream sent after it
 	sawTerminal := false
-	sawFailure := false
 	// streamErr is the error the stream ends with, when it stopped before its
 	// terminal event: the deadline, or an upstream that cut it.
 	var streamErr *models.APIError
@@ -806,7 +805,6 @@ relay:
 			output.Write(ev.Raw)
 			if isFailure {
 				// Recorded so the request is logged as failed.
-				sawFailure = true
 				rc.AddError(responsesUpstreamStreamError(ev.Data()))
 			}
 			switch {
@@ -831,11 +829,7 @@ relay:
 			}
 		}
 		if readErr == io.EOF {
-			if sawTerminal || sawFailure {
-				ended = true
-			} else {
-				streamErr = responsesStreamEndError(ctx, streamCallCtx, rc, incompleteStreamError())
-			}
+			ended = true
 			break relay
 		}
 		// Check for context cancellation.

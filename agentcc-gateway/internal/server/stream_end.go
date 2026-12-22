@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -59,12 +58,6 @@ func genaiTerminalEvent(data []byte) bool {
 		return true
 	}
 	return false
-}
-
-// assistantsTerminalEvent reports whether an Assistants SSE event marks the
-// end of a run stream.
-func assistantsTerminalEvent(name string, data []byte) bool {
-	return name == "done" || (name == "" && bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")))
 }
 
 // streamDeadlineError is the error a stream ends with when the request

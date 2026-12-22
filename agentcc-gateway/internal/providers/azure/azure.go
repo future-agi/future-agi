@@ -304,7 +304,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		var sawFinishReason bool
+		var sawFinishReason, sawOutput bool
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -339,7 +339,18 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			for _, c := range chunk.Choices {
 				if c.FinishReason != nil && *c.FinishReason != "" {
 					sawFinishReason = true
-					break
+				}
+				if (c.Delta.Content != nil && *c.Delta.Content != "") ||
+					(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
+					(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
+					len(c.Delta.Images) > 0 {
+					sawOutput = true
+				}
+				for _, tc := range c.Delta.ToolCalls {
+					if tc.Function.Name != "" || tc.Function.Arguments != "" {
+						sawOutput = true
+						break
+					}
 				}
 			}
 
@@ -356,8 +367,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 			return
 		}
-		if ctx.Err() == nil && !sawFinishReason {
-			errs <- models.ErrUpstreamProvider(0, "upstream stream ended before completing")
+		if ctx.Err() == nil && sawOutput && !sawFinishReason {
+			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
 		}
 	}()
 
