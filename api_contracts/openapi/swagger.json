@@ -9508,7 +9508,7 @@
             "post": {
                 "operationId": "agent-playground_graphs_versions_nodes_test-run_create",
                 "summary": "POST /agent-playground/graphs/{pk}/versions/{version_id}/nodes/{node_id}/test-run/",
-                "description": "Runs a code node's saved code once with sample inputs. Nothing is stored.",
+                "description": "Runs a code node's saved code once with sample inputs. Nothing is stored.\nViewers cannot test-run; runs are rate limited and capped per organization.",
                 "parameters": [
                     {
                         "name": "data",
@@ -9539,6 +9539,12 @@
                         }
                     },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "429": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentPlaygroundErrorResponse"
@@ -188769,6 +188775,16 @@
                 },
                 "model_map": {
                     "title": "Model map",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "managed_models": {
+                    "title": "Managed models",
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
