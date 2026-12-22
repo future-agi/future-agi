@@ -1623,14 +1623,25 @@ def _proven_org_span_notes(
             user_id=OuterRef("created_by_user_id"),
         ).exclude(organization_id=org_id)
     )
+    legacy_author_q = (
+        (
+            Q(in_org_membership)
+            | (Q(created_by_user__organization_id=org_id) & ~Q(any_membership))
+        )
+        & (
+            Q(created_by_user__organization_id__isnull=True)
+            | Q(created_by_user__organization_id=org_id)
+        )
+        & ~Q(other_org_membership)
+    )
     qs = SpanNotes.objects.filter(
-        Q(in_org_membership)
-        | (Q(created_by_user__organization_id=org_id) & ~Q(any_membership)),
-        Q(created_by_user__organization_id__isnull=True)
-        | Q(created_by_user__organization_id=org_id),
-        ~Q(other_org_membership),
+        Q(organization_id=org_id) | (Q(organization_id__isnull=True) & legacy_author_q),
         span_id=span_id,
     )
+    if pinned_project_ids is not None:
+        qs = qs.filter(
+            Q(project_id__isnull=True) | Q(project_id__in=pinned_project_ids)
+        )
 
     if workspace is not None:
         from accounts.models.workspace import WorkspaceMembership
@@ -7730,16 +7741,28 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             # Write the soft id directly; the try/except stays defensive.
             from django.db import IntegrityError
 
+            from tracer.models.observation_span import ObservationSpan
+
             target_id = span_notes_target.id
+            target_project = (
+                span_notes_target.project
+                if isinstance(span_notes_target, ObservationSpan)
+                and span_notes_target.project_id is not None
+                else None
+            )
             if item_notes:
                 try:
+                    note_defaults = {
+                        "notes": item_notes,
+                        "created_by_annotator": request.user.email,
+                        "organization": request.organization,
+                    }
+                    if target_project is not None:
+                        note_defaults["project"] = target_project
                     SpanNotes.objects.update_or_create(
                         span_id=target_id,
                         created_by_user=request.user,
-                        defaults={
-                            "notes": item_notes,
-                            "created_by_annotator": request.user.email,
-                        },
+                        defaults=note_defaults,
                     )
                 except IntegrityError as e:
                     logger.warning(
