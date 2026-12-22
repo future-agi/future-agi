@@ -71,7 +71,8 @@ logger = structlog.get_logger(__name__)
 # 56: add eight pure-Python CUA math CustomCodeEval templates (268-279).
 # 57: add eight misc CustomCodeEval templates (236, 239, 297-299, 304, 365, 367).
 # 58: add seven pure-Python code-specialist CustomCodeEval templates (283-289).
-SYSTEM_EVALS_VERSION = 58
+# 59: add four hybrid voice CustomCodeEval templates (253-256).
+SYSTEM_EVALS_VERSION = 59
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
 # stable 64-bit constant works; this one is arbitrary.

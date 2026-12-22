@@ -2074,6 +2074,14 @@ RL_READY_WITHHELD = [
 RL_CLI_HARNESS = _rl_flag("RL_CLI_HARNESS", False)
 # BYO customer-bucket corpus registration (requires legal sign-off before enabling).
 RL_BYO_CORPORA = _rl_flag("RL_BYO_CORPORA", False)
+# A build naming an agent version that has no version record yet (one made by the older
+# create or new-version forms) checks the version then and records it, so it builds.
+# Takes effect only while HARNESS_VERSIONING_ENABLED is on. Set to false to refuse those
+# builds as before; versions recorded meanwhile are refused again, and their keys are
+# read by no job, until it is back on.
+HARNESS_RECORD_VERSION_AT_BUILD = os.getenv(
+    "HARNESS_RECORD_VERSION_AT_BUILD", "true"
+).lower() in ("1", "true", "yes")
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
@@ -2906,6 +2914,13 @@ RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = env_datetime(
 SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
     "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", "false"
 ).strip().lower() in ("true", "1", "yes", "on")
+
+# Slice 1 has no bound-job admission path. Keep V1 off on every deployment.
+# TODO: Before enabling, on the non-production prompt-delivery staging
+# stack, verify the chosen deadline leaves headroom for Generate and Improve
+# queue-to-outcome p99 and longest successes, including retries and fallback.
+# Cross-pod publisher admission, renewal and frame p99 must be < half the TTL.
+PROMPT_JOB_DELIVERY_V1 = False
 
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;

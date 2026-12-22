@@ -1765,6 +1765,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "TraceListQueryBuilder._build_global_typed_map_witness_probe": _CANDIDATE_PROBE,
         "TraceListQueryBuilder._latest_physical_root_fragment": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build": _LEGACY_PAGE_STATEMENT,
+        "TraceListQueryBuilder.build_aggregate_query": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build_annotation_query": _ANNOTATION_CELLS,
         "TraceListQueryBuilder.build_content_query": _STATEMENT_BY_IDS,
         "TraceListQueryBuilder.build_count_query": _LEGACY_PAGE_STATEMENT,

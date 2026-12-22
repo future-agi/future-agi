@@ -126,10 +126,16 @@ def is_masked(value: str) -> bool:
 class CredentialsNeedReentry(Exception):
     """Saved secrets would be sent to a new address, so they must be typed again."""
 
-    def __init__(self, message: str, code: str | None = None):
+    def __init__(
+        self,
+        message: str,
+        code: str | None = None,
+        details: dict[str, list[str]] | None = None,
+    ):
         super().__init__(message)
         self.message = message
         self.code = code
+        self.details = details
 
 
 def mask_websocket_headers(headers: dict[str, str] | None) -> dict[str, str] | None:
@@ -353,7 +359,7 @@ def _credential_sets_with_endpoint_keys(
     blocks a save. A readable set is yielded whatever its version's state.
     """
     from simulate.models import HarnessAgentVersionRuntime
-    from simulate.services.harness_agent_versions import credential_set
+    from simulate.services.harness_agent_versions import endpoint_credential_set
     from simulate.services.hosted_harness import HostedHarnessError
 
     discarded = HarnessAgentVersionRuntime.PreflightStatus.DISCARDED
@@ -375,7 +381,7 @@ def _credential_sets_with_endpoint_keys(
         if not serves_endpoint_key(providers, runtime):
             continue
         try:
-            secret_set = credential_set(runtime)
+            secret_set = endpoint_credential_set(runtime)
         except HostedHarnessError:
             gone = (
                 runtime.deleted
