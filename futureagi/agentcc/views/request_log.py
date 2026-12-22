@@ -130,6 +130,15 @@ def _error_category_q(categories):
     )
 
 
+def _error_class_q(error_classes):
+    """Rows whose metadata or any recorded attempt carries one of the error classes."""
+    match = Q()
+    for error_class in error_classes:
+        match |= Q(metadata__contains={"error_class": error_class})
+        match |= Q(metadata__contains={"attempts": [{"error_class": error_class}]})
+    return match
+
+
 def _apply_search(queryset, raw_query):
     """Apply request-log search semantics shared by list/search/export paths."""
     q = (raw_query or "").strip()
@@ -231,6 +240,10 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
         error_categories = _parse_csv(params.get("error_category"))
         if error_categories:
             queryset = queryset.filter(_error_category_q(error_categories))
+
+        error_classes = _parse_csv(params.get("error_class"))
+        if error_classes:
+            queryset = queryset.filter(_error_class_q(error_classes))
 
         # Log entry v2 filters: any listed value matches.
         for param, column in V2_LIST_FILTERS.items():
@@ -389,15 +402,23 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
                 if ordering == "cost":
                     queryset = queryset.annotate(
                         _effective_cost=effective_cost_expression()
-                    ).order_by(F("_effective_cost").asc(nulls_last=True), "-started_at")
+                    ).order_by(
+                        F("_effective_cost").asc(nulls_last=True),
+                        "-started_at",
+                        "id",
+                    )
                 elif ordering == "-cost":
                     queryset = queryset.annotate(
                         _effective_cost=effective_cost_expression()
                     ).order_by(
-                        F("_effective_cost").desc(nulls_last=True), "-started_at"
+                        F("_effective_cost").desc(nulls_last=True),
+                        "-started_at",
+                        "id",
                     )
+                elif ordering in ("started_at", "-started_at"):
+                    queryset = queryset.order_by(ordering, "id")
                 else:
-                    queryset = queryset.order_by(ordering)
+                    queryset = queryset.order_by(ordering, "-started_at", "id")
 
         return queryset
 
@@ -629,7 +650,18 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             if count == 0:
                 return self._gm.bad_request("No data to export")
 
-            if count > MAX_EXPORT_ROWS:
+            raw_max_rows = request.query_params.get("max_rows", "")
+            if raw_max_rows:
+                if (
+                    not (raw_max_rows.isascii() and raw_max_rows.isdigit())
+                    or int(raw_max_rows) < 1
+                ):
+                    return self._gm.bad_request(
+                        "max_rows must be a positive whole number"
+                    )
+                limit = min(int(raw_max_rows), MAX_EXPORT_ROWS)
+                queryset = queryset[:limit]
+            elif count > MAX_EXPORT_ROWS:
                 return self._gm.bad_request(
                     f"Export limited to {MAX_EXPORT_ROWS:,} rows. "
                     f"Current filter returns {count:,} rows. Please narrow your filters."

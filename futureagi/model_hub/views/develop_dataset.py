@@ -418,8 +418,26 @@ except ImportError:
 logger = structlog.get_logger(__name__)
 
 
+_ORG_UNSET = object()
+
+
 def _request_organization(request):
-    return request_organization(request)
+    organization = request_organization(request)
+    if organization is not None:
+        return organization
+    if getattr(request, "organization", _ORG_UNSET) is not _ORG_UNSET:
+        return None
+    raw_req = getattr(request, "_request", request)
+    for target in (request, raw_req):
+        scope = getattr(target, "_authenticated_request_scope", _ORG_UNSET)
+        if scope is not _ORG_UNSET:
+            return None
+    force_user = getattr(raw_req, "_force_auth_user", None)
+    if force_user is not None and getattr(force_user, "is_authenticated", False):
+        from accounts.authentication import APIKeyAuthentication
+
+        return APIKeyAuthentication()._resolve_organization(request, force_user)
+    return None
 
 
 def _request_workspace_filter(
@@ -1299,9 +1317,7 @@ class AddRowsFromFile(CreateAPIView):
         try:
             file = request.validated_data.get("file")
             dataset_id = request.validated_data.get("dataset_id")
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
 
             if not file:
                 return self._gm.bad_request(get_error_message("NO_FILE_UPLOADED"))
@@ -1399,8 +1415,7 @@ class CloneDatasetView(APIView):
                 return self._gm.not_found("Dataset not found")
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=_request_organization(request),
                     api_call_type=APICallTypeChoices.DATASET_ADD.value,
                     workspace=request.workspace,
                 )
@@ -1420,7 +1435,7 @@ class CloneDatasetView(APIView):
             try:
                 validate_dataset_name_unique(
                     new_dataset_name,
-                    getattr(request, "organization", None) or request.user.organization,
+                    _request_organization(request),
                 )
             except Exception as validation_err:
                 return self._gm.bad_request(str(validation_err.detail[0]))
@@ -1431,7 +1446,7 @@ class CloneDatasetView(APIView):
             ).count()
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row = log_and_deduct_cost_for_resource_request(
-                    getattr(request, "organization", None) or request.user.organization,
+                    _request_organization(request),
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
                     config={"total_rows": row_count},
                     workspace=request.workspace,
@@ -1609,7 +1624,7 @@ class AddAsNewDataset(APIView):
             try:
                 _validate_name_unique(
                     new_dataset_name,
-                    getattr(request, "organization", None) or request.user.organization,
+                    _request_organization(request),
                 )
             except Exception as validation_err:
                 return self._gm.bad_request(str(validation_err.detail[0]))
@@ -1654,8 +1669,7 @@ class AddAsNewDataset(APIView):
                 ).count()
                 if log_and_deduct_cost_for_resource_request is not None:
                     call_log_row = log_and_deduct_cost_for_resource_request(
-                        getattr(request, "organization", None)
-                        or request.user.organization,
+                        _request_organization(request),
                         api_call_type=APICallTypeChoices.ROW_ADD.value,
                         config={"total_rows": row_count},
                         workspace=request.workspace,
@@ -1825,8 +1839,7 @@ class AddAsNewDataset(APIView):
                                     "queued_request_id",
                                 ],
                             ),
-                            "organization": getattr(request, "organization", None)
-                            or request.user.organization,
+                            "organization": _request_organization(request),
                         },
                     )
 
@@ -1851,8 +1864,7 @@ class AddAsNewDataset(APIView):
                                         "template",
                                     ],
                                 ),
-                                "organization": getattr(request, "organization", None)
-                                or request.user.organization,
+                                "organization": _request_organization(request),
                                 "template": UserEvalMetric.objects.get(
                                     id=source_id
                                 ).template,
@@ -1879,8 +1891,7 @@ class AddAsNewDataset(APIView):
                                         "template",
                                     ],
                                 ),
-                                "organization": getattr(request, "organization", None)
-                                or request.user.organization,
+                                "organization": _request_organization(request),
                                 "template": UserEvalMetric.objects.get(
                                     id=source_id.split("-sourceid-")[1]
                                 ).template,
@@ -2058,9 +2069,7 @@ class ColumnConfigView(APIView):
     )
     def get(self, request, column_id):
         column = get_object_or_404(_request_column_queryset(request), id=column_id)
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
         organization_id = getattr(organization, "id", None)
         workspace = getattr(request, "workspace", None)
         has_global_access = bool(
@@ -5081,8 +5090,7 @@ class AddColumnsView(APIView):
             dataset = get_object_or_404(
                 Dataset,
                 id=dataset_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=_request_organization(request),
                 deleted=False,
             )
 
@@ -5262,8 +5270,7 @@ class GetCellDataView(APIView):
                 row_id__in=row_ids,
                 column_id__in=column_ids,
                 deleted=False,
-                column__dataset__organization=getattr(request, "organization", None)
-                or request.user.organization,
+                column__dataset__organization=_request_organization(request),
             ).select_related("column")
 
             # Organize data by row_id and column_id
@@ -5332,8 +5339,7 @@ class AddStaticColumnView(APIView):
                 dataset = get_object_or_404(
                     Dataset,
                     id=dataset_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=_request_organization(request),
                     deleted=False,
                 )
 
@@ -5341,8 +5347,7 @@ class AddStaticColumnView(APIView):
                     name=new_column_name,
                     dataset=dataset,
                     deleted=False,
-                    dataset__organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    dataset__organization=_request_organization(request),
                 ).exists():
                     return self._gm.bad_request(get_error_message("COLUMN_NAME_EXISTS"))
 
@@ -5470,8 +5475,7 @@ class AddMultipleStaticColumnsView(APIView):
                 dataset = get_object_or_404(
                     Dataset,
                     id=dataset_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=_request_organization(request),
                     deleted=False,
                 )
 
@@ -5480,8 +5484,7 @@ class AddMultipleStaticColumnsView(APIView):
                     name__in=new_column_names,
                     dataset=dataset,
                     deleted=False,
-                    dataset__organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    dataset__organization=_request_organization(request),
                 ).values_list("name", flat=True)
 
                 if existing_columns:
@@ -5665,9 +5668,10 @@ class DeleteColumnView(APIView):
                 delete_eval_column_and_dependents,
             )
 
-            organization_id = (
-                getattr(request, "organization", None) or request.user.organization
-            ).id
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
+            organization_id = organization.id
             with transaction.atomic():
                 delete_eval_column_and_dependents(column, organization_id)
 
@@ -5777,9 +5781,7 @@ class AddEmptyRowsView(APIView):
 
             # Get dataset and verify it exists
             dataset = get_object_or_404(Dataset, id=dataset_id)
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             # --- Row Limit Check Start ---
             existing_rows_count = Row.objects.filter(
                 dataset=dataset, deleted=False
@@ -5860,9 +5862,7 @@ class AddSDKRowsView(APIView):
         try:
             dataset_name = request.validated_data.get("dataset_name")
             dataset_id = request.validated_data.get("dataset_id")
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = _request_organization(request)
 
             # Get dataset and verify it exists
             if not dataset_name:
@@ -5888,7 +5888,7 @@ class AddSDKRowsView(APIView):
             ).count()
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row = log_and_deduct_cost_for_resource_request(
-                    getattr(request, "organization", None) or request.user.organization,
+                    _request_organization(request),
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
                     config={"total_rows": existing_rows_count},
                     workspace=request.workspace,
@@ -5970,9 +5970,7 @@ class ManuallyCreateDatasetView(APIView):
             dataset_name = request.validated_data.get("dataset_name")
             number_of_rows = request.validated_data.get("number_of_rows", 1)
             number_of_columns = request.validated_data.get("number_of_columns", 1)
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
 
             if not dataset_name:
                 return self._gm.bad_request(get_error_message("MISSING_DATASET_NAME"))
@@ -6193,9 +6191,7 @@ class AddDataRowsView(APIView):
                 )
 
             # Validate row limit
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             existing_rows_count = Row.objects.filter(
                 dataset=dataset, deleted=False
             ).count()
@@ -6347,8 +6343,7 @@ class DeleteDatasetView(APIView):
             datasets = Dataset.objects.filter(
                 id__in=request.validated_data["dataset_ids"],
                 deleted=False,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=_request_organization(request),
             )
 
             # Check if all requested datasets were found
@@ -6404,16 +6399,14 @@ class UpdateColumnNameView(APIView):
                 Dataset,
                 id=dataset_id,
                 deleted=False,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=_request_organization(request),
             )
             try:
                 column = get_object_or_404(
                     Column,
                     id=column_id,
                     dataset=dataset,
-                    dataset__organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    dataset__organization=_request_organization(request),
                 )
             except Http404:
                 return self._gm.not_found(
@@ -6424,8 +6417,7 @@ class UpdateColumnNameView(APIView):
                 if Column.objects.filter(
                     name=new_column_name,
                     dataset=dataset,
-                    dataset__organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    dataset__organization=_request_organization(request),
                     deleted=False,
                 ).exists():
                     return self._gm.bad_request(get_error_message("COLUMN_NAME_EXISTS"))
@@ -6542,8 +6534,7 @@ class EditDatasetBehaviorView(APIView):
                     if Dataset.objects.filter(
                         name=dataset_name,
                         deleted=False,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=_request_organization(request),
                     ).exists():
                         return self._gm.bad_request(
                             get_error_message("DATASET_NAME_EXISTS")
@@ -8225,8 +8216,7 @@ class GetEvalsListView(APIView):
                         all_evals.extend(
                             self._get_previously_configured_evals(
                                 validated_data,
-                                getattr(request, "organization", None)
-                                or request.user.organization,
+                                _request_organization(request),
                                 search_text=search_text,
                             )
                         )
@@ -8561,11 +8551,7 @@ class GetEvalsListView(APIView):
 
         user_evals_list = list(user_evals)
         if request is not None:
-            req_org = (
-                getattr(request, "organization", None)
-                or getattr(request.user, "organization", None)
-                or organization
-            )
+            req_org = _request_organization(request) or organization
             workspace = getattr(request, "workspace", None)
             has_global_access = bool(
                 req_org is not None
@@ -9622,8 +9608,7 @@ class EditAndRunUserEvalView(APIView):
                     if (
                         EvalTemplate.objects.filter(
                             name=template_name,
-                            organization=getattr(request, "organization", None)
-                            or request.user.organization,
+                            organization=_request_organization(request),
                             deleted=False,
                         ).exists()
                         or EvalTemplate.no_workspace_objects.filter(
@@ -9641,8 +9626,7 @@ class EditAndRunUserEvalView(APIView):
                         description=template.description,
                         config=template.config,
                         eval_tags=template.eval_tags,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=_request_organization(request),
                         workspace=getattr(request, "workspace", None),
                         owner=OwnerChoices.USER.value,
                         criteria=template.criteria,
@@ -9754,8 +9738,7 @@ class EditAndRunUserEvalView(APIView):
                     eval_metric,
                     request_data,
                     user=request.user,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=_request_organization(request),
                     workspace=getattr(request, "workspace", None),
                 )
 
@@ -10076,9 +10059,7 @@ class AddUserEvalView(CreateAPIView):
         if gate is not None:
             return gate
 
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
 
         dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
         if not dataset:
@@ -10236,8 +10217,7 @@ class AddUserEvalView(CreateAPIView):
                         description=template.description,
                         config=new_config,
                         eval_tags=template.eval_tags,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=_request_organization(request),
                         workspace=getattr(request, "workspace", None),
                         owner=OwnerChoices.USER.value,
                         criteria=template.criteria,
@@ -11177,9 +11157,7 @@ class GetHuggingFaceDatasetDetailView(APIView):
                 API_URL = f"https://huggingface.co/api/datasets?id={dataset_id}"
 
                 # The organization's own saved Hugging Face key, or no token.
-                organization = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
+                organization = _request_organization(request)
                 headers = hub_headers(
                     organization_hub_token(organization.id) if organization else None
                 )
@@ -11270,7 +11248,7 @@ class ExtractJsonColumnView(APIView):
             except ValueError:
                 return self._gm.bad_request(get_error_message("CONCURRENCY_INVALID"))
 
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
             dataset = get_object_or_404(
                 Dataset,
                 id=dataset_id,
@@ -12586,9 +12564,9 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
             config = request.data.get("config", [])
             new_column_name = request.data.get("new_column_name")
             concurrency = request.data.get("concurrency", 5)
-            self.organization_id = (
-                getattr(request, "organization", None) or request.user.organization.id
-            )
+            self.organization_id = _request_organization(request)
+            if self.organization_id is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             if not config:
                 return self._gm.bad_request(get_error_message("CONFIG_MISSING"))
@@ -13131,9 +13109,9 @@ class AddVectorDBColumnView(APIView):
     def post(self, request, dataset_id, *args, **kwargs):
         try:
             config = request.data
-            self.organization_id = (
-                getattr(request, "organization", None) or request.user.organization.id
-            )
+            self.organization_id = _request_organization(request)
+            if self.organization_id is None:
+                return self._gm.forbidden_response("Organization context is required.")
             column_id = config.get("column_id")
             new_column_name = config.get("new_column_name", "Vector DB Result")
             concurrency = config.get("concurrency", 5)
@@ -13202,7 +13180,7 @@ class AddVectorDBColumnView(APIView):
                 dataset_id,
                 concurrency,
                 str(input_column.id),
-                getattr(request, "organization", None) or request.user.organization.id,
+                self.organization_id,
                 new_column.id,
                 str(request.workspace.id) if request.workspace else None,
             )
@@ -14558,8 +14536,7 @@ class DuplicateRowsView(APIView):
 
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row = log_and_deduct_cost_for_resource_request(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=_request_organization(request),
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
                     config={"total_rows": source_rows.count() * num_copies},
                     workspace=request.workspace,
@@ -14679,9 +14656,7 @@ class DuplicateDatasetView(APIView):
                     return self._gm.bad_request(get_error_message("ROW_NOT_FOUND"))
             source_row_count = source_rows.count()
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             call_log_row_entry = None
             call_log_row = None
             if log_and_deduct_cost_for_resource_request is not None:
@@ -14918,8 +14893,7 @@ class MergeDatasetView(APIView):
                 and log_and_deduct_cost_for_resource_request is not None
             ):
                 call_log_row = log_and_deduct_cost_for_resource_request(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=_request_organization(request),
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
                     config={"total_rows": existing_rows_count + new_rows_count},
                     workspace=request.workspace,
@@ -16928,9 +16902,7 @@ class AddCompareExperimentEvalView(APIView):
     def post(self, request, dataset_id, *args, **kwargs):
         if _request_lacks_compare_scope(request):
             return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
 
         request_data = request.validated_data
         dataset_ids = [str(did) for did in request_data.get("dataset_ids", [])]
@@ -16984,8 +16956,7 @@ class AddCompareExperimentEvalView(APIView):
                     description=template.description,
                     config=template.config,
                     eval_tags=template.eval_tags,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=_request_organization(request),
                     owner=OwnerChoices.USER.value,
                     criteria=template.criteria,
                     choices=template.choices,
@@ -17172,8 +17143,7 @@ class CompareDatasetsStartEvalsProcess(APIView):
             user_eval_metrics = UserEvalMetric.objects.filter(
                 name__in=user_eval_names,
                 dataset_id__in=dataset_ids,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=_request_organization(request),
                 deleted=False,
                 template__deleted=False,
             ).select_related("dataset")
@@ -17292,8 +17262,7 @@ class GetCompareEvalsListView(APIView):
         user_evals = UserEvalMetric.objects.filter(
             dataset_id__in=dataset_ids,
             show_in_sidebar=True,
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
+            organization=_request_organization(request),
             deleted=False,
             template__deleted=False,
         ).select_related("template")
@@ -17937,7 +17906,7 @@ class CreateKnowledgeBaseView(APIView):
         try:
             start_time = time.time()
             logger.info(f"START TIME: {str(start_time)}")
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
             kb_name = None
 
             data = request.validated_data
@@ -18127,7 +18096,7 @@ class CreateKnowledgeBaseView(APIView):
     )
     def patch(self, request, *args, **kwargs):
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
             request_data = request.validated_data
             kb_id = request_data.get("kb_id")
             files = request.FILES.getlist("file")
@@ -18234,7 +18203,7 @@ class CreateKnowledgeBaseView(APIView):
     def delete(self, request, *args, **kwargs):
         try:
             kb_ids = request.data.get("kb_ids", [])
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
 
             if not kb_ids or not org:
                 return self._gm.bad_request(
@@ -18683,7 +18652,7 @@ class ExistingKnowledgeBaseView(APIView):
     )
     def delete(self, request, *args, **kwargs):
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
             kb_id = request.data.get("kb_id", None)
             delete_all = request.data.get("delete_all", False)
             file_ids = request.data.get("file_ids", [])
@@ -19071,7 +19040,7 @@ class KnowledgeBaseRetryIndexingView(APIView):
             serving_available,
         )
 
-        org = getattr(request, "organization", None) or request.user.organization
+        org = _request_organization(request)
         workspace = getattr(request, "workspace", None)
         if org is None:
             return self._gm.bad_request(
