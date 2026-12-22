@@ -343,6 +343,7 @@ def test_create_active_version_locks_direct_and_nested_graphs_before_content_wri
         "status": GraphVersionStatus.ACTIVE,
         "nodes": [
             {
+                "id": str(uuid.uuid4()),
                 "type": NodeType.SUBGRAPH,
                 "name": "DirectSubgraph",
                 "ref_graph_version_id": str(child_v1.id),
@@ -363,7 +364,7 @@ def test_create_active_version_locks_direct_and_nested_graphs_before_content_wri
     ):
         response = authenticated_client.post(url, payload, format="json")
 
-    assert response.status_code == status.HTTP_201_CREATED
+    assert response.status_code == status.HTTP_201_CREATED, response.data
     assert locks_before_content == {"owner": True, "child": True, "grandchild": True}
     assert locks_during_validate == {"owner": True, "child": True, "grandchild": True}
 
@@ -400,23 +401,24 @@ def test_create_active_version_does_not_deadlock_with_ascending_pk_locker(
             connections.close_all()
 
     url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
-    payload = {
-        "status": GraphVersionStatus.ACTIVE,
-        "nodes": [
-            {
-                "type": NodeType.SUBGRAPH,
-                "name": "DirectSubgraph",
-                "ref_graph_version_id": str(child_v1.id),
-            }
-        ],
-    }
     with ThreadPoolExecutor(max_workers=1) as pool:
         worker = pool.submit(_ascending_pk_locker)
         start.wait(timeout=10)
         try:
             for _ in range(5):
+                payload = {
+                    "status": GraphVersionStatus.ACTIVE,
+                    "nodes": [
+                        {
+                            "id": str(uuid.uuid4()),
+                            "type": NodeType.SUBGRAPH,
+                            "name": "DirectSubgraph",
+                            "ref_graph_version_id": str(child_v1.id),
+                        }
+                    ],
+                }
                 response = authenticated_client.post(url, payload, format="json")
-                assert response.status_code == status.HTTP_201_CREATED
+                assert response.status_code == status.HTTP_201_CREATED, response.data
         finally:
             stop.set()
             worker.result(timeout=10)
