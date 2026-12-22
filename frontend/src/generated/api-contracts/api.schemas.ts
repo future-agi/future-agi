@@ -55931,6 +55931,17 @@ export const HarnessNudgeApiState = {
 
 export type HarnessNudgeApiSummary = { [key: string]: unknown };
 
+/**
+ * What the trigger version's changed rules were recorded as.
+ */
+export type HarnessNudgeApiChangeKind =
+  (typeof HarnessNudgeApiChangeKind)[keyof typeof HarnessNudgeApiChangeKind];
+
+export const HarnessNudgeApiChangeKind = {
+  fix: "fix",
+  policy: "policy",
+} as const;
+
 export type HarnessNudgeFileApiStatus =
   (typeof HarnessNudgeFileApiStatus)[keyof typeof HarnessNudgeFileApiStatus];
 
@@ -55956,6 +55967,31 @@ export interface HarnessNudgeFileApi {
    * @minLength 1
    */
   patch_omitted: string | null;
+}
+
+export type HarnessNudgeRuleChangeApiKind =
+  (typeof HarnessNudgeRuleChangeApiKind)[keyof typeof HarnessNudgeRuleChangeApiKind];
+
+export const HarnessNudgeRuleChangeApiKind = {
+  added: "added",
+  removed: "removed",
+  edited: "edited",
+} as const;
+
+/**
+ * Cited contract rules the prompt change touched; empty when none.
+ */
+export interface HarnessNudgeRuleChangeApi {
+  /** @minLength 1 */
+  rule_id: string;
+  /**
+   * The contract rule's text, as the contract shows it.
+   * @minLength 1
+   */
+  rule: string;
+  kind: HarnessNudgeRuleChangeApiKind;
+  /** The sub-goals the citing scenarios grade. */
+  sub_goals: string[];
 }
 
 export interface HarnessNudgeVariablesApi {
@@ -56018,6 +56054,8 @@ export interface HarnessNudgeFactsApi {
    */
   files_unavailable?: string | null;
   prompt_changed?: boolean;
+  /** Cited contract rules the prompt change touched; empty when none. */
+  rule_changes?: HarnessNudgeRuleChangeApi[];
   variables?: HarnessNudgeVariablesApi;
   settings_changed?: string[];
   /** Whether the agent version is already this environment's default. */
@@ -56072,6 +56110,10 @@ export interface HarnessNudgeApi {
   closed_at: string | null;
   queued_behind_input: boolean;
   can_stop: boolean;
+  /** Whether the card asks if the changed rules are a fix or a policy change. */
+  asks_change_kind: boolean;
+  /** What the trigger version's changed rules were recorded as. */
+  change_kind: HarnessNudgeApiChangeKind;
   replaced_by: HarnessNudgeReplacementApi | null;
   /** The nudge's card in the environment's chat. */
   card_message_id: string | null;
@@ -56088,8 +56130,21 @@ export const HarnessNudgeAnswerApiAnswer = {
   no: "no",
 } as const;
 
+/**
+ * A fix skips the rebuild; a policy change rebuilds.
+ */
+export type HarnessNudgeAnswerApiChangeKind =
+  (typeof HarnessNudgeAnswerApiChangeKind)[keyof typeof HarnessNudgeAnswerApiChangeKind];
+
+export const HarnessNudgeAnswerApiChangeKind = {
+  fix: "fix",
+  policy: "policy",
+} as const;
+
 export interface HarnessNudgeAnswerApi {
-  answer: HarnessNudgeAnswerApiAnswer;
+  answer?: HarnessNudgeAnswerApiAnswer;
+  /** A fix skips the rebuild; a policy change rebuilds. */
+  change_kind?: HarnessNudgeAnswerApiChangeKind;
 }
 
 export interface HarnessEnvironmentObservabilityRequestApi {

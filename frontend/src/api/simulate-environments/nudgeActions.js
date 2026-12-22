@@ -2,8 +2,9 @@ import { useCallback } from "react";
 
 import { useAnswerNudge, useStopNudge } from "./versions";
 
-// Rebuild, Skip and Stop for the chat card and the Agents panel, and what
-// each nudge shows of them. Each action clears the other's outcome first.
+// Rebuild, Skip, Stop and the fix-or-policy answer for the chat card and the
+// Agents panel, and what each nudge shows of them. Each action clears the
+// other's outcome first.
 export function useNudgeActions(envId) {
   const answer = useAnswerNudge(envId);
   const stop = useStopNudge(envId);
@@ -23,6 +24,13 @@ export function useNudgeActions(envId) {
     },
     [answerMutate, resetStop],
   );
+  const markChange = useCallback(
+    (nudgeId, changeKind) => {
+      resetStop();
+      answerMutate({ nudgeId, changeKind });
+    },
+    [answerMutate, resetStop],
+  );
   const stopById = useCallback(
     (nudgeId) => {
       resetAnswer();
@@ -35,7 +43,9 @@ export function useNudgeActions(envId) {
     resetStop();
   }, [resetAnswer, resetStop]);
   const answeringId = answer.isPending ? answer.variables?.nudgeId : null;
-  const rebuilding = answer.variables?.answer === "yes";
+  const rebuilding =
+    answer.variables?.answer === "yes" ||
+    answer.variables?.changeKind === "policy";
   const stoppingId = stop.isPending ? stop.variables?.nudgeId : null;
   // The nudge whose own answer or Stop landed takes focus on its state line.
   const settledId =
@@ -58,6 +68,7 @@ export function useNudgeActions(envId) {
   return {
     rebuild,
     skip,
+    markChange,
     stop: stopById,
     reset,
     flagsFor,
