@@ -17,7 +17,7 @@ func TestEnkrypt_BoundsDetailMessageAndScores(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"summary": map[string]interface{}{
-				"toxicity": float64(5),
+				"toxicity": 0.75,
 			},
 			"details": map[string]interface{}{
 				"toxicity": map[string]interface{}{
@@ -43,8 +43,8 @@ func TestEnkrypt_BoundsDetailMessageAndScores(t *testing.T) {
 	if result.Err != nil {
 		t.Fatalf("unexpected execution error: %v", result.Err)
 	}
-	if result.Score < 0 || result.Score > 1.0 {
-		t.Fatalf("score = %v, want within [0, 1]", result.Score)
+	if result.Score != 0.85 {
+		t.Fatalf("score = %v, want 0.85 (raw_count=42.0 must be ignored)", result.Score)
 	}
 	if len(result.Message) > maxExternalDetailBytes {
 		t.Fatalf("message length = %d, want <= %d", len(result.Message), maxExternalDetailBytes)
