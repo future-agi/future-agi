@@ -223,6 +223,7 @@ services:
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
       ENV_HUB_PUBLIC_API: ${ENV_HUB_PUBLIC_API:-false}
+      ENV_HUB_PRIVATE_PUBLISH: ${ENV_HUB_PRIVATE_PUBLISH:-false}
       # Public-shaped for preflight's egress check (AGENT-E2E-003), and HTTPS because a
       # hosted callback URL must be (an evidence batch's builder turn, SIM-E2E-054).
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
@@ -280,6 +281,7 @@ services:
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
+      ENV_HUB_PRIVATE_PUBLISH: ${ENV_HUB_PRIVATE_PUBLISH:-false}
       MODEL_SERVING_URL: http://mock-llm:8080
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -403,6 +405,7 @@ services:
       # Readings, scans and the scenario writer run on this queue; their sandbox reaches
       # models through the platform's endpoint, so it needs the backend's public base URL.
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
+      ENV_HUB_PRIVATE_PUBLISH: ${ENV_HUB_PRIVATE_PUBLISH:-false}
   worker-reading:
     extends:
       file: ./docker-compose.distributed.yml
@@ -416,6 +419,7 @@ services:
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
+      ENV_HUB_PRIVATE_PUBLISH: ${ENV_HUB_PRIVATE_PUBLISH:-false}
       # The reading sandbox's model endpoint is under the backend's public base URL.
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
       # The run token's one model: one the e2e gateway serves (gateway.e2e.yaml, on mock-llm).
