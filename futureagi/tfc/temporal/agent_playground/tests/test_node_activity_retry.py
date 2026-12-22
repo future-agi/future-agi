@@ -198,6 +198,67 @@ def test_an_attempt_that_lost_the_claim_writes_nothing(graph_builder):
     assert get_sink("mock_sink").calls == []
 
 
+def test_an_attempt_that_lost_the_claim_to_one_that_finished_returns_its_record(
+    graph_builder,
+):
+    version, execution, topology_data, _ = _running_node(
+        graph_builder, "repeatable_template"
+    )
+
+    def another_attempt_takes_the_row_and_finishes_it():
+        NodeExecution.no_workspace_objects.filter(
+            graph_execution=execution, node=version.nodes.get(name="A")
+        ).update(
+            status=NodeExecutionStatus.SUCCESS,
+            started_at=timezone.now(),
+            completed_at=timezone.now(),
+        )
+
+    runner = _calls_counted(
+        LLMPromptRunner(), hook=another_attempt_takes_the_row_and_finishes_it
+    )
+    register_runner("repeatable_template", runner)
+
+    result = _attempt(version, execution, topology_data, attempt=2)
+
+    # The node succeeded, so reporting this attempt as FAILED would fail a run
+    # whose node ran.  Nothing of this attempt is written.
+    assert runner.calls == 1
+    assert result["status"] == "SUCCESS"
+    assert _node_execution(execution, version, "A").status == (
+        NodeExecutionStatus.SUCCESS
+    )
+    assert get_sink("mock_sink").calls == []
+
+
+def test_a_retry_that_loses_the_claim_itself_to_one_that_finished_returns_its_record(
+    graph_builder,
+):
+    version, execution, topology_data, _ = _running_node(
+        graph_builder, "repeatable_template"
+    )
+    node_id = str(version.nodes.get(name="A").id)
+    stale = _node_execution(execution, version, "A")
+    NodeExecution.no_workspace_objects.filter(pk=stale.pk).update(
+        status=NodeExecutionStatus.FAILED, error_message="it failed"
+    )
+    real_first = QuerySet.first
+    reads = []
+
+    def first_that_serves_the_row_as_it_was(self):
+        reads.append(1)
+        return stale if len(reads) == 1 else real_first(self)
+
+    with patch.object(QuerySet, "first", first_that_serves_the_row_as_it_was):
+        row, _was_running, early = _claim_node_execution(str(execution.id), node_id, 2)
+
+    # The update found the row changed, and it reads FAILED now: its record is
+    # returned, with its error.
+    assert row is None
+    assert early["status"] == "FAILED"
+    assert early["error"] == "it failed"
+
+
 class DatabaseErrorSink(BaseOutputSink):
     """A sink whose store() fails with a database error."""
 
@@ -423,6 +484,7 @@ def test_an_attempt_that_loses_the_insert_race_reads_the_row_again_only_as_a_ret
         # A first attempt that loses the insert is a second launch.
         assert row is None
         assert early["status"] == "FAILED"
+        assert "second launch" in early["error"]
     else:
         # A retry sees the row the other attempt wrote and takes it as any
         # RUNNING row it finds.

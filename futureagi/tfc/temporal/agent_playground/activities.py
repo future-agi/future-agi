@@ -402,6 +402,50 @@ def _superseded_result(node_id: str) -> dict:
     }
 
 
+def _second_launch_result(node_id: str) -> dict:
+    return {
+        "node_id": node_id,
+        "status": "FAILED",
+        "outputs": {},
+        "error": SECOND_LAUNCH_MESSAGE,
+    }
+
+
+def _recorded_result(row, node_id: str) -> dict:
+    """What a node that is already SUCCESS, FAILED or SKIPPED recorded."""
+    recorded: dict[str, Any] = {
+        "node_id": node_id,
+        "status": row.status.upper(),
+        "outputs": {},
+    }
+    if row.error_message:
+        recorded["error"] = row.error_message
+    return recorded
+
+
+def _lost_claim_result(graph_execution_id: str, node_id: str) -> dict:
+    """The result of an attempt that lost its claim on the node's row.
+
+    The attempt that took the row may already have finished the node.  Then its
+    record is returned, as for any finished node: reporting this attempt as
+    FAILED would fail a run whose node succeeded.  Otherwise another attempt
+    still holds the row.
+    """
+    from agent_playground.models import NodeExecution
+    from agent_playground.models.choices import NodeExecutionStatus
+
+    row = NodeExecution.no_workspace_objects.filter(
+        graph_execution_id=UUID(graph_execution_id), node_id=UUID(node_id)
+    ).first()
+    if row is not None and row.status in (
+        NodeExecutionStatus.SUCCESS,
+        NodeExecutionStatus.FAILED,
+        NodeExecutionStatus.SKIPPED,
+    ):
+        return _recorded_result(row, node_id)
+    return _superseded_result(node_id)
+
+
 def _repeat_is_safe(runner, config: dict) -> bool:
     """Whether the runner says running the node again is safe (default: no).
 
@@ -453,7 +497,9 @@ def _claim_node_execution(
             # attempt that loses this is a second launch.  A retry reads the row
             # again and goes on as for any existing row: the other attempt may be
             # a stalled one that is about to be superseded, or one that finished.
-            row = rows.first() if attempt > 1 else None
+            if attempt <= 1:
+                return None, False, _second_launch_result(node_id)
+            row = rows.first()
             if row is None:
                 return None, False, _superseded_result(node_id)
         else:
@@ -467,14 +513,7 @@ def _claim_node_execution(
         activity.logger.warning(
             f"Node {node_id} is already {row.status}; not running it again"
         )
-        recorded: dict[str, Any] = {
-            "node_id": node_id,
-            "status": row.status.upper(),
-            "outputs": {},
-        }
-        if row.error_message:
-            recorded["error"] = row.error_message
-        return None, False, recorded
+        return None, False, _recorded_result(row, node_id)
 
     was_running = row.status == NodeExecutionStatus.RUNNING
     if was_running and attempt <= 1:
@@ -482,20 +521,11 @@ def _claim_node_execution(
             f"Node {node_id} is already RUNNING on its first attempt; "
             "this is a second launch and it is not run"
         )
-        return (
-            None,
-            False,
-            {
-                "node_id": node_id,
-                "status": "FAILED",
-                "outputs": {},
-                "error": SECOND_LAUNCH_MESSAGE,
-            },
-        )
+        return None, False, _second_launch_result(node_id)
 
     claimed = _take_row(row)
     if claimed is None:
-        return None, False, _superseded_result(node_id)
+        return None, False, _lost_claim_result(graph_execution_id, node_id)
     return claimed, was_running, None
 
 
@@ -675,7 +705,7 @@ def _execute_node_sync(
             }
 
         except _ClaimLost:
-            return _superseded_result(node_id)
+            return _lost_claim_result(graph_execution_id, node_id)
 
         except Exception as e:
             try:
@@ -702,7 +732,7 @@ def _execute_node_sync(
                         update_fields=["status", "completed_at", "error_message"]
                     )
             except _ClaimLost:
-                return _superseded_result(node_id)
+                return _lost_claim_result(graph_execution_id, node_id)
 
             activity.logger.exception(f"Node {node_id} failed: {e}")
             return {
