@@ -5831,6 +5831,103 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         """
         return filtered_window_statement(query, params, self.filters)
 
+    def build_aggregate_query(self) -> tuple[str, dict[str, Any]]:
+        """Build trace-level cost, token, latency, and count aggregates.
+
+        The root-span CTE applies the same project, version, time, and trace
+        filters as the paginated list. The outer query folds all spans of each
+        matching trace before computing averages so multi-span traces do not
+        skew request-level metrics.
+        """
+        if self.search:
+            raise ValueError(
+                "unsafe legacy filtered trace aggregate blocked: "
+                "bounded_search_required"
+            )
+        if error_code := self.bounded_filter_degraded_error_code():
+            raise ValueError(
+                f"unsafe legacy filtered trace aggregate blocked: {error_code}"
+            )
+        fb = self._FILTER_BUILDER_CLS(
+            eval_count_mode=self.eval_count_mode,
+            table=self.TABLE,
+            annotation_label_ids=self.annotation_label_ids,
+            project_id=self.project_id,
+            project_ids=self.project_ids,
+            span_date_scope=True,
+            use_display_trace_name=self._use_display_trace_name,
+        )
+        extra_where, extra_params = fb.translate(self.filters)
+        start, end = self._bounded_request_window
+        params = {**self.params, **extra_params, "start_date": start, "end_date": end}
+        datetime_predicate, datetime_params = (
+            BaseQueryBuilder.bounded_datetime_exclusion_sql(
+                self.filters,
+                column=TIME_FILTER_COLUMN,
+                param_prefix="trace_aggregate_time_exclusion",
+            )
+        )
+        params.update(datetime_params)
+
+        sim_child_start_param = None
+        agg_start = params.get("start_date")
+        if self._has_simulation_filter() and isinstance(agg_start, datetime):
+            sim_child_start_param = "sim_child_start_date"
+            params[sim_child_start_param] = agg_start - timedelta(days=1)
+        filter_fragment = with_simulation_filter(
+            f"AND {extra_where}" if extra_where else "",
+            simulation_filter=self.simulation_filter,
+            table=self.TABLE,
+            project_filter_sql=self.project_filter_sql(),
+            child_start_param=sim_child_start_param,
+        )
+        datetime_fragment = (
+            f"\n              AND {datetime_predicate}" if datetime_predicate else ""
+        )
+        pv_fragment = ""
+        if self.project_version_id:
+            pv_fragment = "AND project_version_id = %(project_version_id)s"
+            params["project_version_id"] = self.project_version_id
+
+        identity_columns = (
+            "project_id, trace_id" if self.project_ids is not None else "trace_id"
+        )
+        project_filter = self.project_where()
+        query = f"""
+        WITH matching_traces AS (
+            SELECT DISTINCT {identity_columns}
+            FROM {self.TABLE}
+            {project_filter}
+              AND (parent_span_id IS NULL OR parent_span_id = '')
+              AND {TIME_FILTER_COLUMN} >= %(start_date)s
+              AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}
+              {pv_fragment}
+              {filter_fragment}
+        ), per_trace AS (
+            SELECT
+                {identity_columns},
+                sum(cost) AS trace_cost,
+                sum(total_tokens) AS trace_tokens,
+                sum(latency_ms) AS trace_latency
+            FROM {self.TABLE} FINAL
+            {project_filter}
+              AND {TIME_FILTER_COLUMN} >= %(start_date)s
+              AND {TIME_FILTER_COLUMN} < %(end_date)s
+              AND ({identity_columns}) IN (
+                  SELECT {identity_columns} FROM matching_traces
+              )
+            GROUP BY {identity_columns}
+        )
+        SELECT
+            count() AS total_traces,
+            sum(trace_cost) AS total_cost,
+            avg(trace_cost) AS avg_cost,
+            avg(trace_tokens) AS avg_tokens,
+            avg(trace_latency) AS avg_latency
+        FROM per_trace
+        """
+        return filtered_window_statement(query, params, self.filters)
+
     # ------------------------------------------------------------------
     # Span count per trace (optional — only if columns include span_count)
     # ------------------------------------------------------------------

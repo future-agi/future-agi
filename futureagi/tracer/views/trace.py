@@ -8995,6 +8995,39 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 count_result.data[0].get("total", 0) if count_result.data else 0
             )
 
+        aggregates = None
+        if not builder.search and not bounded_error_code:
+            try:
+                aggregate_query, aggregate_params = builder.build_aggregate_query()
+                aggregate_result = analytics.execute_ch_query(
+                    aggregate_query,
+                    aggregate_params,
+                    timeout_ms=read_deadline.remaining_ms(1_200),
+                    settings=TRACE_LIST_READ_SETTINGS,
+                )
+                aggregate_row = (
+                    aggregate_result.data[0] if aggregate_result.data else {}
+                )
+                aggregates = _sanitize_nonfinite_floats(
+                    {
+                        "total_traces": int(aggregate_row.get("total_traces") or 0),
+                        "total_cost": float(aggregate_row.get("total_cost") or 0),
+                        "avg_cost": float(aggregate_row.get("avg_cost") or 0),
+                        "avg_tokens": float(aggregate_row.get("avg_tokens") or 0),
+                        "avg_latency": float(aggregate_row.get("avg_latency") or 0),
+                    }
+                )
+            except (ValueError, ReadDeadlineExceeded):
+                aggregates = None
+            except Exception:
+                logger.warning(
+                    "prototype_trace_list_aggregate_query_failed",
+                    project_id=project_id,
+                    project_version_id=str(project_version_id),
+                    exc_info=True,
+                )
+                aggregates = None
+
         # Every page-scoped ClickHouse enrichment shares the same request wall
         # deadline and finite read settings. Content, eval, and user reads are
         # independent after page selection, so run them concurrently instead of
@@ -9411,6 +9444,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         response = {
             "column_config": column_config,
             "metadata": metadata,
+            "aggregates": aggregates,
             "table": _sanitize_nonfinite_floats(table_data),
         }
 

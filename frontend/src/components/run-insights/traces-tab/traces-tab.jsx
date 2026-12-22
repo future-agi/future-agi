@@ -1,4 +1,4 @@
-import { Box, Button } from "@mui/material";
+import { Box, Button, Typography } from "@mui/material";
 import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
@@ -61,6 +61,96 @@ const normalizeTraceListPayload = (payload) => {
   };
 };
 
+const EMPTY_AGGREGATES = {
+  total_traces: 0,
+  total_cost: 0,
+  avg_cost: 0,
+  avg_tokens: 0,
+  avg_latency: 0,
+};
+
+function TraceAggregates({ aggregates }) {
+  const safe = aggregates || EMPTY_AGGREGATES;
+  const totalTraces = Number(safe.total_traces) || 0;
+  const totalCost = Number(safe.total_cost) || 0;
+  const avgCost = Number(safe.avg_cost) || 0;
+  const avgTokens = Number(safe.avg_tokens) || 0;
+  const avgLatency = Number(safe.avg_latency) || 0;
+
+  const items = [
+    {
+      label: "Traces",
+      value: Math.round(totalTraces).toLocaleString(),
+    },
+    {
+      label: "Total cost",
+      value: `$${totalCost.toFixed(4)}`,
+    },
+    {
+      label: "Avg cost / trace",
+      value: `$${avgCost.toFixed(4)}`,
+    },
+    {
+      label: "Avg tokens / trace",
+      value: Math.round(avgTokens).toLocaleString(),
+    },
+    {
+      label: "Avg latency",
+      value: `${Math.round(avgLatency).toLocaleString()}ms`,
+    },
+  ];
+
+  return (
+    <Box
+      data-testid="trace-aggregates-bar"
+      sx={{
+        display: "grid",
+        gridTemplateColumns: {
+          xs: "repeat(2, minmax(0, 1fr))",
+          md: "repeat(5, minmax(0, 1fr))",
+        },
+        gap: 1,
+        mb: 1.5,
+      }}
+    >
+      {items.map((item) => (
+        <Box
+          key={item.label}
+          sx={{
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1,
+            px: 1.25,
+            py: 1,
+            minWidth: 0,
+          }}
+        >
+          <Typography
+            noWrap
+            variant="subtitle2"
+            sx={{ fontVariantNumeric: "tabular-nums" }}
+          >
+            {item.value}
+          </Typography>
+          <Typography noWrap variant="caption" color="text.secondary">
+            {item.label}
+          </Typography>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+TraceAggregates.propTypes = {
+  aggregates: PropTypes.shape({
+    total_traces: PropTypes.number,
+    total_cost: PropTypes.number,
+    avg_cost: PropTypes.number,
+    avg_tokens: PropTypes.number,
+    avg_latency: PropTypes.number,
+  }),
+};
+
 const TraceTab = React.forwardRef(
   (
     {
@@ -78,6 +168,7 @@ const TraceTab = React.forwardRef(
     const { projectId, runId } = useParams();
     const [openQuickFilter, setOpenQuickFilter] = useState(null);
     const [readError, setReadError] = useState(null);
+    const [aggregates, setAggregates] = useState(null);
 
     const [filters, setFilters] = useState([
       { ...defaultFilter, id: getRandomId() },
@@ -268,6 +359,7 @@ const TraceTab = React.forwardRef(
                 }),
             );
             const res = normalizeTraceListPayload(results.data);
+            setAggregates(res.aggregates ?? null);
             const columns = res.columnConfig.map((o) => ({
               ...o,
               id: o.id,
@@ -322,6 +414,7 @@ const TraceTab = React.forwardRef(
             flex: 1,
           }}
         >
+          {aggregates && <TraceAggregates aggregates={aggregates} />}
           {readError && (
             <Box
               role="alert"
