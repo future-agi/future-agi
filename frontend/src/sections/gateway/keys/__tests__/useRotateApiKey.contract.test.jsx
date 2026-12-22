@@ -2,15 +2,17 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, act } from "@testing-library/react";
-import axios, { endpoints } from "src/utils/axios";
+import { endpoints } from "src/utils/axios";
 import { useRotateApiKey } from "../hooks/useApiKeys";
+
+const postMock = vi.hoisted(() => vi.fn());
 
 vi.mock("src/utils/axios", async (importOriginal) => {
   const original = await importOriginal();
   return {
     ...original,
     default: {
-      post: vi.fn(),
+      post: postMock,
     },
   };
 });
@@ -36,11 +38,11 @@ const SOURCE_KEY = {
 
 describe("useRotateApiKey server rotation contract", () => {
   beforeEach(() => {
-    axios.post.mockReset();
+    postMock.mockClear();
   });
 
   it("posts rotates_key_id and revoke_rotated_key and confirms rotation payload", async () => {
-    axios.post.mockResolvedValueOnce({
+    postMock.mockResolvedValueOnce({
       data: {
         status: true,
         result: {
@@ -67,8 +69,8 @@ describe("useRotateApiKey server rotation contract", () => {
       outcome = await result.current.mutateAsync(SOURCE_KEY);
     });
 
-    expect(axios.post).toHaveBeenCalledTimes(1);
-    expect(axios.post).toHaveBeenCalledWith(endpoints.gateway.createApiKey, {
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect(postMock).toHaveBeenCalledWith(endpoints.gateway.createApiKey, {
       name: "prod-key",
       owner: "alice@example.com",
       allowed_models: ["gpt-4o"],
@@ -85,18 +87,23 @@ describe("useRotateApiKey server rotation contract", () => {
   });
 
   it("propagates server refusal without issuing any follow-up call", async () => {
-    axios.post.mockRejectedValueOnce(new Error("Cannot rotate a revoked API key."));
+    const refusal = new Error("Cannot rotate a revoked API key.");
+    postMock.mockImplementationOnce(() => Promise.reject(refusal));
 
     const { result } = renderHook(() => useRotateApiKey(), {
       wrapper: createWrapper(),
     });
 
-    await expect(
-      act(async () => {
+    let caught;
+    await act(async () => {
+      try {
         await result.current.mutateAsync(SOURCE_KEY);
-      }),
-    ).rejects.toThrow("Cannot rotate a revoked API key.");
+      } catch (err) {
+        caught = err;
+      }
+    });
 
-    expect(axios.post).toHaveBeenCalledTimes(1);
+    expect(caught).toBe(refusal);
+    expect(postMock).toHaveBeenCalledTimes(1);
   });
 });
