@@ -705,6 +705,7 @@ __all__ = [
     "CreateDatasetScenarioWorkflowOutput",
     "CreateScriptScenarioWorkflowInput",
     "CreateScriptScenarioWorkflowOutput",
+    "FailUnfinishedScenarioInput",
     "CreateGraphScenarioWorkflowInput",
     "CreateGraphScenarioWorkflowOutput",
 ]

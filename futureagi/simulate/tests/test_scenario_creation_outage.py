@@ -320,6 +320,7 @@ def test_a_cancelled_creation_ends_the_scenario_failed(kind, scenario):
     async def execute_activity(name, activity_input, **kwargs):
         if name == activity_name:
             raise cancelled
+        assert name == "fail_unfinished_scenario_activity"
         cleanups.append(activity_input.scenario_id)
         await asyncio.to_thread(activities._fail_unfinished_scenario, scenario_id)
 
