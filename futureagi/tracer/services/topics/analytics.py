@@ -87,6 +87,10 @@ PREFETCH_BUDGET = 16
 PREFETCH_WAIT_S = 60.0
 # The process's readers when settings name no limit.
 DEFAULT_READERS = 16
+# Up to this many units, a filter's facts are looked up one by one
+# (``_facts_of``). At 700,000 that takes as long as reading every fact (6 s
+# on 3.7M), so past it Postgres picks how.
+LOOKUP_MAX_UNITS = 500_000
 MAX_WHY_QUERIES = 50
 OTHER_LABEL = "Other"
 
@@ -838,8 +842,14 @@ def _facts_of(qs, unit_ids, *, joined: bool = True):
     fact is looked up (``pg_memory.by_lookup``): for the units a filter keeps,
     Postgres otherwise hashed every fact there is, 7 to 9 s on 3.7M facts
     when no parallel worker was free, where looking up 157,000 takes 4. Not
-    for filters that keep every unit (``scope.AllUnits``), read whole."""
-    if not joined or unit_ids is None or getattr(unit_ids, "window", None) is not None:
+    for filters that keep every unit (``scope.AllUnits``), read whole, or
+    more than LOOKUP_MAX_UNITS."""
+    if (
+        not joined
+        or unit_ids is None
+        or getattr(unit_ids, "window", None) is not None
+        or len(unit_ids) > LOOKUP_MAX_UNITS
+    ):
         return nullcontext()
     return pg_memory.by_lookup(qs.db)
 

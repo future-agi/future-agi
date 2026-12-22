@@ -526,6 +526,28 @@ def test_a_filters_ids_are_joined_once_for_every_read(monkeypatch):
     assert sorted(store._bound_ids({"a\nb", "c", "d"})) == ["a\nb", "c", "d"]
 
 
+def test_a_filters_facts_are_looked_up_unless_it_keeps_most_of_them(monkeypatch):
+    looked_up = []
+    monkeypatch.setattr(
+        analytics.pg_memory, "by_lookup", lambda alias: looked_up.append(alias)
+    )
+    monkeypatch.setattr(analytics, "LOOKUP_MAX_UNITS", 2)
+    qs = SimpleNamespace(db="default")
+    analytics._facts_of(qs, {"a", "b"})
+    assert looked_up == ["default"]
+    for unit_ids, joined in (
+        # No filter, or one that keeps every unit; more units than it pays
+        # for; a read of the assignments alone.
+        (None, True),
+        (scope.AllUnits({"a"}, START_END), True),
+        ({"a", "b", "c"}, True),
+        ({"a", "b"}, False),
+    ):
+        with analytics._facts_of(qs, unit_ids, joined=joined):
+            pass
+    assert looked_up == ["default"]
+
+
 def test_a_filters_ids_are_named_once_and_again_when_they_change(monkeypatch):
     ids = scope.UnitIds(str(uuid.uuid4()) for _ in range(50))
     first = analytics.ids_digest(ids)

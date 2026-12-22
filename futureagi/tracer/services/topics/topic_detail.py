@@ -170,7 +170,8 @@ UNSET_LABEL = "Not set"
 UNITS_LIMIT = 5000
 # How many units a filter keeps for the topic page to pick its own out first
 # (``_Context.own_ids``): fewer are bound one by one anyway
-# (``store.ID_ARRAY_MIN``), and more take longer to pick than they save.
+# (``store.ID_ARRAY_MIN``). Picking 35,000 out of 157,000 took 1.0 to 1.3 s;
+# more than OWN_IDS_MAX, not tried, are read as they are.
 OWN_IDS_MIN = 1000
 OWN_IDS_MAX = 250_000
 

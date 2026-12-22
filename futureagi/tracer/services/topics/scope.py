@@ -185,8 +185,8 @@ _ORG_WINDOW_END = "      AND start_time < %(window_end)s\n"
 # trace is in the sample as it is in the window, however the traffic moves.
 # Every span row of the window is still read (which traces are in the sample
 # is not in the primary key); only the sample's are grouped. On a week of
-# 18.1M rows, one trace in 8 took 2.7 s where all of them took 10.4 s, each
-# count within 0.7% of the count of them all.
+# 18.1M rows, one trace in 10 took 2.5 s where all of them took 10.4 s, each
+# value's count within 1.5% of the count of them all.
 _ORG_SAMPLED_VALUES_SQL = _ORG_VALUES_SQL.replace(
     _ORG_WINDOW_END,
     _ORG_WINDOW_END + "      AND modulo(cityHash64(trace_id), %(one_in)s) = 0\n",

@@ -699,6 +699,26 @@ describe("a field list that failed to read", () => {
     expect(onCatalogRetry).toHaveBeenCalledTimes(1);
   });
 
+  // Fields kept from an earlier read: the panel lists them and says so.
+  it("lists the properties it was given under the line about their read", () => {
+    const onCatalogRetry = vi.fn();
+    const line =
+      "The latest values could not load. These were read up to Dec 21, 7:00 PM.";
+    panel({
+      designedPicker: true,
+      catalogError: true,
+      catalogErrorText: line,
+      onCatalogRetry,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    expect(screen.getByText(line)).toBeVisible();
+    PROPERTIES.forEach(({ name }) =>
+      expect(screen.getAllByText(name)[0]).toBeVisible(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onCatalogRetry).toHaveBeenCalledTimes(1);
+  });
+
   it("draws Retry as a button, not a line of text", () => {
     panel({
       properties: [],
