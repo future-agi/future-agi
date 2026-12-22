@@ -188483,6 +188483,16 @@
                         "description": "Any valid JSON value."
                     }
                 },
+                "managed_models": {
+                    "title": "Managed models",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
                 "change_description": {
                     "title": "Change description",
                     "type": "string",
