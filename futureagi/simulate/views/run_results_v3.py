@@ -154,6 +154,7 @@ from simulate.services.scoring_status import (
 )
 from simulate.services.test_executor import build_eval_configs_map
 from simulate.types import SubGoalVerdict, SubjectKind
+from simulate.utils.csv_export import escape_csv_cell as _escape_csv_cell
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
@@ -2354,14 +2355,6 @@ _CSV_UNSCORED_LABELS = {
 class _CsvEcho:
     def write(self, value: str) -> str:
         return value
-
-
-def _escape_csv_cell(value: Any) -> Any:
-    if value is None:
-        return ""
-    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
-        return f"'{value}"
-    return value
 
 
 _UNSCORED_CELLS = {

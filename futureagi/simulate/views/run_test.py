@@ -278,6 +278,7 @@ from simulate.utils.agent_optimiser import (
     populate_optimiser_run_input,
 )
 from simulate.utils.baseline import resolve_baseline_id
+from simulate.utils.csv_export import escape_csv_cell, prepare_csv_cell
 from simulate.utils.eval_summary import (
     _build_template_statistics,
     _calculate_final_template_summaries,
@@ -7267,12 +7268,7 @@ class RunTestExecutionsView(APIView):
             )
 
 
-def _escape_csv_cell(value):
-    if value is None:
-        return ""
-    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
-        return f"'{value}"
-    return value
+_escape_csv_cell = escape_csv_cell
 
 
 class CSVExportView(APIView):
@@ -7527,8 +7523,8 @@ class CSVExportView(APIView):
                     eval_name = eval_data.get("name", f"Eval_{eval_config_id}")
                     eval_output = eval_data.get("output", "")
                     eval_reason = eval_data.get("reason", "")
-                    row_data[eval_name] = str(eval_output)
-                    row_data[f"{eval_name}_reason"] = str(eval_reason)
+                    row_data[eval_name] = prepare_csv_cell(eval_output)
+                    row_data[f"{eval_name}_reason"] = prepare_csv_cell(eval_reason)
 
                 # Initialize all tool output columns with empty values
                 for tool_name in tool_columns:
@@ -7544,8 +7540,8 @@ class CSVExportView(APIView):
                         tool_name = tool_data.get("name", f"Tool_{tool_eval_id}")
                         tool_value = tool_data.get("value", "")
                         tool_reason = tool_data.get("reason", "")
-                        row_data[tool_name] = str(tool_value)
-                        row_data[f"{tool_name}_reason"] = str(tool_reason)
+                        row_data[tool_name] = prepare_csv_cell(tool_value)
+                        row_data[f"{tool_name}_reason"] = prepare_csv_cell(tool_reason)
 
                 if not export_keeps_recordings:
                     # Every column, not only the audio URL: an eval or tool
