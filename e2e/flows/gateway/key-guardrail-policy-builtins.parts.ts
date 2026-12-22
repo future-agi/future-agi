@@ -94,7 +94,8 @@ export async function withGateway<T>(
         message: `${label}: wait for gateway key sync to accept newly created family key`,
       }).not.toBe(401);
       expect(res.status(), await res.text()).toBe(200);
-      expect((await res.json()).choices[0].message.content, assertionMessage).toBe(`echo: ${content}`);
+      const body = await res.json() as { choices: Array<{ message: { content: string } }> };
+      expect(body.choices[0].message.content, assertionMessage).toBe(`echo: ${content}`);
       expect(res.headers()[TRIGGERED_HEADER]).toBeUndefined();
       expect(res.headers()[CACHE_HEADER]).toBe('skip_key_policy');
       const id = res.headers()[REQUEST_ID_HEADER];
