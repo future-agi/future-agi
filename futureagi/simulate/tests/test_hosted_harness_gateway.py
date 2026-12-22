@@ -3207,6 +3207,148 @@ def test_multi_provider_selector_with_one_hard_provider_elsewhere_requires_only_
     assert without_openai["missing"] == ["OPENAI_API_KEY"]
 
 
+def test_multi_provider_selector_with_one_hard_provider_elsewhere_ignores_agent_scan_alternatives():
+    """When an agent scan lists every model provider from a multi-provider selector repo
+    alongside one hard-required provider (agent-service-toolkit shape), selector
+    alternatives must stay optional instead of re-entering missing credentials."""
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    archive = _source_tarball(
+        {
+            "src/core/llm.py": (
+                "def get_model(provider):\n"
+                '    if provider == "anthropic":\n'
+                '        return ChatAnthropic(model="claude-sonnet-4-20250514")\n'
+                '    if provider == "azure":\n'
+                '        return AzureChatOpenAI(azure_deployment="gpt-4o")\n'
+                '    if provider == "google":\n'
+                '        return ChatGoogleGenerativeAI(model="gemini-2.5-flash", vertexai=True)\n'
+                '    if provider == "groq":\n'
+                '        return ChatGroq(model="llama-3.3-70b-versatile")\n'
+                '    return ChatOpenAI(model="gpt-4o")\n'
+            ),
+            "src/core/settings.py": (
+                "from pydantic import SecretStr\n"
+                "from pydantic_settings import BaseSettings\n"
+                "class Settings(BaseSettings):\n"
+                "    OPENAI_API_KEY: SecretStr | None = None\n"
+                "    ANTHROPIC_API_KEY: SecretStr | None = None\n"
+                "    AZURE_OPENAI_API_KEY: SecretStr | None = None\n"
+                "    GROQ_API_KEY: SecretStr | None = None\n"
+            ),
+            "scripts/create_chroma_db.py": (
+                'import os\nkey = os.environ["OPENAI_API_KEY"]\n'
+            ),
+        }
+    )
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+    assert required == [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    assert nullable_required == [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+    ]
+
+    scan_required = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    with_openai = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {
+                    "OPENAI_API_KEY": {
+                        "manager": "platform-vault",
+                        "key": "openai",
+                        "purpose": "target_provider",
+                    }
+                },
+            },
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+        scan_required_envs=scan_required,
+    )
+    assert with_openai["missing"] == []
+    assert with_openai["report"]["credential_choices"] == []
+    req_by_name = {
+        item["environment_name"]: (item["required"], item["status"])
+        for item in with_openai["report"]["requirements"]
+        if item["environment_name"] in scan_required
+    }
+    assert req_by_name == {
+        "ANTHROPIC_API_KEY": (False, "optional"),
+        "AZURE_OPENAI_API_KEY": (False, "optional"),
+        "GROQ_API_KEY": (False, "optional"),
+        "OPENAI_API_KEY": (True, "configured"),
+    }
+
+    without_openai = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+        scan_required_envs=scan_required,
+    )
+    assert without_openai["missing"] == ["OPENAI_API_KEY"]
+
+
+def test_js_nullable_llm_key_beside_hard_model_key_stays_required_when_scan_names_it():
+    """JS/TS plain process.env reads are classified as nullable even when unconditional.
+    When an agent throws on missing OPENAI_API_KEY and always initializes Anthropic from
+    process.env.ANTHROPIC_API_KEY, and the agent scan names ANTHROPIC_API_KEY as the lone
+    nullable model key, preflight must keep ANTHROPIC_API_KEY required."""
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    archive = _source_tarball(
+        {
+            "src/agent.ts": (
+                'if (!process.env.OPENAI_API_KEY) throw new Error("missing openai");\n'
+                "const llm = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });\n"
+            ),
+        }
+    )
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+    assert required == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    assert nullable_required == ["ANTHROPIC_API_KEY"]
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {
+                    "OPENAI_API_KEY": {
+                        "manager": "platform-vault",
+                        "key": "openai",
+                        "purpose": "target_provider",
+                    }
+                },
+            },
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+        scan_required_envs=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+    )
+    assert readiness["missing"] == ["ANTHROPIC_API_KEY"]
+
+
 def test_source_scan_keeps_single_provider_sdk_file_hard_required():
     from simulate.services.harness_provider import _connector_credential_readiness
 

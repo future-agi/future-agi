@@ -210,6 +210,14 @@ from agentcc.services.outbound_settings import (
     guardrail_settings_error,
 )
 from agentcc.services.playground_stream import relay_chat_stream, sse
+from agentcc.services.provider_key_hint import (
+    added_by_role,
+    carry_key_hint,
+    make_key_hint,
+    public_key_hint,
+    strip_key_hint,
+    with_key_hint,
+)
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
     READ_FAILED,
@@ -1103,6 +1111,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 org_data = AgentccOrgConfigSerializer(org_config).data
 
             # The providers update-provider and remove-provider find by name.
+            is_admin_or_owner = added_by_role(request.user, org) is not None
             providers = list(
                 _providers_in_scope(
                     request,
@@ -1111,7 +1120,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         deleted=False,
                         is_active=True,
                     ),
-                ).values(
+                ).only(
                     "id",
                     "provider_name",
                     "display_name",
@@ -1119,31 +1128,38 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "api_format",
                     "models_list",
                     "extra_config",
+                    "encrypted_credentials",
                     "is_active",
                     "default_timeout_seconds",
                     "max_concurrent",
                     "conn_pool_size",
+                    "last_rotated_at",
                     "created_at",
                 )
             )
             providers_map = {}
-            for p in providers:
+            for cred in providers:
                 # Read under every spelling the gateway and the move check
                 # read, so the dialog sends back the prefix that is saved.
-                prefix = stated_api_path_prefix(p.get("extra_config"))
-                providers_map[p["provider_name"]] = {
-                    "id": str(p["id"]),
-                    "name": p["provider_name"],
-                    "display_name": p["display_name"] or p["provider_name"],
-                    "base_url": p["base_url"],
-                    "api_format": p["api_format"],
+                prefix = stated_api_path_prefix(cred.extra_config)
+                has_api_key = holds_saved_credentials(cred)
+                entry = {
+                    "id": str(cred.id),
+                    "name": cred.provider_name,
+                    "display_name": cred.display_name or cred.provider_name,
+                    "base_url": cred.base_url,
+                    "api_format": cred.api_format,
                     "api_path_prefix": "/v1" if prefix is None else prefix,
-                    "models": p["models_list"] or [],
-                    "is_active": p["is_active"],
-                    "default_timeout": p["default_timeout_seconds"],
-                    "max_concurrent": p["max_concurrent"],
-                    "conn_pool_size": p["conn_pool_size"],
+                    "models": cred.models_list or [],
+                    "is_active": cred.is_active,
+                    "default_timeout": cred.default_timeout_seconds,
+                    "max_concurrent": cred.max_concurrent,
+                    "conn_pool_size": cred.conn_pool_size,
+                    "has_api_key": has_api_key,
                 }
+                if is_admin_or_owner and has_api_key:
+                    entry["key_hint"] = public_key_hint(cred)
+                providers_map[cred.provider_name] = entry
 
             gateway_status = "unreachable"
             gateway_cache_enabled = None
@@ -1741,8 +1757,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 or provider_name,
             }
             # What is left is stored, and read back, in plain text.
-            # The model-discovery keys are written by the server only.
-            defaults["extra_config"] = clear_discovery_result(defaults["extra_config"])
+            # The model-discovery and key-hint keys are written by the server only.
+            defaults["extra_config"] = strip_key_hint(
+                clear_discovery_result(defaults["extra_config"])
+            )
             if secret_keys := secret_keys_in(defaults["extra_config"]):
                 return self._gm.bad_request(
                     "config cannot hold a key or other secret outside the "
@@ -1904,6 +1922,23 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             if k in DISCOVERY_EXTRA_CONFIG_KEYS
                         },
                     }
+                if "api_key" in new_cred_values:
+                    hint = (
+                        make_key_hint(new_cred_values["api_key"], request.user, org)
+                        if new_cred_values["api_key"]
+                        else None
+                    )
+                    defaults["extra_config"] = with_key_hint(
+                        defaults["extra_config"], hint
+                    )
+                elif cred is not None and not moves and merges:
+                    defaults["extra_config"] = carry_key_hint(
+                        defaults["extra_config"], cred.extra_config
+                    )
+                else:
+                    defaults["extra_config"] = with_key_hint(
+                        defaults["extra_config"], None
+                    )
                 has_credentials = isinstance(credentials.get("api_key"), str) and bool(
                     credentials["api_key"].strip()
                 )
