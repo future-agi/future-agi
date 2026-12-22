@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
+  AlertTitle,
   Autocomplete,
   Box,
   Button,
@@ -365,18 +366,17 @@ const AutoRoutingTab = ({
             severity="warning"
             action={
               <Button
+                variant="outlined"
                 color="inherit"
                 size="small"
                 disabled={disabled || dirty || !receiptMatches}
                 onClick={() => submitPatch(applyReceipt.auto)}
               >
-                Try applying again
+                Try again
               </Button>
             }
           >
-            <Typography typography="s2" fontWeight={600}>
-              {applyReceipt.warning}
-            </Typography>
+            <AlertTitle>{applyReceipt.warning}</AlertTitle>
             {dirty
               ? "Save or discard your edits before trying the stored change again."
               : !receiptMatches
@@ -451,21 +451,22 @@ const AutoRoutingTab = ({
             action={
               !providers.isLoading && (
                 <Button
+                  variant="outlined"
                   color="inherit"
                   size="small"
                   disabled={providers.isFetching}
                   onClick={() => providers.refetch()}
                 >
-                  Try loading providers again
+                  Try again
                 </Button>
               )
             }
           >
-            <Typography typography="s2" fontWeight={600}>
+            <AlertTitle>
               {providers.error
                 ? "Could not verify your provider models."
                 : "Checking provider models."}
-            </Typography>
+            </AlertTitle>
             Saved candidates are kept. An unverified provider read does not mean
             a model is no longer offered.
             {providerList != null &&

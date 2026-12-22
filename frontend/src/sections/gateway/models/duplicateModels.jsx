@@ -83,12 +83,14 @@ const andList = (items) =>
     ? items.join("")
     : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
+const MAX_LISTED = 3;
+
 function lineFor(entry) {
   const listed = `"${entry.model}" is listed by ${andList(entry.providerIds)}.`;
   if (entry.pinnedBy === "model_map")
-    return `${listed} Your Model Map entry sends a plain "${entry.model}" to ${entry.reaches}.`;
+    return `${listed} Your model map entry sends a plain "${entry.model}" to ${entry.reaches}.`;
   if (entry.pinnedBy === "model_map_other")
-    return `${listed} Your Model Map has an entry for "${entry.model}" naming ${entry.mapEntry}.`;
+    return `${listed} Your model map has an entry for "${entry.model}" naming ${entry.mapEntry}.`;
   return `${listed} A plain "${entry.model}" reaches ${entry.reaches}, the provider whose id sorts first.`;
 }
 
@@ -105,14 +107,19 @@ export default function DuplicateModelNotice({ providers, modelMap }) {
     <Alert severity="info" data-testid="duplicate-model-notice">
       <AlertTitle>Models listed by more than one provider</AlertTitle>
       <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
-        {entries.map((entry) => (
+        {entries.slice(0, MAX_LISTED).map((entry) => (
           <Typography component="li" typography="s2" key={entry.model}>
             {lineFor(entry)}
           </Typography>
         ))}
+        {entries.length > MAX_LISTED && (
+          <Typography component="li" typography="s2">
+            {`and ${entries.length - MAX_LISTED} more`}
+          </Typography>
+        )}
       </Box>
       <Typography typography="s2" sx={{ mt: 1 }}>
-        {`To pick a provider, send "<provider>/<model>" (for example "${exampleId}"), or add an entry under Gateway settings › Org config › Model Map.`}
+        {`To pick a provider, send "<provider>/<model>" (for example "${exampleId}"), or add an entry under Gateway settings › Org config › Model map.`}
       </Typography>
     </Alert>
   );

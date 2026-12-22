@@ -77,7 +77,7 @@ describe("deployment-off operator remedy", () => {
         "MCP is turned off on this gateway",
       );
       expect(screen.getByRole("alert")).toHaveTextContent(
-        "The hosted profile requires MCP to remain off; self-hosted runtime configuration is managed separately.",
+        "Hosted gateways keep MCP off; self-hosted ones are configured separately.",
       );
       expect(screen.getByText("gateway_mcp_disabled")).toBeInTheDocument();
       const link = expectSetupGuide();
