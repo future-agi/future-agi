@@ -508,7 +508,7 @@ describe("per-change list", () => {
       previousSnapshot: snapshot([]),
       currentSnapshot: snapshot([
         http,
-        node("p", "Prompt"),
+        { ...node("p", "Prompt"), node_template_name: "llm_prompt" },
         { ...node("s", "Sub"), type: "subgraph", prompt_template: undefined },
       ]),
     });

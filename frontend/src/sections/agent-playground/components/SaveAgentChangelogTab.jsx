@@ -2,10 +2,9 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Collapse, IconButton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import SvgColor from "src/components/svg-color";
 import StatusBadge from "src/components/status-badge";
 import { fToNow } from "src/utils/format-time";
-import { NODE_TYPE_CONFIG, NODE_TYPES } from "../utils/constants";
+import NodeTypeIcon from "../nodeKit/NodeTypeIcon";
 import { CHANGE_STATUS, CHANGE_STATUS_LABEL } from "../utils/saveAgentDiff";
 
 const STATUS_ROLE = {
@@ -16,15 +15,8 @@ const STATUS_ROLE = {
   [CHANGE_STATUS.UNCHANGED]: "neutral",
 };
 
-function nodeTypeConfig(entry) {
-  return (
-    NODE_TYPE_CONFIG[entry.nodeType] || NODE_TYPE_CONFIG[NODE_TYPES.LLM_PROMPT]
-  );
-}
-
 function ChangelogRow({ entry }) {
   const [open, setOpen] = useState(false);
-  const config = nodeTypeConfig(entry);
   const changes = entry.changes || [];
   const expandable = changes.length > 0;
   return (
@@ -43,7 +35,7 @@ function ChangelogRow({ entry }) {
       <Stack direction="row" spacing={1.5} alignItems="center">
         <Box
           data-testid={`save-changelog-icon-${entry.name}`}
-          data-node-type={config.id}
+          data-node-type={entry.nodeType}
           sx={{
             width: 36,
             height: 36,
@@ -57,10 +49,7 @@ function ChangelogRow({ entry }) {
             flexShrink: 0,
           }}
         >
-          <SvgColor
-            src={config.iconSrc}
-            sx={{ width: 18, height: 18, color: config.color }}
-          />
+          <NodeTypeIcon type={entry.nodeType} size={18} />
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Stack direction="row" spacing={1} alignItems="center">

@@ -108,9 +108,18 @@ describe("CodeExecutionNode schema and form utils", () => {
         name: "transform_js",
         language: "javascript",
         code: "function main(inputs) { return inputs; }",
-        timeoutSeconds: 60,
+        timeoutSeconds: 45,
       }).success,
     ).toBe(true);
+
+    expect(
+      schema.safeParse({
+        name: "transform_js",
+        language: "javascript",
+        code: "function main(inputs) { return inputs; }",
+        timeoutSeconds: 46,
+      }).success,
+    ).toBe(false);
 
     expect(
       schema.safeParse({
