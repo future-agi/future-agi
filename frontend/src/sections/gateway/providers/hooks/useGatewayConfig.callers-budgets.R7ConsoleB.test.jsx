@@ -122,8 +122,14 @@ describe("NG-34 budget callers on gateway_synced:false", () => {
   it("Remove budget: the warning, no 'removed' and no 'Failed to remove' toast", async () => {
     const user = userEvent.setup();
     renderWithClient(<BudgetRBACSection />);
+    // Remove sits in the row's actions menu.
     await user.click(
-      await screen.findByRole("button", { name: "Remove budget hard_limit" }),
+      await screen.findByRole("button", {
+        name: "Actions for budget hard_limit",
+      }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove budget hard_limit" }),
     );
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", {

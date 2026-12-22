@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import CircularProgress from "@mui/material/CircularProgress";
+import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
 import {
@@ -13,6 +13,7 @@ import {
   GatewayGrid,
   GatewayStatusChip,
 } from "../../components/frame";
+import JsonBlock from "../components/JsonBlock";
 import KeyValueList from "../components/KeyValueList";
 import SectionTitle from "../components/SectionTitle";
 import { GATEWAY_MONO } from "../../utils/fonts";
@@ -37,7 +38,7 @@ function extractErrorMessage(err, fallback) {
 // The resources the org's MCP servers expose (resources/list through the
 // gateway), on the FA grid, with an on-click resources/read preview drawer.
 const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
-  const { data, isLoading, isError } = useMCPResources(gatewayId, {
+  const { data, isLoading, isError, refetch } = useMCPResources(gatewayId, {
     enabled: !runtimeOff,
   });
   const readResource = useReadMCPResource();
@@ -118,9 +119,12 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
   if (isError && !runtimeOff) {
     return (
       <GatewayEmptyState
+        variant="error"
         icon="inbox"
         title={emptyListText(true, [], "resources")}
         description="Nothing is shown until the gateway answers."
+        actionLabel="Try again"
+        onAction={() => refetch?.()}
       />
     );
   }
@@ -130,7 +134,7 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
       <GatewayEmptyState
         icon="inbox"
         title="No resources"
-        description="None of the organization's MCP servers lists a resource. Servers that expose files or documents show them here."
+        description="No MCP server lists a resource yet. Files and documents that servers expose show up here."
       />
     );
   }
@@ -154,7 +158,7 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
       {!isLoading && shown.length === 0 ? (
         <GatewayEmptyState
           variant={search ? "no-results" : "no-data"}
-          title="No resources in this view."
+          title="No resources in this view"
           description={
             runtimeOff && resources.length === 0
               ? "No previously loaded resources are available."
@@ -234,7 +238,7 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
                   readResource.mutate({ gatewayId, uri: open.uri })
                 }
               >
-                {readResource.isPending ? "Reading..." : "Read resource"}
+                {readResource.isPending ? "Reading…" : "Read resource"}
               </Button>
             </Box>
             {runtimeOff && (
@@ -243,14 +247,11 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
               </Alert>
             )}
             {readResource.isPending && (
-              <Box
-                sx={{ display: "flex", alignItems: "center", gap: 1, py: 1 }}
-              >
-                <CircularProgress size={16} />
-                <Typography typography="s2" color="text.secondary">
-                  Reading resource from gateway...
-                </Typography>
-              </Box>
+              <Skeleton
+                variant="rounded"
+                height={120}
+                aria-label="Reading resource"
+              />
             )}
             {readError && <Alert severity="error">{readError}</Alert>}
             {!readResource.isPending &&
@@ -264,15 +265,7 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
             {contents.map((item, idx) => (
               <Box
                 key={`${item.uri || open.uri}-${idx}`}
-                sx={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 1,
-                  p: 1.5,
-                  border: "1px solid",
-                  borderColor: "divider",
-                  borderRadius: 1,
-                }}
+                sx={{ display: "flex", flexDirection: "column", gap: 1 }}
               >
                 <Box
                   sx={{
@@ -294,24 +287,11 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
                   )}
                 </Box>
                 {typeof item.text === "string" ? (
-                  <Box
-                    component="pre"
-                    data-testid="mcp-resource-content-text"
-                    sx={{
-                      m: 0,
-                      p: 1.5,
-                      borderRadius: 1,
-                      bgcolor: "action.hover",
-                      fontFamily: GATEWAY_MONO,
-                      fontSize: "0.8125rem",
-                      whiteSpace: "pre-wrap",
-                      wordBreak: "break-word",
-                      maxHeight: 400,
-                      overflow: "auto",
-                    }}
-                  >
-                    {item.text}
-                  </Box>
+                  <JsonBlock
+                    value={item.text}
+                    maxHeight={400}
+                    label="Resource content"
+                  />
                 ) : item.blob ? (
                   <Typography typography="s2" color="text.secondary">
                     Binary payload ({item.blob.length} base64 chars

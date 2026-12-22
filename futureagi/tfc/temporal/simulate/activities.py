@@ -1134,6 +1134,14 @@ def _add_scenario_columns(
     return new_scenario_columns, scenario_columns_config
 
 
+def _copied_row_metadata(source_dataset_id: str, source_row: Row) -> dict:
+    """Preserve source-row metadata and record source dataset/row provenance."""
+    copied = dict(source_row.metadata) if isinstance(source_row.metadata, dict) else {}
+    copied["source_dataset_id"] = source_dataset_id
+    copied["source_row_id"] = str(source_row.id)
+    return copied
+
+
 def _copy_rows_and_cells(
     source_dataset: Dataset,
     new_dataset: Dataset,
@@ -1146,7 +1154,10 @@ def _copy_rows_and_cells(
     """
     import uuid as uuid_module
 
-    source_rows = Row.objects.filter(dataset=source_dataset, deleted=False)
+    source_dataset_id = str(source_dataset.id)
+    source_rows = Row.objects.filter(dataset=source_dataset, deleted=False).order_by(
+        "order", "id"
+    )
     new_rows = []
     row_id_mapping = {}
     all_new_row_ids = []
@@ -1155,7 +1166,7 @@ def _copy_rows_and_cells(
     total_rows = source_rows.count()
 
     for i in range(0, total_rows, batch_size):
-        batch_rows = source_rows[i : i + batch_size]
+        batch_rows = list(source_rows[i : i + batch_size])
 
         for row in batch_rows:
             new_row_id = uuid_module.uuid4()
@@ -1167,6 +1178,7 @@ def _copy_rows_and_cells(
                     id=new_row_id,
                     dataset=new_dataset,
                     order=row.order,
+                    metadata=_copied_row_metadata(source_dataset_id, row),
                     deleted=False,
                 )
             )

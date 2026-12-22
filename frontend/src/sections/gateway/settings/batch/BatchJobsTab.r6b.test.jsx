@@ -134,7 +134,7 @@ describe("Batch jobs below 640 px", () => {
     expect(card.textContent).toMatch(/Submitted .*/);
     expect(card.textContent).toContain("3 requests");
     expect(card.textContent).not.toContain(BATCH_ID);
-    expect(await within(card).findByText("processing")).toBeInTheDocument();
+    expect(await within(card).findByText("Processing")).toBeInTheDocument();
     const time = card.querySelector("time");
     expect(time).not.toBeNull();
     expect(time).toHaveAttribute("title");
@@ -147,7 +147,7 @@ describe("Batch jobs below 640 px", () => {
     ]);
     mount();
     const list = screen.getByRole("list", { name: "Batch jobs" });
-    await within(list).findByText("processing");
+    await within(list).findByText("Processing");
     fireEvent.click(
       within(list).getByRole("button", { name: "Actions for this batch job" }),
     );
@@ -197,7 +197,7 @@ describe("cancelling a batch job", () => {
     ]);
     mount();
     const list = screen.getByRole("list", { name: "Batch jobs" });
-    await within(list).findByText("processing");
+    await within(list).findByText("Processing");
     fireEvent.click(
       within(list).getByRole("button", { name: "Actions for this batch job" }),
     );
