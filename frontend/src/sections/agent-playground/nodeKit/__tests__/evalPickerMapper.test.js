@@ -8,6 +8,7 @@ import {
   slugKey,
   uniqueKey,
 } from "../widgets/evalPickerMapper";
+import { versionPinOf } from "src/sections/common/EvalPicker/allowNaModel";
 import { EVAL_ITEM_SCHEMA } from "./evalFixtures";
 
 const pick = (extra = {}) => ({
@@ -42,11 +43,15 @@ describe("evaluatorFromPick", () => {
     });
   });
 
-  it("leaves the version to the server for Latest or no pick", () => {
+  it("pins the newest version for Latest, as the other hosts do", () => {
     expect(
-      evaluatorFromPick(pick({ versionPin: "latest" })).evaluator
-        .version_number,
-    ).toBeNull();
+      evaluatorFromPick(
+        pick({ ...versionPinOf("latest", [{ id: "v5", version_number: 5 }]) }),
+      ).evaluator.version_number,
+    ).toBe(5);
+  });
+
+  it("leaves the version to the server when nothing is picked", () => {
     expect(
       evaluatorFromPick(pick({ versionPin: undefined })).evaluator
         .version_number,

@@ -62,9 +62,10 @@ export function keyError(key, takenByOthers, rules = keyRulesOf()) {
   return null;
 }
 
-// The picker names a version as "v<n>"; "latest" or nothing runs the eval's
-// default version, which the server pins on save.
+// The version the picker names ("Latest" is the newest, as the other hosts
+// pin it); none picked runs the eval's default, which the server pins on save.
 const versionNumberOf = (pick) => {
+  if (Number.isInteger(pick?.versionNumber)) return pick.versionNumber;
   const match = /^v(\d+)$/.exec(String(pick?.versionPin ?? ""));
   return match ? Number(match[1]) : null;
 };
