@@ -156,10 +156,14 @@ function Test-ReplaceableGatewayToken {
 # credential, so it gets a new 64-hex value. Values are never printed.
 function Set-PublishedGatewayTokens {
   param([bool]$Distributed)
+  # Check every credential (exports, .env values, writability and token
+  # generation) before changing .env, so a refusal on the second credential
+  # never leaves the first one rewritten.
+  $pending = [System.Collections.Generic.List[object]]::new()
   foreach ($var in @('AGENTCC_ADMIN_TOKEN', 'AGENTCC_INTERNAL_API_KEY')) {
     if (Test-Path "Env:$var") {
       if (Test-ReplaceableGatewayToken ([Environment]::GetEnvironmentVariable($var)) $Distributed) {
-        throw "$var is set in your shell to a value the LLM gateway refuses (empty, a CHANGEME- placeholder or a default published in this repository), and Docker Compose prefers it to .env. Run Remove-Item Env:$var and re-run the installer: it writes a new one to .env. $var unchanged"
+        throw "$var is set in your shell to a value the LLM gateway refuses (empty, a CHANGEME- placeholder or a default published in this repository), and Docker Compose prefers it to .env. Run Remove-Item Env:$var and re-run the installer: it writes a new one to .env. .env unchanged"
       }
       continue
     }
@@ -169,13 +173,17 @@ function Set-PublishedGatewayTokens {
       continue
     }
     if (-not (Test-ReplaceableGatewayToken $current $Distributed)) { continue }
+    $refusal = Get-EnvWriteRefusal $var
+    if ($refusal) { throw $refusal }
     $newToken = New-HexSecret 32
     if ($newToken -cnotmatch '^[0-9a-f]{64}$') {
       throw "Could not generate $var; .env unchanged"
     }
-    $refusal = Get-EnvWriteRefusal $var
-    if ($refusal) { throw $refusal }
-    Set-EnvValue $var $newToken
+    $pending.Add(@{ Name = $var; Value = $newToken })
+  }
+  foreach ($entry in $pending) {
+    $var = $entry['Name']
+    Set-EnvValue $var $entry['Value']
     Ok "Generated a new ${var}: the previous one was empty, a CHANGEME- placeholder or a default published in this repository, which the LLM gateway refuses. The app and the gateway use it from their next start; anything outside this install that used the old value needs the new one from .env"
   }
 }
