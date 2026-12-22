@@ -304,6 +304,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		var sawFinishReason bool
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -335,6 +336,12 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					models.ErrorTypeAttr(err), "provider", p.id)
 				continue
 			}
+			for _, c := range chunk.Choices {
+				if c.FinishReason != nil && *c.FinishReason != "" {
+					sawFinishReason = true
+					break
+				}
+			}
 
 			select {
 			case chunks <- chunk:
@@ -347,6 +354,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if ctx.Err() == nil {
 				errs <- common.ReadError(err, 0, "stream read")
 			}
+			return
+		}
+		if ctx.Err() == nil && !sawFinishReason {
+			errs <- models.ErrUpstreamProvider(0, "upstream stream ended before completing")
 		}
 	}()
 

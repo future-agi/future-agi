@@ -543,6 +543,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)
+		var sawFinishReason bool
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -580,6 +581,12 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				)
 				continue
 			}
+			for _, c := range chunk.Choices {
+				if c.FinishReason != nil && *c.FinishReason != "" {
+					sawFinishReason = true
+					break
+				}
+			}
 
 			select {
 			case chunks <- chunk:
@@ -596,6 +603,13 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					errs <- common.ReadError(err, 0, "stream read")
 				}
 			}
+			return
+		}
+		// Clean EOF without [DONE]: allow OpenAI-compatible upstreams that
+		// signal completion via finish_reason without a trailing [DONE]
+		// sentinel, but fail streams that ended before any terminal signal.
+		if ctx.Err() == nil && !sawFinishReason {
+			errs <- models.ErrUpstreamProvider(0, "upstream stream ended before completing")
 		}
 	}()
 
