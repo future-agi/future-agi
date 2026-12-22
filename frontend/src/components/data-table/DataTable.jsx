@@ -622,21 +622,13 @@ export default function DataTable({
   const pinSx = useMemo(() => {
     const out = {};
     if (!scrollsX) return out;
-    if (pinRight) {
-      // The pinned cell is opaque, so it repeats the row's hover, selection
-      // and active tints over its paper fill.
-      const sel = `[data-field="${pinRight.field}"]`;
-      const tint = (color) => ({
-        backgroundImage: `linear-gradient(${color}, ${color})`,
-      });
-      const edge = { boxShadow: `-1px 0 0 ${theme.palette.divider}` };
-      out[`& .MuiDataGrid-cell${sel}`] = {
-        position: "sticky",
-        right: 0,
-        zIndex: 2,
-        bgcolor: "background.paper",
-        ...edge,
-      };
+    // A pinned cell is opaque (rows slide under it), so it repeats the row's
+    // hover, selection and active tints over its paper fill, or the row
+    // would read grey everywhere but its frozen columns.
+    const tint = (color) => ({
+      backgroundImage: `linear-gradient(${color}, ${color})`,
+    });
+    const rowTints = (sel) => {
       out[`& .MuiDataGrid-row:hover .MuiDataGrid-cell${sel}`] = tint(
         theme.palette.action.hover,
       );
@@ -648,6 +640,18 @@ export default function DataTable({
       );
       out[`& .MuiDataGrid-row.DataTable-activeRow .MuiDataGrid-cell${sel}`] =
         tint(theme.palette.action.selected);
+    };
+    if (pinRight) {
+      const sel = `[data-field="${pinRight.field}"]`;
+      const edge = { boxShadow: `-1px 0 0 ${theme.palette.divider}` };
+      out[`& .MuiDataGrid-cell${sel}`] = {
+        position: "sticky",
+        right: 0,
+        zIndex: 2,
+        bgcolor: "background.paper",
+        ...edge,
+      };
+      rowTints(sel);
       out[`& .MuiDataGrid-columnHeader${sel}`] = {
         transform: "translateX(var(--fa-scroll-right, 0px))",
         zIndex: 3,
@@ -669,6 +673,7 @@ export default function DataTable({
         bgcolor: "background.paper",
         ...edge,
       };
+      rowTints(sel);
       out[`& .MuiDataGrid-columnHeader${sel}`] = {
         transform: "translateX(var(--fa-scroll-left, 0px))",
         zIndex: 3,
