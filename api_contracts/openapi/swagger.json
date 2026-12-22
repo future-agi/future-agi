@@ -9730,8 +9730,8 @@
         "/agent-playground/node-templates/": {
             "get": {
                 "operationId": "agent-playground_node-templates_list",
-                "summary": "List all node templates, disabled ones included.",
-                "description": "Each entry carries the builder contract (presentation, form, ports,\navailability) from the code registry, ordered by palette_order, then\ndisplay_name.",
+                "summary": "List all node templates.",
+                "description": "Returns lightweight representation: id, name, display_name, description, icon, categories.",
                 "parameters": [
                     {
                         "name": "page",
@@ -9752,7 +9752,32 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/NodeTemplateListResponse"
+                            "required": [
+                                "count",
+                                "results"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "count": {
+                                    "type": "integer"
+                                },
+                                "next": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "previous": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "results": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/NodeTemplateList"
+                                    }
+                                }
+                            }
                         }
                     },
                     "400": {
@@ -9831,68 +9856,6 @@
             "parameters": [
                 {
                     "name": "id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
-        },
-        "/agent-playground/node-templates/{name}/derive-ports/": {
-            "post": {
-                "operationId": "agent-playground_node-templates_derive-ports_create",
-                "summary": "POST /agent-playground/node-templates/{name}/derive-ports/",
-                "description": "Preview the ports a config would give a node of this template. Stateless:\ntakes no node, graph or version ids and writes nothing.",
-                "parameters": [
-                    {
-                        "name": "data",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/DerivePortsRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/DerivePortsResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
-                        }
-                    },
-                    "500": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "agent-playground"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "parameters": [
-                {
-                    "name": "name",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -180002,12 +179965,6 @@
                     "readOnly": true,
                     "minLength": 1
                 },
-                "port_display_name": {
-                    "title": "Port display name",
-                    "type": "string",
-                    "readOnly": true,
-                    "minLength": 1
-                },
                 "port_direction": {
                     "title": "Port direction",
                     "type": "string",
@@ -180059,13 +180016,6 @@
                     "type": "string",
                     "readOnly": true,
                     "minLength": 1
-                },
-                "node_template_name": {
-                    "title": "Node template name",
-                    "type": "string",
-                    "readOnly": true,
-                    "minLength": 1,
-                    "x-nullable": true
                 },
                 "status": {
                     "title": "Status",
@@ -180995,11 +180945,6 @@
                     "type": "object",
                     "default": {}
                 },
-                "config": {
-                    "title": "Config",
-                    "type": "object",
-                    "default": {}
-                },
                 "source_node_id": {
                     "title": "Source node id",
                     "type": "string",
@@ -181008,6 +180953,11 @@
                 },
                 "prompt_template": {
                     "$ref": "#/definitions/PromptTemplateData"
+                },
+                "config": {
+                    "title": "Config",
+                    "type": "object",
+                    "default": {}
                 },
                 "ports": {
                     "type": "array",
@@ -181198,13 +181148,13 @@
                     "title": "Position",
                     "type": "object"
                 },
+                "prompt_template": {
+                    "$ref": "#/definitions/PromptTemplateData"
+                },
                 "config": {
                     "title": "Config",
                     "type": "object",
                     "x-nullable": true
-                },
-                "prompt_template": {
-                    "$ref": "#/definitions/PromptTemplateData"
                 },
                 "ref_graph_version_id": {
                     "title": "Ref graph version id",
@@ -181315,110 +181265,6 @@
                 }
             }
         },
-        "NodeTemplatePresentation": {
-            "required": [
-                "icon",
-                "color",
-                "palette_order",
-                "output_handles",
-                "port_label",
-                "run_output"
-            ],
-            "type": "object",
-            "properties": {
-                "icon": {
-                    "title": "Icon",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "color": {
-                    "title": "Color",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "palette_order": {
-                    "title": "Palette order",
-                    "type": "integer"
-                },
-                "output_handles": {
-                    "title": "Output handles",
-                    "type": "string",
-                    "enum": [
-                        "single",
-                        "per_port"
-                    ]
-                },
-                "port_label": {
-                    "title": "Port label",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "run_output": {
-                    "title": "Run output",
-                    "type": "object",
-                    "x-nullable": true
-                }
-            }
-        },
-        "NodeTemplateForm": {
-            "required": [
-                "config_schema",
-                "ui_schema",
-                "default_config"
-            ],
-            "type": "object",
-            "properties": {
-                "config_schema": {
-                    "title": "Config schema",
-                    "type": "object"
-                },
-                "ui_schema": {
-                    "title": "Ui schema",
-                    "type": "object"
-                },
-                "default_config": {
-                    "title": "Default config",
-                    "type": "object"
-                }
-            }
-        },
-        "NodeTemplatePorts": {
-            "required": [
-                "derives_ports"
-            ],
-            "type": "object",
-            "properties": {
-                "derives_ports": {
-                    "title": "Derives ports",
-                    "type": "boolean"
-                }
-            }
-        },
-        "NodeTemplateAvailability": {
-            "required": [
-                "palette",
-                "editable",
-                "reason"
-            ],
-            "type": "object",
-            "properties": {
-                "palette": {
-                    "title": "Palette",
-                    "type": "boolean"
-                },
-                "editable": {
-                    "title": "Editable",
-                    "type": "boolean"
-                },
-                "reason": {
-                    "title": "Reason",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
         "NodeTemplateList": {
             "type": "object",
             "properties": {
@@ -181458,53 +181304,6 @@
                     "title": "Categories",
                     "type": "object",
                     "readOnly": true
-                },
-                "contract_version": {
-                    "title": "Contract version",
-                    "type": "integer",
-                    "readOnly": true
-                },
-                "presentation": {
-                    "$ref": "#/definitions/NodeTemplatePresentation"
-                },
-                "form": {
-                    "$ref": "#/definitions/NodeTemplateForm"
-                },
-                "ports": {
-                    "$ref": "#/definitions/NodeTemplatePorts"
-                },
-                "availability": {
-                    "$ref": "#/definitions/NodeTemplateAvailability"
-                }
-            }
-        },
-        "NodeTemplateListResult": {
-            "required": [
-                "node_templates"
-            ],
-            "type": "object",
-            "properties": {
-                "node_templates": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/NodeTemplateList"
-                    }
-                }
-            }
-        },
-        "NodeTemplateListResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/NodeTemplateListResult"
                 }
             }
         },
@@ -181583,99 +181382,6 @@
                     "description": "JSON Schema for Node.config validation",
                     "type": "object",
                     "readOnly": true
-                }
-            }
-        },
-        "DerivePortsRequest": {
-            "required": [
-                "config"
-            ],
-            "type": "object",
-            "properties": {
-                "config": {
-                    "title": "Config",
-                    "type": "object"
-                }
-            }
-        },
-        "DerivedInputPort": {
-            "required": [
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "DerivedOutputPort": {
-            "required": [
-                "name",
-                "metadata"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "metadata": {
-                    "title": "Metadata",
-                    "type": "object"
-                }
-            }
-        },
-        "DerivePortsResult": {
-            "required": [
-                "derives_ports",
-                "inputs",
-                "outputs",
-                "errors"
-            ],
-            "type": "object",
-            "properties": {
-                "derives_ports": {
-                    "title": "Derives ports",
-                    "type": "boolean"
-                },
-                "inputs": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/DerivedInputPort"
-                    }
-                },
-                "outputs": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/DerivedOutputPort"
-                    }
-                },
-                "errors": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                }
-            }
-        },
-        "DerivePortsResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/DerivePortsResult"
                 }
             }
         },

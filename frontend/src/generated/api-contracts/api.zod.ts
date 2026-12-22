@@ -2917,7 +2917,6 @@ export const AgentPlaygroundExecutionsNodeDetailResponse = zod.object({
     node_id: zod.guid().optional(),
     node_name: zod.string().min(1).optional(),
     node_type: zod.string().min(1).optional(),
-    node_template_name: zod.string().min(1).optional(),
     status: zod.string().min(1).optional(),
     started_at: zod.iso.datetime({ offset: true }).optional(),
     completed_at: zod.iso.datetime({ offset: true }).optional(),
@@ -2928,7 +2927,6 @@ export const AgentPlaygroundExecutionsNodeDetailResponse = zod.object({
         zod.object({
           port_id: zod.guid().optional(),
           port_key: zod.string().min(1).optional(),
-          port_display_name: zod.string().min(1).optional(),
           port_direction: zod.string().min(1).optional(),
           payload: zod.looseObject({}).optional(),
           is_valid: zod.boolean().optional(),
@@ -2941,7 +2939,6 @@ export const AgentPlaygroundExecutionsNodeDetailResponse = zod.object({
         zod.object({
           port_id: zod.guid().optional(),
           port_key: zod.string().min(1).optional(),
-          port_display_name: zod.string().min(1).optional(),
           port_direction: zod.string().min(1).optional(),
           payload: zod.looseObject({}).optional(),
           is_valid: zod.boolean().optional(),
@@ -3643,11 +3640,11 @@ export const AgentPlaygroundGraphsVersionsNodesCreateParams = zod.object({
 export const agentPlaygroundGraphsVersionsNodesCreateBodyNameMax = 255;
 
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPositionDefault = {};
-export const agentPlaygroundGraphsVersionsNodesCreateBodyConfigDefault = {};
 
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPromptTemplateResponseFormatDefault = `text`;
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPromptTemplateSavePromptVersionDefault =
   false;
+export const agentPlaygroundGraphsVersionsNodesCreateBodyConfigDefault = {};
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPortsItemKeyMax = 100;
 
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPortsItemDisplayNameMax = 100;
@@ -3671,9 +3668,6 @@ export const AgentPlaygroundGraphsVersionsNodesCreateBody = zod.object({
   position: zod
     .looseObject({})
     .default(agentPlaygroundGraphsVersionsNodesCreateBodyPositionDefault),
-  config: zod
-    .looseObject({})
-    .default(agentPlaygroundGraphsVersionsNodesCreateBodyConfigDefault),
   source_node_id: zod.guid().optional(),
   prompt_template: zod
     .object({
@@ -3765,6 +3759,9 @@ export const AgentPlaygroundGraphsVersionsNodesCreateBody = zod.object({
         ),
     })
     .optional(),
+  config: zod
+    .looseObject({})
+    .default(agentPlaygroundGraphsVersionsNodesCreateBodyConfigDefault),
   ports: zod
     .array(
       zod.object({
@@ -3907,7 +3904,6 @@ export const AgentPlaygroundGraphsVersionsNodesPartialUpdateBody = zod.object({
     .max(agentPlaygroundGraphsVersionsNodesPartialUpdateBodyNameMax)
     .optional(),
   position: zod.looseObject({}).optional(),
-  config: zod.looseObject({}).optional(),
   prompt_template: zod
     .object({
       prompt_template_id: zod.guid().optional(),
@@ -3998,6 +3994,7 @@ export const AgentPlaygroundGraphsVersionsNodesPartialUpdateBody = zod.object({
         ),
     })
     .optional(),
+  config: zod.looseObject({}).optional(),
   ref_graph_version_id: zod.guid().optional(),
   input_mappings: zod
     .array(
@@ -4072,7 +4069,6 @@ export const AgentPlaygroundGraphsVersionsNodesPartialUpdateResponse =
       .max(agentPlaygroundGraphsVersionsNodesPartialUpdateResponseNameMax)
       .optional(),
     position: zod.looseObject({}).optional(),
-    config: zod.looseObject({}).optional(),
     prompt_template: zod
       .object({
         prompt_template_id: zod.guid().optional(),
@@ -4167,6 +4163,7 @@ export const AgentPlaygroundGraphsVersionsNodesPartialUpdateResponse =
           ),
       })
       .optional(),
+    config: zod.looseObject({}).optional(),
     ref_graph_version_id: zod.guid().optional(),
     input_mappings: zod
       .array(
@@ -4411,10 +4408,8 @@ export const AgentPlaygroundGraphsVersionsPortsPartialUpdateResponse =
   });
 
 /**
- * Each entry carries the builder contract (presentation, form, ports,
-availability) from the code registry, ordered by palette_order, then
-display_name.
- * @summary List all node templates, disabled ones included.
+ * Returns lightweight representation: id, name, display_name, description, icon, categories.
+ * @summary List all node templates.
  */
 export const AgentPlaygroundNodeTemplatesListQueryParams = zod.object({
   page: zod
@@ -4427,54 +4422,20 @@ export const AgentPlaygroundNodeTemplatesListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
-export const agentPlaygroundNodeTemplatesListResponseStatusDefault = true;
-
 export const AgentPlaygroundNodeTemplatesListResponse = zod.object({
-  status: zod
-    .boolean()
-    .default(agentPlaygroundNodeTemplatesListResponseStatusDefault),
-  result: zod.object({
-    node_templates: zod.array(
-      zod.object({
-        id: zod.guid().optional(),
-        name: zod.string().min(1).optional(),
-        display_name: zod.string().min(1).optional(),
-        description: zod.string().min(1).optional(),
-        icon: zod.url().min(1).optional(),
-        categories: zod.looseObject({}).optional(),
-        contract_version: zod.number().optional(),
-        presentation: zod
-          .object({
-            icon: zod.string().min(1),
-            color: zod.string().min(1),
-            palette_order: zod.number(),
-            output_handles: zod.enum(["single", "per_port"]),
-            port_label: zod.string().min(1),
-            run_output: zod.looseObject({}),
-          })
-          .optional(),
-        form: zod
-          .object({
-            config_schema: zod.looseObject({}),
-            ui_schema: zod.looseObject({}),
-            default_config: zod.looseObject({}),
-          })
-          .optional(),
-        ports: zod
-          .object({
-            derives_ports: zod.boolean(),
-          })
-          .optional(),
-        availability: zod
-          .object({
-            palette: zod.boolean(),
-            editable: zod.boolean(),
-            reason: zod.string().min(1),
-          })
-          .optional(),
-      }),
-    ),
-  }),
+  count: zod.number(),
+  next: zod.url().optional(),
+  previous: zod.url().optional(),
+  results: zod.array(
+    zod.object({
+      id: zod.guid().optional(),
+      name: zod.string().min(1).optional(),
+      display_name: zod.string().min(1).optional(),
+      description: zod.string().min(1).optional(),
+      icon: zod.url().min(1).optional(),
+      categories: zod.looseObject({}).optional(),
+    }),
+  ),
 });
 
 /**
@@ -4502,47 +4463,6 @@ export const AgentPlaygroundNodeTemplatesReadResponse = zod.object({
     .optional()
     .describe("JSON Schema for Node.config validation"),
 });
-
-/**
- * Preview the ports a config would give a node of this template. Stateless:
-takes no node, graph or version ids and writes nothing.
- * @summary POST /agent-playground/node-templates/{name}/derive-ports/
- */
-export const AgentPlaygroundNodeTemplatesDerivePortsCreateParams = zod.object({
-  name: zod.string(),
-});
-
-export const AgentPlaygroundNodeTemplatesDerivePortsCreateBody = zod.object({
-  config: zod.looseObject({}),
-});
-
-export const agentPlaygroundNodeTemplatesDerivePortsCreateResponseStatusDefault =
-  true;
-
-export const AgentPlaygroundNodeTemplatesDerivePortsCreateResponse = zod.object(
-  {
-    status: zod
-      .boolean()
-      .default(
-        agentPlaygroundNodeTemplatesDerivePortsCreateResponseStatusDefault,
-      ),
-    result: zod.object({
-      derives_ports: zod.boolean(),
-      inputs: zod.array(
-        zod.object({
-          name: zod.string().min(1),
-        }),
-      ),
-      outputs: zod.array(
-        zod.object({
-          name: zod.string().min(1),
-          metadata: zod.looseObject({}),
-        }),
-      ),
-      errors: zod.array(zod.string().min(1)),
-    }),
-  },
-);
 
 /**
  * GET/POST /agentcc/account-pools[/] — OAuth-only Connected Accounts.
