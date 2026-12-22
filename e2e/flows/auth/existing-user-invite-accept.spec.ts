@@ -83,8 +83,8 @@ test('AUTH-E2E-029: Existing-user invite accept page redirects signed-out users 
   const authContext = await browser.newContext({ baseURL: E2E.appUrl });
   try {
     await authContext.addInitScript(authInitScript, {
-      access: actor.access,
-      refresh: actor.refresh,
+      access: actor.tokens.access,
+      refresh: actor.tokens.refresh,
       organizationId: actor.organizationId,
       workspaceId: actor.workspaceId,
     });
