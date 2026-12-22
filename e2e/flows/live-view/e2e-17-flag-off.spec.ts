@@ -202,7 +202,11 @@ test(
     }),
   },
   async ({ page, actor }, testInfo) => {
-    test.setTimeout(360_000);
+    // Chained budget: four synchronous docker-exec seeds (~50 s each on a CI shard), six flag
+    // toggles through the same seed script (~20 s each), three RunDetail first paints (~20-25 s
+    // each) plus the live-run attach. CI measured ~400 s to reach the rollback reload, so 360 s
+    // cut the third RunDetail load mid-boot; 600 s keeps every UI wait at its full budget.
+    test.setTimeout(600_000);
     await configureLiveViewViewport(page);
 
     const pageErrors: Error[] = [];
