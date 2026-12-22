@@ -4691,4 +4691,3 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             download=download,
             filename_stem=f"environment-{job.id}",
         )
-
