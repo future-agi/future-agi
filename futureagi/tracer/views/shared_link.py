@@ -850,6 +850,7 @@ def _resolve_resource(link):
 
 
 def _resolve_shared_call_execution(link):
+    from simulate.utils.ended_reason import ended_reason_for_shared_link
     from simulate.views.run_results_v3 import build_call_execution_detail
 
     call = _get_shared_call_execution(
@@ -862,9 +863,18 @@ def _resolve_shared_call_execution(link):
     # The call is looked up in the link's organization, so its run decides
     # whether its recordings are served. Where that organization is unknown
     # the call cannot be checked there: it is served with no URL at all.
-    return build_call_execution_detail(
+    data = build_call_execution_detail(
         call, workspace=link.workspace, every_url=link.organization is None
     )
+    # A shared link shows a call's stored end reason only when the recorded
+    # source is safe to expose publicly or matches a fixed sentence; otherwise
+    # it falls back to a generic sentence. Strip raw provider payloads and
+    # prior rerun snapshots that shared screens do not display.
+    data["ended_reason"] = ended_reason_for_shared_link(call)
+    data.pop("provider_call_data", None)
+    if "rerun_snapshots" in data:
+        data["rerun_snapshots"] = []
+    return data
 
 
 def _in_link_workspace(link, build, *args):

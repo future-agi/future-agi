@@ -70,6 +70,10 @@ from simulate.serializers.response.scenarios import (
     ScenarioPromptsUpdateResponseSerializer,
     ScenarioResponseSerializer,
 )
+from simulate.services.scenario_failure import (
+    apply_failure_reason,
+    scenario_failure_reason,
+)
 from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.temporal.simulate import (
@@ -428,6 +432,7 @@ class CreateScenarioView(APIView):
             else:
                 # Update scenario status to failed for unsupported type
                 temp_scenario.status = StatusType.FAILED.value
+                apply_failure_reason(temp_scenario)
                 temp_scenario.save()
                 return self.gm.bad_request(
                     f"Unsupported scenario kind: {scenario_kind}"
@@ -691,6 +696,7 @@ class ScenarioDetailView(APIView):
                 "deleted": scenario.deleted,
                 "deleted_at": scenario.deleted_at,
                 "status": scenario.status,
+                "failure_reason": scenario_failure_reason(scenario),
                 "agent_type": agent_type,
             }
 

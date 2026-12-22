@@ -4701,6 +4701,11 @@ class TestRecordingIdentityPerRun:
                 stack.enter_context(active)
             stack.enter_context(
                 patch(
+                    "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+                )
+            )
+            stack.enter_context(
+                patch(
                     "simulate.temporal.utils.async_storage.safe_fetch",
                     return_value=response,
                 )

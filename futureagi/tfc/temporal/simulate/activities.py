@@ -30,6 +30,10 @@ from agentic_eval.core.utils.model_config import (
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
     usage_cost as _usage_cost,
 )
+from simulate.services.scenario_failure import (
+    apply_failure_reason,
+    record_failure_reason,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -1994,6 +1998,7 @@ def _create_dataset_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -2150,6 +2155,7 @@ def _create_script_scenario_sync(
 
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to generate graph: {str(e)}")
 
@@ -2220,6 +2226,7 @@ def _create_script_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -2623,6 +2630,7 @@ def _create_graph_scenario_sync(
 
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to generate graph: {str(e)}")
 
@@ -2640,6 +2648,7 @@ def _create_graph_scenario_sync(
 
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to save graph data: {str(e)}")
 
@@ -2798,6 +2807,7 @@ def _create_graph_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -3076,6 +3086,7 @@ def _setup_graph_scenario_sync(
                 scenario_graph = graph_generator.generate_graph(save_to_db=True)
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to generate graph: {str(e)}")
 
@@ -3094,6 +3105,7 @@ def _setup_graph_scenario_sync(
                     )
             except Exception as e:
                 scenario.status = StatusType.FAILED.value
+                apply_failure_reason(scenario, e)
                 scenario.save()
                 raise Exception(f"Failed to save graph data: {str(e)}")
 
@@ -3220,6 +3232,7 @@ def _setup_graph_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -3233,6 +3246,7 @@ def _setup_graph_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -4418,6 +4432,7 @@ def _finalize_graph_scenario_sync(
         # If no valid dataset_id, mark scenario as FAILED
         if not dataset_id:
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario)
             scenario.save()
             return {
                 "scenario_id": scenario_id,
@@ -4454,6 +4469,7 @@ def _finalize_graph_scenario_sync(
         try:
             scenario = Scenarios.objects.get(id=scenario_id)
             scenario.status = StatusType.FAILED.value
+            apply_failure_reason(scenario, e)
             scenario.save()
         except Exception:
             pass
@@ -5573,6 +5589,7 @@ def _prepare_scenario_sync(
 
     except Exception as e:
         logger.exception(f"System error in _prepare_scenario_sync: {e}")
+        record_failure_reason(scenario_id, e)
         return {
             "scenario_id": scenario_id,
             "status": "FAILED",
