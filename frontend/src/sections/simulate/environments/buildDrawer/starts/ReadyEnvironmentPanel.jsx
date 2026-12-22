@@ -70,6 +70,25 @@ const footSx = {
   borderColor: "divider",
 };
 
+const footerActionsSx = {
+  flexShrink: { sm: 0 },
+  "& > span": {
+    display: "flex",
+    width: { xs: "100%", sm: "auto" },
+  },
+};
+
+const footerActionWrapperSx = {
+  display: "flex",
+  width: { xs: "100%", sm: "auto" },
+};
+
+const footerActionButtonSx = {
+  ...BTN_SX,
+  whiteSpace: "nowrap",
+  width: { xs: "100%", sm: "auto" },
+};
+
 // How many of a list the summary shows before "N more".
 const SHOWN = 4;
 
@@ -801,8 +820,16 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
               </Alert>
             )}
           </Stack>
-          <Stack direction="row" alignItems="center" spacing={1.5} sx={footSx}>
-            <Typography sx={{ ...T12, color: "text.secondary" }}>
+          <Stack
+            data-testid="ready-use-footer"
+            direction={{ xs: "column", sm: "row" }}
+            alignItems={{ xs: "stretch", sm: "center" }}
+            justifyContent={{ sm: "space-between" }}
+            spacing={1.5}
+            useFlexGap
+            sx={footSx}
+          >
+            <Typography sx={{ ...T12, color: "text.secondary", minWidth: 0 }}>
               <Box
                 component="span"
                 sx={{ color: "text.primary", fontWeight: 500 }}
@@ -858,59 +885,70 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 </MenuItem>
               ))}
             </Menu>
-            <Box flex={1} />
-            <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
-              <Tooltip
-                arrow
-                title={
-                  canEdit && noAgentTools
-                    ? "This agent has no tools of its own to pair with this world's. Add tools to it, or choose another agent."
-                    : ""
-                }
-              >
-                <span>
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    color="inherit"
-                    disabled={waiting || !canEdit || noAgentTools}
-                    onClick={() => start("review")}
-                    sx={{ ...BTN_SX, whiteSpace: "nowrap" }}
-                  >
-                    {isLockedBenchmark ? "Connect agent" : "Adapt to my agent"}
-                  </Button>
-                </span>
-              </Tooltip>
-            </ViewerLock>
-            <ViewerLock
-              locked={!canEdit || !canRun}
-              title={WORKSPACE_COPY.viewer[canEdit ? "run" : "create"]}
+            <Stack
+              data-testid="ready-use-footer-actions"
+              direction={{ xs: "column", sm: "row" }}
+              spacing={1}
+              alignItems={{ xs: "stretch", sm: "center" }}
+              useFlexGap
+              sx={footerActionsSx}
             >
-              <Tooltip arrow title={canEdit && canRun ? runTip : ""}>
-                <span>
-                  <Button
-                    variant="contained"
-                    size="small"
-                    color="primary"
-                    disabled={
-                      waiting ||
-                      (!isLockedBenchmark && (none || requiresMappingReview)) ||
-                      !canEdit ||
-                      !canRun
-                    }
-                    onClick={() => start("run")}
-                    startIcon={<Iconify icon="solar:play-bold" width={14} />}
-                    sx={{ ...BTN_SX, whiteSpace: "nowrap" }}
-                  >
-                    {isLockedBenchmark
-                      ? "Connect and run"
-                      : !requiresMappingReview && verdict === "partial"
-                        ? `Run the ${plural(measurable, "measurable case")}`
-                        : "Run the same cases"}
-                  </Button>
-                </span>
-              </Tooltip>
-            </ViewerLock>
+              <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
+                <Tooltip
+                  arrow
+                  title={
+                    canEdit && noAgentTools
+                      ? "This agent has no tools of its own to pair with this world's. Add tools to it, or choose another agent."
+                      : ""
+                  }
+                >
+                  <Box component="span" sx={footerActionWrapperSx}>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      color="inherit"
+                      disabled={waiting || !canEdit || noAgentTools}
+                      onClick={() => start("review")}
+                      sx={footerActionButtonSx}
+                    >
+                      {isLockedBenchmark
+                        ? "Connect agent"
+                        : "Adapt to my agent"}
+                    </Button>
+                  </Box>
+                </Tooltip>
+              </ViewerLock>
+              <ViewerLock
+                locked={!canEdit || !canRun}
+                title={WORKSPACE_COPY.viewer[canEdit ? "run" : "create"]}
+              >
+                <Tooltip arrow title={canEdit && canRun ? runTip : ""}>
+                  <Box component="span" sx={footerActionWrapperSx}>
+                    <Button
+                      variant="contained"
+                      size="small"
+                      color="primary"
+                      disabled={
+                        waiting ||
+                        (!isLockedBenchmark &&
+                          (none || requiresMappingReview)) ||
+                        !canEdit ||
+                        !canRun
+                      }
+                      onClick={() => start("run")}
+                      startIcon={<Iconify icon="solar:play-bold" width={14} />}
+                      sx={footerActionButtonSx}
+                    >
+                      {isLockedBenchmark
+                        ? "Connect and run"
+                        : !requiresMappingReview && verdict === "partial"
+                          ? `Run the ${plural(measurable, "measurable case")}`
+                          : "Run the same cases"}
+                    </Button>
+                  </Box>
+                </Tooltip>
+              </ViewerLock>
+            </Stack>
           </Stack>
         </StartCard>
       </Box>
