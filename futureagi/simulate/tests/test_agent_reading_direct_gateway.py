@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import io
 import json
 import tarfile
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -1113,9 +1115,13 @@ class TestKeyMintTimingAndTeardown:
             {"job_id": "job-1", "run_id": "run-revoke-fail"},
             {},
             organization_id=CUSTOMER_ORG,
-        ) as (_sbx, ready_env, _timeout, secrets_material):
-            token = ready_env["AGENTCC_API_KEY"]
-            assert secrets_material[ALK_READING_DIRECT_GATEWAY_API_KEY] == EPHEMERAL_VAL
+        ) as ready:
+            assert isinstance(ready, agent_reading_sandbox._ReadyReadingSandbox)
+            token = ready.env["AGENTCC_API_KEY"]
+            assert (
+                ready.secrets_material[ALK_READING_DIRECT_GATEWAY_API_KEY]
+                == EPHEMERAL_VAL
+            )
             assert reading_model_credentials.authorize(token).organization_id == (
                 CUSTOMER_ORG
             )
@@ -1125,6 +1131,234 @@ class TestKeyMintTimingAndTeardown:
         assert revoke_calls[0][1] == EPHEMERAL_KEY_ID
         with pytest.raises(HostedHarnessError):
             reading_model_credentials.authorize(token)
+
+    def test_run_token_is_revoked_before_gateway_key_revoke(
+        self, settings, monkeypatch
+    ):
+        _configure_env(settings, monkeypatch)
+        fake_client = _wire_gateway_client(monkeypatch)
+        provider = _RecordingProvider()
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+        order: list[str] = []
+        real_token_revoke = agent_reading_sandbox.revoke_model_token
+        real_key_revoke = agent_reading_sandbox.revoke_ephemeral_sandbox_key
+
+        def _spy_token_revoke(tok: str) -> None:
+            order.append("token")
+            return real_token_revoke(tok)
+
+        def _spy_key_revoke(run_id: str, *, key_id: str | None = None):
+            order.append("key")
+            return real_key_revoke(run_id, key_id=key_id)
+
+        monkeypatch.setattr(
+            agent_reading_sandbox, "revoke_model_token", _spy_token_revoke
+        )
+        monkeypatch.setattr(
+            agent_reading_sandbox, "revoke_ephemeral_sandbox_key", _spy_key_revoke
+        )
+
+        with _sandbox(
+            b"source",
+            {"job_id": "job-1", "run_id": "run-revoke-order"},
+            {},
+            organization_id=CUSTOMER_ORG,
+        ):
+            uploaded = json.loads(provider.sandbox.uploads[SIMULATOR_SECRETS_PATH])
+            token = uploaded["AGENTCC_API_KEY"]
+            assert reading_model_credentials.authorize(token).organization_id == (
+                CUSTOMER_ORG
+            )
+
+        assert order == ["token", "key"]
+        fake_client.revoke_key.assert_called_once_with(EPHEMERAL_KEY_ID)
+        with pytest.raises(HostedHarnessError):
+            reading_model_credentials.authorize(token)
+
+    def test_keyboard_interrupt_during_gateway_key_revoke_leaves_token_revoked(
+        self, settings, monkeypatch
+    ):
+        _configure_env(settings, monkeypatch)
+        _wire_gateway_client(monkeypatch)
+        provider = _RecordingProvider()
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+
+        def _interrupted_key_revoke(_run_id: str, *, key_id: str | None = None):
+            del key_id
+            raise KeyboardInterrupt("worker stopping")
+
+        monkeypatch.setattr(
+            agent_reading_sandbox,
+            "revoke_ephemeral_sandbox_key",
+            _interrupted_key_revoke,
+        )
+
+        token = ""
+        with pytest.raises(KeyboardInterrupt):
+            with _sandbox(
+                b"source",
+                {"job_id": "job-1", "run_id": "run-revoke-interrupt"},
+                {},
+                organization_id=CUSTOMER_ORG,
+            ):
+                uploaded = json.loads(provider.sandbox.uploads[SIMULATOR_SECRETS_PATH])
+                token = uploaded["AGENTCC_API_KEY"]
+                assert reading_model_credentials.authorize(token).organization_id == (
+                    CUSTOMER_ORG
+                )
+
+        assert token
+        with pytest.raises(HostedHarnessError):
+            reading_model_credentials.authorize(token)
+
+    def test_failing_token_revoke_still_revokes_gateway_key(
+        self, settings, monkeypatch
+    ):
+        _configure_env(settings, monkeypatch)
+        fake_client = _wire_gateway_client(monkeypatch)
+        provider = _RecordingProvider()
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+        token_calls: list[str] = []
+        warnings: list[tuple[str, dict[str, Any]]] = []
+
+        def _failing_token_revoke(tok: str) -> None:
+            token_calls.append(tok)
+            raise RuntimeError("cache unavailable")
+
+        monkeypatch.setattr(
+            agent_reading_sandbox, "revoke_model_token", _failing_token_revoke
+        )
+        monkeypatch.setattr(
+            agent_reading_sandbox.logger,
+            "warning",
+            lambda event, **fields: warnings.append((event, fields)),
+        )
+
+        with _sandbox(
+            b"source",
+            {"job_id": "job-1", "run_id": "run-token-revoke-fail"},
+            {},
+            organization_id=CUSTOMER_ORG,
+        ):
+            pass
+
+        assert len(token_calls) == 1
+        fake_client.revoke_key.assert_called_once_with(EPHEMERAL_KEY_ID)
+        assert any(
+            event == "agent_reading_model_token_revoke_failed"
+            for event, _fields in warnings
+        )
+
+    def test_still_wanted_error_after_on_created_warns_and_completes_launch(
+        self, settings, monkeypatch
+    ):
+        _configure_env(settings, monkeypatch)
+        fake_client = _wire_gateway_client(monkeypatch)
+        provider = _RecordingProvider()
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+        warnings: list[tuple[str, dict[str, Any]]] = []
+        monkeypatch.setattr(
+            agent_reading_sandbox.logger,
+            "warning",
+            lambda event, **fields: warnings.append((event, fields)),
+        )
+        created = [False]
+
+        def _mark_created(_sbx):
+            created[0] = True
+
+        def _flaky_still_wanted() -> bool:
+            if created[0]:
+                raise RuntimeError("transient db error")
+            return True
+
+        run = run_reading(
+            b"source",
+            {"job_id": "job-1", "run_id": "run-stop-check-err"},
+            args=READ_ARGS,
+            labels={"futureagi.reading": "agent"},
+            collect=lambda r: r,
+            on_created=_mark_created,
+            still_wanted=_flaky_still_wanted,
+            organization_id=CUSTOMER_ORG,
+        )
+
+        assert run.exit_code == 0
+        fake_client.create_key.assert_called_once()
+        _assert_direct_names_only_in_secrets_file(provider.sandbox)
+        fake_client.revoke_key.assert_called_once_with(EPHEMERAL_KEY_ID)
+        stop_warnings = [
+            fields
+            for event, fields in warnings
+            if event == "agent_reading_stop_check_failed"
+        ]
+        assert len(stop_warnings) == 1
+        assert stop_warnings[0]["error_type"] == "RuntimeError"
+        assert EPHEMERAL_VAL not in json.dumps(warnings, default=str)
+
+    def test_run_reading_rejects_raw_tuple_sandbox_yield(self, monkeypatch):
+        sbx = _RecordingSandbox()
+
+        @contextmanager
+        def _legacy_tuple_sandbox(*_args, **_kwargs):
+            yield sbx, {"AGENTCC_API_KEY": "tok"}, 60
+
+        monkeypatch.setattr(agent_reading_sandbox, "_sandbox", _legacy_tuple_sandbox)
+
+        with pytest.raises(AttributeError):
+            run_reading(
+                b"source",
+                {"job_id": "job-1"},
+                args=READ_ARGS,
+                labels={},
+                collect=lambda r: r,
+                organization_id=CUSTOMER_ORG,
+            )
+
+    def test_launch_helpers_return_explicit_frozen_dataclasses(
+        self, settings, monkeypatch
+    ):
+        _configure_env(settings, monkeypatch)
+        provider = _RecordingProvider()
+        launch_spec = agent_reading_sandbox._launch_spec(provider, {}, CUSTOMER_ORG)
+        try:
+            assert isinstance(launch_spec, agent_reading_sandbox._ReadingLaunchSpec)
+            assert dataclasses.is_dataclass(launch_spec)
+            assert launch_spec.direct_gateway_url == GATEWAY_URL
+            assert launch_spec.direct_fallback_reason is None
+            with pytest.raises(dataclasses.FrozenInstanceError):
+                launch_spec.direct_gateway_url = None  # type: ignore[misc]
+        finally:
+            agent_reading_sandbox.revoke_model_token(launch_spec.token)
+
+        reading_launch = agent_reading_sandbox._reading_launch(
+            provider,
+            {},
+            {
+                "AGENTCC_BASE_URL": PLATFORM_ENDPOINT,
+                "ALK_CLAUDE_GATEWAY_URL": PLATFORM_ENDPOINT,
+                "AGENTCC_API_KEY": "tok",
+                "ALK_CLAUDE_GATEWAY_API_KEY": "tok",
+                "ALK_HARNESS_MODEL": READING_MODEL,
+            },
+            1200,
+            direct_gateway_url=GATEWAY_URL,
+        )
+        assert isinstance(reading_launch, agent_reading_sandbox._ReadingLaunch)
+        assert dataclasses.is_dataclass(reading_launch)
+        assert reading_launch.direct_gateway_url == GATEWAY_URL
+
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+        monkeypatch.setattr(
+            agent_reading_sandbox,
+            "_launch_spec",
+            lambda *_a, **_kw: (SimpleNamespace(), {}, {}, 600, "tok"),
+        )
+        with pytest.raises(AttributeError):
+            with _sandbox(
+                b"source", {"job_id": "job-1"}, {}, organization_id=CUSTOMER_ORG
+            ):
+                pass
 
     def test_prepared_failure_after_key_mint_still_revokes_key_and_token(
         self, settings, monkeypatch
@@ -1197,18 +1431,24 @@ class TestKeyMintTimingAndTeardown:
         cm1 = _sandbox(b"source", shared_job, {}, organization_id=CUSTOMER_ORG)
         cm2 = _sandbox(b"source", shared_job, {}, organization_id=CUSTOMER_ORG)
 
-        _box1, env1, _t1, mat1 = cm1.__enter__()
+        ready1 = cm1.__enter__()
         try:
-            _box2, env2, _t2, mat2 = cm2.__enter__()
+            ready2 = cm2.__enter__()
             try:
-                assert mat1[ALK_READING_DIRECT_GATEWAY_API_KEY] == "direct-val-one"
-                assert mat2[ALK_READING_DIRECT_GATEWAY_API_KEY] == "direct-val-two"
+                assert (
+                    ready1.secrets_material[ALK_READING_DIRECT_GATEWAY_API_KEY]
+                    == "direct-val-one"
+                )
+                assert (
+                    ready2.secrets_material[ALK_READING_DIRECT_GATEWAY_API_KEY]
+                    == "direct-val-two"
+                )
                 active = dict(sandbox_ephemeral_key._ACTIVE_KEY_IDS)
                 assert len(active) == 2
                 assert set(active.values()) == {"key-overlap-1", "key-overlap-2"}
                 assert all(k.endswith("-same-run-id") for k in active)
-                token1 = env1["AGENTCC_API_KEY"]
-                token2 = env2["AGENTCC_API_KEY"]
+                token1 = ready1.env["AGENTCC_API_KEY"]
+                token2 = ready2.env["AGENTCC_API_KEY"]
 
                 # End launch 1 while launch 2 is still alive.
                 cm1.__exit__(None, None, None)

@@ -562,33 +562,33 @@ class TestReadingSandbox:
     ):
         settings.ALK_HOSTED_READING_TIMEOUT = configured
 
-        spec, env, _material, got, _token = _launch_spec(_Provider(), {}, ORG)
+        launch = _launch_spec(_Provider(), {}, ORG)
 
-        assert got == timeout
-        assert env["ALK_READING_MAX_DURATION_SECONDS"] == str(timeout - 420)
-        assert spec.ttl_seconds == timeout + 300
+        assert launch.timeout_seconds == timeout
+        assert launch.env["ALK_READING_MAX_DURATION_SECONDS"] == str(timeout - 420)
+        assert launch.spec.ttl_seconds == timeout + 300
 
     def test_a_short_reading_still_gets_a_minute(self, settings, simulator):
         settings.ALK_HOSTED_READING_TIMEOUT = 300
 
-        _spec, env, _material, _timeout, _token = _launch_spec(_Provider(), {}, ORG)
+        launch = _launch_spec(_Provider(), {}, ORG)
 
-        assert env["ALK_READING_MAX_DURATION_SECONDS"] == "60"
+        assert launch.env["ALK_READING_MAX_DURATION_SECONDS"] == "60"
 
     def test_a_reading_is_given_the_platforms_call_limit(self, settings, simulator):
         settings.ALK_HOSTED_READING_MAX_MODEL_CALLS = 7
 
-        _spec, env, material, _timeout, _token = _launch_spec(_Provider(), {}, ORG)
+        launch = _launch_spec(_Provider(), {}, ORG)
 
-        assert env["ALK_READING_MAX_MODEL_CALLS"] == "7"
-        assert "ALK_READING_MAX_MODEL_CALLS" not in material
+        assert launch.env["ALK_READING_MAX_MODEL_CALLS"] == "7"
+        assert "ALK_READING_MAX_MODEL_CALLS" not in launch.material
 
     def test_the_call_limit_is_60_unless_set(self, settings, simulator):
         del settings.ALK_HOSTED_READING_MAX_MODEL_CALLS
 
-        _spec, env, _material, _timeout, _token = _launch_spec(_Provider(), {}, ORG)
+        launch = _launch_spec(_Provider(), {}, ORG)
 
-        assert env["ALK_READING_MAX_MODEL_CALLS"] == "60"
+        assert launch.env["ALK_READING_MAX_MODEL_CALLS"] == "60"
 
     def test_the_simulator_values_reach_the_sandbox_in_a_private_file(
         self, simulator, monkeypatch
@@ -648,13 +648,8 @@ class TestReadingSandbox:
         provider = _Provider()
         monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
 
-        with _sandbox(b"source", {"job_id": "job-1"}, {}, organization_id=ORG) as (
-            _box,
-            env,
-            _timeout,
-            _material,
-        ):
-            pass
+        with _sandbox(b"source", {"job_id": "job-1"}, {}, organization_id=ORG) as ready:
+            env = ready.env
 
         uploaded = json.loads(provider.sandbox.uploads[SIMULATOR_SECRETS_PATH])
         secret_names = set(withheld) - {"HARNESS_OBSERVABILITY"}

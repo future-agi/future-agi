@@ -13,7 +13,7 @@ import threading
 import time
 import zipfile
 import zlib
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -330,48 +330,32 @@ def _provider() -> SandboxRuntimeProvider:
     return get_sandbox_provider()
 
 
-class _ReadingLaunch(tuple):
-    """3-tuple ``(spec, env, material)`` carrying direct-route egress screening state."""
-
-    direct_gateway_url: str | None
-    direct_fallback_reason: str | None
-
-    def __new__(
-        cls,
-        spec: SandboxLaunchSpec,
-        env: dict[str, str],
-        material: dict[str, str],
-        *,
-        direct_gateway_url: str | None = None,
-        direct_fallback_reason: str | None = None,
-    ) -> _ReadingLaunch:
-        self = super().__new__(cls, (spec, env, material))
-        self.direct_gateway_url = direct_gateway_url
-        self.direct_fallback_reason = direct_fallback_reason
-        return self
+@dataclass(frozen=True)
+class _ReadingLaunch:
+    spec: SandboxLaunchSpec
+    env: dict[str, str]
+    material: dict[str, str]
+    direct_gateway_url: str | None = None
+    direct_fallback_reason: str | None = None
 
 
-class _ReadingLaunchSpec(tuple):
-    """5-tuple ``(spec, env, material, timeout, token)`` carrying direct-route state."""
+@dataclass(frozen=True)
+class _ReadingLaunchSpec:
+    spec: SandboxLaunchSpec
+    env: dict[str, str]
+    material: dict[str, str]
+    timeout_seconds: int
+    token: str
+    direct_gateway_url: str | None = None
+    direct_fallback_reason: str | None = None
 
-    direct_gateway_url: str | None
-    direct_fallback_reason: str | None
 
-    def __new__(
-        cls,
-        spec: SandboxLaunchSpec,
-        env: dict[str, str],
-        material: dict[str, str],
-        timeout: int,
-        token: str,
-        *,
-        direct_gateway_url: str | None = None,
-        direct_fallback_reason: str | None = None,
-    ) -> _ReadingLaunchSpec:
-        self = super().__new__(cls, (spec, env, material, timeout, token))
-        self.direct_gateway_url = direct_gateway_url
-        self.direct_fallback_reason = direct_fallback_reason
-        return self
+@dataclass(frozen=True)
+class _ReadyReadingSandbox:
+    sandbox: Any
+    env: dict[str, str]
+    timeout_seconds: int
+    secrets_material: dict[str, str]
 
 
 def _resolve_direct_gateway_egress(
@@ -435,7 +419,7 @@ def _launch_spec(
     provider: SandboxRuntimeProvider,
     labels: dict[str, str],
     organization_id: Any = None,
-):
+) -> _ReadingLaunchSpec:
     """The sandbox's spec, environment, private simulator file and timeout, and the run's
     model token. A reading's launch makes a temporary gateway key and passes it in the
     secrets file. The caller revokes the token."""
@@ -470,15 +454,14 @@ def _launch_spec(
     except BaseException:
         revoke_model_token(token)
         raise
-    spec, env, material = launch
     return _ReadingLaunchSpec(
-        spec,
-        env,
-        material,
-        timeout,
-        token,
-        direct_gateway_url=getattr(launch, "direct_gateway_url", None),
-        direct_fallback_reason=getattr(launch, "direct_fallback_reason", None),
+        spec=launch.spec,
+        env=launch.env,
+        material=launch.material,
+        timeout_seconds=timeout,
+        token=token,
+        direct_gateway_url=launch.direct_gateway_url,
+        direct_fallback_reason=launch.direct_fallback_reason,
     )
 
 
@@ -489,7 +472,7 @@ def _reading_launch(
     timeout: int,
     *,
     direct_gateway_url: str | None = None,
-):
+) -> _ReadingLaunch:
     domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
     # The model endpoint is on the platform; a configured domain list may not name it.
     platform_host = _hostname_from_url(simulator_env["AGENTCC_BASE_URL"])
@@ -538,9 +521,9 @@ def _reading_launch(
         ),
     }
     return _ReadingLaunch(
-        spec,
-        env,
-        material,
+        spec=spec,
+        env=env,
+        material=material,
         direct_gateway_url=active_gateway_url,
         direct_fallback_reason=fallback_reason,
     )
@@ -609,7 +592,7 @@ def _sandbox(
     still_wanted: Callable[[], bool] | None = None,
     *,
     organization_id: Any = None,
-):
+) -> Iterator[_ReadyReadingSandbox]:
     """A sandbox with the source and job document in place, deleted on the way out.
     With ``still_wanted``, it is deleted as soon as that answers False, and the
     reading ends with ``reading_stopped``. The run's model token is revoked on the
@@ -643,9 +626,13 @@ def _sandbox(
 
     provider = _provider()
     launch = _launch_spec(provider, labels, organization_id)
-    spec, env, material, timeout, token = launch
-    direct_gateway_url = getattr(launch, "direct_gateway_url", None)
-    direct_fallback_reason = getattr(launch, "direct_fallback_reason", None)
+    spec = launch.spec
+    env = launch.env
+    material = launch.material
+    timeout = launch.timeout_seconds
+    token = launch.token
+    direct_gateway_url = launch.direct_gateway_url
+    direct_fallback_reason = launch.direct_fallback_reason
     ephemeral_run_id: str | None = None
     ephemeral_key_id: str | None = None
     (
@@ -791,10 +778,20 @@ def _sandbox(
             try:
                 if on_created is not None:
                     on_created(sandbox)
-                if stopped.is_set() or (
-                    still_wanted is not None and not still_wanted()
-                ):
+                if stopped.is_set():
                     raise _reading_stopped()
+                if still_wanted is not None:
+                    try:
+                        wanted = bool(still_wanted())
+                    except Exception as exc:  # noqa: BLE001 - carry on past transient stop-check errors
+                        logger.warning(
+                            "agent_reading_stop_check_failed",
+                            sandbox_id=str(sandbox.id),
+                            error_type=type(exc).__name__,
+                        )
+                        wanted = True
+                    if not wanted:
+                        raise _reading_stopped()
                 upload_material = dict(material)
                 fallback_reason = direct_fallback_reason
                 ephemeral = None
@@ -881,7 +878,12 @@ def _sandbox(
                         files,
                         env,
                     )
-                    yield ready, ready_env, timeout, upload_material
+                    yield _ReadyReadingSandbox(
+                        sandbox=ready,
+                        env=ready_env,
+                        timeout_seconds=timeout,
+                        secrets_material=upload_material,
+                    )
                 if stopped.is_set():
                     raise _reading_stopped()
             except Exception:
@@ -905,16 +907,6 @@ def _sandbox(
                 if absent:
                     release_slot_by_provider_ref(str(sandbox.id), reason="deleted")
     finally:
-        if ephemeral_key_id is not None and ephemeral_run_id is not None:
-            try:
-                revoke_ephemeral_sandbox_key(ephemeral_run_id, key_id=ephemeral_key_id)
-            except Exception:  # noqa: BLE001 - must never prevent token revoke
-                logger.warning(
-                    "agent_reading_direct_key_revoke_failed",
-                    run_id=ephemeral_run_id,
-                    key_id=ephemeral_key_id,
-                    exc_info=True,
-                )
         try:
             revoke_model_token(token)
         except Exception:  # noqa: BLE001 - token still expires on its own
@@ -922,6 +914,16 @@ def _sandbox(
                 "agent_reading_model_token_revoke_failed",
                 exc_info=True,
             )
+        if ephemeral_key_id is not None and ephemeral_run_id is not None:
+            try:
+                revoke_ephemeral_sandbox_key(ephemeral_run_id, key_id=ephemeral_key_id)
+            except Exception:  # noqa: BLE001 - failed revokes are retried by sweep
+                logger.warning(
+                    "agent_reading_direct_key_revoke_failed",
+                    run_id=ephemeral_run_id,
+                    key_id=ephemeral_key_id,
+                    exc_info=True,
+                )
 
 
 def _prepared(sandbox, source_archive, job_document, material, files, env):
@@ -1239,12 +1241,11 @@ def run_reading(
         on_created,
         still_wanted=still_wanted,
         organization_id=organization_id,
-    ) as yielded:
-        if len(yielded) == 4:
-            sandbox, env, timeout, secrets_material = yielded
-        else:
-            sandbox, env, timeout = yielded
-            secrets_material = {}
+    ) as ready:
+        sandbox = ready.sandbox
+        env = ready.env
+        timeout = ready.timeout_seconds
+        secrets_material = ready.secrets_material
         started_at = timezone.now()
         command = f"rm -rf {READING_DIR} && {ENTRYPOINT} {args}"
         secret_values = redaction_values(env, secrets_material)
