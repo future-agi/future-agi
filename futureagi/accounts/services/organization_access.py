@@ -56,16 +56,12 @@ def pending_invite_levels(
             Q(accepted_by_id=user.pk)
             | (
                 Q(accepted_by__isnull=True)
-                & (
-                    Q(target_email=email)
-                    | (Q(mailbox=mailbox) & ~Exists(siblings))
-                )
+                & (Q(target_email=email) | (Q(mailbox=mailbox) & ~Exists(siblings)))
             )
         )
     else:
         qs = pending.filter(
-            Q(accepted_by_id=user.pk)
-            | Q(accepted_by__isnull=True, target_email=email)
+            Q(accepted_by_id=user.pk) | Q(accepted_by__isnull=True, target_email=email)
         )
     return [int(lvl) for lvl in qs.order_by("pk").values_list("level", flat=True)]
 

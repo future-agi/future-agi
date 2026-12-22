@@ -153,9 +153,7 @@ def test_admin_is_refused_consistently_across_removal_bulk_and_deactivation(mode
     assert target_membership_level(target, org, include_pending_invites=True) == (
         Level.ADMIN
     )
-    assert (
-        can_manage_member(admin, target, org, include_pending_invites=True) is False
-    )
+    assert can_manage_member(admin, target, org, include_pending_invites=True) is False
     assert can_manage_member(owner, target, org, include_pending_invites=True) is True
 
     # 1. Single deactivation
@@ -201,7 +199,5 @@ def test_admin_can_deactivate_lower_rank_member():
         "/accounts/user/deactivate/", {"user_id": str(member.id)}, format="json"
     )
     assert resp.status_code == status.HTTP_200_OK, resp.content
-    om = OrganizationMembership.no_workspace_objects.get(
-        user=member, organization=org
-    )
+    om = OrganizationMembership.no_workspace_objects.get(user=member, organization=org)
     assert om.is_active is False
