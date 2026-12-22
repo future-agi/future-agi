@@ -6,9 +6,12 @@ organization/workspace by the ViewSet mixin) plus time range parameters,
 and returns a plain Python dictionary ready for JSON serialization.
 """
 
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from itertools import accumulate
+from math import ceil
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.db.models import (
@@ -45,6 +48,7 @@ from agentcc.services.cost_pricing import (
     UNPRICED_LOG_Q,
     priced_total_or_none,
 )
+from agentcc.services.percentile import OrderedPercentile
 
 # ---------------------------------------------------------------------------
 # Time range utilities
@@ -67,8 +71,6 @@ GRANULARITY_DELTA = {
 }
 
 ALLOWED_GRANULARITIES = set(TRUNC_MAP.keys())
-
-MAX_PERCENTILE_SAMPLE = 50_000
 
 # Client-cancelled requests (HTTP 499) are not server/gateway failures and must
 # not inflate error-rate KPIs or error breakdowns.
@@ -139,16 +141,29 @@ def get_trunc_class(granularity):
 # ---------------------------------------------------------------------------
 
 
-def _compute_percentiles(values_list, percentiles=(0.50, 0.90, 0.95, 0.99)):
-    """Compute percentiles from a sorted list of numeric values."""
-    if not values_list:
-        return dict.fromkeys(percentiles, 0.0)
-    n = len(values_list)
-    result = {}
-    for p in percentiles:
-        idx = min(int(p * n), n - 1)
-        result[p] = float(values_list[idx])
-    return result
+def _percentiles_of_counts(counts, fractions):
+    """PERCENTILE_DISC of (latency, requests) pairs sorted by latency."""
+    if not counts:
+        return dict.fromkeys(fractions)
+    ends = list(accumulate(requests for _, requests in counts))
+    return {
+        fraction: float(counts[bisect_left(ends, ceil(fraction * ends[-1]))][0])
+        for fraction in fractions
+    }
+
+
+def latency_percentiles(queryset, fractions):
+    """Latency percentiles over every row of the queryset; None without rows.
+
+    The database counts the requests per latency value. PostgreSQL can run that
+    in parallel, which it cannot do for PERCENTILE_DISC.
+    """
+    counts = (
+        queryset.values_list("latency_ms")
+        .annotate(requests=Count("id"))
+        .order_by("latency_ms")
+    )
+    return _percentiles_of_counts(list(counts), fractions)
 
 
 def _compute_trend(current, previous):
@@ -371,17 +386,9 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
         else 0.0
     )
 
-    # P95 latency (Python-side; read from stored rows only).
-    latency_values = list(
-        current_qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
-            :MAX_PERCENTILE_SAMPLE
-        ]
-    )
-    if latency_values:
-        p95_latency = _compute_percentiles(latency_values, (0.95,))[0.95]
-    elif total_requests > 0:
-        p95_latency = None
-    else:
+    # P95 latency (read from stored rows only).
+    p95_latency = latency_percentiles(current_qs, (0.95,))[0.95]
+    if p95_latency is None and total_requests == 0:
         p95_latency = 0.0
 
     # Active models
@@ -426,16 +433,8 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
         (prev["cache_hit_count"] / prev_total * 100) if prev_total > 0 else 0.0
     )
 
-    prev_latency_values = list(
-        prev_qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
-            :MAX_PERCENTILE_SAMPLE
-        ]
-    )
-    if prev_latency_values:
-        prev_p95 = _compute_percentiles(prev_latency_values, (0.95,))[0.95]
-    elif prev_total > 0:
-        prev_p95 = None
-    else:
+    prev_p95 = latency_percentiles(prev_qs, (0.95,))[0.95]
+    if prev_p95 is None and prev_total == 0:
         prev_p95 = 0.0
 
     if prev_unstored and prev_unstored["models"]:
@@ -863,22 +862,17 @@ def get_latency_stats(queryset, period_start, period_end, granularity, group_by=
         total_requests=Count("id"),
     )
 
-    # Overall percentiles (Python-side)
-    latency_values = list(
-        filtered_qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
-            :MAX_PERCENTILE_SAMPLE
-        ]
-    )
-    pcts = _compute_percentiles(latency_values, (0.50, 0.90, 0.95, 0.99))
+    # Overall percentiles
+    pcts = latency_percentiles(filtered_qs, (0.50, 0.90, 0.95, 0.99))
 
     summary = {
         "avg_ms": round(summary_agg["avg_ms"], 2),
         "min_ms": summary_agg["min_ms"],
         "max_ms": summary_agg["max_ms"],
-        "p50_ms": round(pcts[0.50], 2),
-        "p90_ms": round(pcts[0.90], 2),
-        "p95_ms": round(pcts[0.95], 2),
-        "p99_ms": round(pcts[0.99], 2),
+        "p50_ms": pcts[0.50] or 0.0,
+        "p90_ms": pcts[0.90] or 0.0,
+        "p95_ms": pcts[0.95] or 0.0,
+        "p99_ms": pcts[0.99] or 0.0,
         "total_requests": summary_agg["total_requests"],
     }
 
@@ -891,28 +885,15 @@ def get_latency_stats(queryset, period_start, period_end, granularity, group_by=
             min_ms=Coalesce(Min("latency_ms"), Value(0), output_field=IntegerField()),
             max_ms=Coalesce(Max("latency_ms"), Value(0), output_field=IntegerField()),
             request_count=Count("id"),
+            # In the database: hours times latencies are too many pairs to load.
+            p50_ms=OrderedPercentile("PERCENTILE_DISC", 0.50, "latency_ms"),
+            p95_ms=OrderedPercentile("PERCENTILE_DISC", 0.95, "latency_ms"),
+            p99_ms=OrderedPercentile("PERCENTILE_DISC", 0.99, "latency_ms"),
         )
         .order_by("bucket")
     )
 
-    # Per-bucket percentiles (Python-side)
-    raw_bucket_data = list(
-        filtered_qs.annotate(bucket=TruncClass("started_at"))
-        .values("bucket", "latency_ms")
-        .order_by("bucket", "latency_ms")[:100_000]
-    )
-
-    bucket_latencies = defaultdict(list)
-    for row in raw_bucket_data:
-        bucket_latencies[row["bucket"]].append(row["latency_ms"])
-
     for ts_row in ts_rows:
-        b = ts_row["bucket"]
-        vals = bucket_latencies.get(b, [])
-        bpcts = _compute_percentiles(vals, (0.50, 0.95, 0.99))
-        ts_row["p50_ms"] = round(bpcts[0.50], 2)
-        ts_row["p95_ms"] = round(bpcts[0.95], 2)
-        ts_row["p99_ms"] = round(bpcts[0.99], 2)
         ts_row["avg_ms"] = round(ts_row["avg_ms"], 2)
 
     def _zero_latency():
@@ -1120,15 +1101,14 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
         if pc["model"] not in dominant_provider:
             dominant_provider[pc["model"]] = pc["provider"]
 
-    # Pre-fetch all latency values grouped by model in a single query
-    all_latencies = list(
-        filtered_qs.values("model", "latency_ms").order_by("model", "latency_ms")[
-            :MAX_PERCENTILE_SAMPLE
-        ]
-    )
+    # Pre-fetch the requests per latency value for all models in a single query
     model_latencies = defaultdict(list)
-    for row in all_latencies:
-        model_latencies[row["model"]].append(row["latency_ms"])
+    for model_name, latency_ms, requests in (
+        filtered_qs.values_list("model", "latency_ms")
+        .annotate(requests=Count("id"))
+        .order_by("model", "latency_ms")
+    ):
+        model_latencies[model_name].append((latency_ms, requests))
 
     models = []
     for row in model_rows:
@@ -1136,10 +1116,7 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
         request_count = row["request_count"]
 
         provider = dominant_provider.get(model_name, "unknown")
-
-        # Per-model percentiles from pre-fetched data
-        latency_values = model_latencies.get(model_name, [])
-        pcts = _compute_percentiles(latency_values, (0.50, 0.95, 0.99))
+        pcts = _percentiles_of_counts(model_latencies[model_name], (0.50, 0.95, 0.99))
 
         # Derived fields
         priced_count = row["priced_request_count"]
@@ -1185,9 +1162,9 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
                 "total_cost": str(model_cost) if model_cost is not None else None,
                 "avg_cost_per_request": avg_cost,
                 "avg_latency_ms": round(row["avg_latency_ms"], 2),
-                "p50_latency_ms": round(pcts[0.50], 2),
-                "p95_latency_ms": round(pcts[0.95], 2),
-                "p99_latency_ms": round(pcts[0.99], 2),
+                "p50_latency_ms": pcts[0.50],
+                "p95_latency_ms": pcts[0.95],
+                "p99_latency_ms": pcts[0.99],
                 "error_count": row["error_count"],
                 "error_rate": round(error_rate, 2),
                 "cache_hit_rate": round(cache_hit_rate, 2),
