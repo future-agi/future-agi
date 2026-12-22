@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -24,45 +25,52 @@ func TestStalledRequestBodyAnswerHasNoNetworkAddress(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Routing.Scheduled.Enabled = true
 	cfg.Auth.Enabled = true
+	const adminToken = "synthetic-admin-body-token-0123456789"
+	cfg.Admin.Token = adminToken
+	cfg.Admin.ListenAddr = "127.0.0.1:0"
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "test", Key: routeTestKey}}
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	srv := New(cfg, "", registry, pipeline.NewEngine(), auth.NewKeyStore(cfg.Auth), nil, nil, nil, testModelDBPtr(), nil, nil)
 	releaseTestServer(t, srv)
 	srv.ready.Store(true)
-	ts := httptest.NewUnstartedServer(srv.httpServer.Handler)
-	ts.Config.ReadTimeout = 100 * time.Millisecond
-	ts.Start()
-	t.Cleanup(ts.Close)
-	addr := ts.Listener.Addr().String()
+	listen := func(h http.Handler) string {
+		ts := httptest.NewUnstartedServer(h)
+		ts.Config.ReadTimeout = 500 * time.Millisecond
+		ts.Start()
+		t.Cleanup(ts.Close)
+		return ts.Listener.Addr().String()
+	}
+	public, admin := listen(srv.httpServer.Handler), listen(srv.AdminHandler())
 
 	const form = "multipart/form-data; boundary=b"
 	const formBody = "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nhalf"
-	for _, tc := range []struct{ path, contentType, half string }{
-		{"/v1/batches", "text/plain", `{"requests":[`},
-		{"/v1/scheduled", "text/plain", `{"request":{`},
-		{"/v1/files", form, formBody},
-		{"/v1/audio/transcriptions", form, formBody},
-		{"/v1/audio/translations", form, formBody},
-		{"/v1/chat/completions", "application/json", `{"model":`},
+	for _, tc := range []struct{ addr, token, path, contentType, half string }{
+		{public, routeTestKey, "/v1/batches", "text/plain", `{"requests":[`},
+		{public, routeTestKey, "/v1/scheduled", "text/plain", `{"request":{`},
+		{public, routeTestKey, "/v1/files", form, formBody},
+		{public, routeTestKey, "/v1/audio/transcriptions", form, formBody},
+		{public, routeTestKey, "/v1/audio/translations", form, formBody},
+		{public, routeTestKey, "/v1/chat/completions", "application/json", `{"model":`},
+		{admin, adminToken, "/-/keys/sync", "application/json", `{"keys":[`},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()
-			conn, err := net.Dial("tcp", addr)
+			conn, err := net.Dial("tcp", tc.addr)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer conn.Close()
 			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-			fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: gateway\r\nAuthorization: Bearer %s\r\nContent-Type: %s\r\nContent-Length: 4096\r\n\r\n%s", tc.path, routeTestKey, tc.contentType, tc.half)
+			fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: gateway\r\nAuthorization: Bearer %s\r\nContent-Type: %s\r\nContent-Length: 4096\r\n\r\n%s", tc.path, tc.token, tc.contentType, tc.half)
 			answer, _ := io.ReadAll(conn)
 			status, body, _ := strings.Cut(string(answer), "\r\n")
 			if !strings.HasPrefix(status, "HTTP/1.1 400 ") {
 				t.Fatalf("want a 400 answer, got %q", answer)
 			}
-			for _, leak := range []string{"read tcp", addr, conn.LocalAddr().String()} {
+			for _, leak := range []string{"read tcp", tc.addr, conn.LocalAddr().String()} {
 				if strings.Contains(body, leak) {
 					t.Errorf("answer contains %q: %s", leak, body)
 				}
