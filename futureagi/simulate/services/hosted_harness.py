@@ -579,6 +579,10 @@ def create_hosted_job(
             max_artifact_bytes=normalized["artifacts"]["max_artifact_bytes"],
             deadline_at=now + timedelta(seconds=duration),
             content_updated_at=now,
+            # Never taken from a payload or another job: only the creation of a build
+            # made from a row recorded at build time marks it, in its ``on_create``.
+            recorded_build_runtime=None,
+            recorded_build_digest=None,
         )
         normalized["job_id"] = str(job.id)
         job.payload = normalized
@@ -2704,6 +2708,7 @@ def load_ids(
             environment_id=str(environment.id),
             agent_version_id=str(agent_version_id),
         )
+    from simulate.services.harness_agent_versions import lent_side_row
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     runtimes = HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -2717,8 +2722,10 @@ def load_ids(
                 output_field=BooleanField(),
             )
         )
+    # A row a build recorded is no row here unless this is the build made from it:
+    # an environment pinned to the version before the record runs its own agent.
     runtime = (
-        effective_runtime(environment, runtimes.first())
+        effective_runtime(environment, lent_side_row(environment, runtimes.first()))
         if agent_version is not None
         else None
     )
@@ -3258,7 +3265,11 @@ def rerun_calls_in_run(
         PREALLOCATED_CALL_METADATA_KEYS,
     )
     from simulate.services.call_rerun import clear_calls_for_rerun
-    from simulate.services.harness_agent_versions import _side_row, values_gate
+    from simulate.services.harness_agent_versions import (
+        _side_row,
+        lent_side_row,
+        values_gate,
+    )
     from simulate.services.harness_versioning.backfill import effective_runtime
     from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import hosted_harness_gateway_workflow_running
@@ -3318,8 +3329,11 @@ def rerun_calls_in_run(
         agent_version_id__isnull=False,
     ).first()
     if pinned is not None:
-        # The re-run keeps its run's versions, so this needs no lock.
-        values_gate(effective_runtime(pinned, _side_row(pinned.agent_version_id)))
+        # The re-run keeps its run's versions, so this needs no lock. A row a build
+        # recorded is none unless the run's environment is the build made from it.
+        environment = pinned.environment if pinned.environment_id else pinned
+        runtime = lent_side_row(environment, _side_row(pinned.agent_version_id))
+        values_gate(effective_runtime(pinned, runtime))
     with transaction.atomic():
         from simulate.services.harness_usage import (
             admit_harness_call_run,
@@ -3562,7 +3576,11 @@ def resume_run(
     )
     from simulate.services.call_rerun import clear_calls_for_rerun
     from simulate.services.credit_cap_migration import job_dollar_cap
-    from simulate.services.harness_agent_versions import _side_row, values_gate
+    from simulate.services.harness_agent_versions import (
+        _side_row,
+        lent_side_row,
+        values_gate,
+    )
     from simulate.services.harness_usage import (
         is_cloud_billing_active,
         resolve_run_limit,
@@ -3602,9 +3620,11 @@ def resume_run(
         initial_job.environment_version_id is not None
         and initial_job.agent_version_id is not None
     ):
-        values_gate(
-            effective_runtime(initial_job, _side_row(initial_job.agent_version_id))
+        environment = (
+            initial_job.environment if initial_job.environment_id else initial_job
         )
+        runtime = lent_side_row(environment, _side_row(initial_job.agent_version_id))
+        values_gate(effective_runtime(initial_job, runtime))
 
     with transaction.atomic():
         from simulate.services.harness_usage import (

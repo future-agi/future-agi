@@ -2220,6 +2220,8 @@ def connected_agent_connection(
         _own_provider_row,
         _row_values,
         _version_values,
+        values_row,
+        version_values_for,
     )
 
     definition = agent_version.agent_definition
@@ -2285,9 +2287,11 @@ def connected_agent_connection(
             409,
         )
     key_name = "VAPI_API_KEY" if provider == "vapi" else "RETELL_API_KEY"
-    secret_values = _version_values(organization.id, agent_version.id) or {}
-    if not secret_values.get(key_name):
-        secret_values = _row_values(_own_provider_row(agent_version.id))
+    # The version's set and its own provider row; never a row recorded at build time,
+    # whose values only the build made from it reads.
+    secret_values = version_values_for(
+        values_row(organization.id, agent_version.id), agent_version.id, job=None
+    )
     if not secret_values.get(key_name):
         raise _error(
             "provider_credentials_missing",
