@@ -58,6 +58,7 @@ import {
 import { Meta, Cell, Attr, OutcomeReason } from "./chatDrawerCells";
 import { TranscriptSkeleton } from "../compare/CompareColumnSkeleton";
 import { openingTab } from "./participants/stepLink";
+import GraderVerdictReview from "./calibration/GraderVerdictReview";
 
 const num = (n) => (n == null ? "-" : Number(n).toLocaleString());
 const secs = (ms) => (ms == null ? "-" : `${(ms / 1000).toFixed(1)}s`);
@@ -89,7 +90,7 @@ export function NavArrow({ icon, label, onClick, disabled }) {
           disabled={disabled}
           sx={{ p: 0.25 }}
         >
-          <Iconify icon={icon} width={16} />
+          <Iconify icon={icon} width={14} />
         </IconButton>
       </span>
     </Tooltip>
@@ -119,6 +120,7 @@ export default function ChatCallDrawer({
   wide = false,
   runLive = false,
   runCompletedAt,
+  reviewable = false,
 }) {
   const [shareOpen, setShareOpen] = useState(false);
   useEffect(() => {
@@ -375,7 +377,7 @@ export default function ChatCallDrawer({
           >
             <Iconify
               icon="solar:copy-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.subtitle" }}
             />
           </IconButton>
@@ -409,7 +411,7 @@ export default function ChatCallDrawer({
           >
             <Iconify
               icon="basil:share-outline"
-              width={16}
+              width={14}
               sx={{ color: "text.subtitle" }}
             />
           </IconButton>
@@ -417,7 +419,7 @@ export default function ChatCallDrawer({
         <IconButton size="small" onClick={onClose} aria-label="Close">
           <Iconify
             icon="solar:close-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.subtitle" }}
           />
         </IconButton>
@@ -654,7 +656,7 @@ export default function ChatCallDrawer({
             >
               <Iconify
                 icon="solar:close-circle-bold"
-                width={15}
+                width={14}
                 sx={{ color: "status.danger.solid", flexShrink: 0, mt: "1px" }}
               />
               <Typography sx={{ typography: "s2", minWidth: 0 }}>
@@ -687,7 +689,7 @@ export default function ChatCallDrawer({
                 >
                   <Iconify
                     icon="solar:close-circle-bold"
-                    width={15}
+                    width={14}
                     sx={{
                       color: "status.danger.solid",
                       flexShrink: 0,
@@ -847,6 +849,20 @@ export default function ChatCallDrawer({
                 showAddEvals={false}
               />
             )}
+            {side === "evals" && !attempt && (
+              <GraderVerdictReview
+                executionId={executionId}
+                callId={task.id}
+                reviewable={reviewable}
+                evals={evalResults
+                  .filter((result) => result.id)
+                  .map((result) => ({
+                    id: String(result.id),
+                    name: result.name,
+                    passed: result.passed ?? null,
+                  }))}
+              />
+            )}
 
             {side === "messages" && (
               <Box
@@ -891,6 +907,8 @@ export default function ChatCallDrawer({
   );
 }
 ChatCallDrawer.propTypes = {
+  // A finished run: the evals tab lets you set your own verdict per grader.
+  reviewable: PropTypes.bool,
   // Trials of this call's scenario, for the picker in the header.
   trials: PropTypes.arrayOf(PropTypes.object),
   onPickTrial: PropTypes.func,

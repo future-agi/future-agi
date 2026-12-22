@@ -40,6 +40,10 @@ import { NameCell } from "./Renderers";
 import IPOPCell from "./Renderers/IPOPCell";
 import { getLlmCellText } from "./formatters";
 import { isCellValueEmpty } from "src/components/table/utils";
+import {
+  CONTENT_UNAVAILABLE_VALUE,
+  isSideUnavailable,
+} from "src/components/traceDetailDrawer/contentUnavailable";
 import { APP_CONSTANTS } from "src/utils/constants";
 import { useShallowToggleAnnotationsStore } from "../../agents/store";
 import { useAuthContext } from "src/auth/hooks";
@@ -60,6 +64,7 @@ import {
   shareInFlightListPage,
 } from "./listCursorPagination";
 import ListCursorContinuationNotice from "./ListCursorContinuationNotice";
+import { createFirstPageTelemetryReporter } from "./firstPageTelemetry";
 import { getListTotalState } from "./listTotalMetadata";
 import { getSpanPhysicalRowId } from "./spanPhysicalIdentity";
 import {
@@ -158,7 +163,7 @@ export const SkillLoadNameCell = (props) => {
         <Box component="span" sx={{ display: "inline-flex", pl: 1.5 }}>
           <Iconify
             icon="solar:book-bookmark-linear"
-            width={14}
+            width={13}
             aria-label={OBSERVE_SKILL_COPY.card.title}
             sx={{ color: failed ? "error.main" : "text.secondary" }}
           />
@@ -181,7 +186,7 @@ SkillLoadNameCell.propTypes = { data: PropTypes.object };
 
 // `skillTraces` comes from the grid's flag hook, so a flag change rebuilds the
 // column defs and their cell renderers with it.
-const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
+export const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
   const colId = col?.id;
   const isInputOutput = colId === "input" || colId === "output";
   const isCustomColumn = col?.groupBy === "Custom Columns";
@@ -246,6 +251,16 @@ const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
       const column = params?.colDef?.context?.sourceColumn;
       const colId = column?.id;
 
+      // A side listed in content_unavailable holds only a preview. Route it to
+      // IPOPCell even when that preview is empty, so the cell shows the
+      // marker instead of the preview or "-".
+      if (
+        (colId === "input" || colId === "output") &&
+        isSideUnavailable(params.data, colId)
+      ) {
+        return { component: IPOPCell };
+      }
+
       // The tags column stays interactive even when empty so a first tag can
       // be added via its "+ Tag" affordance. Other columns render nothing when
       // empty (valueFormatter shows "-").
@@ -293,6 +308,12 @@ const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
       ? {
           tooltipComponent: IPOPTooltipComponent,
           tooltipValueGetter: (params) => {
+            // Never hand a content_unavailable side's preview to the tooltip.
+            // The non-empty value also keeps the tooltip opening when that
+            // preview is empty.
+            if (isSideUnavailable(params.data, colId)) {
+              return CONTENT_UNAVAILABLE_VALUE;
+            }
             const value = params.value;
             // Parse value according to its type - if string (JSON from valueGetter), parse to object
             // Otherwise return as is
@@ -360,7 +381,7 @@ const SpanGrid = React.forwardRef(
         wrapperBorder: { width: 0 },
         wrapperBorderRadius: 0,
         rowBorder: { width: 1, color: theme.palette.border.subtle },
-        headerFontSize: "13px",
+        headerFontSize: "12px",
         headerFontWeight: theme.typography.fontWeightMedium,
         headerBackgroundColor: "transparent",
         headerTextColor: theme.palette.text.primary,
@@ -400,6 +421,11 @@ const SpanGrid = React.forwardRef(
     const enabled = parentEnabled && !listScope.blocked;
     const [gridLoading, setGridLoading] = useState(enabled);
     const firstPageRequestRef = useRef(0);
+    const datasourceBuildCountRef = useRef(0);
+    const firstPageTelemetryRef = useRef(null);
+    if (!firstPageTelemetryRef.current) {
+      firstPageTelemetryRef.current = createFirstPageTelemetryReporter(trackEvent);
+    }
     const loadingRequestRef = useRef(0);
     const preserveRowsDuringNextRefreshRef = useRef(false);
     const gridElementRef = useRef(null);
@@ -535,8 +561,8 @@ const SpanGrid = React.forwardRef(
         autoRefreshBackoff.current.reset();
         refreshGrid(false);
       };
-      const autoRefresh = () => {
-        if (!enabled) return;
+      const autoRefresh = (event) => {
+        if (!enabled || event?.detail?.passive) return;
         if (page > 1) {
           dispatchObservePageChanged(page);
           return;
@@ -549,7 +575,7 @@ const SpanGrid = React.forwardRef(
       };
       // A manual "Reload rows" reloads on any page; the timer defers.
       const listRefresh = (event) =>
-        event?.detail?.manual ? manualRefresh() : autoRefresh();
+        event?.detail?.manual ? manualRefresh() : autoRefresh(event);
       window.addEventListener("observe-refresh", manualRefresh);
       window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       return () => {
@@ -700,6 +726,10 @@ const SpanGrid = React.forwardRef(
 
     const dataSource = useMemo(
       () => {
+        const datasourceRestarts = Math.max(
+          0,
+          datasourceBuildCountRef.current++,
+        );
         inFlightPageLoads.current.clear();
         cursorPagination.current.reset();
         // Reads held for the previous datasource are stale: drop them.
@@ -727,6 +757,9 @@ const SpanGrid = React.forwardRef(
             let pageLoadSucceeded = false;
             let pageLoadRowCount = 0;
             let requestGeneration = null;
+            let requestPageSize = pageSize;
+            let firstPageStartedAt = null;
+            let waitedForProjectDetail = false;
             let continuationPending = false;
             try {
               if (!isGridApiLive(params.api)) return;
@@ -735,10 +768,11 @@ const SpanGrid = React.forwardRef(
               const { request } = params;
               requestGeneration = cursorPagination.current.generation();
 
-              const requestPageSize = request.endRow - request.startRow;
+              requestPageSize = request.endRow - request.startRow;
               pageNumber = Math.floor(request.startRow / requestPageSize);
               pageLoadRequestId = beginPageLoad(pageNumber);
               if (pageNumber === 0) {
+                firstPageStartedAt = Date.now();
                 handoffToFirstPageRequest(filterRequestKey);
                 firstPageRequestId = ++firstPageRequestRef.current;
                 const preserveExistingRows =
@@ -787,6 +821,7 @@ const SpanGrid = React.forwardRef(
               // (rows, columns, stores) until project detail confirms that
               // source. A released hold drops the response.
               const sourceHold = waitForSourceConfirmation();
+              waitedForProjectDetail = Boolean(sourceHold);
               if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (!cursorPagination.current.isCurrent(requestGeneration)) {
@@ -901,6 +936,20 @@ const SpanGrid = React.forwardRef(
               });
               pageLoadSucceeded = true;
               pageLoadRowCount = rows.length;
+              if (pageNumber === 0 && firstPageStartedAt !== null) {
+                const elapsedMs = Date.now() - firstPageStartedAt;
+                firstPageTelemetryRef.current(requestGeneration, {
+                  elapsedMs,
+                  firstRowsMs: rows.length > 0 ? elapsedMs : null,
+                  transportCalls: exactPage.transportCalls ?? 1,
+                  datasourceRestarts,
+                  waitedForProjectDetail,
+                  outcome: rows.length > 0 ? "rows" : "empty",
+                  rowCount: rows.length,
+                  pageSize: requestPageSize,
+                  grid: "span",
+                });
+              }
               autoRefreshBackoff.current.recordSuccess();
               setContinuationNotice(null);
             } catch (error) {
@@ -921,6 +970,19 @@ const SpanGrid = React.forwardRef(
                 // Preserve the exact checkpoint and current rows. A deliberate
                 // refresh may continue; do not publish a false empty page or
                 // surface this bounded pause as a query error.
+                if (pageNumber === 0 && firstPageStartedAt !== null) {
+                  firstPageTelemetryRef.current(requestGeneration, {
+                    elapsedMs: Date.now() - firstPageStartedAt,
+                    firstRowsMs: null,
+                    transportCalls: error?.transportCalls ?? 1,
+                    datasourceRestarts,
+                    waitedForProjectDetail: Boolean(sourceHold),
+                    outcome: "continuation_limit",
+                    rowCount: 0,
+                    pageSize: requestPageSize,
+                    grid: "span",
+                  });
+                }
                 setContinuationNotice(true);
                 finishRequest();
                 return;
@@ -940,6 +1002,19 @@ const SpanGrid = React.forwardRef(
               // Only a 503 counts toward the auto-refresh backoff; any other
               // failure leaves the backoff as it is.
               autoRefreshBackoff.current.recordFailure(error);
+              if (pageNumber === 0 && firstPageStartedAt !== null) {
+                firstPageTelemetryRef.current(requestGeneration, {
+                  elapsedMs: Date.now() - firstPageStartedAt,
+                  firstRowsMs: null,
+                  transportCalls: error?.transportCalls ?? 1,
+                  datasourceRestarts,
+                  waitedForProjectDetail: Boolean(sourceHold),
+                  outcome: "error",
+                  rowCount: 0,
+                  pageSize: requestPageSize,
+                  grid: "span",
+                });
+              }
               readStateRef.current = "error";
               setReadState("error");
               failServerSideGridRead({ ...params, fail: finishRequest });
@@ -1149,7 +1224,7 @@ const SpanGrid = React.forwardRef(
             sx={{
               px: 1.5,
               py: 0.75,
-              fontSize: 12,
+              fontSize: 11,
               color: "warning.main",
               bgcolor: "warning.lighter",
               borderBottom: "1px solid",

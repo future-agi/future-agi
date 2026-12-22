@@ -12,8 +12,8 @@ export default function AcceptedDefinitions({ rows, pins, disabled, onPin }) {
         Reviewed definitions
       </Typography>
       <Typography variant="body2" color="text.secondary">
-        Re-pin a previously accepted definition. Pins without a recorded
-        definition can be approved through pending review instead.
+        Re-pin a previously accepted definition; pins without one go through
+        pending review.
       </Typography>
       {accepted.length === 0 && (
         <Typography variant="body2" color="text.secondary">
@@ -59,6 +59,7 @@ export default function AcceptedDefinitions({ rows, pins, disabled, onPin }) {
           </Box>
           <Box>
             <Button
+              variant="outlined"
               disabled={
                 disabled ||
                 pins[`${row.server_id}/${row.tool}`] === row.revision ||

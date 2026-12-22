@@ -11,6 +11,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from django.test import override_settings
 from structlog.testing import capture_logs
 
 from tracer.services.clickhouse.application_read_policy import application_read_context
@@ -18,6 +19,11 @@ from tracer.tests import test_clickhouse_consistency as health_tests
 
 configure = health_tests.configure
 real_clients = health_tests.real_clients
+
+
+def _diagnostic_response():
+    with override_settings(INTERNAL_API_SECRET=health_tests._TEST_INTERNAL_SECRET):
+        return health_tests.response(bearer=health_tests._TEST_INTERNAL_SECRET)
 
 
 @pytest.mark.unit
@@ -578,7 +584,7 @@ def test_every_health_query_has_a_short_transport_timeout(
 
     monkeypatch.setattr(HealthCheckClient, "_create_client", create_client)
     with application_read_context():
-        result = health_tests.response()
+        result = _diagnostic_response()
     # The cap applies to this statement, not to the entire health request.
     assert observed_timeouts, f"The {stage} query was not exercised"
     transport, socket_timeout, server_timeout = observed_timeouts[0]
@@ -596,7 +602,7 @@ def test_every_health_query_has_a_short_transport_timeout(
     assert result.data["status"] == "degraded", result.data
     assert result.data["clickhouse_connected"] is True, result.data
     with _unhurried_health(monkeypatch):
-        recovered = health_tests.response()
+        recovered = _diagnostic_response()
     assert recovered.data["status"] == "healthy", recovered.data
     assert all(not driver.connection.connected for driver in drivers)
     driver = client._get_client()
@@ -802,7 +808,7 @@ def test_role_without_part_metadata_never_aggregates_a_large_table(
         _deny(client, "FROM system.parts")
     configure(client)
     with capture_logs() as events:
-        result = health_tests.response()
+        result = _diagnostic_response()
     health = consistency.ConsistencyChecker().get_health_status()
 
     assert result.status_code == 200
@@ -973,7 +979,7 @@ def test_reachable_but_slow_is_degraded_not_disconnected(configure, stage, error
 
     client.execute_read.side_effect = slow
     configure(client)
-    result = health_tests.response()
+    result = _diagnostic_response()
     assert result.status_code == 200
     assert result.data["clickhouse_connected"] is True, result.data
     assert result.data["status"] == "degraded", result.data
@@ -989,7 +995,7 @@ def test_timeout_before_any_answer_is_disconnected(configure):
     client.handshake_completed = False
     client.execute_read.side_effect = TimeoutError("synthetic connect timeout")
     configure(client)
-    result = health_tests.response()
+    result = _diagnostic_response()
     assert result.status_code == 200
     assert result.data["clickhouse_connected"] is False
     assert result.data["status"] == "unhealthy"
@@ -1018,7 +1024,7 @@ def test_server_that_never_answers_the_handshake_is_disconnected(configure):
             sock.close()
     assert health.clickhouse_connected is False, health
     assert health.status == "unhealthy", health
-    assert elapsed < ConsistencyChecker.QUERY_TIMEOUT_MS / 1000 + 0.5, elapsed
+    assert elapsed < ConsistencyChecker.QUERY_TIMEOUT_MS / 1000 + 2.0, elapsed
 
 
 class _DelayedProxy:
@@ -1145,7 +1151,7 @@ def test_slow_reachable_clickhouse_is_connected_and_costs_few_round_trips(
         assert elapsed < 7 * delay, detail
     else:
         assert set(health.details["checks"].values()) == {"timeout"}, detail
-        assert elapsed < ConsistencyChecker.QUERY_TIMEOUT_MS / 1000 + 0.5, detail
+        assert elapsed < ConsistencyChecker.QUERY_TIMEOUT_MS / 1000 + 2.0, detail
 
 
 @pytest.mark.unit

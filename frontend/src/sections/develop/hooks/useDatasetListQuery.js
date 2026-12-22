@@ -213,7 +213,9 @@ export function datasetListQueryConfig(
   const caps = datasetCaps(real);
   const needsServerQuery =
     hasStructuredFilters(args.filters) ||
-    (typeof args.groupBy === "string" && args.groupBy.trim().length > 0);
+    (typeof args.groupBy === "string" && args.groupBy.trim().length > 0) ||
+    (caps.listStars && args.starred === true) ||
+    (caps.listFolders && typeof args.folderPath === "string");
   const w9QueryUrl = endpoints?.develop?.w9?.datasetsQuery;
   const useW9Query =
     Boolean(w9QueryUrl) &&

@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Collection, Iterator, Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -34,22 +34,31 @@ from .base import (
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
     SandboxSnapshotInfo,
+    SandboxSummary,
 )
 from .command_env import hosted_command_env
 from .guest_files import capped_file_head
+from .session_commands import (
+    COMMAND_DIR,
+    COMMAND_LOG_CEILING_BYTES,
+    COMMAND_LOG_OVER_CEILING,
+    COMMAND_LOG_READ_TIMEOUT_SECONDS,
+    EXIT_FILE_CAP_BYTES,
+    ISOLATION_CAPABILITIES,
+    ISOLATION_MARKER,
+    command_paths,
+    isolated_session_command,
+    plain_session_command,
+)
 
 logger = structlog.get_logger(__name__)
 
-# The guest sizes this log. Stay above hosted_harness_diagnostics' 2 MiB and
-# 512 KiB cuts.
-_COMMAND_LOG_CEILING_BYTES = 16 * 1024 * 1024
-# Time to move a whole ceiling's base64 out of the guest; a caller may allow more.
-_COMMAND_LOG_READ_TIMEOUT_SECONDS = 60
-_COMMAND_LOG_OVER_CEILING = (
-    f"[command log exceeded the {_COMMAND_LOG_CEILING_BYTES >> 20} MiB read ceiling]"
-)
-# An exit status is a few digits.
-_EXIT_FILE_CAP_BYTES = 32
+# The session log and exit-file caps, shared with the other providers that run
+# the same guest commands (session_commands.py).
+_COMMAND_LOG_CEILING_BYTES = COMMAND_LOG_CEILING_BYTES
+_COMMAND_LOG_READ_TIMEOUT_SECONDS = COMMAND_LOG_READ_TIMEOUT_SECONDS
+_COMMAND_LOG_OVER_CEILING = COMMAND_LOG_OVER_CEILING
+_EXIT_FILE_CAP_BYTES = EXIT_FILE_CAP_BYTES
 
 _E2B_STATUS_PREFIX_RE = re.compile(r"^(\d{3}):")
 _PLATFORM_SLOT_KEY = "alk:hosted_sandbox:e2b:slots"
@@ -58,6 +67,91 @@ _PENDING_SLOT_MIN_LEASE_SECONDS = 180
 _SLOT_TTL_BUFFER_SECONDS = 60
 _MIN_SLOT_LEASE_SECONDS = 120
 _MIN_PAUSED_RETENTION_SECONDS = 3600
+_DEFAULT_E2B_LEASE_TTL_SECONDS = 1800
+_SANDBOX_LEASE_CACHE_PREFIX = "hosted_sandbox:lease_expires_at:"
+_SANDBOX_LEASE_CACHE_BUFFER_SECONDS = 300
+
+
+def configured_e2b_lease_ttl() -> int:
+    """Return the configured bounded E2B lease duration in seconds (default 1800)."""
+    raw_cap = getattr(
+        settings, "ALK_E2B_LEASE_TTL_SECONDS", _DEFAULT_E2B_LEASE_TTL_SECONDS
+    )
+    try:
+        lease_cap = int(raw_cap)
+    except (TypeError, ValueError):
+        lease_cap = _DEFAULT_E2B_LEASE_TTL_SECONDS
+    if lease_cap <= 0:
+        lease_cap = _DEFAULT_E2B_LEASE_TTL_SECONDS
+    return lease_cap
+
+
+def effective_e2b_lease_ttl(requested_ttl_seconds: int) -> int:
+    """Bound E2B sandbox lease TTL to a renewable window (default 30 min)."""
+    requested = max(1, int(requested_ttl_seconds))
+    return min(requested, configured_e2b_lease_ttl())
+
+
+def record_sandbox_lease_expiry(
+    sandbox_id: str, expires_at: datetime, *, now: datetime | None = None
+) -> None:
+    """Best-effort shared cache record of a sandbox's own provider lease expiry."""
+    if not sandbox_id:
+        return
+    exp_utc = (
+        expires_at.replace(tzinfo=UTC)
+        if expires_at.tzinfo is None
+        else expires_at.astimezone(UTC)
+    )
+    current = now if now is not None else datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    cache_ttl = max(
+        60,
+        int((exp_utc - current).total_seconds()) + _SANDBOX_LEASE_CACHE_BUFFER_SECONDS,
+    )
+    try:
+        from django.core.cache import cache
+
+        cache.set(
+            f"{_SANDBOX_LEASE_CACHE_PREFIX}{sandbox_id}",
+            exp_utc.timestamp(),
+            timeout=cache_ttl,
+        )
+    except Exception:  # noqa: BLE001 - lease tracking is fail-open
+        return
+
+
+def get_sandbox_lease_expiry(sandbox_id: str) -> datetime | None:
+    """Read the sandbox's own last-known provider lease expiry, or None if unknown."""
+    if not sandbox_id:
+        return None
+    try:
+        from django.core.cache import cache
+
+        raw = cache.get(f"{_SANDBOX_LEASE_CACHE_PREFIX}{sandbox_id}")
+    except Exception:  # noqa: BLE001 - lease tracking is fail-open
+        return None
+    if raw is None:
+        return None
+    try:
+        return datetime.fromtimestamp(float(raw), tz=UTC)
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+
+
+def clear_sandbox_lease_expiry(sandbox_id: str) -> None:
+    """Clear the cached lease expiry when a sandbox is deleted."""
+    if not sandbox_id:
+        return
+    try:
+        from django.core.cache import cache
+
+        cache.delete(f"{_SANDBOX_LEASE_CACHE_PREFIX}{sandbox_id}")
+    except Exception:  # noqa: BLE001 - lease tracking is fail-open
+        return
+
+
 _MAX_PAUSED_RETENTION_SECONDS = 3_153_600_000
 
 # The key holds every live lease, so its expiry must outlive the longest one.
@@ -715,64 +809,12 @@ class E2BFilesystem:
 
 
 class E2BProcess:
-    _COMMAND_DIR = "/run/futureagi/provider-commands"
+    _COMMAND_DIR = COMMAND_DIR
     # Where a background command's wrapper writes its exit code, named by its token.
     _EXIT_PATH = re.compile(re.escape(_COMMAND_DIR) + r"/([0-9a-f]{32})\.exit")
     _EXIT_NAME = re.compile(r"[0-9a-f]{32}\.exit")
-    # An ALK image whose harness can run each customer process as its own OS user has this.
-    _ISOLATION_MARKER = "/opt/alk/process-isolation"
-    # What that harness holds: start a declared user, then stop and remove what it owns.
-    _ISOLATION_CAPABILITIES = "+chown,+dac_override,+fowner,+kill,+setgid,+setuid"
-    # Atomic no-follow exit-file writer: walks parent directories with O_NOFOLLOW,
-    # creates a fresh 0600 file, transfers ownership on the open fd, then replaces
-    # the exit path via renameat so a guest-planted link is never followed.
-    _WRITE_EXIT_FILE_SCRIPT = "\n".join(
-        (
-            "import os, pwd, secrets, sys",
-            "path, code, user = sys.argv[1], sys.argv[2], sys.argv[3]",
-            'parts = [p for p in path.split("/") if p]',
-            'if not path.startswith("/") or not parts:',
-            '    raise ValueError("invalid exit path")',
-            'if any(p in (".", "..") for p in parts):',
-            '    raise ValueError("invalid exit path")',
-            "name = parts.pop()",
-            "dflags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW",
-            'dfd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)',
-            "try:",
-            "    for p in parts:",
-            "        nxt = os.open(p, dflags, dir_fd=dfd)",
-            "        os.close(dfd)",
-            "        dfd = nxt",
-            '    tmp = f".{name}.{secrets.token_hex(8)}.tmp"',
-            "    fflags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW",
-            "    fd = os.open(tmp, fflags, 0o600, dir_fd=dfd)",
-            "    replaced = False",
-            "    try:",
-            "        try:",
-            "            os.fchmod(fd, 0o600)",
-            "            data = code.encode()",
-            "            while data:",
-            "                written = os.write(fd, data)",
-            "                if written <= 0:",
-            '                    raise OSError("short write")',
-            "                data = data[written:]",
-            "            if os.geteuid() == 0:",
-            "                pw = pwd.getpwnam(user)",
-            "                os.fchown(fd, pw.pw_uid, pw.pw_gid)",
-            "        finally:",
-            "            os.close(fd)",
-            "        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)",
-            "        replaced = True",
-            "    finally:",
-            "        if not replaced:",
-            "            try:",
-            "                os.unlink(tmp, dir_fd=dfd)",
-            "            except OSError:",
-            "                pass",
-            "finally:",
-            "    os.close(dfd)",
-        )
-    )
+    _ISOLATION_MARKER = ISOLATION_MARKER
+    _ISOLATION_CAPABILITIES = ISOLATION_CAPABILITIES
 
     def __init__(self, sandbox: Any, os_user: str) -> None:
         self._sandbox = sandbox
@@ -836,12 +878,14 @@ class E2BProcess:
                 status="finished",
             )
         command_token = (request.recovery_token or uuid.uuid4()).hex
-        log_path = f"{self._COMMAND_DIR}/{command_token}.log"
-        exit_path = f"{self._COMMAND_DIR}/{command_token}.exit"
+        log_path, exit_path = command_paths(command_token)
         isolate = False
         if request.steps:
+            probe_cmd = f"test -f {self._ISOLATION_MARKER}"
+            if request.isolation_probe:
+                probe_cmd = f"{probe_cmd} && {request.isolation_probe}"
             try:
-                probe = self.exec(f"test -f {self._ISOLATION_MARKER}")
+                probe = self.exec(probe_cmd)
             except Exception as exc:
                 # The entrypoint itself was never sent, so nothing started.
                 raise SandboxCommandNotSentError(
@@ -858,16 +902,16 @@ class E2BProcess:
                     sandbox_id=getattr(self._sandbox, "sandbox_id", None),
                 )
         if isolate:
-            wrapped = self._isolated_command(request.steps, log_path, exit_path)
+            wrapped = isolated_session_command(
+                request.steps,
+                self._os_user,
+                log_path,
+                exit_path,
+                lock_work=request.lock_work,
+            )
             user = "root"
         else:
-            wrapped = (
-                f"mkdir -p {shlex.quote(self._COMMAND_DIR)}; set +e; "
-                f"( {request.command} ) > {shlex.quote(log_path)} 2>&1; "
-                "_futureagi_code=$?; "
-                f"printf '%s' \"$_futureagi_code\" > {shlex.quote(exit_path)}; "
-                'exit "$_futureagi_code"'
-            )
+            wrapped = plain_session_command(request.command, log_path, exit_path)
             user = self._os_user
         handle = _call_sandbox(
             _sandbox_id_of(self._sandbox),
@@ -880,55 +924,16 @@ class E2BProcess:
         )
         return SandboxCommand(cmd_id=f"{handle.pid}:{command_token}", status="running")
 
-    @classmethod
-    def _write_exit_file_command(cls, exit_path: str, os_user: str) -> str:
-        return (
-            f"python3 -I -c {shlex.quote(cls._WRITE_EXIT_FILE_SCRIPT)} "
-            f'{shlex.quote(exit_path)} "$_futureagi_code" {shlex.quote(os_user)}'
-        )
-
     def _isolated_command(
-        self, steps: Sequence[SandboxCommandStep], log_path: str, exit_path: str
+        self,
+        steps: Sequence[SandboxCommandStep],
+        log_path: str,
+        exit_path: str,
+        *,
+        lock_work: bool = True,
     ) -> str:
-        """The root shell of an isolated session. It only wraps each step: every step
-        runs as the sandbox user, and only a harness step holds the capabilities and
-        asks for isolation. Root locks /work down first, since it can hold files a
-        declared user owns, and writes the exit file without following links, so a
-        step that could not even start still ends with its code."""
-        name = self._os_user
-        user = shlex.quote(name)
-        caps = self._ISOLATION_CAPABILITIES
-
-        def drop(step: SandboxCommandStep) -> str:
-            grant = (
-                f"--inh-caps={caps} --ambient-caps={caps} "
-                if step.harness
-                else "--inh-caps=-all --ambient-caps=-all "
-            )
-            step_env = dict(step.env)
-            if step.harness:
-                step_env.setdefault("ALK_PROCESS_ISOLATION", "required")
-            extra = "".join(
-                f" {env_key}={shlex.quote(str(env_val))}"
-                for env_key, env_val in step_env.items()
-                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(env_key))
-            )
-            return (
-                f"setpriv --reuid={user} --regid={user} --init-groups {grant}-- "
-                f"env HOME=/home/{name} USER={name} LOGNAME={name}{extra} "
-                f"sh -c {shlex.quote(f'umask 077; {step.command}')}"
-            )
-
-        chain = " && ".join(drop(step) for step in steps)
-        log = shlex.quote(log_path)
-        write_exit = self._write_exit_file_command(exit_path, name)
-        return (
-            f"install -d -m 0700 -o {user} -g {user} {shlex.quote(self._COMMAND_DIR)} && "
-            f"install -m 0600 -o {user} -g {user} /dev/null {log}; set +e; "
-            f"( chmod -R go-rwx /work && chmod 0711 /work && {chain} ) >> {log} 2>&1; "
-            "_futureagi_code=$?; "
-            f"{write_exit}; "
-            'exit "$_futureagi_code"'
+        return isolated_session_command(
+            steps, self._os_user, log_path, exit_path, lock_work=lock_work
         )
 
     def recover_command_id(
@@ -1088,8 +1093,10 @@ class E2BSandbox:
             _call_sandbox(self.id, self._sandbox.kill)
         except SandboxNotFoundError:
             _release_platform_slot(self.id)
+            clear_sandbox_lease_expiry(self.id)
             raise
         _release_platform_slot(self.id)
+        clear_sandbox_lease_expiry(self.id)
 
 
 class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
@@ -1099,10 +1106,24 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
     supports_public_ingress = True
     supports_memory_pause = True
 
-    def renew_ttl(self, sandbox: E2BSandbox, ttl_seconds: int) -> None:
+    def renew_ttl(
+        self,
+        sandbox: E2BSandbox,
+        ttl_seconds: int,
+        *,
+        bounded_lease: bool = False,
+    ) -> None:
         self.validate_requested_resources(*self.configured_resources(), ttl_seconds)
-        _call_sandbox(sandbox.id, sandbox._sandbox.set_timeout, ttl_seconds)
-        _extend_platform_slot(sandbox.id, lease_ttl_seconds=ttl_seconds)
+        lease_ttl = (
+            effective_e2b_lease_ttl(ttl_seconds)
+            if bounded_lease
+            else max(1, int(ttl_seconds))
+        )
+        _call_sandbox(sandbox.id, sandbox._sandbox.set_timeout, lease_ttl)
+        _extend_platform_slot(sandbox.id, lease_ttl_seconds=lease_ttl)
+        record_sandbox_lease_expiry(
+            sandbox.id, datetime.now(UTC) + timedelta(seconds=lease_ttl)
+        )
 
     def release_slot(self, sandbox_id: str) -> None:
         _release_platform_slot(sandbox_id)
@@ -1241,9 +1262,14 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             _PENDING_SLOT_MIN_LEASE_SECONDS,
         )
         reserved = _reserve_platform_slot(pending_slot, lease_ttl_seconds=pending_lease)
+        lease_ttl = (
+            effective_e2b_lease_ttl(spec.ttl_seconds)
+            if spec.bounded_lease
+            else max(1, int(spec.ttl_seconds))
+        )
         create_kwargs: dict[str, Any] = {
             "template": template,
-            "timeout": spec.ttl_seconds,
+            "timeout": lease_ttl,
             "secure": True,
             "allow_internet_access": True,
             "network": network,
@@ -1261,7 +1287,7 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             raise
         sandbox_id = str(getattr(sandbox, "sandbox_id", "") or "")
         sandbox_lease = max(
-            int(spec.ttl_seconds or 0) + _SLOT_TTL_BUFFER_SECONDS,
+            lease_ttl + _SLOT_TTL_BUFFER_SECONDS,
             _MIN_SLOT_LEASE_SECONDS,
         )
         if reserved:
@@ -1269,6 +1295,10 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 pending_slot,
                 sandbox_id or pending_slot,
                 lease_ttl_seconds=sandbox_lease,
+            )
+        if sandbox_id:
+            record_sandbox_lease_expiry(
+                sandbox_id, datetime.now(UTC) + timedelta(seconds=lease_ttl)
             )
         try:
             initialized = _call(
@@ -1638,6 +1668,83 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
         if limit is not None:
             items = items[:limit]
         return [self._snapshot_to_info(item) for item in items]
+
+    def list_sandboxes(
+        self,
+        *,
+        metadata: dict[str, str] | Any = None,
+        limit: int | None = None,
+        timeout: int = 30,
+    ) -> list[SandboxSummary]:
+        from e2b import Sandbox
+
+        list_fn = getattr(Sandbox, "list", None)
+        if not callable(list_fn):
+            return []
+        kwargs: dict[str, Any] = {}
+        if _supports_kwarg(list_fn, "api_key"):
+            kwargs["api_key"] = self.api_key
+        if _supports_kwarg(list_fn, "request_timeout"):
+            kwargs["request_timeout"] = timeout
+        if limit is not None and _has_explicit_param(list_fn, "limit"):
+            kwargs["limit"] = limit
+        paginator = _call(list_fn, **kwargs)
+        items: list[Any] = []
+        if hasattr(paginator, "next_items") and callable(paginator.next_items):
+            while True:
+                batch = list(paginator.next_items() or [])
+                if not batch:
+                    break
+                items.extend(batch)
+                if (limit is not None and len(items) >= limit) or not getattr(
+                    paginator, "has_next", False
+                ):
+                    break
+        elif paginator is not None:
+            items = list(paginator)
+        results: list[SandboxSummary] = []
+        for raw in items:
+            sid = _sandbox_id_of(raw)
+            if not sid:
+                continue
+            raw_meta = getattr(raw, "metadata", None)
+            meta = (
+                {str(k): str(v) for k, v in raw_meta.items()}
+                if isinstance(raw_meta, dict)
+                else {}
+            )
+            if metadata and any(
+                meta.get(str(k)) != str(v) for k, v in metadata.items()
+            ):
+                continue
+            raw_started = getattr(raw, "started_at", None)
+            started_at: datetime | None = None
+            if isinstance(raw_started, datetime):
+                started_at = (
+                    raw_started.replace(tzinfo=UTC)
+                    if raw_started.tzinfo is None
+                    else raw_started
+                )
+            elif isinstance(raw_started, str) and raw_started.strip():
+                try:
+                    parsed = datetime.fromisoformat(raw_started.replace("Z", "+00:00"))
+                    started_at = (
+                        parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+                    )
+                except ValueError:
+                    started_at = None
+            raw_state = getattr(raw, "state", None)
+            results.append(
+                SandboxSummary(
+                    id=sid,
+                    metadata=meta,
+                    started_at=started_at,
+                    state=str(raw_state) if raw_state is not None else None,
+                )
+            )
+            if limit is not None and len(results) >= limit:
+                break
+        return results
 
     def delete_snapshot(
         self, snapshot_id: str, *, sandbox_id: str | None = None

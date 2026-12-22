@@ -74,7 +74,7 @@ function CallLine({ call, heat, cost }) {
       >
         <Iconify
           icon="solar:phone-linear"
-          width={12}
+          width={11}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Typography
@@ -91,9 +91,10 @@ function CallLine({ call, heat, cost }) {
             alignItems="center"
             spacing={0.25}
             title={`Interruption: kept talking over the caller ${call.kept} of ${call.bargeIns ?? 0} times`}
+            aria-label={`Interruption: kept talking over the caller ${call.kept} of ${call.bargeIns ?? 0} times`}
             sx={{ color: "status.warning.fg" }}
           >
-            <Iconify icon="solar:bolt-linear" width={12} sx={{ flexShrink: 0 }} />
+            <Iconify icon="solar:bolt-linear" width={11} sx={{ flexShrink: 0 }} />
             <Typography
               component="span"
               typography="s3"
@@ -113,7 +114,7 @@ function CallLine({ call, heat, cost }) {
           >
             <Iconify
               icon="solar:toolbox-linear"
-              width={12}
+              width={11}
               sx={{ color: "error.main", flexShrink: 0 }}
             />
           </Box>
@@ -346,7 +347,7 @@ export function trialTooltip(
   const failed = cell?.failed_evals?.[i];
   const first = Array.isArray(failed) ? failed[0] : failed;
   if ((kind === "fail" || kind === "error") && first)
-    parts.push(`${matrixEvaluatorName(first, metricNames, metricDefs)} ✕`);
+    parts.push(`${matrixEvaluatorName(first, metricNames, metricDefs)} failed`);
   const err = cell?.error?.[i];
   if (kind === "error" && err?.text)
     parts.push(

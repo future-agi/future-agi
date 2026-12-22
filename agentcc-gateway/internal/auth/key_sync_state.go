@@ -93,8 +93,8 @@ func (ks *KeyStore) conflictsAnsweredLocked(s KeySyncState) bool {
 	return s.ConfigConflicts != nil || (s.Snapshot == nil && !ks.latched733)
 }
 
-// dropUnownedSyncedLocked removes every synced key without user_id, as a
-// replacing 733 list would, so that under the latch the keys that
+// dropUnownedSyncedLocked removes every synced or ephemeral key without
+// user_id, as a replacing 733 list would, so that under the latch the keys that
 // authenticate never include one: not one pushed before the first list, not
 // one a pre-733 list loaded, whatever list comes next (an empty one that is
 // not authoritative keeps the keys held). The hash is not
@@ -102,7 +102,7 @@ func (ks *KeyStore) conflictsAnsweredLocked(s KeySyncState) bool {
 // Called only under the store lock, in control-plane mode.
 func (ks *KeyStore) dropUnownedSyncedLocked() {
 	for hash, key := range ks.byHash {
-		if key.Source != "sync" || personMetadata(key.Metadata) {
+		if (key.Source != "sync" && key.Source != "ephemeral") || personMetadata(key.Metadata) {
 			continue
 		}
 		slog.Warn("key sync: dropping a synced key without user_id under 733 key semantics", "id", key.ID)
@@ -136,7 +136,7 @@ func (ks *KeyStore) configPending(key *APIKey) bool {
 func (ks *KeyStore) ConfigKeyPending(raw string) bool {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
-	key := ks.byHash[HashKey(raw)]
+	key := ks.lookupLocked(HashKey(raw))
 	return key != nil && key.IsActive() && ks.configPending(key)
 }
 
@@ -177,7 +177,7 @@ func (ks *KeyStore) KeySyncPending(raw string) bool {
 		ks.mu.RUnlock()
 		return false
 	}
-	_, known := ks.byHash[hash]
+	known := ks.lookupLocked(hash) != nil
 	blocked := ks.blockedHashes[hash]
 	elapsed := ks.now().Sub(ks.createdAt)
 	ks.mu.RUnlock()

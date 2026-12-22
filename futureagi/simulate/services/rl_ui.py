@@ -28,6 +28,7 @@ from simulate.services import (
     rl_built,
     rl_credits,
     rl_evaluations,
+    rl_harness,
     rl_runs,
     rl_sessions,
     rl_ui_runs,
@@ -35,6 +36,7 @@ from simulate.services import (
 )
 from simulate.services.harness_environment import environment_sub_goals
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_diagnostics import redact_log_text
 
 logger = structlog.get_logger(__name__)
 
@@ -214,6 +216,10 @@ def _is_allowed_train_key(
     if target.suite_release is not None or locked_version_id == getattr(
         target.lock, "id", None
     ):
+        if target.playable is not None and isinstance(
+            target.playable.roster, rl_sessions._CorpusRosterProtocol
+        ):
+            return bool(target.playable.roster.get(key) == TaskSplit.TRAIN)
         return key in active_train_keys
     if lock_obj is None:
         return False
@@ -223,6 +229,8 @@ def _is_allowed_train_key(
 
 def _train_scenario_keys(target: rl_ui_runs.UiTarget) -> set[str]:
     if target.playable is None:
+        return set()
+    if isinstance(target.playable.roster, rl_sessions._CorpusRosterProtocol):
         return set()
     return {
         key for key, split in target.playable.roster.items() if split == TaskSplit.TRAIN
@@ -371,14 +379,16 @@ def support(
     if target.suite_release is not None:
         if target.playable is None:
             raise _not_locked()
-        splits = list(target.playable.roster.values())
+        counts = target.playable.split_counts()
         policy_on, _ = rl_evaluations.held_out_gates(is_ready=True)
+        is_bench = bool(target.playable.is_bench)
+        catalog_meta = rl_ui_runs.catalog_metadata_for_target(target)
         return {
             "locked": True,
             "lock": {
                 "label": target.suite_release.name,
-                "train_tasks": splits.count(TaskSplit.TRAIN),
-                "test_tasks": splits.count(TaskSplit.TEST),
+                "train_tasks": counts.get(TaskSplit.TRAIN, 0),
+                "test_tasks": counts.get(TaskSplit.TEST, 0),
             },
             "outside_agent": {
                 "supported": True,
@@ -388,8 +398,16 @@ def support(
             },
             "hosted_agent": {
                 "supported": False,
-                "reason_code": "policy_agent_not_source",
-                "reason": "Ready catalogue environments run outside agents only.",
+                "reason_code": (
+                    "bench_release_policy_only"
+                    if is_bench
+                    else "policy_agent_not_source"
+                ),
+                "reason": (
+                    "Benchmark catalogue releases run outside agents only."
+                    if is_bench
+                    else "Ready catalogue environments run outside agents only."
+                ),
             },
             "held_out": {
                 "available": policy_on,
@@ -398,6 +416,9 @@ def support(
                 if policy_on
                 else "Held-out evaluation is turned off for this environment.",
             },
+            "world_runtime": target.playable.world_runtime or None,
+            "unserved": dict(target.playable.unserved or {}),
+            **catalog_meta,
         }
 
     if target.environment is None:
@@ -413,11 +434,11 @@ def support(
         }
         lock_payload = None
     else:
-        splits = list(target.playable.roster.values())
+        counts = target.playable.split_counts()
         lock_payload = {
             "label": target.lock.label,
-            "train_tasks": splits.count(TaskSplit.TRAIN),
-            "test_tasks": splits.count(TaskSplit.TEST),
+            "train_tasks": counts.get(TaskSplit.TRAIN, 0),
+            "test_tasks": counts.get(TaskSplit.TEST, 0),
         }
         served = target.playable.servable
         if target.playable.built:
@@ -473,12 +494,22 @@ def support(
         ),
     }
 
+    catalog_meta = rl_ui_runs.catalog_metadata_for_target(target)
     return {
         "locked": target.lock is not None,
         "lock": lock_payload,
         "outside_agent": outside_payload,
         "hosted_agent": hosted_payload,
         "held_out": held_out_payload,
+        "world_runtime": (
+            target.playable.world_runtime or None
+            if target.playable is not None
+            else None
+        ),
+        "unserved": (
+            dict(target.playable.unserved or {}) if target.playable is not None else {}
+        ),
+        **catalog_meta,
     }
 
 
@@ -767,6 +798,19 @@ def _hosted_step_counts(
     return {row["call_execution_id"]: row["cnt"] for row in rows}
 
 
+def _weighted_reward_fields(session: RlSession | None) -> dict[str, Any]:
+    """Extract the stored weighted_reward block and definition id for UI attempt payloads."""
+    if session is None:
+        return {"weighted_reward": None, "weighted_reward_definition": None}
+    raw_weighted = (session.grading or {}).get(rl_sessions.WEIGHTED_REWARD_KEY)
+    return {
+        "weighted_reward": (
+            dict(raw_weighted) if isinstance(raw_weighted, Mapping) else None
+        ),
+        "weighted_reward_definition": session.weighted_reward or None,
+    }
+
+
 def attempts(
     request,
     *,
@@ -853,6 +897,7 @@ def attempts(
                 "reward": float(session.reward)
                 if scored and session.reward is not None
                 else None,
+                **_weighted_reward_fields(session),
                 "status": session.outcome,
                 "not_scored_reason": not_scored_reason,
                 "steps": len(session.moves or []),
@@ -865,6 +910,7 @@ def attempts(
                 "finished_at": (
                     session.finished_at.isoformat() if session.finished_at else None
                 ),
+                "harness": None,
             }
         )
 
@@ -897,6 +943,9 @@ def attempts(
         )
         title, _ = meta.get(key, (key, None))
         run_meta = (run.payload or {}).get("metadata") or {}
+        harness_name, _, _ = rl_harness.episode_harness_info(
+            getattr(receipt, "body", None) if receipt is not None else None
+        )
         rows.append(
             {
                 "attempt_ref": f"e_{execution.call_execution_id}",
@@ -908,6 +957,7 @@ def attempts(
                 "title": title,
                 "result": result_label,
                 "reward": value,
+                **_weighted_reward_fields(None),
                 "status": status,
                 "not_scored_reason": not_scored_reason,
                 "steps": hosted_steps_map.get(execution.call_execution_id, 0),
@@ -916,6 +966,7 @@ def attempts(
                 ),
                 "opened_at": opened,
                 "finished_at": finished,
+                "harness": harness_name,
             }
         )
 
@@ -1129,6 +1180,7 @@ def attempt_detail(
             else None,
             "reward_version": grading.get("reward_definition")
             or (session.release or {}).get("reward_version"),
+            **_weighted_reward_fields(session),
             "credits": rl_credits.format_credits(credits_map.get(session.id)),
             "round": session.round,
             "checkpoint": session.checkpoint or None,
@@ -1141,6 +1193,7 @@ def attempt_detail(
             "replay": _outside_replay(session),
             "not_scored_reason": not_scored_reason,
             "has_log": bool(session.log_key),
+            "harness": None,
         }
 
     if hosted_pair is None:
@@ -1166,6 +1219,10 @@ def attempt_detail(
     credits_map = rl_credits.hosted_execution_credits([execution])
     has_log = _hosted_has_log(execution)
     run_meta = (run.payload or {}).get("metadata") or {}
+    receipt = getattr(execution, "receipt", None)
+    harness_name, _, _ = rl_harness.episode_harness_info(
+        getattr(receipt, "body", None) if receipt is not None else None
+    )
     return {
         "attempt_ref": f"e_{execution.call_execution_id}",
         "kind": "hosted_agent",
@@ -1174,6 +1231,7 @@ def attempt_detail(
         "result": result_label,
         "reward": value,
         "reward_version": rl_runs.REWARD_DEFINITION,
+        **_weighted_reward_fields(None),
         "credits": rl_credits.format_credits(credits_map.get(execution.id)),
         "round": run_meta.get("round"),
         "checkpoint": run_meta.get("checkpoint") or None,
@@ -1186,6 +1244,7 @@ def attempt_detail(
         "replay": _hosted_replay(execution),
         "not_scored_reason": not_scored_reason,
         "has_log": has_log,
+        "harness": harness_name,
     }
 
 
@@ -1193,11 +1252,11 @@ def attempt_detail(
 
 
 def _read_session_log_lines(log_key: str) -> list[dict[str, Any]]:
-    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils.private_storage import get_private_object
     from tfc.utils.storage_client import get_storage_client
 
     client = get_storage_client()
-    obj = client.get_object(UPLOAD_BUCKET_NAME, log_key)
+    obj = get_private_object(log_key, client=client)
     try:
         raw = obj.read()
     finally:
@@ -1303,7 +1362,7 @@ def _hosted_attempt_log_lines(
             {
                 "at": entry.logged_at.isoformat() if entry.logged_at else None,
                 "level": (entry.severity_text or "info").lower(),
-                "text": entry.body or "",
+                "text": redact_log_text(entry.body or ""),
             }
             for entry in entries
         ], False

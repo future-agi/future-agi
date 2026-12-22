@@ -21,6 +21,7 @@ import TaskPanels from "./components/task_panels";
 import TaskLogsView from "src/sections/common/EvalsTasks/TaskLogsView";
 import { useGetTaskData } from "src/sections/common/EvalsTasks/common";
 import { isResumableTaskStatus } from "src/sections/common/EvalsTasks/task_status";
+import { useResumeEvalTask } from "src/sections/common/EvalsTasks/useResumeEvalTask";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import CustomPopover, { usePopover } from "src/components/custom-popover";
@@ -153,13 +154,13 @@ const TaskDetailPage = () => {
         ...(payload.sampling_policy !== undefined
           ? { sampling_policy: samplingPolicyForApi(payload.sampling_policy) }
           : {}),
-        eval_task_id: taskId,
       }),
-    onSuccess: (_data, { mode }) => {
+    onSuccess: (_data, { mode, payload: { eval_task_id: updatedId } }) => {
       // A fresh run archives/replaces the cohort. Do not leave its old audit
       // visible while the current cohort is being fetched or has not frozen.
-      queryClient.resetQueries({ queryKey: ["samplingAudit", taskId] });
-      queryClient.invalidateQueries({ queryKey: ["taskDetails", taskId] });
+      queryClient.resetQueries({ queryKey: ["samplingAudit", updatedId] });
+      queryClient.resetQueries({ queryKey: ["eval-task-logs", updatedId] });
+      queryClient.invalidateQueries({ queryKey: ["taskDetails", updatedId] });
       queryClient.invalidateQueries({ queryKey: ["eval-tasks"] });
       enqueueSnackbar(
         mode === "rerun" ? "Re-run started" : "Task updated successfully",
@@ -220,9 +221,7 @@ const TaskDetailPage = () => {
     onSettled: reconcileStatus,
   });
 
-  const { mutate: resumeTask } = useMutation({
-    mutationFn: () => axios.post(endpoints.project.resumeEvalTask(taskId), {}),
-    meta: { errorHandled: true },
+  const { mutate: resumeTask } = useResumeEvalTask({
     // pending (not running): resume re-queues, so the badge moves forward only.
     onMutate: () => optimisticStatus("pending"),
     onError: (_e, _v, ctx) => {
@@ -376,6 +375,7 @@ const TaskDetailPage = () => {
       }
 
       const transformedData = {
+        eval_task_id: taskId,
         evals: data.evalsDetails?.map((item) => item.id || item) || [],
         ...filterFields,
         project_id: data.project,
@@ -392,7 +392,7 @@ const TaskDetailPage = () => {
       updateTask({ payload: transformedData, mode: confirmMode });
       setConfirmMode(null);
     },
-    [formValues, updateTask, confirmMode, taskDetails],
+    [formValues, updateTask, confirmMode, taskDetails, taskId],
   );
 
   if (isLoading && !taskDetails) {
@@ -429,7 +429,7 @@ const TaskDetailPage = () => {
         >
           <Iconify
             icon="solar:clipboard-remove-linear"
-            width={42}
+            width={38}
             sx={{ color: "text.disabled" }}
           />
           <Box>
@@ -454,7 +454,7 @@ const TaskDetailPage = () => {
               variant="contained"
               size="small"
               onClick={() => navigate("/dashboard/tasks")}
-              startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
+              startIcon={<Iconify icon="solar:arrow-left-linear" width={13} />}
             >
               Back to Tasks
             </Button>
@@ -484,7 +484,7 @@ const TaskDetailPage = () => {
           variant="outlined"
           size="small"
           onClick={() => navigate(linkedTraceSource.path)}
-          startIcon={<Iconify icon="solar:map-point-wave-linear" width={14} />}
+          startIcon={<Iconify icon="solar:map-point-wave-linear" width={13} />}
         >
           {linkedTraceSource.label}
         </Button>
@@ -502,7 +502,7 @@ const TaskDetailPage = () => {
               disabled={!canEditTask}
               onClick={() => pauseTask()}
               startIcon={
-                <Iconify icon="solar:pause-circle-linear" width={14} />
+                <Iconify icon="solar:pause-circle-linear" width={13} />
               }
             >
               Pause
@@ -521,8 +521,8 @@ const TaskDetailPage = () => {
               variant="outlined"
               size="small"
               disabled={!canEditTask}
-              onClick={() => resumeTask()}
-              startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
+              onClick={() => resumeTask(taskId)}
+              startIcon={<Iconify icon="solar:play-circle-linear" width={13} />}
             >
               Resume
             </Button>
@@ -541,7 +541,7 @@ const TaskDetailPage = () => {
             onClick={() => openConfirm("rerun")}
             loading={isUpdating}
             disabled={!!rerunBlockedReason}
-            startIcon={<Iconify icon="solar:restart-linear" width={14} />}
+            startIcon={<Iconify icon="solar:restart-linear" width={13} />}
           >
             Re-run
           </LoadingButton>
@@ -553,7 +553,7 @@ const TaskDetailPage = () => {
         size="small"
         onClick={popover.onOpen}
         loading={isDuplicating}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
       >
         Actions
       </LoadingButton>
@@ -568,7 +568,7 @@ const TaskDetailPage = () => {
           onClick={handleOpenDuplicateDialog}
           disabled={!canEditTask || isDuplicating}
         >
-          <Iconify icon="solar:copy-linear" width={16} />
+          <Iconify icon="solar:copy-linear" width={14} />
           Duplicate
         </MenuItem>
       </CustomPopover>
@@ -641,7 +641,7 @@ const TaskDetailPage = () => {
                   <Box
                     sx={{ display: "flex", alignItems: "center", gap: 0.75 }}
                   >
-                    <Iconify icon={t.icon} width={14} />
+                    <Iconify icon={t.icon} width={13} />
                     {t.label}
                   </Box>
                 }
@@ -722,7 +722,7 @@ const TaskDetailPage = () => {
               loading={testState.isTesting}
               disabled={!testState.canTest || !canEditTask}
               onClick={() => previewRef.current?.runTest()}
-              startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
+              startIcon={<Iconify icon="solar:play-circle-linear" width={13} />}
             >
               Test on this row
             </LoadingButton>

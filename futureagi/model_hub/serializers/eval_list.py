@@ -11,12 +11,16 @@ from rest_framework import serializers
 
 class EvalListFiltersSerializer(serializers.Serializer):
     eval_type = serializers.ListField(
-        child=serializers.ChoiceField(choices=["llm", "code", "agent"]),
+        child=serializers.ChoiceField(
+            choices=["llm", "code", "agent", "dag", "remote"]
+        ),
         required=False,
         allow_empty=True,
     )
     eval_type_not = serializers.ListField(
-        child=serializers.ChoiceField(choices=["llm", "code", "agent"]),
+        child=serializers.ChoiceField(
+            choices=["llm", "code", "agent", "dag", "remote"]
+        ),
         required=False,
         allow_empty=True,
     )
@@ -86,6 +90,9 @@ class EvalListRequestSerializer(serializers.Serializer):
         choices=["all", "user", "system"], default="all"
     )
     filters = EvalListFiltersSerializer(required=False, allow_null=True, default=None)
+    filter_combinator = serializers.ChoiceField(
+        choices=["and", "or"], required=False, default="and"
+    )
     sort_by = serializers.ChoiceField(
         choices=["name", "updated_at", "created_at"], default="updated_at"
     )

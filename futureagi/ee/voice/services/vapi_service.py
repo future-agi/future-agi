@@ -31,6 +31,7 @@ from ee.voice.exceptions import (
     VapiPermanentCallDataFetchError,
 )
 from ee.voice.semantics import FAGICallData, RecordingPayload
+from ee.voice.services.livekit.pricing import priced_at as _priced_at
 from ee.voice.services.types.voice import (
     CallResult,
     CostBreakdown,
@@ -190,6 +191,91 @@ def _extract_vapi_message_content(item: dict, role: str) -> str:
     if not isinstance(content, str):
         raise ValueError("Transcript message content must be a string.")
     return content
+
+
+_VAPI_TRANSCRIPT_LINE_RE = re.compile(
+    r"^\s*(AI|Bot|Assistant|User|Customer)\s*:\s*(.+?)\s*$", re.IGNORECASE
+)
+_VAPI_TRANSCRIPT_ROLE_MAP = {
+    "ai": "bot",
+    "bot": "bot",
+    "assistant": "bot",
+    "user": "user",
+    "customer": "user",
+}
+_VAPI_SPOKEN_ROLES = frozenset({"bot", "assistant", "agent", "user", "customer"})
+
+
+def _normalize_turn_text(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
+def _parse_vapi_plain_transcript(raw_transcript: Any) -> list[tuple[str, str]]:
+    """Parse Vapi's newline-delimited ``artifact.transcript`` string into turns."""
+    if not isinstance(raw_transcript, str) or not raw_transcript.strip():
+        return []
+    turns: list[tuple[str, str]] = []
+    for raw_line in raw_transcript.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = _VAPI_TRANSCRIPT_LINE_RE.match(line)
+        if match:
+            role = _VAPI_TRANSCRIPT_ROLE_MAP[match.group(1).lower()]
+            turns.append((role, match.group(2).strip()))
+        elif turns:
+            prev_role, prev_text = turns[-1]
+            turns[-1] = (prev_role, f"{prev_text} {line}")
+    return turns
+
+
+def _append_missing_trailing_transcript_turns(
+    formatted_transcript: list[dict[str, Any]],
+    raw_transcript: Any,
+    last_end_ms: int,
+) -> list[dict[str, Any]]:
+    """Recover trailing spoken turns present in ``artifact.transcript`` but
+    omitted or cut short in ``artifact.messages`` (e.g. on
+    ``exceeded-max-duration``).
+    """
+    plain_turns = _parse_vapi_plain_transcript(raw_transcript)
+    if not plain_turns:
+        return formatted_transcript
+
+    spoken_indices = [
+        idx
+        for idx, item in enumerate(formatted_transcript)
+        if str(item.get("speaker_role") or "").lower() in _VAPI_SPOKEN_ROLES
+        and str(item.get("content") or "").strip()
+    ]
+    spoken_count = len(spoken_indices)
+    if spoken_count > len(plain_turns):
+        return formatted_transcript
+
+    if spoken_count > 0:
+        last_idx = spoken_indices[-1]
+        last_item = formatted_transcript[last_idx]
+        last_norm = _normalize_turn_text(str(last_item.get("content") or ""))
+        _, plain_text = plain_turns[spoken_count - 1]
+        plain_norm = _normalize_turn_text(plain_text)
+        if plain_norm != last_norm:
+            if last_norm and plain_norm.startswith(last_norm):
+                last_item["content"] = plain_text
+            else:
+                return formatted_transcript
+
+    for role, content in plain_turns[spoken_count:]:
+        formatted_transcript.append(
+            {
+                "speaker_role": role,
+                "content": content,
+                "start_time_ms": last_end_ms,
+                "end_time_ms": last_end_ms,
+                "confidence_score": 1.0,
+                "created_at": datetime.utcnow().isoformat(),
+            }
+        )
+    return formatted_transcript
 
 
 _PROVIDER_ERROR_CODE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
@@ -1055,6 +1141,16 @@ class VapiService(VoiceServiceBlueprint):
                 }
                 formatted_transcript.append(formatted_item)
 
+            last_end_ms = (
+                formatted_transcript[-1]["end_time_ms"]
+                or formatted_transcript[-1]["start_time_ms"]
+                if formatted_transcript
+                else 0
+            )
+            _append_missing_trailing_transcript_turns(
+                formatted_transcript, artifact.get("transcript"), last_end_ms
+            )
+
             return {
                 "call_id": call_id,
                 "duration": duration,
@@ -1464,6 +1560,7 @@ class VapiService(VoiceServiceBlueprint):
         *,
         call_id: str | None = None,
         api_key: str | None = None,
+        raise_on_error: bool = False,
     ) -> Iterable[dict[str, Any]]:
         """Yield parsed log entries from a call's gzipped JSONL log file."""
         from tracer.utils.vapi_recording import VapiRecordingService
@@ -1476,6 +1573,7 @@ class VapiService(VoiceServiceBlueprint):
             legacy_url=url,
             timeout_seconds=timeout,
             verify_ssl=verify_ssl,
+            raise_on_error=raise_on_error,
         )
 
     def download_call_logs(
@@ -1993,7 +2091,11 @@ class VapiService(VoiceServiceBlueprint):
             )
             raw_payload = call_data.raw_log.get(ProviderChoices.VAPI.value, {})
             cost_breakdown, total_cost = self._build_customer_cost_breakdown(
-                raw_payload.get("costs", []) if isinstance(raw_payload, dict) else []
+                raw_payload.get("costs", []) if isinstance(raw_payload, dict) else [],
+                at=_priced_at(
+                    getattr(call_data, "started_at", None),
+                    getattr(call_data, "created_at", None),
+                ),
             )
             return CustomerMetrics(
                 system_metrics=normalized_metrics,
@@ -2011,7 +2113,10 @@ class VapiService(VoiceServiceBlueprint):
         perf = (provider_data.get("artifact") or {}).get("performanceMetrics")
         system_metrics = self._build_customer_system_metrics(perf)
         cost_breakdown, total_cost = self._build_customer_cost_breakdown(
-            provider_data.get("costs", [])
+            provider_data.get("costs", []),
+            at=_priced_at(
+                provider_data.get("startedAt"), provider_data.get("createdAt")
+            ),
         )
         return CustomerMetrics(
             system_metrics=system_metrics,
@@ -2028,6 +2133,7 @@ class VapiService(VoiceServiceBlueprint):
         *,
         call_id: str | None = None,
         api_key: str | None = None,
+        raise_on_error: bool = False,
         **kwargs: Any,
     ) -> Iterable[dict]:
         """Yield parsed log entries from VAPI log URL."""
@@ -2037,6 +2143,7 @@ class VapiService(VoiceServiceBlueprint):
             verify_ssl=verify_ssl,
             call_id=call_id,
             api_key=api_key,
+            raise_on_error=raise_on_error,
         )
 
     # =========================================================================
@@ -2224,14 +2331,18 @@ class VapiService(VoiceServiceBlueprint):
         return {k: v for k, v in system_metrics.items() if v is not None}
 
     def _build_customer_cost_breakdown(
-        self, cost_entries: list[dict[str, Any]] | None
+        self,
+        cost_entries: list[dict[str, Any]] | None,
+        *,
+        at: datetime | None = None,
     ) -> tuple[dict[str, dict[str, Any]], float]:
         """Build normalized cost breakdown from VAPI cost entries.
 
         When VAPI returns cost=0 for a component but includes usage data
         (tokens, minutes, characters) and model info, we compute the cost
         ourselves using litellm (for LLM) and LiveKit pricing rates (for
-        STT/TTS) as a fallback.
+        STT/TTS) as a fallback. Model tokens are priced at ``at``, the
+        call's start (the clock when None).
         """
         if not isinstance(cost_entries, list):
             return {}, 0.0
@@ -2299,7 +2410,7 @@ class VapiService(VoiceServiceBlueprint):
         # but includes usage data. Uses litellm for LLM and LiveKit pricing
         # rates for STT/TTS as reasonable cross-provider estimates.
         # -----------------------------------------------------------------
-        self._compute_fallback_costs(aggregated, cost_entries)
+        self._compute_fallback_costs(aggregated, cost_entries, at=at)
 
         # Recalculate total from (possibly updated) component costs
         total_cost = 0.0
@@ -2313,6 +2424,8 @@ class VapiService(VoiceServiceBlueprint):
     def _compute_fallback_costs(
         aggregated: dict[str, dict[str, Any]],
         cost_entries: list[dict[str, Any]],
+        *,
+        at: datetime | None = None,
     ) -> None:
         """Compute costs from usage data when VAPI returns cost=0.
 
@@ -2362,6 +2475,7 @@ class VapiService(VoiceServiceBlueprint):
                     prompt_tokens=int(prompt_tokens),
                     completion_tokens=int(completion_tokens),
                     model=model_names.get("llm", ""),
+                    at=at,
                 )
                 llm_bucket["cost"] = float(computed)
 

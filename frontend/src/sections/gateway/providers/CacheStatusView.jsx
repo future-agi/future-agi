@@ -1,19 +1,12 @@
+import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import {
   moneySign,
   multiplyMoneyValues,
 } from "src/sections/common/format/money";
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import {
-  Typography,
-  Box,
-  Stack,
-  Grid,
-  Button,
-  Divider,
-} from "@mui/material";
+import { Typography, Box, Stack, Button, Alert } from "@mui/material";
 import Section from "src/components/section";
-import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { perRequest, val } from "../utils/analyticsHelpers";
@@ -24,17 +17,19 @@ import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import GatewayEmptyState from "../components/GatewayEmptyState";
 import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
+import MetricStrip from "src/components/metric-strip";
 import {
+  gatewayCacheEnabled,
   notEnforcedReason,
   sectionEnforcement,
 } from "../settings/sectionEnforcement";
 
-// Whether this gateway runs response caching for orgs, from its own
-// org_sections_enforced (contract K2), never from anything else: null when it
+// Whether this gateway runs response caching for orgs, from its own report
+// (gatewayCacheEnabled), never from the org's cache.enabled: null when it
 // does (nothing to say).
-function cacheEnforcementText(enforced) {
-  if (!Array.isArray(enforced)) return "Enforcement unknown";
-  if (enforced.includes("cache")) return null;
+function cacheEnforcementText(gatewayCacheOn) {
+  if (gatewayCacheOn === undefined) return "Enforcement unknown";
+  if (gatewayCacheOn) return null;
   return "Off on this gateway: saved, not applied (response caching is off on this gateway)";
 }
 
@@ -58,16 +53,18 @@ const CacheOffState = ({ config }) => {
   const reason = notEnforcedReason({ data: config }, "cache");
   return (
     <Stack spacing={2}>
-      <GatewayCacheSetupNotice gatewayCacheEnabled={false} />
+      <GatewayCacheSetupNotice
+        gatewayCacheEnabled={gatewayCacheEnabled({ data: config })}
+      />
       <GatewayEmptyState
-      icon="cache"
-      title="Response caching is off"
-      titleComponent="h2"
-      description={`This gateway does not run a response cache, so no request is answered from cache.${
-        reason ? ` Reason: ${reason.replace(/\.$/, "")}.` : ""
-      }`}
-      actionLabel="Open gateway settings"
-      onAction={() => navigate(paths.dashboard.gateway.settings)}
+        icon="cache"
+        title="Response caching is off"
+        titleComponent="h2"
+        description={`This gateway does not run a response cache, so no request is answered from cache.${
+          reason ? ` Reason: ${reason.replace(/\.$/, "")}.` : ""
+        }`}
+        actionLabel="Open gateway settings"
+        onAction={() => navigate(paths.dashboard.gateway.settings)}
       />
     </Stack>
   );
@@ -79,7 +76,8 @@ CacheOffState.propTypes = {
 
 const ActiveCacheStatusView = ({ config, gatewayId }) => {
   const { canEdit } = useGatewayAdmin();
-  const enforcementText = cacheEnforcementText(config?.org_sections_enforced);
+  const gatewayCacheOn = gatewayCacheEnabled({ data: config });
+  const enforcementText = cacheEnforcementText(gatewayCacheOn);
   const cache = config?.cache;
   const [editorOpen, setEditorOpen] = useState(false);
 
@@ -100,7 +98,11 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
     return d.toISOString();
   }, []);
 
-  const { data: loaded, isError: overviewFailed } = useAnalyticsOverview({
+  const {
+    data: loaded,
+    isError: overviewFailed,
+    refetch: refetchOverview,
+  } = useAnalyticsOverview({
     start: weekAgo,
     end: now,
     gatewayId,
@@ -159,6 +161,7 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
 
   return (
     <Stack spacing={2}>
+      <GatewayCacheSetupNotice gatewayCacheEnabled={gatewayCacheOn} />
       {/* Cache config + configure button */}
       <Section
         variant="panel"
@@ -180,44 +183,11 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
           >
             Cache configuration
           </Typography>
-          <Button variant="outlined" onClick={() => setEditorOpen(true)}>
-            Configure cache
-          </Button>
-        </Stack>
-        <Typography typography="s2" color="text.secondary" mb={1.5}>
-          {overviewFailed
-            ? "The cache figures for the last 7 days could not be loaded."
-            : servedFromCache
-              ? `The gateway served ${Number(cacheHits).toLocaleString()} responses from cache in the last 7 days.`
-              : "No response was served from cache in the last 7 days. Enabled and TTL apply only where this gateway runs its cache."}
-        </Typography>
-        {!canEdit && (
-          <Typography typography="s2" color="text.secondary" mb={1.5}>
-            Only an organization owner or admin can change the cache.
-          </Typography>
-        )}
-        {/* Only what the gateway applies for an org's cache: on or off and
-            the default TTL. Backend, max entries, semantic and edge
-            settings are never read for an org, so they are not shown. */}
-        <Stack spacing={1}>
-          <InfoLine label="Enabled" value={cache?.enabled ? "Yes" : "No"} />
-          <InfoLine
-            label="Default TTL"
-            value={cache?.defaultTtl ?? cache?.default_ttl ?? EMPTY}
-          />
-          {enforcementText && (
-            <InfoLine label="On this gateway" value={enforcementText} />
-          )}
-        </Stack>
-
-        {!cache?.enabled && (
-          <>
-            <Divider sx={{ my: 2 }} />
-            <Stack alignItems="flex-start" spacing={1}>
-              <Typography typography="s1" color="text.secondary">
-                Cache is not enabled. Turn it on to answer repeated requests
-                from cache where this gateway runs one.
-              </Typography>
+          {/* Anyone can open the editor to read; only an owner or admin can
+              save there (the editor gates its own Save and activate) or
+              turn the cache on. */}
+          <Stack direction="row" spacing={1}>
+            {!cache?.enabled && (
               <GatewayAdminOnly allowed={canEdit}>
                 <Button
                   variant="outlined"
@@ -227,65 +197,112 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
                   Enable cache
                 </Button>
               </GatewayAdminOnly>
-            </Stack>
-          </>
+            )}
+            <Button variant="outlined" onClick={() => setEditorOpen(true)}>
+              Configure cache
+            </Button>
+          </Stack>
+        </Stack>
+        {!overviewFailed && (
+          <Typography typography="s2" color="text.secondary" mb={1.5}>
+            {servedFromCache
+              ? `The gateway served ${Number(cacheHits).toLocaleString()} responses from cache in the last 7 days.`
+              : "No response was served from cache in the last 7 days."}
+          </Typography>
         )}
+        {!canEdit && (
+          <Typography typography="s2" color="text.secondary" mb={1.5}>
+            Only an organization owner or admin can change the cache.
+          </Typography>
+        )}
+        {/* Only what the gateway applies for an org's cache: on or off,
+            default TTL, and the opt-in semantic cache toggle/threshold.
+            Backend, max entries, and edge settings are never read for an
+            org, so they are not shown. */}
+        <Stack spacing={1}>
+          <InfoLine label="Enabled" value={cache?.enabled ? "Yes" : "No"} />
+          <InfoLine
+            label="Default TTL"
+            value={cache?.defaultTtl ?? cache?.default_ttl ?? EMPTY}
+          />
+          <InfoLine
+            label="Semantic cache"
+            value={
+              cache?.semantic?.enabled === true
+                ? cache?.semantic?.threshold != null
+                  ? `On (threshold ${cache.semantic.threshold})`
+                  : "On"
+                : "Off"
+            }
+          />
+          {enforcementText && (
+            <InfoLine label="On this gateway" value={enforcementText} />
+          )}
+        </Stack>
       </Section>
 
       {/* Cache analytics */}
-      <Section variant="panel">
-        <Typography
-          component="h2"
-          typography="m3"
-          fontWeight="fontWeightMedium"
-          mb={2}
-        >
+      <Stack spacing={1} component="section">
+        <Typography component="h2" typography="m3">
           Cache performance (last 7 days)
         </Typography>
-        <Grid container spacing={3}>
-          <Grid item xs={6} sm={3}>
-            <StatBox
-              label="Cache hit rate"
-              value={
+        {overviewFailed && (
+          <Alert
+            severity="warning"
+            action={
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                onClick={() => refetchOverview()}
+              >
+                Try again
+              </Button>
+            }
+          >
+            The cache figures for the last 7 days could not be loaded.
+          </Alert>
+        )}
+        <MetricStrip
+          wrap
+          items={[
+            {
+              key: "hit-rate",
+              label: "Cache hit rate",
+              value:
                 cacheHitRate != null
                   ? `${Number(cacheHitRate).toFixed(1)}%`
-                  : "\u2014"
-              }
-            />
-          </Grid>
-          <Grid item xs={6} sm={3}>
-            <StatBox
-              label="Total requests"
-              value={
+                  : "\u2014",
+            },
+            {
+              key: "requests",
+              label: "Total requests",
+              value:
                 totalRequests != null
                   ? Number(totalRequests).toLocaleString()
-                  : "\u2014"
-              }
-            />
-          </Grid>
-          <Grid item xs={6} sm={3}>
-            <StatBox
-              label="Cache hits"
-              value={
+                  : "\u2014",
+            },
+            {
+              key: "hits",
+              label: "Cache hits",
+              value:
                 cacheHits != null
                   ? Number(cacheHits).toLocaleString()
-                  : "\u2014"
-              }
-            />
-          </Grid>
-          <Grid item xs={6} sm={3}>
-            <StatBox
-              label="Est. savings"
-              value={
+                  : "\u2014",
+            },
+            {
+              key: "savings",
+              label: "Est. savings",
+              value: (
                 <Box component="span" title={savingsDisplay.title ?? undefined}>
                   {savingsDisplay.text}
                   {showSavingsDivisor ? ` / ${savingsDivisor}` : ""}
                 </Box>
-              }
-            />
-          </Grid>
-        </Grid>
-      </Section>
+              ),
+            },
+          ]}
+        />
+      </Stack>
 
       {/* Org Config Editor Dialog — opens to Cache tab */}
       <OrgConfigEditor
@@ -300,24 +317,8 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
   );
 };
 
-const StatBox = ({ label, value }) => (
-  <Box>
-    <Typography typography="s2" color="text.secondary">
-      {label}
-    </Typography>
-    <Typography typography="m2" fontWeight="fontWeightMedium">
-      {value}
-    </Typography>
-  </Box>
-);
-
-StatBox.propTypes = {
-  label: PropTypes.string.isRequired,
-  value: PropTypes.node,
-};
-
-// An org's cache backend, size, semantic and edge settings are never
-// read by the gateway; only enabled and TTL are (the card's one note).
+// An org's cache backend, size, and edge settings are never read by the
+// gateway; enabled, default TTL, and semantic toggle/threshold are.
 const InfoLine = ({ label, value }) => (
   <Stack
     direction="row"

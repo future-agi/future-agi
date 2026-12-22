@@ -41,13 +41,20 @@ from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from tfc.logging.sentry import capture_message
+
+if TYPE_CHECKING:
+    from accounts.models.organization import Organization
+    from ee.usage.models.billing_ledger import (
+        LedgerCredentialBinding,
+        LedgerServiceCredential,
+    )
 
 logger = structlog.get_logger(__name__)
 
@@ -92,6 +99,44 @@ class _Refused(Exception):
 def derive_event_id(name: str) -> str:
     """``uuid5(NAMESPACE_URL, name)``, the usage-event-v1 section 3 rule."""
     return str(uuid.uuid5(uuid.NAMESPACE_URL, name))
+
+
+def derive_org_event_id(
+    org_id: str | uuid.UUID,
+    *,
+    source_system: str,
+    source_ref: str,
+    event_type: str,
+    dimension: str,
+    client_event_id: str | uuid.UUID,
+) -> uuid.UUID:
+    """Derive the deterministic org-bound storage UUIDv5 from event identity.
+
+    Binds persisted ``UsageEventLog.event_id`` and
+    ``UsageEventRecord.event_uuid`` to ``org_id`` and event identity so one
+    organization cannot squat on or collide with another organization's
+    ``event_id``.
+    """
+    return uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        (
+            f"usage-ingest:v1:{str(org_id).lower()}:"
+            f"{source_system}:{source_ref}:{event_type}:{dimension}:"
+            f"{str(client_event_id).lower()}"
+        ),
+    )
+
+
+def storage_event_id_for_event(item: dict[str, Any]) -> uuid.UUID:
+    """Derive the org-bound storage UUIDv5 for a schema-valid event dict."""
+    return derive_org_event_id(
+        item["org_id"],
+        source_system=item["source"]["system"],
+        source_ref=item["source"]["ref"],
+        event_type=item["event_type"],
+        dimension=item["dimension"],
+        client_event_id=item["event_id"],
+    )
 
 
 def canonical_bytes(event: dict[str, Any]) -> bytes:
@@ -145,10 +190,14 @@ def create_service_credential(
     systems: list[str],
     products: list[str],
     bindings: list[tuple[Any, str | None]],
+    auto_bind_orgs: bool = False,
 ) -> tuple[Any, str]:
     """Create a credential; returns it and its token (shown once, never stored).
 
     ``bindings`` is ``[(org, workspace_id or None), ...]``.
+    Set ``auto_bind_orgs=True`` only for platform-level service credentials
+    (never ``ee_daemon``) that should bind newly provisioned or funded
+    organizations automatically.
     """
     import secrets
 
@@ -157,19 +206,88 @@ def create_service_credential(
         LedgerServiceCredential,
     )
 
+    systems_list = list(systems)
+    if auto_bind_orgs and "ee_daemon" in systems_list:
+        raise ValueError(
+            "ee_daemon credentials require explicit per-workspace bindings and "
+            "cannot enable auto_bind_orgs."
+        )
+
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
     with transaction.atomic():
         credential = LedgerServiceCredential.objects.create(
             name=name,
             token_sha256=token_sha256(token),
-            systems=list(systems),
+            systems=systems_list,
             products=list(products),
+            auto_bind_orgs=bool(auto_bind_orgs),
         )
         for org, workspace_id in bindings:
             LedgerCredentialBinding.objects.create(
                 credential=credential, organization=org, workspace_id=workspace_id
             )
     return credential, token
+
+
+def bind_service_credential_to_org(
+    credential: LedgerServiceCredential,
+    org: Organization,
+    *,
+    workspace_id: str | uuid.UUID | None = None,
+) -> tuple[LedgerCredentialBinding, bool]:
+    """Idempotently bind ``credential`` to ``org`` (optionally scoped to a workspace).
+
+    Uses an explicit ``workspace_id__isnull=True`` lookup for org-wide bindings
+    because PostgreSQL treats NULLs as distinct in standard unique constraints.
+    """
+    from ee.usage.models.billing_ledger import LedgerCredentialBinding
+
+    with transaction.atomic():
+        if workspace_id is None:
+            existing = LedgerCredentialBinding.objects.filter(
+                credential=credential,
+                organization=org,
+                workspace_id__isnull=True,
+            ).first()
+            if existing is not None:
+                return existing, False
+            return (
+                LedgerCredentialBinding.objects.create(
+                    credential=credential,
+                    organization=org,
+                    workspace_id=None,
+                ),
+                True,
+            )
+        return LedgerCredentialBinding.objects.get_or_create(
+            credential=credential,
+            organization=org,
+            workspace_id=workspace_id,
+        )
+
+
+def bind_organization_to_auto_bind_credentials(org: Organization | None) -> int:
+    """Bind ``org`` org-wide to every enabled platform ``auto_bind_orgs`` credential.
+
+    Skips disabled credentials and any credential whose ``systems`` includes
+    ``ee_daemon`` (which requires explicit per-workspace bindings). Returns the
+    number of newly created bindings.
+    """
+    if org is None:
+        return 0
+    from ee.usage.models.billing_ledger import LedgerServiceCredential
+
+    credentials = list(
+        LedgerServiceCredential.objects.filter(enabled=True, auto_bind_orgs=True)
+    )
+    created_count = 0
+    for credential in credentials:
+        if "ee_daemon" in (credential.systems or []):
+            continue
+        _, created = bind_service_credential_to_org(credential, org, workspace_id=None)
+        if created:
+            created_count += 1
+    return created_count
 
 
 def authenticate(token: str) -> Any:
@@ -266,14 +384,43 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
         raise _Refused("occurred_at_in_future", "more than 5 minutes ahead")
     if received_at - occurred > LATENESS_WINDOW:
         raise _Refused("beyond_lateness_window", "older than 35 days")
+    storage_event_id = derive_org_event_id(
+        org.pk,
+        source_system=system,
+        source_ref=item["source"]["ref"],
+        event_type=item["event_type"],
+        dimension=item["dimension"],
+        client_event_id=event_id,
+    )
     return {
         "event_id": event_id,
+        "storage_event_id": storage_event_id,
         "org": org,
         "occurred": occurred,
         "quantity": quantity,
         "display": display,
         "sha": payload_sha256(item),
     }
+
+
+def _classify_existing_event(
+    existing: Any,
+    record: Any,
+    item: dict[str, Any],
+    ok: dict[str, Any],
+) -> str:
+    if record is not None and record.payload_sha256:
+        if record.payload_sha256 == ok["sha"]:
+            return "duplicate"
+        raise _Refused("idempotency_conflict", "the same event id with another payload")
+    same = (
+        existing.organization_id == ok["org"].pk
+        and existing.event_type == item["event_type"]
+        and existing.amount_raw == ok["quantity"]
+    )
+    if same:
+        return "duplicate"
+    raise _Refused("idempotency_conflict", "the same event id with another payload")
 
 
 def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> str:
@@ -284,10 +431,21 @@ def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> s
     attribution, source = item["attribution"], item["source"]
     attributes = dict(item["attributes"])
     period = ok["occurred"].strftime("%Y-%m")
+    storage_event_id = ok.get("storage_event_id", ok["event_id"])
+    if storage_event_id != ok["event_id"]:
+        # Pre-deploy rows were keyed by the raw client event_id; check the
+        # caller's own org first so retries inside the 35-day lateness window
+        # are deduplicated without allowing cross-org event_id squatting.
+        legacy = UsageEventLog.objects.filter(
+            event_id=ok["event_id"], organization=ok["org"]
+        ).first()
+        if legacy is not None:
+            legacy_record = UsageEventRecord.objects.filter(event=legacy).first()
+            return _classify_existing_event(legacy, legacy_record, item, ok)
     try:
         with transaction.atomic():
             log = UsageEventLog.objects.create(
-                event_id=ok["event_id"],
+                event_id=storage_event_id,
                 organization=ok["org"],
                 workspace_id=item["workspace_id"],
                 event_type=item["event_type"],
@@ -300,12 +458,13 @@ def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> s
                     **attributes,
                     "source": source["system"],
                     "source_id": source["ref"],
+                    "client_event_id": str(ok["event_id"]),
                 },
             )
             UsageEventRecord.objects.create(
                 event=log,
                 organization=ok["org"],
-                event_uuid=ok["event_id"],
+                event_uuid=storage_event_id,
                 product=item["product"],
                 unit=item["unit"],
                 source_system=source["system"],
@@ -324,22 +483,15 @@ def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> s
         return "accepted"
     except IntegrityError:
         pass
-    existing = UsageEventLog.objects.filter(event_id=ok["event_id"]).first()
-    record = UsageEventRecord.objects.filter(event_uuid=ok["event_id"]).first()
+    existing = UsageEventLog.objects.filter(
+        event_id=storage_event_id, organization=ok["org"]
+    ).first()
+    record = UsageEventRecord.objects.filter(
+        event_uuid=storage_event_id, organization=ok["org"]
+    ).first()
     if existing is None:
         raise _Refused("idempotency_conflict", "the event id is held by another record")
-    if record is not None and record.payload_sha256:
-        if record.payload_sha256 == ok["sha"]:
-            return "duplicate"
-        raise _Refused("idempotency_conflict", "the same event id with another payload")
-    same = (
-        existing.organization_id == ok["org"].pk
-        and existing.event_type == item["event_type"]
-        and existing.amount_raw == ok["quantity"]
-    )
-    if same:
-        return "duplicate"
-    raise _Refused("idempotency_conflict", "the same event id with another payload")
+    return _classify_existing_event(existing, record, item, ok)
 
 
 def _refuse(

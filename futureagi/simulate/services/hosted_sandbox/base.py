@@ -3,6 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -19,6 +20,7 @@ class SandboxLaunchSpec:
     allowed_cidrs: tuple[str, ...] = ()
     unrestricted_egress: bool = False
     runtime_name: str | None = None
+    bounded_lease: bool = False
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,13 @@ class SandboxCommandRequest:
     steps: tuple[SandboxCommandStep, ...] = ()
     require_isolation: bool = False
     recovery_token: UUID | None = None
+    # When False, the isolated root wrapper skips recursive `chmod -R go-rwx /work`
+    # for a session joining an already locked-down sandbox (so repeat launches or
+    # concurrent builds do not strip handler group read bits on `/work/source`).
+    lock_work: bool = True
+    # Optional extra shell probe required alongside `/opt/alk/process-isolation`
+    # before granting ambient isolation capabilities to harness steps.
+    isolation_probe: str | None = None
 
     def __post_init__(self) -> None:
         if self.require_isolation and not self.steps:
@@ -80,6 +89,16 @@ class SandboxPreview:
     url: str
     # Headers needed by a platform relay. These are never returned to the guest.
     headers: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SandboxSummary:
+    """Provider-level metadata summary for an active sandbox."""
+
+    id: str
+    metadata: Mapping[str, str] = field(default_factory=dict)
+    started_at: datetime | None = None
+    state: str | None = None
 
 
 @dataclass(frozen=True)
@@ -221,6 +240,17 @@ class SandboxRuntimeProvider(ABC):
         """Release any platform-wide admission slot held for ``sandbox_id``."""
         del sandbox_id
         return None
+
+    def list_sandboxes(
+        self,
+        *,
+        metadata: Mapping[str, str] | None = None,
+        limit: int | None = None,
+        timeout: int = 30,
+    ) -> list[SandboxSummary]:
+        """List provider sandboxes visible to this credential, when supported."""
+        del metadata, limit, timeout
+        return []
 
     @abstractmethod
     def create(self, spec: SandboxLaunchSpec, *, timeout: int) -> Any:

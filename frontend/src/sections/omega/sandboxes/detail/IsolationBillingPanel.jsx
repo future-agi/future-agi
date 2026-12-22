@@ -20,7 +20,7 @@ import {
 
 const mono = {
   fontFamily: '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace',
-  fontSize: 12,
+  fontSize: 11,
 };
 const tabular = { fontVariantNumeric: "tabular-nums" };
 
@@ -202,6 +202,8 @@ export default function IsolationBillingPanel({ sandbox, provider, caps = null }
       : 0;
   const diskUsed = metrics.data?.disk?.usedBytes;
   const diskLimit = metrics.data?.disk?.limitBytes;
+  const diskEnforced =
+    metrics.data?.diskEnforced ?? metrics.data?.disk?.enforced;
   const diskPct =
     Number.isFinite(diskUsed) && Number.isFinite(diskLimit) && diskLimit > 0
       ? (diskUsed / diskLimit) * 100
@@ -376,13 +378,24 @@ export default function IsolationBillingPanel({ sandbox, provider, caps = null }
                   detail={`${formatBytes(memUsed)} / ${formatBytes(memLimit)}`}
                   testId="metrics-memory"
                 />
-                {Number.isFinite(diskUsed) && Number.isFinite(diskLimit) && (
-                  <MeterBar
-                    label="Workspace disk"
-                    percent={diskPct}
-                    detail={`${formatBytes(diskUsed)} / ${formatBytes(diskLimit)}`}
-                    testId="metrics-disk"
-                  />
+                {diskEnforced === false ? (
+                  <Typography
+                    typography="s2"
+                    color="text.secondary"
+                    data-testid="metrics-disk-not-enforced"
+                  >
+                    No disk limit on this server; shares host disk
+                  </Typography>
+                ) : (
+                  Number.isFinite(diskUsed) &&
+                  Number.isFinite(diskLimit) && (
+                    <MeterBar
+                      label="Workspace disk"
+                      percent={diskPct}
+                      detail={`${formatBytes(diskUsed)} / ${formatBytes(diskLimit)}`}
+                      testId="metrics-disk"
+                    />
+                  )
                 )}
               </>
             ) : metricsRefused ? (

@@ -46,7 +46,7 @@ const fmtNumber = (n) => {
 const SectionLabel = ({ children }) => (
   <Typography
     sx={{
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       color: "text.secondary",
       textTransform: "none",
@@ -87,7 +87,7 @@ const KpiCell = ({ label, value, hint, tone = "default" }) => {
       >
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.secondary",
             textTransform: "none",
@@ -99,7 +99,7 @@ const KpiCell = ({ label, value, hint, tone = "default" }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: 16,
+            fontSize: 14,
             fontWeight: 600,
             color: toneColor,
             lineHeight: 1.2,
@@ -133,6 +133,7 @@ const KpiStrip = ({ metrics, apiMetrics, columns = null }) => {
     assistantTalkPct,
     silenceTotal,
     timeToFirstWord,
+    worstAgentLatency: worstLatency,
   } = m;
 
   const turnCount = api.turnCount ?? m.turnCount;
@@ -173,6 +174,14 @@ const KpiStrip = ({ metrics, apiMetrics, columns = null }) => {
       label: "Latency",
       value: avgLatency != null ? fmtMs(avgLatency, { forceMs: true }) : "—",
       hint: "Avg agent response latency",
+    },
+    {
+      label: "Worst latency",
+      value:
+        worstLatency != null
+          ? fmtMs(worstLatency * 1000, { forceMs: true })
+          : "—",
+      hint: "Longest silence before an agent turn",
     },
     { label: "User / AI", value: talkRatioValue, hint: "Talk time split (%)" },
     {
@@ -325,7 +334,7 @@ const LatencyPipeline = ({ latencies }) => {
         <SectionLabel>Latency pipeline</SectionLabel>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             fontFamily: "monospace",
           }}
@@ -360,10 +369,10 @@ const LatencyPipeline = ({ latencies }) => {
               placement="top"
               title={
                 <Box>
-                  <Typography sx={{ fontSize: 12, fontWeight: 600 }}>
+                  <Typography sx={{ fontSize: 11, fontWeight: 600 }}>
                     {s.label}
                   </Typography>
-                  <Typography sx={{ fontSize: 12 }}>
+                  <Typography sx={{ fontSize: 11 }}>
                     {fmtMs(s.value)} ({pct.toFixed(1)}% of total)
                   </Typography>
                 </Box>
@@ -377,7 +386,7 @@ const LatencyPipeline = ({ latencies }) => {
                   alignItems: "center",
                   justifyContent: "center",
                   color: "common.white",
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   fontFamily: "monospace",
                   transition: "filter 120ms",
@@ -418,7 +427,7 @@ const LatencyPipeline = ({ latencies }) => {
             />
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.secondary",
                 whiteSpace: "nowrap",
               }}
@@ -427,7 +436,7 @@ const LatencyPipeline = ({ latencies }) => {
             </Typography>
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.primary",
                 fontWeight: 600,
                 fontFamily: "monospace",
@@ -480,7 +489,7 @@ const CostBreakdown = ({ costBreakdown }) => {
         <SectionLabel>Cost breakdown</SectionLabel>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             fontFamily: "monospace",
           }}
@@ -523,10 +532,10 @@ const CostBreakdown = ({ costBreakdown }) => {
               >
                 <Iconify
                   icon={row.icon}
-                  width={14}
+                  width={13}
                   sx={{ color: "text.secondary" }}
                 />
-                <Typography sx={{ fontSize: 12, fontWeight: 600 }}>
+                <Typography sx={{ fontSize: 11, fontWeight: 600 }}>
                   {row.label}
                 </Typography>
               </Stack>
@@ -552,7 +561,7 @@ const CostBreakdown = ({ costBreakdown }) => {
                 {(row.promptTokens != null || row.completionTokens != null) && (
                   <Typography
                     sx={{
-                      fontSize: 12,
+                      fontSize: 11,
                       color: "text.disabled",
                       mt: 0.25,
                       fontFamily: "monospace",
@@ -575,7 +584,7 @@ const CostBreakdown = ({ costBreakdown }) => {
               >
                 <Typography
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     fontWeight: 600,
                     color: "text.primary",
                     fontFamily: "monospace",
@@ -585,7 +594,7 @@ const CostBreakdown = ({ costBreakdown }) => {
                 </Typography>
                 <Typography
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.disabled",
                     fontFamily: "monospace",
                   }}
@@ -661,7 +670,7 @@ const AiSummaryCard = ({ summary }) => {
       >
         <Iconify
           icon="solar:stars-minimalistic-linear"
-          width={14}
+          width={13}
           sx={{ color: "primary.main", flexShrink: 0, mt: "2px" }}
         />
         <Collapse
@@ -674,9 +683,9 @@ const AiSummaryCard = ({ summary }) => {
           <Typography
             ref={textRef}
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
-              lineHeight: "17px",
+              lineHeight: "15px",
               overflow: "hidden",
               ...(clamped && {
                 display: "-webkit-box",
@@ -691,7 +700,7 @@ const AiSummaryCard = ({ summary }) => {
         {(cut || open) && (
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={14}
+            width={13}
             sx={{
               color: "text.disabled",
               flexShrink: 0,
@@ -759,7 +768,7 @@ const CallAnalyticsView = ({
           minHeight: 160,
         }}
       >
-        <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+        <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
           No call analytics data available
         </Typography>
       </Box>
@@ -794,7 +803,7 @@ const CallAnalyticsView = ({
             bgcolor: "background.neutral",
           }}
         >
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             System metrics and cost breakdown are not available for LiveKit
             agents — LiveKit does not expose internal pipeline metrics or
             billing data via API.

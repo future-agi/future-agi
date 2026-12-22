@@ -50,6 +50,10 @@ from simulate.types import (
 from tracer.services.clickhouse.application_read_policy import application_read_context
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_UNAVAILABLE_TEXT,
+    unavailable_sides,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -69,7 +73,15 @@ SPAN_READ_CAP_MS = 30_000
 
 
 def _span_dict(span: CHSpan) -> WorkerSpan:
-    return {
+    # A side whose full content could not be read holds a preview: the record
+    # keeps a fixed marker in its place (shown and summarised as such), never
+    # the preview, and names the side.
+    unavailable = unavailable_sides(span)
+    content = {
+        side: CONTENT_UNAVAILABLE_TEXT if side in unavailable else getattr(span, side)
+        for side in ("input", "output")
+    }
+    one: WorkerSpan = {
         "span_id": str(span.id),
         "parent_span_id": span.parent_span_id or None,
         "name": span.name,
@@ -77,14 +89,17 @@ def _span_dict(span: CHSpan) -> WorkerSpan:
         "start_time": span.start_time.isoformat() if span.start_time else None,
         "end_time": span.end_time.isoformat() if span.end_time else None,
         "status": span.status,
-        "input": span.input,
-        "output": span.output,
+        "input": content["input"],
+        "output": content["output"],
         "attributes": dict(span.attrs_string or {}),
         "trace_id": str(span.trace_id or ""),
         "model": span.model or "",
         # The collector writes 0 when the span reported none: unreported, not zero.
         "tokens": int(span.total_tokens) if span.total_tokens else None,
     }
+    if unavailable:
+        one["content_unavailable"] = unavailable
+    return one
 
 
 def declared_workers(job: HostedHarnessJob) -> list[DeclaredWorker]:
@@ -141,23 +156,49 @@ def _call_turns(call: CallExecution, sealed: list[SealedToolCall]) -> list[CallT
     return _timed(start, said)
 
 
-def timed_messages(call: CallExecution) -> list[dict[str, Any]]:
-    """A chat call's caller and agent messages that say when each was said, as transcript rows: what its turns are read
-    from, and what a rerun snapshot keeps, since a later attempt's messages replace these."""
+def _timed_rows(message: ChatMessageModel) -> list[dict[str, Any]]:
+    """One chat message's timed items as transcript rows; none unless the caller or the agent said it."""
+    if message.role not in _ROLES:
+        return []
     return [
         {
             "speaker_role": message.role,
             "content": item.get("content"),
             "start_time_ms": item["start_time_ms"],
         }
-        for message in ChatMessageModel.objects.filter(call_execution=call).order_by(
-            "created_at"
-        )
-        if message.role in _ROLES
         for item in (message.content if isinstance(message.content, list) else [])
         if isinstance(item, dict)
         and isinstance(item.get("start_time_ms"), (int, float))
     ]
+
+
+def timed_messages(call: CallExecution) -> list[dict[str, Any]]:
+    """A chat call's caller and agent messages that say when each was said, as transcript rows: what its turns are read
+    from, and what a rerun snapshot keeps, since a later attempt's messages replace these."""
+    return [
+        row
+        for message in ChatMessageModel.objects.filter(call_execution=call).order_by(
+            "created_at"
+        )
+        for row in _timed_rows(message)
+    ]
+
+
+def timed_messages_by_call(
+    call_ids: Iterable[Any],
+) -> dict[Any, list[dict[str, Any]]]:
+    """`timed_messages` for many calls in one query: each call's rows in the same order, an empty list for a call with
+    none."""
+    ids = list(dict.fromkeys(call_ids))
+    by_call: dict[Any, list[dict[str, Any]]] = {call_id: [] for call_id in ids}
+    if not ids:
+        return by_call
+    messages = ChatMessageModel.objects.filter(
+        call_execution_id__in=ids, role__in=list(_ROLES)
+    ).order_by("created_at")
+    for message in messages:
+        by_call.setdefault(message.call_execution_id, []).extend(_timed_rows(message))
+    return by_call
 
 
 def _transcript_said(
@@ -548,9 +589,9 @@ def record_call_workers(
 ) -> WorkerTimeline | None:
     """Keep one call's worker timeline on the call and return it; None when it has no worker or hand-off to keep.
     `attempt` is the reset time of the attempt the read was scheduled for, read before anything else."""
-    call = CallExecution.objects.select_related("test_execution").get(
-        id=call_execution_id
-    )
+    call = CallExecution.objects.select_related(
+        "test_execution", "test_execution__run_test"
+    ).get(id=call_execution_id)
     # The attempt this read is for, fixed before any read: a rerun during the trace or span read is never this one.
     reset = (
         attempt_reset(call.id)
@@ -686,4 +727,19 @@ def record_call_workers(
 
     if locked_call_metadata_update(call.id, keep) is None:
         return None
+    from simulate.utils.websocket_notifications import (
+        EnvironmentUpdateResource,
+        schedule_environment_update,
+    )
+
+    run_test = call.test_execution.run_test
+    schedule_environment_update(
+        organization_id=run_test.organization_id,
+        workspace_id=run_test.workspace_id,
+        resource=EnvironmentUpdateResource.SIMULATION_RUN,
+        run_test_id=run_test.id,
+        test_execution_id=call.test_execution_id,
+        call_execution_id=call.id,
+        state=str(call.status),
+    )
     return kept[-1] if kept else timeline

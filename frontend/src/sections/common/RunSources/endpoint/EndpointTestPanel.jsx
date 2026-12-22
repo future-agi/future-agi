@@ -255,7 +255,7 @@ export default function EndpointTestPanel({
           variant="outlined"
           disabled={!url || test?.busy}
           onClick={run}
-          startIcon={<Iconify icon="solar:play-linear" width={14} />}
+          startIcon={<Iconify icon="solar:play-linear" width={13} />}
           data-testid={`${testIdPrefix}-test`}
           sx={{ typography: "s2" }}
         >

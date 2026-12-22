@@ -51,6 +51,7 @@ from tracer.services.clickhouse.query_builders.session_filters import (
 )
 from tracer.services.clickhouse.query_builders.trace_usage import (
     capture_coverage_from_counts,
+    deterministic_sum_sql,
     source_summary_sql,
     usage_aggregate_sql,
     usage_coverage_sql,
@@ -124,7 +125,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
     _COST_AGGREGATE = (
         "if(countIf(span_attr_str['fi.cost.kind'] = 'unknown' AND "
         "span_attr_str['fi.usage.contribution'] != 'none') > 0, "
-        "CAST(NULL, 'Nullable(Float64)'), sum(cost))"
+        "CAST(NULL, 'Nullable(Float64)'), " + deterministic_sum_sql("cost") + ")"
     )
 
     def project_where(self, table_alias: str = "") -> str:
@@ -262,6 +263,16 @@ class SessionListQueryBuilder(BaseQueryBuilder):
     # any of these aliases resolves in both (build_id_query returns only session_id
     # but still applies the same HAVING).
     _AGGREGATE_SELECT = (
+        "min(start_time) AS session_start, "
+        "max(end_time) AS session_end, "
+        "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration, "
+        "max(session_usage_cost) AS total_cost, "
+        "max(session_usage_tokens) AS total_tokens, "
+        "uniqExact(trace_id) AS traces_count"
+    )
+    # Legacy eval sampling SQL (ResolvedSpanSource.SAMPLING) keeps whole-second
+    # duration to preserve clean-dev compatibility (test_eval_sampling_legacy_golden.py).
+    _SAMPLING_AGGREGATE_SELECT = (
         "min(start_time) AS session_start, "
         "max(end_time) AS session_end, "
         "dateDiff('second', min(start_time), max(end_time)) AS duration, "
@@ -461,13 +472,21 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 relational_dates.append(item)
             else:
                 ordinary.append(item)
+        project_scope = self.project_ids or self.project_id
         plans, residual = partition_span_filter_plans(
             ordinary,
             group_attribute_nulls=True,
+            project_ids=project_scope,
         )
         for item in raw_session_keys:
             plans.append(
-                _attribute_plan(item, index=len(plans), scope="span", group_nulls=True)
+                _attribute_plan(
+                    item,
+                    index=len(plans),
+                    scope="span",
+                    group_nulls=True,
+                    project_ids=project_scope,
+                )
             )
         return plans, [*residual, *relational_dates]
 
@@ -1830,7 +1849,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             session_metric_columns.extend(
                 [
                     "max(end_time) AS session_end",
-                    "dateDiff('second', min(start_time), max(end_time)) AS duration",
+                    "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration",
                 ]
             )
         if needs_cost:
@@ -1843,7 +1862,8 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             session_metric_columns.append("uniqExact(trace_id) AS traces_count")
         if needs_messages:
             latest_metric_columns.append(
-                "argMax(tuple(input), _peerdb_version).1 AS latest_input"
+                f"argMax(tuple({self._message_input_sql()}), _peerdb_version).1"
+                " AS latest_input"
             )
             resolved_metric_columns.append("latest_input AS input")
             session_metric_columns.extend(
@@ -2558,7 +2578,9 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         session_usage AS (
             SELECT project_id, member_session_id AS session_id,
                 if(countIf(isNull(usage_cost)) > 0,
-                   CAST(NULL, 'Nullable(Float64)'), sum(usage_cost)) AS member_total_cost,
+                   CAST(NULL, 'Nullable(Float64)'), """
+                + deterministic_sum_sql("usage_cost")
+                + """) AS member_total_cost,
                 sum(usage_total_tokens) AS member_total_tokens
             FROM member_trace_usage
             GROUP BY project_id, member_session_id
@@ -3242,6 +3264,20 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         """Source seam; usage, message fallback and zipped attributes stay shared."""
         return roots, members, messages
 
+    def _page_attribute_output_columns(self) -> tuple[str, ...]:
+        """The per-session attribute arrays the page hydration returns."""
+        return tuple(column for column, _key in self.PAGE_ATTRIBUTE_ARRAY_COLUMNS)
+
+    def _page_message_value_sql(self) -> str:
+        """What the page hydration selects as a root's or member's message:
+        the stored ``input``. A subclass may select a value that carries the
+        input (and keep ``_page_message_present_sql`` in step)."""
+        return "input"
+
+    def _page_message_present_sql(self, expression: str) -> str:
+        """Whether a selected page message is non-empty."""
+        return f"{expression} != ''"
+
     def _candidate_root_identities_cte(
         self, *, physical_time_scope: str, select: str | None = None
     ) -> str:
@@ -3442,6 +3478,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         *,
         include_messages: bool = False,
         message_aggregates: str = "",
+        deterministic_cost: bool = True,
     ) -> str:
         """Reduce latest live member spans to one usage row per session trace.
 
@@ -3463,7 +3500,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 {", trace_root_start, trace_has_root, trace_message_key" if include_messages else ""}
             FROM (
                 SELECT project_id, member_session_id, trace_id,
-                    {usage_aggregate_sql(prefix="latest_", coverage="latest_usage_coverage", source_summary="latest_source_summary_present", materialized=True)}
+                    {usage_aggregate_sql(prefix="latest_", coverage="latest_usage_coverage", source_summary="latest_source_summary_present", materialized=True, deterministic_cost=deterministic_cost)}
                     {message_aggregates}
                 FROM {source}
                 GROUP BY project_id, member_session_id, trace_id
@@ -3472,11 +3509,21 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         """
 
     @staticmethod
-    def _session_usage_rollup_select(source: str, *, session_alias: str) -> str:
+    def _session_usage_rollup_select(
+        source: str,
+        *,
+        session_alias: str,
+        deterministic_cost: bool = True,
+    ) -> str:
         """Session usage from per-trace rows: unknown cost in any trace is NULL."""
+        cost_sum = (
+            deterministic_sum_sql("usage_cost")
+            if deterministic_cost
+            else "sum(usage_cost)"
+        )
         return f"""SELECT project_id, member_session_id AS {session_alias},
                     if(countIf(isNull(usage_cost)) > 0,
-                       CAST(NULL, 'Nullable(Float64)'), sum(usage_cost)) AS session_usage_cost,
+                       CAST(NULL, 'Nullable(Float64)'), {cost_sum}) AS session_usage_cost,
                     sum(usage_total_tokens) AS session_usage_tokens
                 FROM {source}
                 GROUP BY project_id, member_session_id"""
@@ -3532,7 +3579,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         attributes = self._page_attribute_fragments()
         attribute_columns = ",\n            ".join(
             f"root_page.{array_column} AS {array_column}"
-            for array_column, _key in self.PAGE_ATTRIBUTE_ARRAY_COLUMNS
+            for array_column in self._page_attribute_output_columns()
         )
         # CH25 inlines relational CTEs at every use. Materialize only this
         # finite page's admitted (project, session) pairs, so the member seed
@@ -3563,7 +3610,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 argMax(tuple(cost), _peerdb_version).1 AS latest_cost,
                 argMax({self._COST_ATTRIBUTE_MAP}, _peerdb_version) AS latest_cost_attrs,
                 argMax(tuple(total_tokens), _peerdb_version).1 AS latest_total_tokens,
-                argMax(tuple(input), _peerdb_version).1 AS latest_input,
+                argMax(tuple({self._page_message_value_sql()}), _peerdb_version).1 AS latest_input,
                 {attributes["latest"]}
                 argMax(_peerdb_is_deleted, _peerdb_version) AS latest_is_deleted
             FROM {self.TABLE}
@@ -3603,7 +3650,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             FROM (
                 SELECT
                     tuple({group_by}) AS message_key,
-                    argMax(tuple(input), _peerdb_version).1 AS message_input
+                    argMax(tuple({self._page_message_value_sql()}), _peerdb_version).1 AS message_input
                 FROM {self.TABLE}
                 PREWHERE {self.project_filter_sql()}{self._replay_time_scope_sql(physical_time_scope)}
                   AND ({group_by}) IN (
@@ -3622,7 +3669,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 session_id,
                 min(start_time) AS session_start,
                 max(end_time) AS session_end,
-                dateDiff('second', min(start_time), max(end_time)) AS duration,
+                dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration,
                 {self._COST_AGGREGATE} AS root_total_cost,
                 sum(total_tokens) AS root_total_tokens,
                 uniqExact(trace_id) AS traces_count,
@@ -3653,7 +3700,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 SELECT
                     member_session_id,
                     if(countIf(isNull(usage_cost)) > 0,
-                       CAST(NULL, 'Nullable(Float64)'), sum(usage_cost)) AS member_total_cost,
+                       CAST(NULL, 'Nullable(Float64)'), {deterministic_sum_sql("usage_cost")}) AS member_total_cost,
                     sum(usage_total_tokens) AS member_total_tokens,
                     max(usage_source_summary_present) AS member_source_summary_present,
                     sum(usage_request_count) AS member_request_count,
@@ -3689,10 +3736,10 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             member_rollup.member_source_summary_present AS source_summary_present,
             member_rollup.member_request_count AS observed_request_count,
             root_page.traces_count AS traces_count,
-            if(root_page.root_first_message != '', root_page.root_first_message,
+            if({self._page_message_present_sql("root_page.root_first_message")}, root_page.root_first_message,
                arrayElement(message_input_values,
                    indexOf(message_keys, member_rollup.first_message_key))) AS first_message,
-            if(root_page.root_last_message != '', root_page.root_last_message,
+            if({self._page_message_present_sql("root_page.root_last_message")}, root_page.root_last_message,
                arrayElement(message_input_values,
                    indexOf(message_keys, member_rollup.last_message_key))) AS last_message,
             {attribute_columns}
@@ -3877,13 +3924,22 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         # reads nothing else from this statement, so without a usage filter it
         # skips the roll-up (and its extra snapshot read) instead of projecting
         # totals no predicate uses.
-        aggregates = (
-            "min(start_time) AS session_start, max(end_time) AS session_end, "
-            "dateDiff('second', min(start_time), max(end_time)) AS duration, "
-            "uniqExact(trace_id) AS traces_count"
-            if not include_usage
-            else self._AGGREGATE_SELECT
-        )
+        if self._has_resolved_span_source():
+            aggregates = (
+                "min(start_time) AS session_start, max(end_time) AS session_end, "
+                "dateDiff('second', min(start_time), max(end_time)) AS duration, "
+                "uniqExact(trace_id) AS traces_count"
+                if not include_usage
+                else self._SAMPLING_AGGREGATE_SELECT
+            )
+        else:
+            aggregates = (
+                "min(start_time) AS session_start, max(end_time) AS session_end, "
+                "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration, "
+                "uniqExact(trace_id) AS traces_count"
+                if not include_usage
+                else self._AGGREGATE_SELECT
+            )
         query = f"""
         SELECT
             trace_session_id AS session_id,
@@ -4016,7 +4072,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         SELECT count() AS total FROM (
             SELECT
                 trace_session_id,
-                dateDiff('second', min(start_time), max(end_time)) AS duration,
+                dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration,
                 max(session_usage_cost) AS total_cost,
                 max(session_usage_tokens) AS total_tokens,
                 uniqExact(trace_id) AS traces_count
@@ -4368,7 +4424,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         resolved_ts = resolved_id_expr("rs.trace_session_id", "ts_remap")
         scan_cols = ["project_id", *self._SESSION_SCAN_COLS]
         if self._needs_message_aggregates():
-            scan_cols.append("input")
+            scan_cols.extend(self._message_scan_columns())
         outer_select = [f"{resolved_ts} AS trace_session_id"] + [
             f"rs.{c} AS {c}" for c in scan_cols if c != "trace_session_id"
         ]
@@ -4506,10 +4562,14 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                   AND trace_session_id IS NOT NULL
                   AND trace_session_id != toUUID('{NIL_UUID}'){time_scope}
             ) AS snapshot_members"""
-        trace_usage = self._member_trace_usage_select(members)
+        # Legacy eval sampling SQL (ResolvedSpanSource.SAMPLING) keeps plain
+        # sum(...) / arraySum(...) to preserve clean-dev compatibility
+        # (test_eval_sampling_legacy_golden.py).
+        trace_usage = self._member_trace_usage_select(members, deterministic_cost=False)
         return self._session_usage_rollup_select(
             f"({trace_usage}) AS snapshot_trace_usage",
             session_alias="snapshot_session_id",
+            deterministic_cost=False,
         )
 
     def _build_having_clauses(self, *, params: dict[str, Any] | None = None) -> str:
@@ -4599,10 +4659,19 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         """
         return self._has_message_filters() or self._has_message_sort()
 
+    def _message_input_sql(self) -> str:
+        """The span value the first/last-message aggregates read."""
+        return "input"
+
+    def _message_scan_columns(self) -> tuple[str, ...]:
+        """The root columns ``_message_input_sql`` reads."""
+        return ("input",)
+
     def _message_aggregate_select(self) -> str:
         if not self._needs_message_aggregates():
             return ""
+        value = self._message_input_sql()
         return (
-            ",\n            argMin(input, start_time) AS first_message,"
-            "\n            argMax(input, start_time) AS last_message"
+            f",\n            argMin({value}, start_time) AS first_message,"
+            f"\n            argMax({value}, start_time) AS last_message"
         )

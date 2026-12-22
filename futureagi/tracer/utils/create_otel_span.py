@@ -1,15 +1,19 @@
 """OTel ingestion → ObservationSpan write path.
 
-CH25-TODO: KEEP-PG. This entire module is the OTel ingest write
-endpoint — every ObservationSpan.objects.create() / Trace.objects.get/
-create is a dual-write source-of-truth operation (D-027). CH receives
-the row via PeerDB CDC after the PG transaction commits. There is no
-CH-write path by design; CHSpanReader cannot be applied here.
+CH25-TODO: KEEP-PG. Every ObservationSpan.objects.create() / Trace.objects.get/
+create here is the Postgres source-of-truth write (D-027). Where the legacy PG
+span CDC chain runs, PeerDB carries the committed row to ClickHouse. Where it
+is dropped (CH25_DROP_LEGACY_CDC_CHAIN, or CH25_SPAN_DUAL_WRITE set), the span
+is mirrored to ClickHouse ``spans`` after commit by
+``tracer.services.clickhouse.v2.span_writer``, as the trace is by
+``trace_writer``. CHSpanReader cannot be applied here.
 """
 
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -25,8 +29,6 @@ from django.db import (
 )
 from django.utils.crypto import salted_hmac
 
-from model_hub.models.prompt_label import PromptLabel
-from model_hub.models.run_prompt import PromptVersion
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import PROJECT_TYPES
 from tracer.models.trace import Trace
@@ -58,6 +60,7 @@ from tracer.utils.pii_scrubber import (
     scrub_span_attributes,
 )
 from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.prompt_linking import resolve_prompt_version_and_label
 from tracer.utils.semantic_conventions import get_attribute
 
 logger = structlog.get_logger(__name__)
@@ -1513,6 +1516,18 @@ def create_single_otel_span(
     pii_settings: dict[str, bool] | None = None,
 ):
     """Store one span. For pre-scrubbed data, pass the first pass's decisions."""
+    from tracer.utils.gateway_zdr import (
+        is_gateway_log_storage_off,
+        is_gateway_otel_span,
+    )
+
+    if is_gateway_otel_span(data) and is_gateway_log_storage_off(organization_id):
+        logger.info(
+            "gateway_otel_spans_dropped_zdr",
+            org_id=str(organization_id),
+            dropped_count=1,
+        )
+        return None
     parsed_data = prepare_otel_span(
         data, organization_id, user_id, workspace_id, pii_settings=pii_settings
     )
@@ -1525,17 +1540,71 @@ def _admit_single_span(parsed_data: dict) -> None:
         raise SpanIdCollisionError(ID_REFUSAL)
 
 
-def store_otel_span(parsed_data: dict, organization_id: UUID | str):
-    """Roll back trace creation too if a changed primary key is refused."""
+@contextmanager
+def mirrored_otel_spans() -> Iterator[list[dict[str, Any]]]:
+    """Mirror the spans ``store_otel_span`` stores in the block in one insert.
+
+    Yields the list to pass to ``store_otel_span``. A stored span adds its
+    ClickHouse row once its write commits, so a write that rolls back adds
+    none. Leaving the block, by an exception too, schedules one mirror of the
+    rows after commit (span_writer), skipped while the legacy CDC chain feeds
+    ``spans``.
+    """
+    from tracer.services.clickhouse.v2 import span_writer
+
+    span_rows: list[dict[str, Any]] = []
+    try:
+        yield span_rows
+    finally:
+        # Outside a transaction each committed store has added its row by
+        # now; inside one, the rows are added at commit, before this mirror.
+        if span_writer.span_dual_write_enabled() and (
+            span_rows or transaction.get_connection().in_atomic_block
+        ):
+            transaction.on_commit(
+                lambda: span_writer.mirror_spans_to_clickhouse(span_rows)
+            )
+
+
+def store_otel_span(
+    parsed_data: dict,
+    organization_id: UUID | str,
+    span_rows: list[dict[str, Any]] | None = None,
+):
+    """Roll back trace creation too if a changed primary key is refused.
+
+    With ``span_rows`` (``mirrored_otel_spans``), the span's ClickHouse row is
+    added to it once the write commits; without it, the span is mirrored on
+    its own after commit.
+    """
+    from tracer.utils.gateway_zdr import (
+        is_gateway_log_storage_off,
+        is_gateway_otel_span,
+    )
+
+    span_payload = parsed_data.get("observation_span")
+    if is_gateway_otel_span(span_payload) and is_gateway_log_storage_off(
+        organization_id
+    ):
+        logger.info(
+            "gateway_otel_spans_dropped_zdr",
+            org_id=str(organization_id),
+            dropped_count=1,
+        )
+        return None
     if not settings.ID_TOKEN_SECRET:
         _admit_single_span(parsed_data)
     if parsed_data.get("changed_pk"):
         with transaction.atomic(using="default"):
-            return _store_otel_span(parsed_data, organization_id)
-    return _store_otel_span(parsed_data, organization_id)
+            return _store_otel_span(parsed_data, organization_id, span_rows)
+    return _store_otel_span(parsed_data, organization_id, span_rows)
 
 
-def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
+def _store_otel_span(
+    parsed_data: dict,
+    organization_id: UUID | str,
+    span_rows: list[dict[str, Any]] | None = None,
+):
     _refuse_out_of_scope(_trace_by_id(parsed_data["trace"]), parsed_data["project"])
     _admit_single_span(parsed_data)
 
@@ -1615,42 +1684,16 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
         and val.get("observation_type", None) == "llm"
     ):
         prompt_details = parsed_data["prompt_details"]
-        prompt_template_name = prompt_details.get("prompt_template_name", None)
-        prompt_template_version = prompt_details.get("prompt_template_version", None)
-        prompt_template_label = prompt_details.get("prompt_template_label", None)
-
-        if prompt_template_name and prompt_template_label:
-            filters: dict[str, Any] = {
-                "original_template__name": prompt_template_name,
-                "original_template__organization": organization_id,
-                "labels__name": prompt_template_label,
-                # Same filter() call as the name, so one live label row must match both.
-                "labels__deleted": False,
-                # A soft-deleted version or template never resolves.
-                "deleted": False,
-                "original_template__deleted": False,
-            }
-
-            if prompt_template_version:
-                filters["template_version"] = prompt_template_version
-
-            prompt_version = PromptVersion.objects.filter(**filters).first()
-
-            if prompt_version:
-                prompt_labels_ids = prompt_version.labels.through.objects.filter(
-                    promptversion_id=prompt_version
-                ).values_list("promptlabel_id", flat=True)
-                req_label = None
-                if prompt_labels_ids:
-                    req_label = PromptLabel.no_workspace_objects.filter(
-                        id__in=prompt_labels_ids,
-                        name=prompt_template_label,
-                        deleted=False,
-                    ).first()
-
-                if req_label:
-                    val["prompt_version"] = prompt_version
-                    val["prompt_label_id"] = str(req_label.id)
+        prompt_version, req_label = resolve_prompt_version_and_label(
+            organization_id,
+            prompt_template_name=prompt_details.get("prompt_template_name"),
+            prompt_template_version=prompt_details.get("prompt_template_version"),
+            prompt_template_label=prompt_details.get("prompt_template_label"),
+        )
+        if prompt_version is not None:
+            val["prompt_version"] = prompt_version
+            if req_label is not None:
+                val["prompt_label_id"] = str(req_label.id)
 
     val = sanitize_nonfinite_floats(val)
     try:
@@ -1751,5 +1794,22 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
                     )
                 )
             )
+
+    # CH25: mirror the span itself into CH `spans`, every span and not only the
+    # root, as the app-level replacement for the removed PG span CDC chain.
+    # Captured after the session stamp above and registered after the trace
+    # mirror. Post-commit + best-effort; skipped while the legacy chain still
+    # feeds `spans`. A caller's ``span_rows`` takes the row on commit instead,
+    # to mirror every span of its request at once.
+    from tracer.services.clickhouse.v2 import span_writer
+
+    if span_writer.span_dual_write_enabled():
+        span_row = span_writer.span_to_pg_row(observation_span, trace.session_id)
+        if span_rows is None:
+            transaction.on_commit(
+                lambda: span_writer.mirror_spans_to_clickhouse([span_row])
+            )
+        else:
+            transaction.on_commit(partial(span_rows.append, span_row))
 
     return observation_span

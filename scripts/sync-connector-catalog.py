@@ -519,7 +519,9 @@ def sync_bundle(gateway_path: Path, django_path: Path) -> tuple[bool, list[str]]
     ]
 
 
-
+DEFAULT_DEAD_HOSTS = (
+    REPO_ROOT / "agentcc-gateway" / "catalog" / "connectors" / "dead-hosts.json"
+)
 DEFAULT_UNREACHABLE_PY = (
     REPO_ROOT / "futureagi" / "agentcc" / "services" / "unreachable_hosts.py"
 )
@@ -606,12 +608,118 @@ def render_unreachable_hosts_js_block(hosts: list[str]) -> str:
     return "\n".join(lines)
 
 
+def _normalize_host(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    norm = raw.strip().lower().rstrip(".")
+    return norm if norm and norm != "localhost" else None
+
+
+def _extract_static_host(raw: Any) -> str | None:
+    if not isinstance(raw, str) or "{" in raw:
+        return None
+    return _normalize_host(urlparse(raw).hostname)
+
+
+def _provider_rest_origin_hosts(provider: dict[str, Any]) -> list[str]:
+    tools = provider.get("tools") or {}
+    items = tools.get("items") if isinstance(tools, dict) else None
+    if not isinstance(items, list):
+        return []
+    hosts: list[str] = []
+    for tool in items:
+        if not isinstance(tool, dict):
+            continue
+        schema = tool.get("inputSchema")
+        origin = schema.get("x-origin") if isinstance(schema, dict) else None
+        host = _extract_static_host(origin)
+        if host:
+            hosts.append(host)
+    return hosts
+
+
+def _active_bundle_hosts(doc: dict[str, Any]) -> set[str]:
+    active_hosts: set[str] = set()
+    for p in doc.get("providers") or []:
+        if not isinstance(p, dict):
+            continue
+        lifecycle = p.get("lifecycle") or {}
+        if str(lifecycle.get("status") or "active").strip().lower() == "sunset":
+            continue
+        transport = p.get("transport") or {}
+        if t_host := _extract_static_host(transport.get("url")):
+            active_hosts.add(t_host)
+        active_hosts.update(_provider_rest_origin_hosts(p))
+    return active_hosts
+
+
+def extract_dead_hosts_unreachable_hosts(
+    doc: dict[str, Any],
+    dead_hosts_path: Path | None = DEFAULT_DEAD_HOSTS,
+) -> list[str]:
+    """Derive sorted dead hosts from dead-hosts.json, excluding active hosts."""
+    if dead_hosts_path is None or not dead_hosts_path.is_file():
+        return extract_sunset_unreachable_hosts(doc)
+    raw = json.loads(dead_hosts_path.read_text(encoding="utf-8"))
+    dead_hosts: set[str] = set()
+    for h in raw.get("hosts") or []:
+        if norm := _normalize_host(h):
+            dead_hosts.add(norm)
+    for ep in raw.get("endpoints") or []:
+        if host := _extract_static_host(ep):
+            dead_hosts.add(host)
+    return sorted(dead_hosts - _active_bundle_hosts(doc))
+
+
+def check_bundle_against_dead_hosts(
+    doc: dict[str, Any],
+    dead_hosts_path: Path | None = DEFAULT_DEAD_HOSTS,
+) -> list[str]:
+    """Fail if the compiled bundle serves any host or endpoint recorded in dead-hosts.json."""
+    if dead_hosts_path is None or not dead_hosts_path.is_file():
+        return []
+    raw = json.loads(dead_hosts_path.read_text(encoding="utf-8"))
+    dead_hosts = {norm for h in (raw.get("hosts") or []) if (norm := _normalize_host(h))}
+    dead_endpoints = {
+        ep.strip()
+        for ep in (raw.get("endpoints") or [])
+        if isinstance(ep, str) and ep.strip()
+    }
+    errs: list[str] = []
+    for p in doc.get("providers") or []:
+        if not isinstance(p, dict):
+            continue
+        app_id = str(p.get("app") or "")
+        pid = str(p.get("id") or "")
+        transport = p.get("transport") or {}
+        t_url = transport.get("url")
+        if isinstance(t_url, str):
+            if t_url in dead_endpoints:
+                errs.append(f"bundle serves dead endpoint {t_url} on {app_id}/{pid}")
+            if (host := _extract_static_host(t_url)) and host in dead_hosts:
+                errs.append(f"bundle serves dead host {host} on {app_id}/{pid}")
+        auth = p.get("auth") or {}
+        parts = auth.get("credentialParts") if isinstance(auth, dict) else None
+        has_selector = isinstance(parts, list) and any(
+            isinstance(pt, dict) and pt.get("kind") == "host_selector" for pt in parts
+        )
+        if p.get("kind") == "rest" and not has_selector:
+            for host in _provider_rest_origin_hosts(p):
+                if host in dead_hosts:
+                    errs.append(
+                        f"bundle serves dead REST origin {host} on {app_id}/{pid}"
+                    )
+                    break
+    return errs
+
+
 def sync_unreachable_host_lists(
     doc: dict[str, Any],
     py_path: Path = DEFAULT_UNREACHABLE_PY,
     js_path: Path = DEFAULT_UNREACHABLE_JS,
+    dead_hosts_path: Path | None = DEFAULT_DEAD_HOSTS,
 ) -> list[str]:
-    hosts = extract_sunset_unreachable_hosts(doc)
+    hosts = extract_dead_hosts_unreachable_hosts(doc, dead_hosts_path=dead_hosts_path)
     msgs: list[str] = []
     if py_path.is_file():
         updated = _replace_generated_block(
@@ -621,7 +729,7 @@ def sync_unreachable_host_lists(
             render_unreachable_hosts_py_block(hosts),
         )
         py_path.write_text(updated, encoding="utf-8")
-        msgs.append(f"generated {len(hosts)} sunset hosts into {py_path}")
+        msgs.append(f"generated {len(hosts)} dead hosts into {py_path}")
     if js_path.is_file():
         updated = _replace_generated_block(
             js_path.read_text(encoding="utf-8"),
@@ -630,7 +738,7 @@ def sync_unreachable_host_lists(
             render_unreachable_hosts_js_block(hosts),
         )
         js_path.write_text(updated, encoding="utf-8")
-        msgs.append(f"generated {len(hosts)} sunset hosts into {js_path}")
+        msgs.append(f"generated {len(hosts)} dead hosts into {js_path}")
     return msgs
 
 
@@ -638,8 +746,9 @@ def check_unreachable_host_lists(
     doc: dict[str, Any],
     py_path: Path = DEFAULT_UNREACHABLE_PY,
     js_path: Path = DEFAULT_UNREACHABLE_JS,
+    dead_hosts_path: Path | None = DEFAULT_DEAD_HOSTS,
 ) -> list[str]:
-    hosts = extract_sunset_unreachable_hosts(doc)
+    hosts = extract_dead_hosts_unreachable_hosts(doc, dead_hosts_path=dead_hosts_path)
     errs: list[str] = []
     if py_path.is_file():
         cur = py_path.read_text(encoding="utf-8")
@@ -651,7 +760,7 @@ def check_unreachable_host_lists(
         )
         if cur != expected:
             errs.append(
-                f"{py_path} is out of date with catalog bundle sunset hosts "
+                f"{py_path} is out of date with dead-hosts.json "
                 "(run: python3 scripts/sync-connector-catalog.py --sync)"
             )
     if js_path.is_file():
@@ -664,7 +773,7 @@ def check_unreachable_host_lists(
         )
         if cur != expected:
             errs.append(
-                f"{js_path} is out of date with catalog bundle sunset hosts "
+                f"{js_path} is out of date with dead-hosts.json "
                 "(run: python3 scripts/sync-connector-catalog.py --sync)"
             )
     return errs
@@ -717,11 +826,10 @@ def main(argv: list[str] | None = None) -> int:
             args.gateway, args.django, require_present=args.require_present
         )
         if ok and is_default_repo and gw_file is not None:
-            doc, _ = parse_and_validate_bundle(
-                read_bundle_bytes(gw_file), str(gw_file)
-            )
+            doc, _ = parse_and_validate_bundle(read_bundle_bytes(gw_file), str(gw_file))
             if doc is not None:
                 list_errs = check_unreachable_host_lists(doc)
+                list_errs.extend(check_bundle_against_dead_hosts(doc))
                 if list_errs:
                     ok = False
                     messages.extend(list_errs)
@@ -736,9 +844,7 @@ def main(argv: list[str] | None = None) -> int:
             and dj_file.resolve() == default_dj.resolve()
         )
         if ok and is_default_repo and gw_file is not None:
-            doc, _ = parse_and_validate_bundle(
-                read_bundle_bytes(gw_file), str(gw_file)
-            )
+            doc, _ = parse_and_validate_bundle(read_bundle_bytes(gw_file), str(gw_file))
             if doc is not None:
                 messages.extend(sync_unreachable_host_lists(doc))
 

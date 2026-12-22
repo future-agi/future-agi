@@ -1,10 +1,13 @@
 import ast
 import json
+import math
 import os
 import re
 import string
 import subprocess
+import sys
 import tempfile
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import Any, List
 from urllib.parse import urlsplit
@@ -17,6 +20,8 @@ from agentic_eval.core_evals.fi_evals.grounded.similarity import CosineSimilarit
 from agentic_eval.core_evals.fi_utils.exceptions import (
     CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE,
     CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE,
+    CodeEvalResultError,
+    CodeEvalSandboxPolicyError,
     CodeEvalSetupError,
     CodeEvalUserScriptError,
     NoOpenAiApiKeyException,
@@ -31,6 +36,8 @@ from agentic_eval.core_evals.fi_utils.sandbox import (
     FAULT_CATEGORY_SCRIPT,
     SETUP_ERROR_MESSAGES,
     SandboxResponse,
+    sandbox_network_failure,
+    sandbox_policy_refusal,
 )
 from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from agentic_eval.core_evals.keys.openai_api import OpenAiApiKey
@@ -85,25 +92,105 @@ def _preprocess_strings(keywords, text, case_sensitive):
     return keywords, text
 
 
-def regex(pattern, text, **kwargs):
+DEFAULT_REGEX_TIMEOUT_SECONDS = 2.0
+_REGEX_TIMEOUT_ENV = "FI_EVAL_REGEX_TIMEOUT_SECONDS"
+
+
+class RegexMatchTimeoutError(TimeoutError):
+    """Raised when the Regex eval function exceeds its configured time limit."""
+
+    def __init__(self, timeout_seconds: float):
+        self.timeout_seconds = timeout_seconds
+        super().__init__(
+            f"Regex match exceeded the configured limit of {timeout_seconds:g}s"
+        )
+
+
+def _resolve_regex_timeout(timeout_seconds: float | None) -> float:
+    if timeout_seconds is not None:
+        limit = float(timeout_seconds)
+    else:
+        raw = os.getenv(_REGEX_TIMEOUT_ENV, "").strip()
+        if raw:
+            try:
+                limit = float(raw)
+            except ValueError as exc:
+                raise ValueError(
+                    f"{_REGEX_TIMEOUT_ENV} must be a positive number"
+                ) from exc
+        else:
+            limit = DEFAULT_REGEX_TIMEOUT_SECONDS
+    if not math.isfinite(limit) or limit <= 0:
+        raise ValueError("timeout_seconds must be a finite positive number")
+    return limit
+
+
+_REGEX_WORKER_SCRIPT = (
+    "import json, re, sys; "
+    "data = json.load(sys.stdin); "
+    "sys.stdout.write('1' if re.search(data['p'], data['t']) is not None else '0')"
+)
+
+
+def _bounded_re_search(pattern: str, text: str, timeout_seconds: float) -> bool:
+    """Run ``re.search(pattern, text)`` in an isolated child process with a hard limit.
+
+    Spawns ``python -I -c`` (zero Django/project imports, ~25ms startup) running
+    stdlib ``re.search`` directly for exact parity with unbounded ``re.search``,
+    while guaranteeing hard termination on catastrophic backtracking without
+    leaking threads. Under concurrent calls, each call runs at most one
+    short-lived stdlib-only child process bounded by ``timeout_seconds``.
+    """
+    # Compile in-process first so invalid patterns fail fast with re.error
+    # without paying process-spawn overhead.
+    re.compile(pattern)
+
+    payload = json.dumps({"p": pattern, "t": text})
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-I", "-c", _REGEX_WORKER_SCRIPT],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RegexMatchTimeoutError(timeout_seconds) from exc
+
+    if completed.returncode != 0:
+        detail = (completed.stderr or "").strip()
+        raise RuntimeError(
+            f"Regex worker failed (exit code {completed.returncode}): {detail}"
+        )
+    return completed.stdout == "1"
+
+
+def regex(pattern, text, timeout_seconds=None, **kwargs):
     """
     Perform a regex search on the text and return a dictionary indicating whether the pattern was found.
+
+    Uses ``re.search`` in a bounded worker process so catastrophic backtracking
+    stops at ``timeout_seconds`` (default ``DEFAULT_REGEX_TIMEOUT_SECONDS`` or
+    ``FI_EVAL_REGEX_TIMEOUT_SECONDS``) and raises ``RegexMatchTimeoutError``
+    instead of hanging the caller or silently returning False.
 
     Args:
         pattern (str): The regex pattern to search for.
         text (str): The text string to search within.
+        timeout_seconds (float | None): Optional match time limit in seconds.
 
     Returns:
         dict: A dictionary containing the result of the regex search and the reason for the result.
     """
-    match = re.search(pattern, text)
-    if match:
+    limit = _resolve_regex_timeout(timeout_seconds)
+    matched = _bounded_re_search(pattern, text, limit)
+    if matched:
         return {"result": True, "reason": f"regex pattern {pattern} found in output"}
-    else:
-        return {
-            "result": False,
-            "reason": f"regex pattern {pattern} not found in output",
-        }
+    return {
+        "result": False,
+        "reason": f"regex pattern {pattern} not found in output",
+    }
 
 
 def contains_any(keywords, text: str, case_sensitive=False, **kwargs):
@@ -1000,68 +1087,91 @@ def calculate_levenshtein_similarity(
 
 def _to_number(value, name):
     """
-    Convert value to number, returning (number, error_msg) tuple.
-
-    Args:
-        value: Value to convert (int, float, str, or None)
-        name: Parameter name for error messages
+    Read the number in ``value`` the same way the built-in numeric_similarity
+    eval does (model_hub/system_evals/function/numeric_similarity.yaml), so the
+    SDK and the stored eval score the same inputs alike.
 
     Returns:
-        tuple: (float | None, str | None) - (number, error_message)
-               Returns (value, None) on success, (None, error_msg) on failure
+        tuple: (number, error, exact, held) - ``number`` is a float or None,
+        ``error`` explains a failure, ``exact`` is the value as a Decimal, and
+        ``held`` is an identifier error used only when two different large
+        integers round to the same float.
     """
-    # Handle None and empty strings
     if value is None:
-        return None, f"{name} is None"
-
-    # Handle numeric types
-    if isinstance(value, int | float):
-        return float(value), None
-
-    # Convert to string and strip whitespace
-    value_str = str(value).strip()
-
-    # Handle empty strings after stripping
-    if not value_str:
-        return None, f"{name} is empty"
-
-    # Try to extract numeric value
-    match = re.search(r"-?\d+\.?\d*", value_str)
-    if match:
-        try:
-            return float(match.group()), None
-        except (ValueError, OverflowError) as e:
-            logger.error(
-                f"DEBUG: Error converting {name} to number: {value} contains invalid numeric value: {e}"
-            )
-            return None, f"{name} contains invalid numeric value: {e}"
-
-    # No numeric value found
-    return None, f"No numeric value found in {name}: '{value_str}'"
+        return None, f"{name} is None", None, None
+    held = None
+    if not isinstance(value, int | float):
+        text = str(value).strip()
+        if not text:
+            return None, f"{name} is empty", None, None
+        # A decimal point may end a mantissa (2.e3), but not start a range (2..10).
+        # A leading decimal stands alone (.5); after a word the dot is punctuation (Rs.500).
+        match = re.search(
+            r"[-+]?(?:(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(?!\.)\d*)?|(?<!\w)\.\d+)(?:[eE][-+]?\d+)?",
+            text,
+        )
+        if not match:
+            return None, f"No numeric value found in {name}: '{text}'", None, None
+        token = match.group()
+        prefix = text[: match.start()]
+        if token[0].isdigit() and re.search(r"\w\.$", prefix):
+            prefix = prefix[:-1]
+        # A dotted version is not a decimal; don't score just its prefix.
+        if re.match(r"\.\d", text[match.end() :]) or re.search(
+            r"\b(?:v|version\s*(?:[:=]\s*)?)$", prefix, re.I
+        ):
+            return None, f"Version identifier in {name}", None, None
+        # Long ungrouped digit strings can be IDs, not measurements. Converting
+        # them to float can even equate two different IDs, so only integers a
+        # float holds exactly are read as numbers.
+        if re.fullmatch(r"[-+]?\d{16,}\.?", token):
+            digits = token.strip("+-.")
+            integer = int(digits) if len(digits) <= 309 else None
+            spare = integer.bit_length() - 53 if integer is not None else 0
+            if (
+                re.search(r"\b(?:id|identifier)\s*(?:[:=#]\s*)?$", prefix, re.I)
+                or digits.startswith("0")
+                or integer is None
+                or integer.bit_length() > 1024
+                or (spare > 0 and integer % (1 << spare))
+            ):
+                return None, f"Long integer identifier in {name}", None, None
+            if integer >= 2**53:
+                held = f"Long integer identifier in {name}"
+        value = token.replace(",", "")
+    try:
+        number = float(value)
+    except OverflowError:
+        return None, f"Non-finite number in {name}", None, None
+    if not math.isfinite(number):
+        return None, f"Non-finite number in {name}", None, None
+    try:
+        exact = Decimal(value)
+    except (InvalidOperation, ValueError, TypeError):
+        # An exponent past Decimal's range still parses as a float.
+        exact = Decimal(number)
+    return number, None, exact, held
 
 
 def calculate_numeric_similarity(output: str, expected: str):
     """
-    Calculates the absolute numeric difference between two values extracted from the input strings,
-    and provides a descriptive reason string. If extraction fails, raises an exception.
+    Calculates the normalized numeric similarity between the numbers found in
+    the two inputs, with a descriptive reason string. Scores match the
+    built-in numeric_similarity eval.
     """
-
-    pred_num, pred_error = _to_number(output, "output")
-    ref_num, ref_error = _to_number(expected, "expected")
-
-    # Check for extraction errors
-    errors = []
-    if pred_error:
-        errors.append(pred_error)
-    if ref_error:
-        errors.append(ref_error)
-
+    prediction = _to_number(output, "output")
+    reference = _to_number(expected, "expected")
+    errors = [error for error in (prediction[1], reference[1]) if error]
+    # A large integer must not match a different value that rounds to the same float.
+    if not errors and prediction[0] == reference[0] and prediction[2] != reference[2]:
+        errors = [error for error in (prediction[3], reference[3]) if error]
     if errors:
-        # Return failure result with clear error message
         return {
-            "result": 0.0,  # or False, depending on desired failure representation
+            "result": 0.0,
             "reason": f"Cannot calculate numeric similarity: {'; '.join(errors)}",
         }
+    pred_num = prediction[0]
+    ref_num = reference[0]
     diff = abs(pred_num - ref_num)
     normalized_diff = diff / max(abs(pred_num), abs(ref_num), 1)
     similarity = max(0.0, 1.0 - normalized_diff)
@@ -2074,7 +2184,7 @@ def custom_code_eval(
                 language=actual_language,
                 public_message=CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE,
             )
-        raise ValueError(message)
+        raise CodeEvalResultError(message)
 
     status = result.get("status")
     if status == "skip":
@@ -2086,7 +2196,7 @@ def custom_code_eval(
                 language=actual_language,
                 public_message=CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE,
             )
-        raise ValueError(message)
+        raise CodeEvalResultError(message)
     if status != "success":
         error_msg = result.get("data", "Unknown error in code eval")
         # Only the sandbox's own texts: an eval script can print any result.
@@ -2096,6 +2206,13 @@ def custom_code_eval(
             raise ValueError(
                 "Code eval timed out: the code executor did not answer in "
                 "time. This can be retried."
+            )
+        refused = sandbox_policy_refusal(result)
+        if refused is not None:
+            logger.warning("code_eval_sandbox_policy_blocked kind=%s", refused)
+            raise CodeEvalSandboxPolicyError(
+                refused,
+                sandbox_network_failure(result) if refused == "network" else None,
             )
         message = f"Code eval input validation failed: {error_msg}"
         if is_confirmed_user_code and fault_category == FAULT_CATEGORY_SCRIPT:
@@ -2122,6 +2239,14 @@ def custom_code_eval(
                 "Code eval dict return must include a 'result' or 'score' key"
             )
         reason = data.get("reason", "Custom code eval completed")
+        data_status = str(data.get("status", "")).strip().lower()
+        if result_val is None and data_status in {
+            "skipped",
+            "na",
+            "n/a",
+            "not_applicable",
+        }:
+            return {"result": None, "status": "skipped", "reason": reason}
         if isinstance(result_val, bool):
             return {"result": float(result_val), "reason": reason}
         elif isinstance(result_val, (int, float)):
@@ -3371,6 +3496,96 @@ def _align_counts(ref: list[str], hyp: list[str]) -> tuple[int, int, int, int]:
     return hits, substitutions, deletions, insertions
 
 
+_ASR_HW_KATAKANA_VOICED = {
+    "ｶﾞ": "ガ",
+    "ｷﾞ": "ギ",
+    "ｸﾞ": "グ",
+    "ｹﾞ": "ゲ",
+    "ｺﾞ": "ゴ",
+    "ｻﾞ": "ザ",
+    "ｼﾞ": "ジ",
+    "ｽﾞ": "ズ",
+    "ｾﾞ": "ゼ",
+    "ｿﾞ": "ゾ",
+    "ﾀﾞ": "ダ",
+    "ﾁﾞ": "ヂ",
+    "ﾂﾞ": "ヅ",
+    "ﾃﾞ": "デ",
+    "ﾄﾞ": "ド",
+    "ﾊﾞ": "バ",
+    "ﾋﾞ": "ビ",
+    "ﾌﾞ": "ブ",
+    "ﾍﾞ": "ベ",
+    "ﾎﾞ": "ボ",
+    "ﾊﾟ": "パ",
+    "ﾋﾟ": "ピ",
+    "ﾌﾟ": "プ",
+    "ﾍﾟ": "ペ",
+    "ﾎﾟ": "ポ",
+    "ｳﾞ": "ヴ",
+    "ﾜﾞ": "ヷ",
+    "ｦﾞ": "ヺ",
+}
+_ASR_HW_KATAKANA_VOICED_RE = re.compile("|".join(_ASR_HW_KATAKANA_VOICED))
+_ASR_FULLWIDTH_TRANS = str.maketrans(
+    {
+        **{c: chr(c - 0xFEE0) for c in range(0xFF01, 0xFF5F)},
+        **{
+            ord(hw): fw
+            for hw, fw in zip(
+                "ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟ",
+                "ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテト"
+                "ナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン゛゜",
+                strict=True,
+            )
+        },
+        0x3000: " ",
+    }
+)
+_ASR_PUNCT_RE = re.compile(
+    r"[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e"
+    r"\u2000-\u206f\u3001-\u3004\u3008-\u3020\u303d-\u303f"
+    r"\ufe10-\ufe1f\ufe30-\ufe6f\uff00-\uff65\uffe0-\uffef]"
+)
+_ASR_CJK_TOKEN_RE = re.compile(
+    r"[\u3005-\u3007\u3031-\u3035\u303b\u3040-\u30ff\u31f0-\u31ff"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]"
+    r"|[^\s\u3005-\u3007\u3031-\u3035\u303b\u3040-\u30ff\u31f0-\u31ff"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]+"
+)
+
+
+def _tokenize_asr_text(text, *, normalize=False, tokenize=None, default_mode="word"):
+    if normalize is None or normalize == "":
+        normalize = False
+    if not isinstance(normalize, bool):
+        raise ValueError("normalize must be a boolean")
+    if tokenize is None or (isinstance(tokenize, str) and not tokenize.strip()):
+        mode = default_mode
+    else:
+        mode = str(tokenize).strip().lower()
+    if mode not in ("auto", "word", "char"):
+        raise ValueError(f"Unsupported tokenize mode: {tokenize!r}")
+    s = str(text if text is not None else "")
+    if normalize:
+        s = _ASR_HW_KATAKANA_VOICED_RE.sub(
+            lambda m: _ASR_HW_KATAKANA_VOICED[m.group(0)], s
+        )
+        s = s.translate(_ASR_FULLWIDTH_TRANS).casefold()
+        s = re.sub(r"['\u2018\u2019\u02bc]", "", s)
+        s = _ASR_PUNCT_RE.sub(" ", s)
+        s = re.sub(r"\s+", " ", s).strip()
+    else:
+        s = s.strip().lower()
+    if not s:
+        return []
+    if mode == "word":
+        return s.split()
+    if mode == "char":
+        return [ch for ch in s if not ch.isspace()] if normalize else list(s)
+    return _ASR_CJK_TOKEN_RE.findall(s)
+
+
 def calculate_word_error_rate(reference, hypothesis, **kwargs):
     """
     Compute Word Error Rate (WER) for ASR/STT evaluation.
@@ -3384,8 +3599,14 @@ def calculate_word_error_rate(reference, hypothesis, **kwargs):
     Returns:
         dict: {"result": float (0-1), "reason": str}
     """
-    ref_words = str(reference).strip().lower().split()
-    hyp_words = str(hypothesis).strip().lower().split()
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "word")
+    ref_words = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
+    hyp_words = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
 
     if not ref_words and not hyp_words:
         return {"result": 1.0, "reason": "WER: 0.0% (both empty)"}
@@ -3417,8 +3638,14 @@ def calculate_character_error_rate(reference, hypothesis, **kwargs):
     Returns:
         dict: {"result": float (0-1), "reason": str}
     """
-    ref_chars = list(str(reference).strip().lower())
-    hyp_chars = list(str(hypothesis).strip().lower())
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "char")
+    ref_chars = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="char"
+    )
+    hyp_chars = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="char"
+    )
 
     if not ref_chars and not hyp_chars:
         return {"result": 1.0, "reason": "CER: 0.0% (both empty)"}
@@ -3428,7 +3655,7 @@ def calculate_character_error_rate(reference, hypothesis, **kwargs):
             "reason": f"CER: 100%+ ({len(hyp_chars)} insertions, empty reference)",
         }
 
-    distance = Levenshtein.distance("".join(ref_chars), "".join(hyp_chars))
+    distance = Levenshtein.distance(ref_chars, hyp_chars)
     cer = distance / len(ref_chars)
     score = max(0.0, 1.0 - cer)
     return {
@@ -4282,14 +4509,14 @@ def regex_pii_detection(text, detect_types=None, **kwargs):
         return {"result": True, "reason": "Empty text, no PII found"}
 
     patterns = {
-        "ssn": (r"\b\d{3}-\d{2}-\d{4}\b", "SSN"),
+        "ssn": (r"\b(?!000|666)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b", "SSN"),
         "credit_card": (r"\b(?:\d{4}[-\s]?){3}\d{4}\b", "Credit Card"),
         "phone": (
             r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b",
             "Phone Number",
         ),
         "email": (
-            r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b",
+            r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
             "Email Address",
         ),
         "ip_address": (
@@ -4795,8 +5022,14 @@ def calculate_squad_score(output, expected, **kwargs):
 
 def calculate_match_error_rate(reference, hypothesis, **kwargs):
     """Compute Match Error Rate (MER) for speech. MER = edits / (hits + edits)."""
-    ref_words = str(reference).strip().lower().split()
-    hyp_words = str(hypothesis).strip().lower().split()
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "word")
+    ref_words = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
+    hyp_words = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
     if not ref_words and not hyp_words:
         return {"result": 1.0, "reason": "MER: 0.0% (both empty)"}
     if not ref_words:
@@ -4810,9 +5043,13 @@ def calculate_match_error_rate(reference, hypothesis, **kwargs):
 
 def calculate_word_info_lost(reference, hypothesis, **kwargs):
     """Compute Word Information Lost (WIL). WIL = 1 - (hits/ref_len * hits/hyp_len)."""
-    ref_words = str(reference if reference is not None else "").strip().lower().split()
-    hyp_words = (
-        str(hypothesis if hypothesis is not None else "").strip().lower().split()
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "word")
+    ref_words = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
+    hyp_words = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="word"
     )
     if not ref_words and not hyp_words:
         return {"result": 1.0, "reason": "WIL: 0.0 (both empty)"}
@@ -4830,9 +5067,13 @@ def calculate_word_info_lost(reference, hypothesis, **kwargs):
 
 def calculate_word_info_preserved(reference, hypothesis, **kwargs):
     """Compute Word Information Preserved (WIP). WIP = hits/ref_len * hits/hyp_len."""
-    ref_words = str(reference if reference is not None else "").strip().lower().split()
-    hyp_words = (
-        str(hypothesis if hypothesis is not None else "").strip().lower().split()
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "word")
+    ref_words = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
+    hyp_words = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="word"
     )
     if not ref_words and not hyp_words:
         return {"result": 1.0, "reason": "WIP: 1.0 (both empty)"}

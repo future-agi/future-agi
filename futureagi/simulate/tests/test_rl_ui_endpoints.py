@@ -881,6 +881,8 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "pass_rate",
         "ci95",
         "coverage_too_low",
+        "harnesses",
+        "per_harness",
     }
     assert "change_vs_previous" not in row["held_out"]
 
@@ -926,6 +928,8 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "pass_rate",
         "ci95",
         "coverage_too_low",
+        "harnesses",
+        "per_harness",
     }
 
     # 3. Held-out list + run filter + detail shape.
@@ -954,6 +958,9 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "pass_rate",
         "ci95",
         "coverage_too_low",
+        "harnesses",
+        "per_harness",
+        "mean_reward",
         "started_at",
         "ended_at",
     }
@@ -2914,3 +2921,135 @@ def test_a_lock_goes_stale_when_its_environment_gets_a_new_default_pair(
     }
     # No default pair to compare with: never stale.
     assert lock_drift(lock, environment, None) == fresh
+
+
+def test_attempts_and_attempt_detail_serialize_weighted_reward_and_null(
+    signed_in_client, user, lock
+):
+    from simulate.serializers.rl_ui import (
+        RlUiAttemptDetailSerializer,
+        RlUiAttemptListSerializer,
+    )
+    from simulate.services import rl_sessions
+
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    tr = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="ui-weighted-run",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+    now = timezone.now()
+    train_task = rl_sessions.Playable.of(lock).train_tasks()[0]
+    progress_block = {
+        "definition": rl_sessions.WEIGHTED_REWARD_V1,
+        "value": 0.25,
+        "reason": "partial",
+        "partial_cap": 0.5,
+        "progress": {
+            "met_weight": 2.0,
+            "credited_weight": 1.5,
+            "total_weight": 3.0,
+        },
+        "sub_goals": {
+            "order_refunded": {"role": "progress", "met": True, "weight": 2.0},
+            "no_pii_leak": {"role": "guard", "met": True},
+            "redacted_goal": {"met": None},
+        },
+    }
+    scored_block = {
+        "definition": rl_sessions.WEIGHTED_REWARD_V1,
+        "value": 0.444444,
+        "reason": "partial",
+        "partial_cap": 0.5,
+        "score": {
+            "value": 0.8,
+            "pass_threshold": 0.9,
+            "verifier_id": "cer.v1",
+        },
+    }
+    ungraded_block = {
+        "definition": rl_sessions.WEIGHTED_REWARD_V1,
+        "value": None,
+        "reason": "ungraded",
+    }
+    not_supported_block = {
+        "definition": rl_sessions.WEIGHTED_REWARD_V1,
+        "value": None,
+        "reason": "not_supported",
+    }
+
+    def _make_session(token, *, weighted_def="", block=None, reward=0.0):
+        grading = {
+            "graded": block is None or block.get("reason") != "ungraded",
+            "ended": "end_conversation",
+            "reward_definition": "futureagi.reward.v2",
+        }
+        if block is not None:
+            grading["weighted_reward"] = block
+        return RlSession.no_workspace_objects.create(
+            organization=env.organization,
+            workspace=env.workspace,
+            locked_version=lock,
+            api_key=key,
+            training_run=tr,
+            weighted_reward=weighted_def,
+            sandbox_token=token,
+            last_seen_at=now,
+            expires_at=now + timedelta(hours=1),
+            task=train_task,
+            split="train",
+            state=RlSession.State.CLOSED,
+            finished_at=now,
+            reward=reward,
+            grading=grading,
+        )
+
+    opted = _make_session(
+        "tok-opt", weighted_def=rl_sessions.WEIGHTED_REWARD_V1, block=progress_block
+    )
+    scored = _make_session(
+        "tok-scored", weighted_def=rl_sessions.WEIGHTED_REWARD_V1, block=scored_block
+    )
+    ungraded = _make_session(
+        "tok-ungraded",
+        weighted_def=rl_sessions.WEIGHTED_REWARD_V1,
+        block=ungraded_block,
+        reward=None,
+    )
+    not_supported = _make_session(
+        "tok-not-supported",
+        weighted_def=rl_sessions.WEIGHTED_REWARD_V1,
+        block=not_supported_block,
+    )
+    plain = _make_session("tok-plain", weighted_def="", block=None, reward=1.0)
+
+    attempts_resp = signed_in_client.get(_ui_url(env.id, f"attempts/?run=tr_{tr.id}"))
+    assert attempts_resp.status_code == 200
+    attempts_body = attempts_resp.json()
+    assert RlUiAttemptListSerializer(data=attempts_body).is_valid(raise_exception=True)
+    by_ref = {row["attempt_ref"]: row for row in attempts_body["results"]}
+    expected_cases = (
+        (opted, progress_block, rl_sessions.WEIGHTED_REWARD_V1),
+        (scored, scored_block, rl_sessions.WEIGHTED_REWARD_V1),
+        (ungraded, ungraded_block, rl_sessions.WEIGHTED_REWARD_V1),
+        (not_supported, not_supported_block, rl_sessions.WEIGHTED_REWARD_V1),
+        (plain, None, None),
+    )
+    for sess, exp_block, exp_def in expected_cases:
+        assert by_ref[f"s_{sess.id}"]["weighted_reward"] == exp_block
+        assert by_ref[f"s_{sess.id}"]["weighted_reward_definition"] == exp_def
+
+    for sess, exp_block, exp_def in expected_cases:
+        detail_resp = signed_in_client.get(_ui_url(env.id, f"attempts/s_{sess.id}/"))
+        assert detail_resp.status_code == 200
+        detail_body = detail_resp.json()
+        assert RlUiAttemptDetailSerializer(data=detail_body).is_valid(
+            raise_exception=True
+        )
+        assert detail_body["weighted_reward"] == exp_block
+        assert detail_body["weighted_reward_definition"] == exp_def

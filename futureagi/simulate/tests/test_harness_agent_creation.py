@@ -26,6 +26,7 @@ from simulate.models import (
     AgentVersion,
     CallExecution,
     HarnessAgentVersionRuntime,
+    HarnessEnvironmentCredentials,
     HostedHarnessConversation,
     HostedHarnessJob,
     HostedHarnessSecret,
@@ -56,6 +57,7 @@ from simulate.services.harness_credentials import AGENT_VERSION_FILE_KEY
 from simulate.services.harness_held_builds import HOLD_STAGE
 from simulate.services.harness_provider import (
     _environment_agent_maker,
+    _unowned_named_version_refusal,
     _unstored_agent_refusal,
     serialize_job,
 )
@@ -584,6 +586,132 @@ class TestPerEnvironmentAgents:
         }
 
 
+def _aged(definition_id):
+    """Set the agent's updated time far in the past and return it."""
+    long_ago = timezone.now() - timedelta(days=30)
+    AgentDefinition.no_workspace_objects.filter(id=definition_id).update(
+        updated_at=long_ago
+    )
+    return long_ago
+
+
+def _moved_at(definition_id):
+    return AgentDefinition.no_workspace_objects.get(id=definition_id).updated_at
+
+
+def _connected_customer_agent(user, workspace, *, status):
+    """A voice agent connected on the Agents page, whose one version has a check
+    in ``status``."""
+    customer = AgentDefinition.no_workspace_objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        agent_name="Customer",
+        agent_type="voice",
+        inbound=True,
+        description="theirs",
+        provider="vapi",
+        assistant_id="asst-1",
+    )
+    theirs = customer.create_version(
+        description="theirs", commit_message="theirs", status="active"
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        organization=user.organization,
+        agent_definition=customer,
+        agent_version=theirs,
+        source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+        source={"kind": "provider"},
+        preflight_status=status,
+        agent_payload={"connector": "vapi", "definition_owner": "connected"},
+    )
+    return customer, theirs
+
+
+class TestUseOfAnAgentMovesItInTheList:
+    """The Agents list orders by ``updated_at``. Reusing an agent for an
+    environment, versioning it, or binding a build to it is use of it."""
+
+    def test_the_shared_route_moves_it(self, client, user, workspace, gates):
+        first = _job(_post(client, workspace, _vapi()))
+        definition_id = first.agent_version.agent_definition_id
+        long_ago = _aged(definition_id)
+
+        same = _job(_post(client, workspace, _vapi()))
+
+        assert same.agent_version.agent_definition_id == definition_id
+        assert _moved_at(definition_id) > long_ago
+
+    def test_the_requested_route_moves_it(self, client, user, workspace, gates):
+        first = _job(_post(client, workspace, _vapi()))
+        definition_id = first.agent_version.agent_definition_id
+        long_ago = _aged(definition_id)
+        body = _vapi()
+        body["metadata"] = {"agent_definition_id": str(definition_id)}
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version.agent_definition_id == definition_id
+        assert _moved_at(definition_id) > long_ago
+
+    def test_a_pinned_environment_version_moves_it(
+        self, client, user, workspace, gates
+    ):
+        first = _job(_post(client, workspace, _vapi()))
+        definition_id = first.agent_version.agent_definition_id
+        long_ago = _aged(definition_id)
+        body = _vapi()
+        body["metadata"] = {
+            "agent_definition_id": str(definition_id),
+            "agent_version_id": str(first.agent_version_id),
+        }
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version_id == first.agent_version_id
+        assert _moved_at(definition_id) > long_ago
+
+    def test_a_connected_agent_bound_to_an_environment_moves_it(
+        self, client, user, workspace, gates
+    ):
+        customer, _ = _connected_customer_agent(
+            user, workspace, status=HarnessAgentVersionRuntime.PreflightStatus.PASSED
+        )
+        long_ago = _aged(customer.id)
+        body = _vapi()
+        body["metadata"] = {"agent_definition_id": str(customer.id)}
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version.agent_definition_id == customer.id
+        assert _moved_at(customer.id) > long_ago
+
+    def test_a_bind_that_is_refused_leaves_the_agent_where_it_was(
+        self, client, user, workspace, gates
+    ):
+        customer, _ = _connected_customer_agent(
+            user, workspace, status=HarnessAgentVersionRuntime.PreflightStatus.FAILED
+        )
+        long_ago = _aged(customer.id)
+        body = _vapi()
+        body["metadata"] = {"agent_definition_id": str(customer.id)}
+
+        response = _post(client, workspace, body)
+
+        assert response.status_code != 202
+        assert _moved_at(customer.id) == long_ago
+
+    def test_a_credential_change_moves_it(self, client, user, workspace, gates):
+        job = _job(_post(client, workspace, _vapi()))
+        definition_id = job.agent_version.agent_definition_id
+        long_ago = _aged(definition_id)
+
+        service.change_credentials(
+            job, secret_values={"VAPI_API_KEY": "val-vapi-2"}, activate=False
+        )
+
+        assert _moved_at(definition_id) > long_ago
+
+
 class TestRequestedAgent:
     def test_an_environment_owned_agent_with_the_same_key_is_bound(
         self, client, user, workspace, gates
@@ -829,6 +957,31 @@ class TestRequestedAgent:
         assert PlatformSecretResolver().resolve(job) == {"VAPI_API_KEY": "val-vapi-1"}
         kept = ProviderCredentials.objects.get(agent_version=theirs)
         assert kept.get_api_key() == "val-vapi-old"
+
+    @pytest.mark.parametrize("adaptation", [None, {"mode": "run"}])
+    def test_an_adaptation_of_an_agent_never_connected_is_left_to_the_adaptation(
+        self, user, workspace, adaptation
+    ):
+        older, theirs = self._older(user, workspace)
+        payload = _vapi()
+        payload["metadata"] = {
+            "agent_definition_id": str(older.id),
+            "agent_version_id": str(theirs.id),
+        }
+        if adaptation:
+            payload["metadata"]["adaptation"] = adaptation
+
+        refusal = _unowned_named_version_refusal(
+            user.organization.id, workspace, payload
+        )
+
+        # Adaptations are left to their own checks, as the unstored-agent refusal
+        # leaves them; the ownership refusal is for plain builds only.
+        if adaptation:
+            assert refusal is None
+        else:
+            assert refusal is not None
+            assert refusal.details["reason"] == "unowned"
 
     @pytest.mark.parametrize("named", ["not_uuid", "unknown", "deleted", "another"])
     def test_an_unreadable_version_of_an_agent_never_connected_is_not_readable(
@@ -1625,6 +1778,13 @@ class TestPreflightParity:
 
 
 class TestSandboxProvider:
+    @pytest.fixture(autouse=True)
+    def _stub_sandbox_github_head(self, monkeypatch):
+        monkeypatch.setattr(
+            "simulate.services.agent_versions.branch_head_of",
+            lambda *_args, **_kwargs: "a" * 40,
+        )
+
     def test_values_are_stored_for_the_sandbox_server(
         self, client, user, workspace, settings
     ):
@@ -1653,31 +1813,29 @@ class TestSandboxProvider:
 
         assert created.status_code == 202
         assert checked.status_code == 200
-        for sent in (submit.call_args.args[0], preflight.call_args.args[0]):
-            refs = sent["secret_refs"]
-            assert set(refs) == set(VALUES)
-            assert not any(
-                ref["key"].startswith("harness-agent-version:") for ref in refs.values()
-            )
-        # The created job's values stay stored for its run.
-        created_refs = submit.call_args.args[0]["secret_refs"]
-        assert (
-            PlatformSecretResolver().resolve(
-                SimpleNamespace(
-                    organization=user.organization,
-                    organization_id=user.organization_id,
-                    workspace=workspace,
-                    agent_version_id=None,
-                    environment_id=None,
-                    payload={"agent": {"secret_refs": created_refs}},
-                )
-            )
-            == VALUES
+        # Create forwards typed values in environment_values with no overlapping
+        # secret_refs and stores them encrypted for saved-session reruns.
+        created_payload = submit.call_args.args[0]
+        assert created_payload["environment_values"] == VALUES
+        assert created_payload["secret_refs"] == {}
+        assert set(created_payload["environment_values"]).isdisjoint(
+            created_payload["secret_refs"]
         )
+        assert not HostedHarnessSecret.all_objects.filter(
+            organization=user.organization
+        ).exists()
+        stored = HarnessEnvironmentCredentials.no_workspace_objects.get(
+            harness_job_id="x"
+        )
+        assert stored.get_environment() == VALUES
         # A check's values were for that check only: none of them is kept.
-        checked_keys = [
-            ref["key"] for ref in preflight.call_args.args[0]["secret_refs"].values()
-        ]
+        checked_refs = preflight.call_args.args[0]["secret_refs"]
+        assert set(checked_refs) == set(VALUES)
+        assert not any(
+            ref["key"].startswith("harness-agent-version:")
+            for ref in checked_refs.values()
+        )
+        checked_keys = [ref["key"] for ref in checked_refs.values()]
         assert not HostedHarnessSecret.all_objects.filter(
             name__in=checked_keys
         ).exists()
@@ -1814,29 +1972,30 @@ class TestSandboxProvider:
 
         assert created.status_code == 202
         assert checked.status_code == 200
-        for sent in (submit.call_args.args[0], preflight.call_args.args[0]):
-            refs = sent["secret_refs"]
-            assert set(refs) == {"GEMINI_API_KEY", "MODEL_NAME"}
-            assert not any(
-                ref["key"].startswith("harness-agent-version:") for ref in refs.values()
-            )
-        created_refs = submit.call_args.args[0]["secret_refs"]
-        assert PlatformSecretResolver().resolve(
-            SimpleNamespace(
-                organization=user.organization,
-                organization_id=user.organization_id,
-                workspace=workspace,
-                agent_version_id=None,
-                environment_id=None,
-                payload={"agent": {"secret_refs": created_refs}},
-            )
-        ) == {
+        expected_env = {
             "GEMINI_API_KEY": "val-gemini-1",
             "MODEL_NAME": "gemini-2.5-flash",
         }
-        checked_keys = [
-            ref["key"] for ref in preflight.call_args.args[0]["secret_refs"].values()
-        ]
+        created_payload = submit.call_args.args[0]
+        assert created_payload["environment_values"] == expected_env
+        assert created_payload["secret_refs"] == {}
+        assert set(created_payload["environment_values"]).isdisjoint(
+            created_payload["secret_refs"]
+        )
+        assert not HostedHarnessSecret.all_objects.filter(
+            organization=user.organization
+        ).exists()
+        stored = HarnessEnvironmentCredentials.no_workspace_objects.get(
+            harness_job_id="sandbox-env-job"
+        )
+        assert stored.get_environment() == expected_env
+        checked_refs = preflight.call_args.args[0]["secret_refs"]
+        assert set(checked_refs) == set(expected_env)
+        assert not any(
+            ref["key"].startswith("harness-agent-version:")
+            for ref in checked_refs.values()
+        )
+        checked_keys = [ref["key"] for ref in checked_refs.values()]
         assert not HostedHarnessSecret.all_objects.filter(
             name__in=checked_keys
         ).exists()

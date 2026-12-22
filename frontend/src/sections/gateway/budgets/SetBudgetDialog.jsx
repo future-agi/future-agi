@@ -68,7 +68,9 @@ const EMPTY_DRAFT = {
   level: "",
   limit: "",
   alertThreshold: "80",
-  onExceed: "warn",
+  // A new org budget blocks, as Org Config's Hard limit switch does by
+  // default. A stored budget loads its own action.
+  onExceed: "block",
   throttleRpm: DEFAULT_THROTTLE_RPM,
 };
 
@@ -202,7 +204,7 @@ const SetBudgetDialog = ({
         ? `With budget enforcement on, this budget rejects requests past ${allowance} with a 429 error.`
         : throttling
           ? `With budget enforcement on, past ${allowance}, this budget allows ${throttleRpm} requests a minute per gateway replica; the rest get a 429 with Retry-After.`
-          : `With budget enforcement on, this budget allows requests past ${allowance} and logs warnings. It does not block requests; other limits still apply.`;
+          : `With budget enforcement on, this budget allows requests past ${allowance} and logs warnings; other limits still apply.`;
 
   const handleSave = () => {
     if (!canSave || pending) return;
@@ -259,9 +261,7 @@ const SetBudgetDialog = ({
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle>
-        {isEditMode ? "Edit budget" : "Set budget"}
-      </DialogTitle>
+      <DialogTitle>{isEditMode ? "Edit budget" : "Set budget"}</DialogTitle>
       <DialogContent>
         <Stack spacing={2.5} mt={1}>
           <TextField
@@ -322,6 +322,8 @@ const SetBudgetDialog = ({
                     <>
                       {" "}
                       <Link
+                        color="text.link"
+                        underline="hover"
                         component={RouterLink}
                         href={budgetEditorHref}
                         target="_blank"
@@ -350,7 +352,7 @@ const SetBudgetDialog = ({
                 ? ALERT_PERCENT_ERROR
                 : alertPercent < 1
                   ? `Alerts at ${alertPercent}% of the limit, not ${percentFromFraction(alertPercent)}%.`
-                  : "80 means 80% of the limit; 0.8 means 0.8%. From that point each request's log carries a budget warning."
+                  : "80 means 80% of the limit, 0.8 means 0.8%; past it, each request log carries a budget warning."
             }
             inputProps={{ min: 0, max: 100, step: "any" }}
           />

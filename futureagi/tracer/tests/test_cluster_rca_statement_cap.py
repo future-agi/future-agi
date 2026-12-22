@@ -29,7 +29,9 @@ from tracer.services.clickhouse.query_service import AnalyticsQueryService
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     ENCODING_ITEMS_V1,
     TRAJECTORY_SPAN_COLUMNS,
+    TrajectoryReadState,
     payload_checksum,
+    pinned_read_state,
 )
 
 PROJECT_ID = "22222222-2222-2222-2222-222222222222"
@@ -294,10 +296,10 @@ def test_every_cluster_rca_analytics_read_passes_server_execution_cap_ms(
         patch.object(
             cluster_rca_spans._analytics, "execute_ch_query", side_effect=_fake_execute
         ),
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration."
-            "is_trajectory_store_read_enabled",
-            return_value=include_trajectory,
+        pinned_read_state(
+            TrajectoryReadState.READY
+            if include_trajectory
+            else TrajectoryReadState.NOT_READY
         ),
     ):
         reader_call()

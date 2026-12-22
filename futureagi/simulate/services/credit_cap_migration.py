@@ -10,6 +10,8 @@ from django.db import transaction
 BATCH_SIZE = 500
 _MIN_CAP = Decimal("0.01")
 _HUNDRED = Decimal("100")
+# Tag on a native run budget whose caps are stored in $1.00 credits.
+RUN_BUDGET_UNIT_USD = "usd_1"
 
 
 def rescale_legacy_cent_cap(raw_value: Any) -> Decimal | None:
@@ -30,6 +32,18 @@ def effective_dollar_cap(raw_value: Any, *, migrated: bool = True) -> Decimal | 
     if migrated:
         return Decimal(str(raw_value))
     return rescale_legacy_cent_cap(raw_value)
+
+
+def job_dollar_cap(job: Any) -> Decimal | None:
+    """A hosted run's credit cap in $1.00 units.
+
+    A row an older build wrote, or one the cap migrator has not reached yet, still
+    holds $0.01 credits; read it converted so the cap keeps its dollar meaning.
+    """
+    return effective_dollar_cap(
+        getattr(job, "max_credits", None),
+        migrated=bool(getattr(job, "credit_unit_migrated", True)),
+    )
 
 
 def migrate_stored_simulate_credit_caps(
@@ -90,7 +104,7 @@ def migrate_stored_simulate_credit_caps(
             TestExecution.no_workspace_objects.filter(
                 execution_metadata__has_key="run_budget"
             )
-            .exclude(execution_metadata__run_budget__unit="usd_1")
+            .exclude(execution_metadata__run_budget__unit=RUN_BUDGET_UNIT_USD)
             .order_by("id")
         )
         if last_exec_id is not None:
@@ -103,7 +117,7 @@ def migrate_stored_simulate_credit_caps(
         for ex in exec_batch:
             meta = dict(ex.execution_metadata or {})
             rb = meta.get("run_budget")
-            if not isinstance(rb, dict) or rb.get("unit") == "usd_1":
+            if not isinstance(rb, dict) or rb.get("unit") == RUN_BUDGET_UNIT_USD:
                 continue
             rb = dict(rb)
             if rb.get("max_credits") is not None:
@@ -114,7 +128,7 @@ def migrate_stored_simulate_credit_caps(
                         if scaled == scaled.to_integral_value()
                         else float(scaled)
                     )
-            rb["unit"] = "usd_1"
+            rb["unit"] = RUN_BUDGET_UNIT_USD
             meta["run_budget"] = rb
             ex.execution_metadata = meta
             exec_updates.append(ex)

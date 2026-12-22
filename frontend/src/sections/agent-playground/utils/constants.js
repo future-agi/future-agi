@@ -4,6 +4,19 @@ export const NODE_X_OFFSET = 450;
 export const NODE_TYPES = {
   LLM_PROMPT: "llm_prompt",
   AGENT: "agent",
+  HTTP_REQUEST: "http_request",
+  CODE_EXECUTION: "code_execution",
+  CONDITIONAL: "conditional",
+};
+
+export const CODE_EXECUTION_LANGUAGES = [
+  { value: "python", label: "Python" },
+  { value: "javascript", label: "JavaScript" },
+];
+
+export const DEFAULT_CODE_SNIPPETS = {
+  python: "def main(inputs):\n    return inputs\n",
+  javascript: "function main(inputs) {\n  return inputs;\n}\n",
 };
 
 export const AGENT_NODE = {
@@ -22,8 +35,76 @@ export const NODE_TYPE_CONFIG = {
     iconSrc: "/assets/icons/ic_chat_single.svg",
     color: "status.warning.fg",
   },
+  [NODE_TYPES.HTTP_REQUEST]: {
+    id: NODE_TYPES.HTTP_REQUEST,
+    title: "HTTP Request",
+    description: "Make an HTTP request to an external API",
+    iconSrc: "/assets/icons/integrations/cloud-storage.svg",
+    color: "status.success.fg",
+  },
+  [NODE_TYPES.CODE_EXECUTION]: {
+    id: NODE_TYPES.CODE_EXECUTION,
+    title: "Code Execution",
+    description: "Run Python or JavaScript code",
+    iconSrc: "/assets/icons/ic_actions.svg",
+    color: "status.info.fg",
+  },
+  [NODE_TYPES.CONDITIONAL]: {
+    id: NODE_TYPES.CONDITIONAL,
+    title: "If/Else",
+    description:
+      "Route the workflow based on conditions, values, or previous outputs",
+    iconSrc: "/assets/icons/ic_branch.svg",
+    color: "status.info.fg",
+  },
   [NODE_TYPES.AGENT]: AGENT_NODE,
 };
+
+// Conditional (If/Else) Node Constants (mirrors backend conditions.py)
+export const CONDITIONAL_ELSE_BRANCH_ID = "else";
+export const CONDITIONAL_MAX_BRANCHES = 10;
+export const CONDITIONAL_MAX_CONDITIONS_PER_BRANCH = 20;
+export const CONDITIONAL_MAX_LABEL_CHARS = 100;
+export const CONDITIONAL_MAX_TEMPLATE_CHARS = 2000;
+export const CONDITIONAL_BRANCH_ID_RE = /^[a-z][a-z0-9_]{0,39}$/;
+
+export const CONDITIONAL_TEMPLATE_FORMATS = [
+  { value: "", label: "Plain variable" },
+  { value: "mustache", label: "Mustache" },
+  { value: "jinja2", label: "Jinja2" },
+];
+
+export const CONDITIONAL_TEMPLATE_FORMAT_VALUES = ["mustache", "jinja2"];
+
+export const CONDITIONAL_OPERATORS = [
+  { value: "==", label: "Equals (==)" },
+  { value: "!=", label: "Not equals (!=)" },
+  { value: ">", label: "Greater than (>)" },
+  { value: "<", label: "Less than (<)" },
+  { value: ">=", label: "Greater or equal (>=)" },
+  { value: "<=", label: "Less or equal (<=)" },
+  { value: "contains", label: "Contains" },
+  { value: "not_contains", label: "Does not contain" },
+  { value: "is_empty", label: "Is empty" },
+  { value: "is_not_empty", label: "Is not empty" },
+  { value: "matches", label: "Matches regex" },
+];
+
+export const CONDITIONAL_UNARY_OPERATORS = ["is_empty", "is_not_empty"];
+
+export const CONDITIONAL_LOGICAL_OPERATORS = [
+  { value: "and", label: "AND" },
+  { value: "or", label: "OR" },
+];
+
+export const DEFAULT_CONDITIONAL_BRANCHES = [
+  {
+    id: "if",
+    label: "If",
+    logical_operator: "and",
+    conditions: [],
+  },
+];
 
 export const AGENT_PLAYGROUND_TABS = [
   {
@@ -111,3 +192,22 @@ export const MODEL_PARAMS_TOOLTIPS = {
   "Frequency Penalty":
     "How much to penalize new tokens based on their existing frequency in the text so far.",
 };
+
+export const DEFAULT_MAX_CONCURRENT_NODES = 10;
+export const MAX_CONCURRENT_NODES_ERROR =
+  "Step concurrency must be an integer greater than zero.";
+// The stored column is a PostgreSQL integer.
+export const MAX_CONCURRENT_NODES_LIMIT = 2147483647;
+export const MAX_CONCURRENT_NODES_TOO_LARGE_ERROR = `Step concurrency must be at most ${MAX_CONCURRENT_NODES_LIMIT}.`;
+export const MAX_CONCURRENT_NODES_SAVE_FAILED =
+  "Could not save step concurrency. Try again.";
+
+// Multimodal image support
+export const IMAGE_ACCEPTED_TYPES = {
+  "image/png": [".png"],
+  "image/jpeg": [".jpg", ".jpeg"],
+  "image/webp": [".webp"],
+  "image/gif": [".gif"],
+};
+export const MAX_IMAGE_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB
+export const IMAGE_URL_RE = /^https?:\/\/.+\.(png|jpe?g|webp|gif)(\?.*)?$/i;

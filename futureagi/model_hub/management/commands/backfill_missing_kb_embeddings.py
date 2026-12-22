@@ -48,8 +48,8 @@ def _assert_syn_is_replicated() -> None:
 
 
 def _retained_source_files(kb):
-    from tfc.utils.storage import UPLOAD_BUCKET_NAME
-    from tfc.utils.storage_client import get_object_url, get_storage_client
+    from tfc.utils.private_storage import stat_private_object
+    from tfc.utils.storage_client import get_storage_client
 
     client = get_storage_client()
     files = []
@@ -60,10 +60,10 @@ def _retained_source_files(kb):
         object_name = f"{file_obj.id}.{extension}" if extension else str(file_obj.id)
         object_key = f"knowledge-base/{kb.id}/{object_name}"
         try:
-            client.stat_object(UPLOAD_BUCKET_NAME, object_key)
+            stat_private_object(object_key, client=client)
         except Exception:
             return None
-        files.append((str(file_obj.id), get_object_url(UPLOAD_BUCKET_NAME, object_key)))
+        files.append((str(file_obj.id), object_key))
     return files or None
 
 
@@ -138,6 +138,9 @@ class Command(BaseCommand):
                 failed += 1
                 logger.exception("missing_kb_embedding_restore_failed", kb_id=kb_id)
                 # Roll back partial vectors so a re-run retries this KB cleanly.
+                # This soft-deletes (deleted = 1). Tombstoned rows are ignored by
+                # the `present` check (deleted = 0), and a retry re-inserts fresh
+                # rows with new ids, so tombstones never block it.
                 try:
                     remover = KBIndexer()
                     try:

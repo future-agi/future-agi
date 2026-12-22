@@ -16,6 +16,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 
+import { ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
@@ -34,6 +35,7 @@ import {
   NO_MODELS_NOTE,
   UNMEASURED_NOTE,
   UNTRACED_NOTE,
+  addCasesMessage,
   approvedModelsOf,
   blockerOf,
   costLimitOf,
@@ -162,7 +164,7 @@ export const RunEpochButton = (props) => (
     size="small"
     variant="contained"
     color="primary"
-    startIcon={<Iconify icon="solar:play-bold" width={16} />}
+    startIcon={<Iconify icon="solar:play-bold" width={14} />}
     {...props}
   >
     Run Epoch
@@ -222,6 +224,7 @@ export function LaunchFixSetup({
   const [costMargin, setCostMargin] = useState(0);
   const [costLimit, setCostLimit] = useState("");
   const [picking, setPicking] = useState(false);
+  const [confirmingAddCases, setConfirmingAddCases] = useState(false);
   const [more, setMore] = useState(false);
   const casesId = useId();
   const moreId = useId();
@@ -367,6 +370,7 @@ export function LaunchFixSetup({
     : null;
   const next = blocker ? blockerAction(blocker.code, envId, blocker) : null;
   const variations = variationsNote(targets.length, limits, agent?.kind);
+  const addCases = addCasesMessage(options);
   const heldBack = heldBackOf(options, targets);
   const nameOf = (key) =>
     options.scenarios.find((one) => one.key === key)?.name || key;
@@ -493,7 +497,30 @@ export function LaunchFixSetup({
       }
       footer={
         <SetupFooter
-          note={footerNote}
+          note={
+            // With too few in the run and any picked, the error is the case minimum.
+            addCases && !blockedReason && targets.length > 0 ? (
+              <>
+                {footerNote}{" "}
+                <Link
+                  component="button"
+                  type="button"
+                  underline="always"
+                  onClick={() => setConfirmingAddCases(true)}
+                  sx={{
+                    typography: "s3",
+                    color: "text.primary",
+                    fontWeight: 600,
+                    verticalAlign: "baseline",
+                  }}
+                >
+                  Add cases with the builder
+                </Link>
+              </>
+            ) : (
+              footerNote
+            )
+          }
           onCancel={onClose}
           before={
             next ? (
@@ -689,7 +716,7 @@ export function LaunchFixSetup({
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={16}
+            width={14}
           />
         }
         sx={{ typography: "s2", mt: 1.5, ml: -1, color: "text.secondary" }}
@@ -761,6 +788,35 @@ export function LaunchFixSetup({
           />
         </Box>
       </Collapse>
+      <ConfirmDialog
+        open={confirmingAddCases}
+        onClose={() => setConfirmingAddCases(false)}
+        title="Add cases in the builder?"
+        content={
+          <Typography component="span" sx={{ typography: "s1" }}>
+            You&apos;ll leave this page, and your choices here won&apos;t be
+            kept. Once the builder adds cases, save them, run the environment
+            again, then improve from the new run.
+          </Typography>
+        }
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            onClick={() => {
+              onClose();
+              // The workspace pins it in the builder chat, for the user to send.
+              navigate(
+                `${paths.dashboard.simulate.environments.detail(envId)}?tab=scenarios`,
+                { state: { ...navigateState, builderMessage: addCases } },
+              );
+            }}
+          >
+            Open the builder
+          </Button>
+        }
+      />
     </SetupFrame>
   );
 }

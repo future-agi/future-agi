@@ -10,6 +10,7 @@ import ContentSkeleton from 'src/components/content-skeleton';
 import Iconify from 'src/components/iconify';
 import { paths } from 'src/routes/paths';
 import { spendPolicyReady } from 'src/api/skills/r3-spend';
+import { webhooksReady } from 'src/api/skills/webhooks';
 import { isContractedApiPath } from 'src/api/contracts/api-surface';
 import { useSkillV11Scope } from 'src/api/skills/testing';
 import { campaignsContractReady, useContextCampaignAvailability } from 'src/api/skills/context-campaigns';
@@ -26,20 +27,17 @@ import './skillIcons';
 function AssistantButton() {
   const open = useOpenFalconAI();
   return <CustomTooltip title="Falcon AI (⌘K)" show placement="bottom" arrow>
-    <IconButton size="medium" aria-label="Ask Falcon AI" onClick={open} sx={{ flexShrink: 0, color: 'text.secondary' }}><FalconIcon sx={{ fontSize: 20 }} /></IconButton>
+    <IconButton size="medium" aria-label="Ask Falcon AI" onClick={open} sx={{ flexShrink: 0, color: 'text.secondary' }}><FalconIcon sx={{ fontSize: 18 }} /></IconButton>
   </CustomTooltip>;
 }
 
-// Inline links and multiline fields inside Skills (UX iteration 4, SH5, SH6).
+// Inline links inside Skills (UX iteration 4, SH5).
 // - Links: the DS dark palette maps primary.main to near-white (#EFEFF1) and the
 //   app theme's MuiLink default is underline="hover", so in dark mode an inline
 //   Link read as plain white text. Inside Skills an inline link always shows the
 //   DS link colour (text.link) at normal weight with a soft underline. Links that
 //   opted out (underline="none"), breadcrumbs, record-row links (tables, grids,
 //   lists) and links inside buttons keep their own look.
-// - Multiline fields: the root kept MUI's 14px side padding and the textarea added
-//   the theme's 12px, so their text sat ~24px in while single-line text sat 12px.
-//   The root now carries the single-line padding and the textarea none.
 // Dialogs and temporary drawers render outside the frame (portals), so while a
 // Skills route is mounted the same rules also apply inside them.
 const OVERLAYS = '.MuiDialog-root, .MuiDrawer-modal';
@@ -56,12 +54,6 @@ const workspaceSx = (theme) => {
       textDecorationColor: alpha(link, 0.4),
       textUnderlineOffset: '2px',
       '&:hover, &:focus-visible': { textDecorationColor: link },
-    },
-    '& .MuiInputBase-multiline': {
-      paddingLeft: '12px',
-      paddingRight: '12px',
-      '&.MuiInputBase-sizeSmall': { paddingLeft: '10px', paddingRight: '10px' },
-      '& textarea': { paddingLeft: 0, paddingRight: 0 },
     },
   };
 };
@@ -89,6 +81,8 @@ function SkillsNavigation() {
     // Archived skills (A8): workspace admins only, and only once the archived-skills API is in
     // the generated contract. Until then nothing new renders; the direct route keeps its own states.
     [paths.dashboard.skills.archived]: access.enabled && isContractedApiPath('/model-hub/skills/archived/') && role.ready && role.canAdmin,
+    // Webhook settings: workspace admins only, once every webhook route is in the generated contract.
+    [paths.dashboard.skills.webhooks]: access.enabled && webhooksReady() && role.ready && role.canAdmin,
   };
   const tabs = [
     [paths.dashboard.skills.root, 'Skills'],
@@ -99,6 +93,7 @@ function SkillsNavigation() {
   const more = [
     [paths.dashboard.skills.allowance, 'Workspace allowance', 'solar:wallet-linear'],
     [paths.dashboard.skills.archived, 'Archived skills', 'solar:archive-linear'],
+    [paths.dashboard.skills.webhooks, 'Webhooks', 'solar:link-round-linear'],
   ].filter(([path]) => available[path]);
   const matches = (path) => pathname === path || pathname.startsWith(`${path}/`);
   // Match the deepest route, not just the Skills prefix. Hidden direct routes
@@ -134,9 +129,8 @@ function SkillsNavigation() {
             anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}
             slotProps={{ paper: { sx: { mt: 1 } } }}
           >
-            {/* 16px icon + 12px gap (MenuItem's own icon rule outranks an sx on ListItemIcon). */}
-            {more.map(([path, label, icon]) => <MenuItem key={path} component={NavLink} to={path} selected={selected === path} onClick={closeMenu} sx={{ '& .MuiListItemIcon-root': { minWidth: 28, mr: 0 } }}>
-              <ListItemIcon><Iconify icon={icon} width={16} /></ListItemIcon>{label}
+            {more.map(([path, label, icon]) => <MenuItem key={path} component={NavLink} to={path} selected={selected === path} onClick={closeMenu}>
+              <ListItemIcon><Iconify icon={icon} width={14} /></ListItemIcon>{label}
             </MenuItem>)}
           </Menu>
         </>}

@@ -19,6 +19,7 @@ import {
   useCreateOrganizationModal,
 } from "../states";
 import { useAuthContext } from "src/auth/hooks";
+import { signOutToSignIn } from "src/auth/sign-out";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import PropTypes from "prop-types";
@@ -48,8 +49,8 @@ const SectionHeader = ({ label, onAdd }) => (
     {/* Sentence-case section label, like the sidebar's group labels. */}
     <Typography
       sx={{
-        fontSize: 12,
-        lineHeight: "16px",
+        fontSize: 11,
+        lineHeight: "14px",
         fontWeight: 500,
         textTransform: "none",
         letterSpacing: 0,
@@ -75,7 +76,7 @@ const SectionHeader = ({ label, onAdd }) => (
       >
         <Iconify
           icon="solar:add-linear"
-          sx={{ width: 16, height: 16, color: "text.disabled" }}
+          sx={{ width: 14, height: 14, color: "text.disabled" }}
         />
       </Box>
     )}
@@ -127,7 +128,7 @@ const MenuRow = ({
     {hasSubmenu && (
       <Iconify
         icon="solar:alt-arrow-right-linear"
-        sx={{ width: 16, height: 16, color: "text.secondary" }}
+        sx={{ width: 14, height: 14, color: "text.secondary" }}
       />
     )}
   </Box>
@@ -169,7 +170,7 @@ const AvatarRow = React.forwardRef(
           width: 20,
           height: 20,
           borderRadius: "4px",
-          fontSize: "12px",
+          fontSize: "11px",
           fontWeight: 600,
         }}
       >
@@ -190,7 +191,7 @@ const AvatarRow = React.forwardRef(
       </Typography>
       <Iconify
         icon="solar:alt-arrow-right-linear"
-        sx={{ width: 16, height: 16, color: "text.secondary" }}
+        sx={{ width: 14, height: 14, color: "text.secondary" }}
       />
     </Box>
   ),
@@ -216,6 +217,8 @@ const WorkspaceSwitcher = ({ collapsed }) => {
   const [orgPopperAnchorEl, setOrgPopperAnchorEl] = useState(null);
   const [themePopperOpen, setThemePopperOpen] = useState(false);
   const [themePopperAnchorEl, setThemePopperAnchorEl] = useState(null);
+  // Opened by a click, the Theme submenu stays open when the pointer leaves.
+  const [themePinned, setThemePinned] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [inviteUser, setInviteUser] = useState(false);
   const [inviteFormMounted, setInviteFormMounted] = useState(false);
@@ -253,9 +256,8 @@ const WorkspaceSwitcher = ({ collapsed }) => {
     ) || allowedToInvite.includes(currentOrganizationRole);
 
   const onLogoutClick = () => {
-    logout();
     trackEvent(Events.logoutConfirmed, { [PropertyName.click]: "click" });
-    navigate("/", { replace: true });
+    signOutToSignIn(logout, navigate);
   };
 
   // Close all sub-poppers
@@ -264,6 +266,18 @@ const WorkspaceSwitcher = ({ collapsed }) => {
     setOrgPopperOpen(false);
     setThemePopperOpen(false);
   };
+
+  useEffect(() => {
+    if (!themePopperOpen) setThemePinned(false);
+  }, [themePopperOpen]);
+
+  // Every way the menu closes takes its submenus with it, a pinned one too.
+  useEffect(() => {
+    if (open) return;
+    setWsPopperOpen(false);
+    setOrgPopperOpen(false);
+    setThemePopperOpen(false);
+  }, [open]);
 
   // Cleanup timeouts on unmount
   useEffect(() => {
@@ -300,7 +314,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
             gap: 1,
             borderRadius: "6px",
             px: 0.75,
-            height: 32,
+            height: 28,
             width: "100%",
             justifyContent: collapsed ? "center" : "space-between",
           }}
@@ -314,15 +328,15 @@ const WorkspaceSwitcher = ({ collapsed }) => {
               borderRadius: "4px",
             }}
           >
-            <Typography fontSize={11} fontWeight={600} color="text.primary">
+            <Typography fontSize={10} fontWeight={600} color="text.primary">
               {wsDisplayLabel?.slice(0, 1)}
             </Typography>
           </Avatar>
 
           {!collapsed && (
             <Typography
-              fontSize={12}
-              lineHeight="20px"
+              fontSize={11}
+              lineHeight="18px"
               color="text.primary"
               sx={{
                 overflow: "hidden",
@@ -413,7 +427,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
             icon={
               <Iconify
                 icon="solar:add-linear"
-                sx={{ width: 16, height: 16, color: "text.secondary" }}
+                sx={{ width: 14, height: 14, color: "text.secondary" }}
               />
             }
             title="Invite members"
@@ -433,7 +447,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           icon={
             <Iconify
               icon="solar:settings-linear"
-              sx={{ width: 16, height: 16, color: "text.secondary" }}
+              sx={{ width: 14, height: 14, color: "text.secondary" }}
             />
           }
           title="Workspace settings"
@@ -496,7 +510,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           icon={
             <Iconify
               icon="solar:settings-linear"
-              sx={{ width: 16, height: 16, color: "text.secondary" }}
+              sx={{ width: 14, height: 14, color: "text.secondary" }}
             />
           }
           title="Organization settings"
@@ -542,7 +556,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
             sx={{
               width: 24,
               height: 24,
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
             }}
           >
@@ -581,7 +595,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           icon={
             <Iconify
               icon="solar:monitor-linear"
-              sx={{ width: 16, height: 16, color: "text.secondary" }}
+              sx={{ width: 14, height: 14, color: "text.secondary" }}
             />
           }
           title="Theme"
@@ -593,6 +607,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
             }
             setThemePopperAnchorEl(e.currentTarget);
             setThemePopperOpen(true);
+            setThemePinned(true);
             setWsPopperOpen(false);
             setOrgPopperOpen(false);
           }}
@@ -607,6 +622,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
             setOrgPopperOpen(false);
           }}
           onMouseLeave={() => {
+            if (themePinned) return;
             themePopperTimeoutRef.current = setTimeout(
               () => setThemePopperOpen(false),
               100,
@@ -619,7 +635,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           icon={
             <Iconify
               icon="solar:logout-linear"
-              sx={{ width: 16, height: 16, color: "text.secondary" }}
+              sx={{ width: 14, height: 14, color: "text.secondary" }}
             />
           }
           title="Log out"
@@ -650,6 +666,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
         open={themePopperOpen}
         anchorEl={themePopperAnchorEl}
         setOpen={setThemePopperOpen}
+        pinned={themePinned}
         ref={themePopperTimeoutRef}
       />
 

@@ -24,7 +24,6 @@ import { ShowComponent } from "../show";
 import {
   buttonStyles,
   createSortBySelectedProvider,
-  DIRECT_PROVIDER_CALL_NOTICE,
   filterAndSortProviders,
   getFilterOptions,
 } from "./KeysHelper";
@@ -191,14 +190,6 @@ const KeyConfigDrawerChild = ({
               Configure your LLM API keys to run evals and prompts. All keys are
               encrypted and securely stored.
             </Typography>
-            <Typography
-              typography="s2"
-              fontWeight={"fontWeightRegular"}
-              color="text.secondary"
-              data-testid="direct-provider-call-notice"
-            >
-              {DIRECT_PROVIDER_CALL_NOTICE}
-            </Typography>
           </Box>
           <IconButton
             aria-label="Close API key configuration"
@@ -239,7 +230,7 @@ const KeyConfigDrawerChild = ({
                     <InputAdornment position="start">
                       <Iconify
                         icon="solar:magnifier-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.disabled" }}
                       />
                     </InputAdornment>
@@ -250,7 +241,7 @@ const KeyConfigDrawerChild = ({
                       lineHeight: "normal !important",
                     },
                     "& input::placeholder": {
-                      fontSize: "12px",
+                      fontSize: "11px",
                     },
                   },
                 }}
@@ -267,7 +258,7 @@ const KeyConfigDrawerChild = ({
                 }}
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     sx={{ color: "text.primary" }}
                     src={"/assets/icons/ic_add.svg"}
                   />

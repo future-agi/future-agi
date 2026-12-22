@@ -561,6 +561,7 @@ class TestAgentDefinitionResponseSerializer:
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "has_vapi_public_key",
             "epoch_constraints",
         }
         assert set(data.keys()) == expected_fields
@@ -655,6 +656,7 @@ class TestAgentVersionResponseSerializer:
             "check_step",
             "check_failure",
             "check_started_at",
+            "can_settle_connector",
             "reading_environment",
             "environments_count",
             "no_code_changes_from",

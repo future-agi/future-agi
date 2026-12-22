@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   DialogActions,
@@ -27,6 +28,7 @@ import { createUploadUndo } from "./uploadUndo";
 import { IMPORTS_PATH } from "src/sections/common/AddData/mappingModel";
 import { fileImportBody } from "../AddRowDrawer/fileImport";
 import ImportFileExtras from "./ImportFileExtras";
+import { getImportSnapshotWarning } from "../snapshotSizeWarning";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { LoadingButton } from "@mui/lab";
 import { useNavigate } from "react-router";
@@ -407,7 +409,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
             color: "text.secondary",
           }}
         >
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       )}
       <Box sx={{ padding: 2 }}>
@@ -436,7 +438,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
               fontWeight={"fontWeightBold"}
               color="text.primary"
               variant="h5"
-              sx={{ fontSize: "20px" }}
+              sx={{ fontSize: "18px" }}
             >
               Upload a file
             </Typography>
@@ -535,7 +537,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
                     color="primary"
                     size="small"
                     startIcon={
-                      <Iconify icon="solar:folder-linear" width={16} />
+                      <Iconify icon="solar:folder-linear" width={14} />
                     }
                     sx={{
                       paddingY: (theme) => theme.spacing(0.75),
@@ -571,7 +573,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
                     typography: "s2",
                   }}
                 >
-                  <Iconify icon="solar:document-text-linear" width={16} />
+                  <Iconify icon="solar:document-text-linear" width={14} />
                   {fileObj?.name} · {fmtBytes(fileObj?.size)}
                   <IconButton
                     size="small"
@@ -579,7 +581,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
                     onClick={onDelete}
                     sx={{ p: 0.25 }}
                   >
-                    <Iconify icon="solar:close-linear" width={14} />
+                    <Iconify icon="solar:close-linear" width={13} />
                   </IconButton>
                 </Box>
                 {parsed && (
@@ -591,6 +593,20 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
                 )}
               </Box>
             )}
+            {(() => {
+              const sizeWarning = getImportSnapshotWarning(
+                field?.value,
+                parsed?.total ?? null,
+              );
+              return sizeWarning ? (
+                <Alert
+                  severity="warning"
+                  data-testid="dataset-import-size-warning"
+                >
+                  {sizeWarning}
+                </Alert>
+              ) : null;
+            })()}
             {!parsed && (
               <Typography typography="s2" color="text.secondary">
                 Not sure about the columns?{" "}

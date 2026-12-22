@@ -31,11 +31,11 @@ describe("L1 a production build is the real set by default", () => {
     setLaunchOverrideForTest({ madeReal: [] });
     expect(caps.isRealBackend()).toBe(true);
     expect(caps.datasetCaps()).toMatchObject({
-      listQuery: "get-datasets",
-      listFolders: false,
-      listFilters: false,
-      listGroupBy: false,
-      listSavedViews: false,
+      listQuery: "w9-query",
+      listFolders: true,
+      listFilters: true,
+      listGroupBy: true,
+      listSavedViews: true,
       gridWrites: "classic",
       pendingChanges: false,
     });
@@ -48,24 +48,24 @@ describe("L1 a production build is the real set by default", () => {
           ...actual.endpoints,
           develop: {
             ...actual.endpoints?.develop,
-            w9: { datasetsQuery: "/model-hub/datasets/query/" },
+            w9: undefined,
           },
         },
       };
     });
-    const w9Caps = await import("src/sections/develop/realBackendCaps");
-    const { setLaunchOverrideForTest: setW9Launch } = await import(
+    const fallbackCaps = await import("src/sections/develop/realBackendCaps");
+    const { setLaunchOverrideForTest: setFallbackLaunch } = await import(
       "src/launch/launchSwitch"
     );
-    setW9Launch({ madeReal: [] });
-    expect(w9Caps.datasetCaps()).toMatchObject({
-      listQuery: "w9-query",
-      listFolders: true,
-      listFilters: true,
-      listGroupBy: true,
-      listSavedViews: true,
+    setFallbackLaunch({ madeReal: [] });
+    expect(fallbackCaps.datasetCaps()).toMatchObject({
+      listQuery: "get-datasets",
+      listFolders: false,
+      listFilters: false,
+      listGroupBy: false,
+      listSavedViews: false,
     });
-    setW9Launch(null);
+    setFallbackLaunch(null);
     expect(caps.gridWritesClassic()).toBe(true);
     setLaunchOverrideForTest(null);
   });
@@ -177,7 +177,7 @@ describe("L1 the list's columns on the real backend", () => {
     const name = cols.find((c) => c.id === "name");
     const el = name.cell({ row: { original: { id: "d", name: "n" } } });
     expect(el.props.star).toBe(true);
-    expect(el.props.draggable).toBe(false);
+    expect(el.props.draggable).toBe(true);
     const exp = cols.find((c) => c.id === "numberOfExperiments");
     const cell = exp.cell({ row: { original: {} }, getValue: () => 2 });
     expect(cell.props.value).toBe(2);
@@ -193,7 +193,7 @@ describe("L1 the list's columns on the real backend", () => {
     })
       .find((column) => column.id === "name")
       .cell({ row: { original: { id: "d", name: "n" } } });
-    expect(folderCell.props.draggable).toBe(false);
+    expect(folderCell.props.draggable).toBe(true);
     expect(folderCell.props.star).toBe(true);
     setLaunchOverrideForTest(null);
   });

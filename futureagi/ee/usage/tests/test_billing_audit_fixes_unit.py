@@ -299,6 +299,9 @@ def test_refill_monthly_rollover_preserves_six_decimal_micro_precision(monkeypat
         save=MagicMock(),
     )
     mock_grant_mgr = MagicMock()
+    mock_grant_mgr.filter.return_value.values_list.return_value.first.return_value = (
+        None
+    )
     mock_grant_mgr.select_for_update.return_value.get.return_value = locked
     monkeypatch.setattr(scoped_credits.ScopedCreditGrant, "objects", mock_grant_mgr)
 

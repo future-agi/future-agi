@@ -26,7 +26,11 @@ from .alk_idempotency import ALKSimulateIdempotency
 from .ask import SimulateAsk
 from .call_log_entry import CallLogEntry
 from .chat_message import ChatMessageModel
-from .chat_simulator import ChatSimulatorAssistant, ChatSimulatorSession
+from .chat_simulator import (
+    ChatSimulatorAssistant,
+    ChatSimulatorSession,
+    SDKPromptChatSend,
+)
 from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
@@ -37,6 +41,7 @@ from .evidence_import import (
     EvidenceReproduceRun,
     HarnessScenarioLabel,
 )
+from .harness_authoring_meter import HarnessAuthoringKey, HarnessAuthoringRequest
 from .harness_benchmark import (
     BenchmarkAccessStatus,
     BenchmarkImportStatus,
@@ -44,6 +49,7 @@ from .harness_benchmark import (
     HarnessBenchmarkImport,
     HarnessPrivateBenchmarkListing,
 )
+from .harness_corpus import HarnessCorpusSource
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
@@ -97,14 +103,19 @@ from .hosted_harness import (
     HostedHarnessScenario,
     HostedHarnessSecret,
     HostedHarnessStageOutput,
+    RunStopRecord,
 )
 from .persona import Persona
 from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
+from .rl_catalog import RlCatalogEntry
 from .rl_evaluation import RlEvaluation, RlEvaluationTrial
 from .rl_session import RlSession
 from .rl_training_run import RlTrainingRun
+from .run_calibration import RunVerdictOverride
+from .run_group import SimulationRunGroup, SimulationRunGroupMember
 from .run_policy import SimulationRunPolicy
+from .run_share_link import SimulationRunShareLink
 from .run_test import RunTest
 from .sandbox_slot import SandboxSlot
 from .scenario_graph import NodeType, ScenarioGraph
@@ -189,11 +200,15 @@ __all__ = [
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",
+    "RlCatalogEntry",
     "RlEvaluation",
     "RlEvaluationTrial",
     "RlSession",
     "RlTrainingRun",
+    "SimulationRunGroup",
+    "SimulationRunGroupMember",
     "RunTest",
+    "SimulationRunShareLink",
     "SimulateEvalConfig",
     "SimulateEvalConfigRemovedKeys",
     "TestExecution",
@@ -210,6 +225,7 @@ __all__ = [
     "ChatMessageModel",
     "ChatSimulatorAssistant",
     "ChatSimulatorSession",
+    "SDKPromptChatSend",
     "TrialItemResult",
     "HostedHarnessArtifact",
     "HostedHarnessAttempt",
@@ -228,7 +244,18 @@ __all__ = [
     "HostedHarnessSecret",
     "HostedHarnessScenario",
     "HostedHarnessStageOutput",
+    "RunStopRecord",
     "ReadinessFixRun",
     "SandboxSlot",
     "SimulationRunPolicy",
+    "RunVerdictOverride",
 ]
+
+from .suite_schedule import SuiteSchedule, SuiteScheduleRun  # noqa: E402
+
+__all__ += ["SuiteSchedule", "SuiteScheduleRun"]
+
+from .harness_release import ReleaseVisibility  # noqa: E402
+from .harness_release_publishing import HarnessEnvironmentInstall  # noqa: E402
+
+__all__ += ["ReleaseVisibility", "HarnessEnvironmentInstall"]

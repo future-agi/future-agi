@@ -28,6 +28,7 @@ from agentcc.services.credential_manager import (
     STORED_CREDENTIAL_FIELDS,
     mask_key,
 )
+from agentcc.services.provider_key_hint import strip_key_hint
 from agentcc.services.url_safety import (
     PROVIDER_URL_ERROR,
     ensure_provider_base_url_allowed,
@@ -284,7 +285,7 @@ class TestAgentccProviderCredentialOrganizationIsolation:
         else:
             # A partial or failed listing never replaces the stored catalog,
             # so bundled ids it would hide stay choosable.
-            assert cred.extra_config == {"discovered_models": ["gpt-5"]}
+            assert strip_key_hint(cred.extra_config) == {"discovered_models": ["gpt-5"]}
 
     def test_fetch_models_returns_bad_request_when_saved_credential_cannot_decrypt(
         self, secondary_org_context, secondary_org_client
@@ -571,7 +572,7 @@ class TestAgentccProviderCredentialOrganizationIsolation:
         credential = AgentccProviderCredential.no_workspace_objects.get(
             organization=org_b, provider_name="perplexity", deleted=False
         )
-        assert credential.extra_config == {"api_path_prefix": ""}
+        assert strip_key_hint(credential.extra_config) == {"api_path_prefix": ""}
 
         read_response = secondary_org_client.get(
             f"/agentcc/provider-credentials/{credential.id}/"
@@ -596,7 +597,7 @@ class TestAgentccProviderCredentialOrganizationIsolation:
 
         assert update_response.status_code == 200, update_response.json()
         credential.refresh_from_db()
-        assert credential.extra_config == {"api_path_prefix": "/v1"}
+        assert strip_key_hint(credential.extra_config) == {"api_path_prefix": "/v1"}
 
 
 @pytest.mark.parametrize(
@@ -1777,7 +1778,7 @@ class TestUpdateNeedsAKeyToChangeTheDestination:
         assert "Re-enter the API key" in response.json()["message"]
         push.assert_not_called()
         self._assert_unchanged(cred, saved)
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
 
     def test_dropping_a_saved_path_prefix_without_a_key_is_refused(
         self, secondary_org_context, secondary_org_client, push
@@ -1793,7 +1794,7 @@ class TestUpdateNeedsAKeyToChangeTheDestination:
         assert response.status_code == 400, response.json()
         push.assert_not_called()
         self._assert_unchanged(cred, saved)
-        assert cred.extra_config == {"api_path_prefix": "/openai/v1"}
+        assert strip_key_hint(cred.extra_config) == {"api_path_prefix": "/openai/v1"}
 
     @pytest.mark.parametrize(
         "extra_config",
@@ -1820,7 +1821,7 @@ class TestUpdateNeedsAKeyToChangeTheDestination:
         assert response.status_code == 200, response.json()
         push.assert_called_once()
         cred.refresh_from_db()
-        assert cred.extra_config == extra_config
+        assert strip_key_hint(cred.extra_config) == extra_config
         assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == {
             "api_key": self.NEW_KEY
         }
@@ -1854,7 +1855,7 @@ class TestUpdateNeedsAKeyToChangeTheDestination:
         assert response.status_code == 200, response.json()
         push.assert_called_once()
         cred.refresh_from_db()
-        assert cred.extra_config == sent_extra
+        assert strip_key_hint(cred.extra_config) == sent_extra
         assert cred.models_list == ["model-b"]
         assert bytes(cred.encrypted_credentials) == saved
 
@@ -2289,7 +2290,7 @@ class TestUpdateProviderNeedsAKeyToChangeTheDestination:
         assert "Re-enter the API key" in response.json()["message"]
         push.assert_not_called()
         self._assert_unchanged(cred, saved)
-        assert cred.extra_config == saved_extra
+        assert strip_key_hint(cred.extra_config) == saved_extra
 
     @pytest.mark.parametrize(
         "change",
@@ -2306,7 +2307,7 @@ class TestUpdateProviderNeedsAKeyToChangeTheDestination:
         assert response.status_code == 200, response.json()
         push.assert_called_once()
         cred.refresh_from_db()
-        assert cred.extra_config == change
+        assert strip_key_hint(cred.extra_config) == change
         assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == {
             "api_key": self.NEW_KEY
         }
@@ -2335,7 +2336,7 @@ class TestUpdateProviderNeedsAKeyToChangeTheDestination:
         assert response.status_code == 200, response.json()
         push.assert_called_once()
         cred.refresh_from_db()
-        assert cred.extra_config == change
+        assert strip_key_hint(cred.extra_config) == change
         assert cred.models_list == ["model-b"]
         assert bytes(cred.encrypted_credentials) == saved
 
@@ -3002,7 +3003,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         assert "extra_config cannot hold" in str(response.json())
         pushes["direct"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == {
             "api_key": self.SAVED_KEY
         }
@@ -3056,7 +3057,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         pushes["direct"].assert_called_once()
         cred.refresh_from_db()
         assert cred.display_name == "Renamed"
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert bytes(cred.encrypted_credentials) == saved
 
     def test_patch_counts_a_key_in_extra_config_as_saved(
@@ -3105,7 +3106,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         assert response.status_code == 200, response.json()
         cred.refresh_from_db()
         assert cred.base_url == self.NEW_URL
-        assert cred.extra_config == {"api_path_prefix": "/v1"}
+        assert strip_key_hint(cred.extra_config) == {"api_path_prefix": "/v1"}
 
     def test_update_provider_counts_a_key_in_extra_config_as_saved(
         self, secondary_org_context, secondary_org_client, pushes
@@ -3122,7 +3123,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         pushes["gateway"].assert_not_called()
         cred.refresh_from_db()
         assert cred.base_url == self.SAVED_URL
-        assert cred.extra_config == {"apiKey": self.LEGACY_KEY}
+        assert strip_key_hint(cred.extra_config) == {"apiKey": self.LEGACY_KEY}
 
     @pytest.mark.parametrize(
         ("config", "stored"),
@@ -3143,7 +3144,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         assert response.status_code == 200, response.json()
         pushes["gateway"].assert_called_once()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == stored
 
     def test_update_provider_encrypts_aws_keys_sent_in_camel_case(
@@ -3166,7 +3167,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         cred = AgentccProviderCredential.no_workspace_objects.get(
             organization=org_b, provider_name="bedrock", deleted=False
         )
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == {
             "aws_access_key_id": "synthetic-access-key-0001",
             "aws_secret_access_key": "synthetic-aws-secret-0001",
@@ -3194,7 +3195,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         assert "synthetic" not in response.json()["message"]
         pushes["gateway"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert cred.models_list == ["model-a"]
         assert bytes(cred.encrypted_credentials) == saved
 
@@ -3701,7 +3702,7 @@ class TestProviderSettingsOfTheWrongTypeAreRefused:
 
     def _assert_unchanged(self, cred, saved_bytes):
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert cred.models_list == ["model-a"]
         assert bytes(cred.encrypted_credentials) == saved_bytes
 
@@ -4168,7 +4169,7 @@ class TestEverySaveRouteChecksValuesAlike:
         assert response.status_code == 200, response.json()
         cred.refresh_from_db()
         assert cred.display_name == "Renamed"
-        assert cred.extra_config == {"timeout": "30s", "weight": 2}
+        assert strip_key_hint(cred.extra_config) == {"timeout": "30s", "weight": 2}
 
     # -- a keyless System One endpoint --------------------------------------
 
@@ -4451,7 +4452,7 @@ class TestEverySaveRouteChecksValuesAlike:
         assert "not finite" in str(response.json())
         pushes["direct"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
 
     @pytest.mark.parametrize(
         "config",
@@ -4473,7 +4474,7 @@ class TestEverySaveRouteChecksValuesAlike:
         assert "not finite" in response.json()["message"]
         pushes["gateway"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert cred.models_list == ["model-a"]
 
     # The same as JSON numbers. Python's json reads 1e999 as float inf and the
@@ -4543,7 +4544,7 @@ class TestEverySaveRouteChecksValuesAlike:
         self._assert_refused(response, number)
         pushes["direct"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
 
     @pytest.mark.parametrize("number", RAW_NOT_FINITE)
     def test_update_provider_refuses_a_json_number_that_is_not_finite(
@@ -4563,7 +4564,7 @@ class TestEverySaveRouteChecksValuesAlike:
         )
         pushes["gateway"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert cred.models_list == ["model-a"]
 
     def test_a_finite_number_given_as_text_is_still_saved(
@@ -4578,7 +4579,7 @@ class TestEverySaveRouteChecksValuesAlike:
 
         assert response.status_code == 200, response.json()
         cred.refresh_from_db()
-        assert cred.extra_config == {"weight": "2.5"}
+        assert strip_key_hint(cred.extra_config) == {"weight": "2.5"}
 
     # -- only credential fields in the encrypted credentials ---------------
 
@@ -4942,7 +4943,7 @@ class TestEverySaveRouteChecksValuesAlike:
         assert self.LEGACY_SECRET not in response.content.decode()
         pushes["direct"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == saved_extra
+        assert strip_key_hint(cred.extra_config) == saved_extra
 
     @pytest.mark.parametrize("route", ["create", "update", "rotate"])
     def test_every_route_refuses_a_nul_character(
@@ -4999,3 +5000,150 @@ class TestEverySaveRouteChecksValuesAlike:
         assert self.LEGACY_SECRET not in response.content.decode()
         assert self.LEGACY_SECRET not in str(view_logger.mock_calls)
         pushes["direct"].assert_not_called()
+
+
+def test_fetch_models_saved_models_only_allows_read_permissions_and_skips_decrypt():
+    """saved_models_only=True only requires IsAuthenticated and never decrypts keys."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    from rest_framework.permissions import IsAuthenticated
+
+    from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
+
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.request = SimpleNamespace(
+        method="POST",
+        data={"provider_name": "openai", "saved_models_only": True},
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    perms = view.get_permissions()
+    assert [type(p) for p in perms] == [IsAuthenticated]
+
+    saved_cred = SimpleNamespace(
+        models_list=["gpt-4o", "gpt-4o-mini"],
+        encrypted_credentials=b"corrupt-ciphertext",
+    )
+    qs = MagicMock()
+    qs.filter.return_value.first.return_value = saved_cred
+    with (
+        patch.object(view, "get_queryset", return_value=qs),
+        patch(
+            "agentcc.views.provider_credential.CredentialManager.decrypt",
+            side_effect=AssertionError("decrypt must not run for saved_models_only"),
+        ),
+    ):
+        response = view.fetch_models(view.request)
+
+    assert response.status_code == 200
+    assert response.data["result"]["models"] == ["gpt-4o", "gpt-4o-mini"]
+
+
+def test_fetch_models_live_discovery_keeps_write_permission_and_support_refusal():
+    """Live model discovery still requires Member+ write permission and refuses support."""
+    from types import SimpleNamespace
+
+    from rest_framework.permissions import IsAuthenticated
+
+    from accounts.permissions import RefusesSupportSession
+    from agentcc.permissions import IsOrganizationMemberOrAbove
+    from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
+
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.request = SimpleNamespace(
+        method="POST",
+        data={"provider_name": "openai"},
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    perm_types = [type(p) for p in view.get_permissions()]
+    assert IsAuthenticated in perm_types
+    assert IsOrganizationMemberOrAbove in perm_types
+    assert RefusesSupportSession in perm_types
+
+
+def test_fetch_models_inline_api_key_without_provider_name_skips_saved_lookup():
+    """Inline api_key live discovery runs cleanly with cred=None (no UnboundLocalError)."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
+
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.request = SimpleNamespace(
+        method="POST",
+        data={
+            "api_key": "sk-inline-test",
+            "base_url": "https://api.openai.com/v1",
+            "api_format": "openai",
+        },
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    with (
+        patch.object(
+            view,
+            "get_queryset",
+            side_effect=AssertionError(
+                "inline api_key without provider_name must not query saved creds"
+            ),
+        ),
+        patch(
+            "agentcc.views.provider_credential.CredentialManager.decrypt",
+            side_effect=AssertionError(
+                "decrypt must not run without a saved credential"
+            ),
+        ),
+        patch.object(
+            view,
+            "_fetch_models_from_provider",
+            return_value=["gpt-4o"],
+        ) as mock_fetch,
+    ):
+        response = view.fetch_models(view.request)
+
+    assert response.status_code == 200
+    assert response.data["result"]["models"] == ["gpt-4o"]
+    mock_fetch.assert_called_once()
+
+
+def test_fetch_models_string_false_saved_models_only_is_not_treated_as_true():
+    """Only boolean True opts into saved_models_only read mode in both permission and action."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from accounts.permissions import RefusesSupportSession
+    from agentcc.permissions import IsOrganizationMemberOrAbove
+    from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
+
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.request = SimpleNamespace(
+        method="POST",
+        data={
+            "api_key": "sk-inline-test",
+            "base_url": "https://api.openai.com/v1",
+            "api_format": "openai",
+            "saved_models_only": "false",
+        },
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    perm_types = [type(p) for p in view.get_permissions()]
+    assert IsOrganizationMemberOrAbove in perm_types
+    assert RefusesSupportSession in perm_types
+
+    with patch.object(
+        view,
+        "_fetch_models_from_provider",
+        return_value=["gpt-4o-mini"],
+    ) as mock_fetch:
+        response = view.fetch_models(view.request)
+
+    assert response.status_code == 200
+    assert response.data["result"]["models"] == ["gpt-4o-mini"]
+    mock_fetch.assert_called_once()

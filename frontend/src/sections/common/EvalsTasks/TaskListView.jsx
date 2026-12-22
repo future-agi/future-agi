@@ -27,6 +27,7 @@ import DeleteConfirmation from "./DeleteConfirmation";
 import { QUERY_FAILED_RETRY_MESSAGE } from "src/utils/queryReadState";
 import { readEvalTaskListPage } from "./task_list_read";
 import { isResumableTaskStatus } from "./task_status";
+import { useResumeEvalTask } from "./useResumeEvalTask";
 import { compactSamplingLabel } from "src/sections/tasks/components/simpleSamplingPolicy";
 
 const POLL_INTERVAL_MS = 5000;
@@ -63,7 +64,7 @@ const StatusBadge = ({ status }) => {
       status={status}
       label={_.capitalize(status)}
       role={config.role}
-      icon={<Iconify icon={config.icon} width={14} />}
+      icon={<Iconify icon={config.icon} width={13} />}
     />
   );
 };
@@ -117,14 +118,14 @@ const HoverChipList = ({ items, label, emptyText }) => {
         <Typography
           variant="caption"
           noWrap
-          sx={{ color: "text.primary", fontSize: "12px", fontWeight: 500 }}
+          sx={{ color: "text.primary", fontSize: "11px", fontWeight: 500 }}
         >
           {firstItem}
         </Typography>
         {remaining > 0 && (
           <Typography
             variant="caption"
-            sx={{ color: "text.tertiary", fontSize: "12px", pl: 0.5 }}
+            sx={{ color: "text.tertiary", fontSize: "11px", pl: 0.5 }}
           >
             +{remaining} other{remaining > 1 ? "s" : ""}
           </Typography>
@@ -169,7 +170,7 @@ const HoverChipList = ({ items, label, emptyText }) => {
                 key={idx}
                 variant="caption"
                 noWrap
-                sx={{ color: "text.primary", fontSize: "12px" }}
+                sx={{ color: "text.primary", fontSize: "11px" }}
               >
                 {text}
               </Typography>
@@ -451,10 +452,7 @@ const TaskListView = ({
     onSettled: () => refetch(),
   });
 
-  const { mutate: resumeTask } = useMutation({
-    mutationFn: (taskId) =>
-      axios.post(endpoints.project.resumeEvalTask(taskId), {}),
-    meta: { errorHandled: true },
+  const { mutate: resumeTask } = useResumeEvalTask({
     // pending (not running): resume re-queues, so the badge moves forward only.
     onMutate: (taskId) => optimisticRowStatus(taskId, "pending"),
     onError: (_e, _v, ctx) => {
@@ -526,7 +524,7 @@ const TaskListView = ({
         header: "Project",
         size: 150,
         cell: ({ getValue }) => (
-          <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+          <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
             {getValue() || "—"}
           </Typography>
         ),
@@ -556,7 +554,7 @@ const TaskListView = ({
         header: "Sampling",
         size: 150,
         cell: ({ getValue, row }) => (
-          <Typography variant="body2" sx={{ fontSize: "12px" }}>
+          <Typography variant="body2" sx={{ fontSize: "11px" }}>
             {compactSamplingLabel(row.original.sampling_policy, getValue())}
           </Typography>
         ),
@@ -570,7 +568,15 @@ const TaskListView = ({
           const status = getValue()?.toLowerCase();
           return (
             <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-              <StatusBadge status={status} />
+              {status === "failed" && row.original.failure_reason ? (
+                <Tooltip title={row.original.failure_reason} describeChild>
+                  <span tabIndex={0}>
+                    <StatusBadge status={status} />
+                  </span>
+                </Tooltip>
+              ) : (
+                <StatusBadge status={status} />
+              )}
               {status === "running" && (
                 <Tooltip
                   title={
@@ -591,7 +597,7 @@ const TaskListView = ({
                     >
                       <Iconify
                         icon="solar:pause-circle-linear"
-                        width={16}
+                        width={14}
                         sx={{
                           color: canManageTasks
                             ? "text.secondary"
@@ -622,7 +628,7 @@ const TaskListView = ({
                     >
                       <Iconify
                         icon="solar:play-circle-linear"
-                        width={16}
+                        width={14}
                         sx={{
                           color: canManageTasks
                             ? "text.secondary"
@@ -647,7 +653,7 @@ const TaskListView = ({
           if (!val) return null;
           try {
             return (
-              <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
                 {formatDistanceToNow(new Date(val), { addSuffix: true })}
               </Typography>
             );
@@ -671,7 +677,7 @@ const TaskListView = ({
             );
           try {
             return (
-              <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
                 {formatDistanceToNow(new Date(val), { addSuffix: true })}
               </Typography>
             );
@@ -743,7 +749,7 @@ const TaskListView = ({
                 variant="outlined"
                 color="error"
                 startIcon={
-                  <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                  <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                 }
                 onClick={() => setDeleteTarget(selectedItems.map((item) => item.id))}
                 disabled={
@@ -767,7 +773,7 @@ const TaskListView = ({
             <Button
               variant="contained"
               color="primary"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={onCreateTask}
               disabled={
                 !RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][
@@ -826,7 +832,7 @@ const TaskListView = ({
                 variant="contained"
                 color="primary"
                 size="small"
-                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={onCreateTask}
                 disabled={!canCreateTask}
               >
@@ -840,7 +846,7 @@ const TaskListView = ({
                 variant="outlined"
                 color="primary"
                 size="small"
-                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 disabled
               >
                 Create task

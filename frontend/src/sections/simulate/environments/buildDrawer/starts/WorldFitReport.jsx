@@ -157,7 +157,7 @@ function GroupIcon({ group, count }) {
         flexShrink: 0,
       }}
     >
-      <Iconify icon={GROUP[group].icon} width={18} />
+      <Iconify icon={GROUP[group].icon} width={16} />
     </Box>
   );
 }
@@ -243,7 +243,7 @@ function ToolGroup({
               ? "solar:alt-arrow-up-linear"
               : "solar:alt-arrow-down-linear"
           }
-          width={16}
+          width={14}
           sx={{
             ml: "auto",
             color: empty ? "text.disabled" : "text.secondary",
@@ -328,6 +328,7 @@ export default function WorldFitReport({
   counting = false,
   disabled = false,
   lockedBenchmark = false,
+  conversationOnly = false,
   onPair,
   onOtherWorld,
 }) {
@@ -377,26 +378,30 @@ export default function WorldFitReport({
   const cases = (n) => `${n} ${n === 1 ? "case" : "cases"}`;
   const tasks = (n) => `${n} ${n === 1 ? "task" : "tasks"}`;
 
-  if (lockedBenchmark) {
+  if (lockedBenchmark || conversationOnly) {
     return (
       <Stack spacing={1.5}>
         <Stack direction="row" spacing={1} alignItems="flex-start">
           {counting ? (
             <Typography sx={{ ...T13, color: "text.secondary" }}>
-              Counting tasks for this benchmark…
+              {conversationOnly
+                ? "Checking cases for this endpoint…"
+                : "Counting tasks for this benchmark…"}
             </Typography>
           ) : (
             <>
               <Iconify
                 icon={VERDICT.ready.icon}
-                width={16}
+                width={14}
                 sx={{ color: VERDICT.ready.tone, flexShrink: 0, mt: "2px" }}
               />
               <Typography sx={T13}>
                 <Box component="span" sx={{ fontWeight: 600 }}>
                   {VERDICT.ready.label}
                 </Box>
-                {`: all ${tasks(fit.total)} can be measured with ${agentName}.`}
+                {conversationOnly
+                  ? `: all ${cases(fit.total)} can be measured over HTTP chat with ${agentName}.`
+                  : `: all ${tasks(fit.total)} can be measured with ${agentName}.`}
               </Typography>
             </>
           )}
@@ -404,8 +409,9 @@ export default function WorldFitReport({
         {hasRows && (
           <Box sx={{ pt: 0.5 }}>
             <Typography sx={{ ...T12, color: "text.secondary", mb: 1 }}>
-              Benchmark tools provided by the locked world — matched
-              automatically by name.
+              {conversationOnly
+                ? "World tools in this environment (your HTTP chat agent runs conversationally without tool patching):"
+                : "Benchmark tools provided by the locked world — matched automatically by name."}
             </Typography>
             <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
               {rows.map((row) => (
@@ -441,7 +447,7 @@ export default function WorldFitReport({
           <>
             <Iconify
               icon={VERDICT[verdict].icon}
-              width={16}
+              width={14}
               sx={{ color: VERDICT[verdict].tone, flexShrink: 0, mt: "2px" }}
             />
             <Typography sx={T13}>
@@ -572,7 +578,7 @@ export default function WorldFitReport({
         >
           <Iconify
             icon="solar:info-circle-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.secondary", flexShrink: 0, mt: "1px" }}
           />
           <Typography sx={{ ...T12, color: "text.secondary" }}>
@@ -590,6 +596,7 @@ WorldFitReport.propTypes = {
   counting: PropTypes.bool,
   disabled: PropTypes.bool,
   lockedBenchmark: PropTypes.bool,
+  conversationOnly: PropTypes.bool,
   // (worldTool, agentTool or null): the person pairs a world tool with one of the agent's.
   onPair: PropTypes.func.isRequired,
   onOtherWorld: PropTypes.func,

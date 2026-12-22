@@ -49,6 +49,10 @@ import {
 } from "src/sections/evals/hooks/useEvalVersions";
 import InstructionEditor from "src/sections/evals/components/InstructionEditor";
 import LLMPromptEditor from "src/sections/evals/components/LLMPromptEditor";
+import {
+  judgeModelSupportsParams,
+  pickJudgeModelParams,
+} from "src/sections/evals/utils/judgeModelParams";
 import CodeEvalEditor from "src/sections/evals/components/CodeEvalEditor";
 import OutputTypeConfig from "src/sections/evals/components/OutputTypeConfig";
 import FewShotExamples from "src/sections/evals/components/FewShotExamples";
@@ -67,6 +71,7 @@ import {
 import { withoutInstructions } from "src/sections/common/DecisionJudges/decisionModels";
 import { useCompositeDetail } from "src/sections/evals/hooks/useCompositeEval";
 import { useCompositeChildrenInputs } from "src/sections/evals/hooks/useCompositeChildrenKeys";
+import { usesWeights } from "src/sections/common/EvalTypes/compositeModel";
 import DatasetTestMode from "src/sections/evals/components/DatasetTestMode";
 import TracingTestMode from "src/sections/evals/components/TracingTestMode";
 import SimulationTestMode from "src/sections/evals/components/SimulationTestMode";
@@ -82,6 +87,13 @@ import {
 import TypedEvalBindingConfig from "src/sections/common/EvalTypes/TypedEvalBindingConfig";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
 import CompositeChildParams from "./CompositeChildParams";
+import CodeParamField from "./CodeParamField";
+import { isEvalTemplateReadOnly } from "./evalReadOnly";
+import {
+  applyCompositeWeightChange,
+  commitCompositeWeightBlur,
+  displayCompositeWeightValue,
+} from "./compositeWeightInput";
 import {
   getEvalCode,
   getEvalCodeLanguage,
@@ -91,6 +103,7 @@ import {
   normalizeEvalPickerEval,
 } from "./evalPickerValue";
 import { getEvalBaseName } from "src/sections/common/EvaluationDrawer/common";
+import { readInstanceDescription } from "src/sections/develop-detail/Common/EvaluationConfigure/instanceDescription";
 import {
   canonicalEntries,
   extractVariablesFromMessages,
@@ -102,7 +115,8 @@ import {
   buildCompositeSourceModeProps,
   buildDataInjection,
   contextOptionsForRowType,
-  extractCodeEvaluateParams,
+  mergeCodeFunctionParamsSchema,
+  splitCodeEvaluateParams,
   getSourceModeVariables,
   hasNonEmptyPromptMessage,
   hostContextDefaults,
@@ -338,6 +352,7 @@ const EvalPickerConfigFull = ({
     source,
     sourceId,
     sourceColumns,
+    excludeModels,
     extraColumns,
     sourceRowType,
     sourcePreviewData,
@@ -428,10 +443,19 @@ const EvalPickerConfigFull = ({
   const [knowledgeBaseIds, setKnowledgeBaseIds] = useState([]);
   const [contextOptions, setContextOptions] = useState(["variables_only"]);
   const [errorLocalizerEnabled, setErrorLocalizerEnabled] = useState(false);
+  // Judge model generation parameters (temperature, max_tokens) in backend
+  // snake_case, or null when the user has set none. Null must never reach
+  // the save payload — partial/undefined values would land in run_config
+  // and override the judge's defaults.
+  const [modelParams, setModelParams] = useState(null);
   const errorLocalizerActive =
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   // Name for the UserEvalMetric — defaults to template name, user can customise
   const [evalName, setEvalName] = useState("");
+  // Instance note on UserEvalMetric.config.description. Only dataset bindings
+  // have this field; other hosts keep their config free of a blank key.
+  const showInstanceDescription = source === "dataset";
+  const [evalDescription, setEvalDescription] = useState("");
   // A saved eval can be renamed only where its edit saves through
   // edit_and_run_user_eval, which validates the name and renames the eval's
   // columns with it. Other hosts drop the name on edit or rename the eval
@@ -598,7 +622,8 @@ const EvalPickerConfigFull = ({
     return out;
   }, [sourceMapping, datasetColumns]);
 
-  const functionParamsSchema = getEvalFunctionParamsSchema(normalizedFullEval);
+  const storedFunctionParamsSchema =
+    getEvalFunctionParamsSchema(normalizedFullEval);
   const configParamsDesc = getEvalConfigParamsDesc(normalizedFullEval);
 
   const handleCodeParamChange = useCallback((key, value) => {
@@ -608,7 +633,20 @@ const EvalPickerConfigFull = ({
   // Derived
   const evalType =
     normalizedFullEval?.evalType || normalizedEvalData?.evalType || "llm";
+  // The evaluator the template runs. Empty when unknown.
+  const evalTypeId = normalizedFullEval?.config?.evalTypeId || "";
   const isSystemEval = normalizedFullEval?.owner === "system";
+  // User code evals: static params come from the live signature (what the
+  // backend stores on save), so a renamed or removed param updates at once.
+  const functionParamsSchema = useMemo(() => {
+    if (evalType === "code" && !isSystemEval) {
+      const split = splitCodeEvaluateParams(code, codeLanguage);
+      if (split.parsed) {
+        return mergeCodeFunctionParamsSchema(split, storedFunctionParamsSchema);
+      }
+    }
+    return storedFunctionParamsSchema;
+  }, [evalType, isSystemEval, code, codeLanguage, storedFunctionParamsSchema]);
   const isComposite =
     (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
     "composite";
@@ -741,7 +779,17 @@ const EvalPickerConfigFull = ({
     childInputs.retry?.();
   };
   const [compositeChildWeights, setCompositeChildWeights] = useState({});
+  const [compositeWeightDrafts, setCompositeWeightDrafts] = useState({});
   const [compositeReady, setCompositeReady] = useState(false);
+  const hydrateCompositeWeights = useCallback((children) => {
+    if (!Array.isArray(children)) return;
+    const weights = {};
+    children.forEach((c) => {
+      if (c?.child_id != null) weights[c.child_id] = c.weight ?? 1;
+    });
+    setCompositeChildWeights(weights);
+    setCompositeWeightDrafts({});
+  }, []);
   const compositePopulatedRef = useRef(false);
   useEffect(() => {
     if (!isComposite) return;
@@ -774,7 +822,13 @@ const EvalPickerConfigFull = ({
   //   - User evals:   full editing, BUT the output_type category is also locked
   //                   (you can't switch pass_fail → scoring after template creation
   //                   — that's a versioning concern). Scoring settings still editable.
-  const isInstructionsReadOnly = isSystemEval;
+  const isTemplateReadOnly = isEvalTemplateReadOnly(
+    normalizedFullEval,
+    normalizedEvalData,
+    fullEval,
+    evalData,
+  );
+  const isInstructionsReadOnly = isTemplateReadOnly;
   const isOutputTypeCategoryLocked = true; // locked for both system and user
   const currentVersion =
     normalizedFullEval?.currentVersion ||
@@ -908,9 +962,18 @@ const EvalPickerConfigFull = ({
       // so adding / renaming a param immediately surfaces a mapping row.
       // Fall back to saved mapping + template required_keys when the code
       // can't be parsed (non-python language, no `def evaluate`).
-      const liveParams = extractCodeEvaluateParams(code, codeLanguage);
-      if (liveParams.length > 0) {
-        return [...new Set([...liveParams, ...requiredKeys])];
+      // Static params (a literal default such as `max_words=100`) are set in
+      // Parameters; every other named param is a mapping row.
+      const { mappingVars, configParams } = splitCodeEvaluateParams(
+        code,
+        codeLanguage,
+      );
+      const rowKeys = requiredKeys.filter((k) => !configParams.includes(k));
+      if (mappingVars.length > 0) {
+        return [...new Set([...mappingVars, ...rowKeys])];
+      }
+      if (configParams.length > 0) {
+        return [...new Set(rowKeys)];
       }
       return [...new Set([...savedStdvars, ...requiredKeys])];
     }
@@ -977,6 +1040,16 @@ const EvalPickerConfigFull = ({
       ([key]) => !variableSet.has(key),
     );
   }, [functionParamsSchema, variables]);
+
+  // Send only params the schema still declares: a value left from a renamed
+  // or removed param would fail the backend's unknown-params check.
+  const sendableCodeParams = useMemo(() => {
+    const declared = Object.keys(functionParamsSchema || {});
+    if (declared.length === 0) return codeParams;
+    return Object.fromEntries(
+      Object.entries(codeParams || {}).filter(([k]) => declared.includes(k)),
+    );
+  }, [codeParams, functionParamsSchema]);
 
   const compositeSourceModeProps = useMemo(
     () =>
@@ -1184,7 +1257,15 @@ const EvalPickerConfigFull = ({
       ),
     );
 
+    if (versionSelectionChanged) hydrateCompositeWeights(config.children);
+
     if (isEditMode) setEvalName(evalData?.name || fullEval?.name || "");
+    setEvalDescription(
+      isEditMode && showInstanceDescription
+        ? readInstanceDescription(evalData) ||
+            readInstanceDescription(normalizedEvalData)
+        : "",
+    );
     setIsDirty(false);
     setDataReady(true);
     setHydratedVersionId(selectedVersionId);
@@ -1202,11 +1283,13 @@ const EvalPickerConfigFull = ({
     normalizedFullEval,
     normalizedEvalData,
     isEditMode,
+    showInstanceDescription,
     evalData,
     versionSelectionChanged,
     loadedVersion,
     defaultVersion,
     runsDefaultVersion,
+    hydrateCompositeWeights,
   ]);
 
   // ── Populate from eval detail (same logic as EvalDetailPage) ──
@@ -1272,6 +1355,18 @@ const EvalPickerConfigFull = ({
           evalData?.multi_choice ??
           evalData?.multiChoice,
         params: rawRunConfig.params ?? evalData?.params,
+        // rawRunConfig can be the backend's filtered run_config view
+        // (build_run_config_view), which strips keys it doesn't know —
+        // model_params included. The drawer's edit flow spreads the RAW
+        // config.run_config blob flat into evalData.config, so fall through
+        // to it the same way `messages` does below.
+        model_params:
+          rawRunConfig.model_params ??
+          rawRunConfig.modelParams ??
+          evalData?.config?.model_params ??
+          evalData?.config?.modelParams ??
+          evalData?.model_params ??
+          evalData?.modelParams,
         jev_mapping:
           rawRunConfig.jev_mapping ??
           rawRunConfig.jevMapping ??
@@ -1480,6 +1575,9 @@ const EvalPickerConfigFull = ({
           ? bindingErrorLocalizerOf(evalData, localizationDefault)
           : localizationDefault,
       );
+      // Saved judge model params (edit flow). Only honored numeric keys are
+      // kept; legacy/corrupt values and `{}` hydrate as "no override".
+      setModelParams(pickJudgeModelParams(config.model_params));
 
       // Edit mode: keep the saved name. Create mode: generate a unique name
       // from the template base name + source slug + date/time, e.g.
@@ -1507,6 +1605,12 @@ const EvalPickerConfigFull = ({
           [truncatedBase, sourceSlug, stamp].filter(Boolean).join("_"),
         );
       }
+      setEvalDescription(
+        isEditMode && showInstanceDescription
+          ? readInstanceDescription(evalData) ||
+              readInstanceDescription(normalizedEvalData)
+          : "",
+      );
 
       initialLoadDone.current = true;
       setDataReady(true);
@@ -1604,6 +1708,14 @@ const EvalPickerConfigFull = ({
   ]);
 
   // Build the prospective save once, before both the button and its handler.
+  const judgeParams = useMemo(
+    () =>
+      !isComposite && evalType === "llm" && judgeModelSupportsParams(model)
+        ? pickJudgeModelParams(modelParams)
+        : null,
+    [isComposite, evalType, model, modelParams],
+  );
+
   const draftSelection = useMemo(() => {
     const dataInjection = buildDataInjection(sentContextOptions);
     const tools = build_tools_payload(connectorIds);
@@ -1680,9 +1792,11 @@ const EvalPickerConfigFull = ({
                   : selectedVersionId,
             }
           : {}),
+        isDirty,
         data_injection: dataInjection,
         error_localizer_enabled: errorLocalizerActive,
         composite_weight_overrides: compositeChildWeights,
+        ...(showInstanceDescription ? { description: evalDescription } : {}),
       };
     }
 
@@ -1718,6 +1832,7 @@ const EvalPickerConfigFull = ({
       },
       ...decision.payload,
       versionId: selectedVersionId,
+      isDirty,
       ...(selectedVersionId
         ? {
             pinned_version_id:
@@ -1736,10 +1851,14 @@ const EvalPickerConfigFull = ({
       // UserEvalMetric.config.params and future runs can read them via
       // kwargs. Empty object is fine — backend treats it the same as
       // "no static params" (eval body then reads kwargs.get(...) → None).
-      params: evalType === "code" ? codeParams : {},
+      params: evalType === "code" ? sendableCodeParams : {},
       // Runtime overrides — these become config.run_config on the backend.
       agent_mode: agentMode,
       check_internet: useInternet,
+      // Judge model generation params (LLM-as-a-judge on a provider model
+      // only). Emitted only when values were applied, so an untouched picker
+      // adds no key and a built-in/decision judge never carries one.
+      ...(judgeParams ? { model_params: judgeParams } : {}),
       summary:
         summaryType === "custom"
           ? { type: "custom", custom: "" }
@@ -1748,13 +1867,17 @@ const EvalPickerConfigFull = ({
       knowledge_bases: knowledgeBaseIds,
       data_injection: dataInjection,
       error_localizer_enabled: errorLocalizerActive,
+      ...(showInstanceDescription ? { description: evalDescription } : {}),
     };
   }, [
+    judgeParams,
     templateId,
     fullEval,
     selectedBaseConfig,
     evalData,
     evalName,
+    evalDescription,
+    showInstanceDescription,
     isEditMode,
     model,
     sourceMapping,
@@ -1773,7 +1896,7 @@ const EvalPickerConfigFull = ({
     allowNa,
     isSystemEval,
     versions,
-    codeParams,
+    sendableCodeParams,
     agentMode,
     useInternet,
     summaryType,
@@ -1788,6 +1911,7 @@ const EvalPickerConfigFull = ({
     decision.active,
     decision.payload,
     decisionRunConfig,
+    isDirty,
   ]);
 
   const draftBinding = useMemo(
@@ -2133,10 +2257,17 @@ const EvalPickerConfigFull = ({
             : ["variables_only"],
         );
         setUseInternet(config.check_internet ?? false);
+        hydrateCompositeWeights(config.children);
         setIsDirty(false);
       }
     },
-    [versions, fullEval, normalizedFullEval, normalizedEvalData],
+    [
+      versions,
+      fullEval,
+      normalizedFullEval,
+      normalizedEvalData,
+      hydrateCompositeWeights,
+    ],
   );
 
   // ── Save as new version (user evals only) ──
@@ -2363,7 +2494,7 @@ const EvalPickerConfigFull = ({
       >
         <Iconify
           icon="solar:danger-circle-linear"
-          width={40}
+          width={36}
           sx={{ color: "text.disabled" }}
         />
         <Typography role="alert" variant="body2" color="text.secondary">
@@ -2391,7 +2522,7 @@ const EvalPickerConfigFull = ({
           size="small"
           variant="outlined"
           onClick={onBack}
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
         >
           Back to list
         </Button>
@@ -2486,7 +2617,7 @@ const EvalPickerConfigFull = ({
           })}
         >
           <IconButton size="small" onClick={onBack} sx={{ p: 0.5 }}>
-            <Iconify icon="solar:arrow-left-linear" width={20} />
+            <Iconify icon="solar:arrow-left-linear" width={18} />
           </IconButton>
           <Typography variant="subtitle1" fontWeight={600} noWrap>
             {fullEval?.name || evalData?.name}
@@ -2542,7 +2673,7 @@ const EvalPickerConfigFull = ({
                 Boolean(decision.blockedReason)
               }
               onClick={handleSaveVersion}
-              startIcon={<Iconify icon="solar:diskette-bold" width={14} />}
+              startIcon={<Iconify icon="solar:diskette-bold" width={13} />}
             >
               Save version
             </LoadingButton>
@@ -2584,7 +2715,7 @@ const EvalPickerConfigFull = ({
                     "aria-label": "Saved eval version",
                     "data-testid": "eval-picker-version-select",
                   }}
-                  sx={{ fontSize: "12px", minWidth: 130, height: 30 }}
+                  sx={{ fontSize: "11px", minWidth: 130, height: 30 }}
                 >
                   <MenuItem value="">Default version</MenuItem>
                   {/* A stored latest pin is shown as it is; it is not offered. */}
@@ -2627,7 +2758,7 @@ const EvalPickerConfigFull = ({
                 value=""
                 disabled
                 displayEmpty
-                sx={{ fontSize: "12px", minWidth: 130, height: 30 }}
+                sx={{ fontSize: "11px", minWidth: 130, height: 30 }}
               >
                 <MenuItem value="">Current settings</MenuItem>
               </Select>
@@ -2638,7 +2769,7 @@ const EvalPickerConfigFull = ({
           )}
           {showClose && (
             <IconButton onClick={onClose} size="small" sx={{ p: 0.5 }}>
-              <Iconify icon="solar:close-linear" width={16} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           )}
         </Box>
@@ -2673,10 +2804,31 @@ const EvalPickerConfigFull = ({
                 ? "Name can't be longer than 50 characters"
                 : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
           }
-          FormHelperTextProps={{ sx: { fontSize: "12px", mt: 0.25, mx: 0 } }}
-          sx={{ "& .MuiInputBase-root": { fontSize: "12px", height: 32 } }}
+          FormHelperTextProps={{ sx: { fontSize: "11px", mt: 0.25, mx: 0 } }}
+          sx={{ "& .MuiInputBase-root": { fontSize: "11px", height: 32 } }}
         />
       </Box>
+
+      {showInstanceDescription && (
+        <Box sx={{ pb: 1.5, flexShrink: 0 }}>
+          <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+            Description
+          </Typography>
+          <TextField
+            fullWidth
+            size="small"
+            multiline
+            minRows={3}
+            placeholder="Describe this evaluation (optional)"
+            value={evalDescription}
+            onChange={(e) => {
+              setEvalDescription(e.target.value);
+              setIsDirty(true);
+            }}
+            helperText="Optional. Saved with this evaluation."
+          />
+        </Box>
+      )}
 
       <Divider />
 
@@ -2756,7 +2908,7 @@ const EvalPickerConfigFull = ({
                     >
                       Aggregation
                     </Typography>
-                    <Typography variant="body2" sx={{ fontSize: "12px" }}>
+                    <Typography variant="body2" sx={{ fontSize: "11px" }}>
                       {(
                         compositeDetail?.aggregation_function ||
                         fullEval?.aggregation_function ||
@@ -2768,7 +2920,7 @@ const EvalPickerConfigFull = ({
                     </Typography>
                   </Box>
 
-                  {/* Children with editable weights */}
+                  {/* Children (with editable weights only when aggregation uses weights) */}
                   <Box>
                     <Typography
                       variant="caption"
@@ -2807,7 +2959,7 @@ const EvalPickerConfigFull = ({
                                 variant="body2"
                                 fontWeight={600}
                                 noWrap
-                                sx={{ fontSize: "12px" }}
+                                sx={{ fontSize: "11px" }}
                               >
                                 #{i + 1} {child.child_name}
                               </Typography>
@@ -2818,50 +2970,75 @@ const EvalPickerConfigFull = ({
                                 {child.eval_type || "llm"}
                               </Typography>
                             </Box>
-                            <Box
-                              sx={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 0.5,
-                                flexShrink: 0,
-                              }}
-                            >
-                              <Typography
-                                variant="caption"
-                                color="text.secondary"
-                                sx={{ fontSize: "12px" }}
-                              >
-                                Weight
-                              </Typography>
-                              <input
-                                type="number"
-                                min="0"
-                                step="0.1"
-                                value={
-                                  compositeChildWeights[child.child_id] ??
-                                  child.weight ??
-                                  1
-                                }
-                                onChange={(e) => {
-                                  const v = parseFloat(e.target.value) || 0;
-                                  setCompositeChildWeights((prev) => ({
-                                    ...prev,
-                                    [child.child_id]: v,
-                                  }));
-                                  setIsDirty(true);
-                                }}
-                                style={{
-                                  width: 50,
-                                  padding: "2px 6px",
-                                  fontSize: "12px",
-                                  borderRadius: 4,
-                                  border: "1px solid var(--border-default)",
-                                  background: "transparent",
-                                  color: "inherit",
-                                  textAlign: "center",
-                                }}
-                              />
-                            </Box>
+                            {(compositeDetail?.aggregation_enabled ??
+                              fullEval?.aggregation_enabled) !== false &&
+                              usesWeights(
+                                compositeDetail?.aggregation_function ||
+                                  fullEval?.aggregation_function ||
+                                  "weighted_avg",
+                              ) && (
+                                <Box
+                                  sx={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 0.5,
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  <Typography
+                                    variant="caption"
+                                    color="text.secondary"
+                                    sx={{ fontSize: "11px" }}
+                                  >
+                                    Weight
+                                  </Typography>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.1"
+                                    aria-label={`Weight for ${child.child_name}`}
+                                    value={displayCompositeWeightValue(
+                                      compositeWeightDrafts,
+                                      compositeChildWeights,
+                                      child.child_id,
+                                      child.weight ?? 1,
+                                    )}
+                                    onChange={(e) => {
+                                      const next = applyCompositeWeightChange(
+                                        compositeWeightDrafts,
+                                        compositeChildWeights,
+                                        child.child_id,
+                                        e.target.value,
+                                      );
+                                      setCompositeWeightDrafts(next.drafts);
+                                      if (next.changed) {
+                                        setCompositeChildWeights(next.weights);
+                                        setIsDirty(true);
+                                      }
+                                    }}
+                                    onBlur={() => {
+                                      const next = commitCompositeWeightBlur(
+                                        compositeWeightDrafts,
+                                        compositeChildWeights,
+                                        child.child_id,
+                                        child.weight ?? 1,
+                                      );
+                                      setCompositeWeightDrafts(next.drafts);
+                                      setCompositeChildWeights(next.weights);
+                                    }}
+                                    style={{
+                                      width: 50,
+                                      padding: "2px 6px",
+                                      fontSize: "11px",
+                                      borderRadius: 4,
+                                      border: "1px solid var(--border-default)",
+                                      background: "transparent",
+                                      color: "inherit",
+                                      textAlign: "center",
+                                    }}
+                                  />
+                                </Box>
+                              )}
                           </Box>
                           <CompositeChildParams params={child.config?.params} />
                         </Box>
@@ -2889,12 +3066,12 @@ const EvalPickerConfigFull = ({
                   >
                     <Iconify
                       icon="solar:info-circle-linear"
-                      width={14}
+                      width={13}
                       sx={{ flexShrink: 0 }}
                     />
                     <Typography
                       variant="caption"
-                      sx={{ fontSize: "12px", lineHeight: 1.4 }}
+                      sx={{ fontSize: "11px", lineHeight: 1.4 }}
                     >
                       Built-in evaluation: prompt is pre-configured and shown
                       for reference only.
@@ -2918,6 +3095,7 @@ const EvalPickerConfigFull = ({
                   openModelMenuSignal={openModelMenuSignal}
                   outputType={normalizeDecisionOutput(outputType)}
                   choiceCount={Object.keys(choiceScores || {}).length}
+                  excludeModels={excludeModels}
                   key={`agent-${templateId}-${promptResetCount}`}
                   value={instructions}
                   onChange={(v) => {
@@ -2980,6 +3158,7 @@ const EvalPickerConfigFull = ({
                     openModelMenuSignal={openModelMenuSignal}
                     outputType={normalizeDecisionOutput(outputType)}
                     choiceCount={Object.keys(choiceScores || {}).length}
+                    excludeModels={excludeModels}
                     key={`llm-${templateId}-${promptResetCount}`}
                     messages={messages}
                     onMessagesChange={(msgs) => {
@@ -2996,6 +3175,11 @@ const EvalPickerConfigFull = ({
                     model={model}
                     onModelChange={(v) => {
                       setModel(v);
+                      setIsDirty(true);
+                    }}
+                    modelParams={modelParams}
+                    onModelParamsChange={(v) => {
+                      setModelParams(v);
                       setIsDirty(true);
                     }}
                     datasetColumns={datasetColumns}
@@ -3036,6 +3220,7 @@ const EvalPickerConfigFull = ({
                     setIsDirty(true);
                   }}
                   datasetColumns={datasetColumns}
+                  disabled={isTemplateReadOnly}
                 />
               )}
 
@@ -3242,7 +3427,7 @@ const EvalPickerConfigFull = ({
                 <Typography
                   variant="body2"
                   fontWeight={600}
-                  sx={{ fontSize: "12px" }}
+                  sx={{ fontSize: "11px" }}
                 >
                   {source === "composite"
                     ? "Test Playground"
@@ -3282,7 +3467,7 @@ const EvalPickerConfigFull = ({
                   <Typography
                     variant="caption"
                     color="text.secondary"
-                    sx={{ fontSize: "12px", display: "block", mb: 0.75 }}
+                    sx={{ fontSize: "11px", display: "block", mb: 0.75 }}
                   >
                     Narrow down which{" "}
                     {(ROW_TYPE_LABELS[sourceRowType] || "rows").toLowerCase()}{" "}
@@ -3313,7 +3498,7 @@ const EvalPickerConfigFull = ({
                     // shared-edit(F68): include structured jury inputs in dataset mappings.
                     variables={datasetModeVariables}
                     model={evalType === "code" ? "" : model}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
@@ -3337,7 +3522,7 @@ const EvalPickerConfigFull = ({
                     templateId={templateId}
                     model={evalType === "code" ? "" : model}
                     variables={sourceModeVariables}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
@@ -3346,6 +3531,8 @@ const EvalPickerConfigFull = ({
                     hasDataInjection={hasDataInjection}
                     errorLocalizerEnabled={errorLocalizerActive}
                     initialMapping={evalData?.mapping}
+                    evalType={evalType}
+                    evalTypeId={evalTypeId}
                     {...compositeSourceModeProps}
                   />
                 )}
@@ -3356,7 +3543,7 @@ const EvalPickerConfigFull = ({
                     templateId={templateId}
                     model={evalType === "code" ? "" : model}
                     variables={sourceModeVariables}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
@@ -3388,7 +3575,7 @@ const EvalPickerConfigFull = ({
                     templateId={templateId}
                     model={evalType === "code" ? "" : model}
                     variables={sourceModeVariables}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
@@ -3409,6 +3596,8 @@ const EvalPickerConfigFull = ({
                     onReadinessChange={handleReadinessChange}
                     taskMapping
                     allowCustomFieldPath
+                    evalType={evalType}
+                    evalTypeId={evalTypeId}
                     {...compositeSourceModeProps}
                   />
                 )}
@@ -3419,7 +3608,7 @@ const EvalPickerConfigFull = ({
                     templateId={templateId}
                     variables={variables}
                     model={evalType === "code" ? "" : model}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
@@ -3444,6 +3633,7 @@ const EvalPickerConfigFull = ({
                     evalName={evalName || ""}
                     instructions={evalType === "code" ? "" : instructions}
                     evalType={evalType}
+                    evalTypeId={evalTypeId}
                     isSystemEval={isSystemEval}
                     requiredKeys={variables}
                     showVersions={!(isSystemEval && evalType === "code")}
@@ -3454,7 +3644,7 @@ const EvalPickerConfigFull = ({
                     model={model}
                     functionParamsSchema={functionParamsSchema}
                     configParamsDesc={configParamsDesc}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     runConfig={decisionRunConfig}
                     onCodeParamsChange={setCodeParams}
                   />
@@ -3467,40 +3657,15 @@ const EvalPickerConfigFull = ({
                         Parameters
                       </Typography>
                       {visibleCodeParamEntries.map(([key, schema]) => (
-                        <TextField
+                        <CodeParamField
                           key={key}
-                          fullWidth
-                          size="small"
-                          type={
-                            schema?.type === "integer" ||
-                            schema?.type === "number"
-                              ? "number"
-                              : "text"
-                          }
-                          label={key}
-                          value={codeParams[key] ?? ""}
-                          onChange={(e) => {
-                            // BE's `type: number` schema rejects strings; coerce here.
-                            const raw = e.target.value;
-                            const isNumeric =
-                              schema?.type === "integer" ||
-                              schema?.type === "number";
-                            let next = raw;
-                            if (isNumeric && raw !== "") {
-                              const n = Number(raw);
-                              if (!Number.isNaN(n)) next = n;
-                            }
-                            handleCodeParamChange(key, next);
-                          }}
+                          name={key}
+                          schema={schema}
+                          value={codeParams[key]}
                           helperText={
                             configParamsDesc?.[key] || schema?.description || ""
                           }
-                          placeholder={
-                            schema?.nullable
-                              ? "optional"
-                              : String(schema?.default ?? "")
-                          }
-                          sx={{ mb: 1 }}
+                          onChange={handleCodeParamChange}
                         />
                       ))}
                     </Box>
@@ -3546,7 +3711,7 @@ const EvalPickerConfigFull = ({
           <Typography
             variant="caption"
             color="error.main"
-            sx={{ mr: "auto", fontSize: "12px", maxWidth: 300 }}
+            sx={{ mr: "auto", fontSize: "11px", maxWidth: 300 }}
             noWrap
           >
             {testError}
@@ -3558,13 +3723,13 @@ const EvalPickerConfigFull = ({
           >
             <Iconify
               icon="solar:check-circle-bold"
-              width={16}
+              width={14}
               sx={{ color: "success.main" }}
             />
             <Typography
               variant="caption"
               color="success.main"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Test completed
             </Typography>
@@ -3582,7 +3747,7 @@ const EvalPickerConfigFull = ({
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ mr: "auto", fontSize: "12px" }}
+              sx={{ mr: "auto", fontSize: "11px" }}
             >
               {source === "task" && sourceBlocker
                 ? sourceBlocker
@@ -3594,7 +3759,7 @@ const EvalPickerConfigFull = ({
             variant="caption"
             role="status"
             color="text.secondary"
-            sx={{ fontSize: "12px" }}
+            sx={{ fontSize: "11px" }}
           >
             {schemaBlocker}
             {childInputsFailed && (
@@ -3609,7 +3774,7 @@ const EvalPickerConfigFull = ({
             <Typography
               variant="caption"
               color="warning.main"
-              sx={{ mr: "auto", fontSize: "12px" }}
+              sx={{ mr: "auto", fontSize: "11px" }}
             >
               Unsaved changes
             </Typography>
@@ -3704,7 +3869,7 @@ const EvalPickerConfigFull = ({
                         isTesting ? (
                           <CircularProgress size={14} />
                         ) : (
-                          <Iconify icon="solar:play-circle-linear" width={16} />
+                          <Iconify icon="solar:play-circle-linear" width={14} />
                         )
                       }
                     >

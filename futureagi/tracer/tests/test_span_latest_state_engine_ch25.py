@@ -30,11 +30,12 @@ Two engines, tried in this order:
     throwaway ``test_*`` one, which this module creates and drops.
 
 ``docker``
-    A fresh ``clickhouse/clickhouse-server:25.3-alpine`` container started with
+    A fresh container of the ClickHouse 25.3 image (by digest) started with
     ``--network none``, driven by ``docker exec clickhouse-client``. The image
     is never pulled — when it is not already present there is no engine. It is
     the image ``docker-compose.test.yml`` pins for the test ClickHouse, so on a
-    machine that has brought those services up it is present already.
+    machine that has brought those services up it is present already (under its
+    ``mirror.gcr.io/`` name, which CI pulls it through, or its Docker Hub name).
 
 When neither engine is available the module skips.
 
@@ -59,10 +60,20 @@ import pytest
 from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 
 pytestmark = pytest.mark.integration
 
-DOCKER_IMAGE = "clickhouse/clickhouse-server:25.3-alpine"
+DOCKER_IMAGE = (
+    "clickhouse/clickhouse-server:25.3.14.14-alpine"
+    "@sha256:a4e8cf46e526a06f4f52d22f7fa8d07472b55d3c896d7ca3f159e249be38ae62"
+)
+# The same image as docker-compose.test.yml names it: through Google's Docker
+# Hub mirror, which serves Docker Hub's images under the same path.
+DOCKER_IMAGES = (f"mirror.gcr.io/{DOCKER_IMAGE}", DOCKER_IMAGE)
 DDL_DEVIATIONS = ("storage_policy = 'tiered'", "TTL ... TO VOLUME 'cold'")
 SCHEMA_FILES = ("002_spans_v2.sql", "019_id_remap.sql")
 SCHEMA_DIR = (
@@ -205,20 +216,29 @@ class DockerEngine:
 
     def __init__(self):
         self.container = f"fi-span-engine-{uuid.uuid4().hex[:8]}"
+        self.image = self.local_image()
 
     @staticmethod
-    def available():
-        try:
-            probe = subprocess.run(
-                ["docker", "image", "inspect", DOCKER_IMAGE],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return False
-        # Never pull: a pull is network access, and Docker Hub is denying it.
-        return probe.returncode == 0
+    def local_image():
+        """The first of DOCKER_IMAGES present locally, or None."""
+        for image in DOCKER_IMAGES:
+            try:
+                probe = subprocess.run(
+                    ["docker", "image", "inspect", image],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return None
+            # Never pull: a pull is network access, and Docker Hub is denying it.
+            if probe.returncode == 0:
+                return image
+        return None
+
+    @classmethod
+    def available(cls):
+        return cls.local_image() is not None
 
     def start(self):
         subprocess.run(
@@ -230,7 +250,7 @@ class DockerEngine:
                 "none",
                 "--name",
                 self.container,
-                DOCKER_IMAGE,
+                self.image,
             ],
             capture_output=True,
             text=True,
@@ -253,7 +273,7 @@ class DockerEngine:
             )
             if probe.returncode == 0:
                 return
-        raise EngineError(f"{DOCKER_IMAGE} did not become ready")
+        raise EngineError(f"{self.image} did not become ready")
 
     def execute(self, sql):
         result = subprocess.run(
@@ -380,7 +400,7 @@ def engine():
         return
     pytest.skip(
         "no ClickHouse engine: set FI_LIVE_CH_TESTS=1 for a loopback CH 25.3, "
-        f"or make the {DOCKER_IMAGE} image available locally"
+        f"or make one of the {', '.join(DOCKER_IMAGES)} images available locally"
     )
 
 
@@ -468,6 +488,20 @@ KEYSET = ("three", "trace", PROJECT, "span", "service-a")
 
 
 def statements():
+    """Every statement below, built for a schema without the 040 pointer columns.
+
+    The engine here holds only 002 and 019, so the statements are the ones dev
+    sends before 040 exists. The read state is pinned instead of probed: this
+    runs at import (``STATEMENT_NAMES``), where a probe would reach the live
+    ClickHouse client during collection and bind its structlog proxy before any
+    test's log capture is installed.
+    """
+
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        return _statements()
+
+
+def _statements():
     """Every span statement whose FROM source is a latest-state collapse.
 
     Names match the adversarial verification that found the analyzer rejection,
@@ -663,6 +697,16 @@ def bind(sql, params):
 
 
 STATEMENT_NAMES = sorted(statements())
+
+
+def test_docker_image_is_the_test_compose_pin():
+    """The engine image is the one docker-compose.test.yml pins, so a machine
+    that brought the test services up has it and the module does not skip."""
+    compose = Path(__file__).resolve().parents[2] / "docker-compose.test.yml"
+    digest = DOCKER_IMAGE.split("@", 1)[1]
+    assert f"clickhouse/clickhouse-server:25.3.14.14-alpine@{digest}" in (
+        compose.read_text(encoding="utf-8")
+    )
 
 
 @pytest.mark.parametrize("name", STATEMENT_NAMES)

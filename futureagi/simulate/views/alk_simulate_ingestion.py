@@ -30,7 +30,10 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from accounts.authentication import APIKeyAuthentication
-from simulate.authentication import InternalServiceAuthentication
+from simulate.authentication import (
+    ExecutionSubmitTokenAuthentication,
+    InternalServiceAuthentication,
+)
 from simulate.models import CallExecution, RunTest, SimulatorAgent, TestExecution
 from simulate.models.simulator_agent import run_test_simulator_agent_scope
 from simulate.serializers.alk_simulate_ingestion import (
@@ -65,6 +68,7 @@ from simulate.services.alk_simulate_ingestion import (
     sealed_retry_outcome,
     store_alk_recording,
 )
+from simulate.services.harness_provider import call_usage_response
 from simulate.views.alk_recording_upload_asgi import recording_upload_limit_bytes
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
@@ -73,6 +77,15 @@ from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+
+class _StartRefused(Exception):
+    """Carries the usage refusal out of ``create_alk_sim_test_execution``."""
+
+    def __init__(self, response: Response) -> None:
+        super().__init__("usage_limit")
+        self.response = response
+
 
 _MAX_RECORDING_FIELD_BYTES = 64 * 1024
 _FIELD_LIMIT_MESSAGE = "Recording form fields exceed the size limit."
@@ -153,7 +166,11 @@ class ALKSimulateIngestionViewSet(ViewSet):
     `simulate.services.alk_simulate_ingestion`, and format the response.
     """
 
-    authentication_classes = [InternalServiceAuthentication, APIKeyAuthentication]
+    authentication_classes = [
+        ExecutionSubmitTokenAuthentication,
+        InternalServiceAuthentication,
+        APIKeyAuthentication,
+    ]
     permission_classes = [IsAuthenticated]
 
     def __init__(self, **kwargs):
@@ -189,6 +206,15 @@ class ALKSimulateIngestionViewSet(ViewSet):
             raise Http404 from exc
         execution_organization = test_execution.run_test.organization
         if is_internal_service:
+            scoped_execution_id = getattr(
+                request.user, "scoped_test_execution_id", None
+            )
+            scoped_org_id = getattr(request.user, "scoped_organization_id", None)
+            if scoped_execution_id is not None and (
+                test_execution.id != scoped_execution_id
+                or execution_organization.id != scoped_org_id
+            ):
+                raise Http404
             return test_execution, execution_organization
 
         organization = self._resolve_organization(request)
@@ -220,6 +246,15 @@ class ALKSimulateIngestionViewSet(ViewSet):
         )
         execution_organization = call_execution.test_execution.run_test.organization
         if is_internal_service:
+            scoped_execution_id = getattr(
+                request.user, "scoped_test_execution_id", None
+            )
+            scoped_org_id = getattr(request.user, "scoped_organization_id", None)
+            if scoped_execution_id is not None and (
+                call_execution.test_execution_id != scoped_execution_id
+                or execution_organization.id != scoped_org_id
+            ):
+                raise Http404
             return call_execution, execution_organization
 
         organization = self._resolve_organization(request)
@@ -309,6 +344,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
         responses={
             200: ALKSimulateStartTestExecutionResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            402: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
             409: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
@@ -339,6 +375,15 @@ class ALKSimulateIngestionViewSet(ViewSet):
                     f"Simulator agent {simulator_agent_id} not found"
                 )
 
+        def admit() -> None:
+            # Calls started here are metered at ingest, so refuse a new start up
+            # front once the org's allowance is used up; a replay is not refused.
+            refusal = call_usage_response(
+                run_test, job_id=payload.get("harness_job_id")
+            )
+            if refusal is not None:
+                raise _StartRefused(refusal)
+
         try:
             test_execution = create_alk_sim_test_execution(
                 run_test,
@@ -349,7 +394,10 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 # The caller's own runner records this execution's results.
                 result_sink=SDK_RESULT_SINK,
                 idempotency_key=idempotency_key,
+                admit=admit,
             )
+        except _StartRefused as refused:
+            return refused.response
         except ALKSimulateIdempotencyConflictError as e:
             return Response(
                 build_error_envelope(str(e), status_code=status.HTTP_409_CONFLICT),

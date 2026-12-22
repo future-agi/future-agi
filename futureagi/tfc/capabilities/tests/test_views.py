@@ -89,6 +89,55 @@ def test_capabilities_view_exposes_the_coding_agent_attempts_setting(
     assert CapabilitiesResponseSerializer(data=response.data).is_valid()
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_capabilities_view_exposes_voice_provider_import_from_collector_grants(
+    active_license, monkeypatch, enabled
+):
+    from tfc.capabilities import views
+
+    monkeypatch.setattr(views, "collector_grants_enabled", lambda: enabled)
+    request = APIRequestFactory().get("/api/capabilities/")
+    request.user = SimpleNamespace(is_authenticated=True, is_staff=False)
+
+    response = CapabilitiesView().get(request)
+
+    assert response.status_code == 200
+    assert response.data["voice_provider_import_enabled"] is enabled
+    assert CapabilitiesResponseSerializer(data=response.data).is_valid()
+
+
+@pytest.mark.parametrize(
+    ("location", "setting_value", "expected"),
+    [
+        (DeploymentLocation.SELF_HOSTED, None, False),
+        (DeploymentLocation.SELF_HOSTED, True, True),
+        (DeploymentLocation.SELF_HOSTED, False, False),
+        (DeploymentLocation.CLOUD, None, True),
+        (DeploymentLocation.CLOUD, False, False),
+    ],
+)
+def test_capabilities_view_voice_provider_import_respects_deployment_and_setting(
+    preserve_capability_service, monkeypatch, location, setting_value, expected
+):
+    monkeypatch.delenv("COLLECTOR_SERVICE_GRANTS_ENABLED", raising=False)
+    flavor = (
+        DeploymentFlavor.CLOUD
+        if location == DeploymentLocation.CLOUD
+        else DeploymentFlavor.OSS
+    )
+    service.configure(flavor=flavor, location=location)
+
+    request = APIRequestFactory().get("/api/capabilities/")
+    request.user = SimpleNamespace(is_authenticated=True, is_staff=False)
+
+    with override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=setting_value):
+        response = CapabilitiesView().get(request)
+
+    assert response.status_code == 200
+    assert response.data["voice_provider_import_enabled"] is expected
+    assert CapabilitiesResponseSerializer(data=response.data).is_valid()
+
+
 @override_settings(HARNESS_MAX_EXECUTIONS_PER_RUN=307)
 def test_capabilities_report_deployed_execution_ceiling(active_license):
     request = APIRequestFactory().get("/api/capabilities/")
@@ -122,3 +171,46 @@ def test_self_hosted_routes_expose_status_not_control_plane():
     finally:
         reload(tfc.urls)
         clear_url_caches()
+
+
+def test_simulate_live_view_registered_in_feature_registry_without_simulate_import(
+    active_license,
+):
+    from pathlib import Path
+
+    from tfc.capabilities.registry import FEATURE_REGISTRY
+
+    assert "simulate.liveView" in FEATURE_REGISTRY
+    views_source = (Path(__file__).resolve().parents[1] / "views.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from simulate" not in views_source
+    assert "import simulate" not in views_source
+
+    request = APIRequestFactory().get("/api/capabilities/")
+    request.user = SimpleNamespace(is_authenticated=True, is_staff=False)
+    request.organization = SimpleNamespace(id="org-allowlisted")
+
+    with override_settings(
+        SIMULATE_LIVE_VIEW_ENABLED=False,
+        SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
+    ):
+        resp_off = CapabilitiesView().get(request)
+    assert resp_off.data["features"]["simulate.liveView"] == {
+        "display_name": "Simulation Live View",
+        "allowed": False,
+        "reason_code": None,
+        "requires_network": False,
+        "oss_baseline": True,
+    }
+
+    with override_settings(
+        SIMULATE_LIVE_VIEW_ENABLED=False,
+        SIMULATE_LIVE_VIEW_ORG_IDS=frozenset({"org-allowlisted"}),
+    ):
+        resp_org = CapabilitiesView().get(request)
+    assert resp_org.data["features"]["simulate.liveView"]["allowed"] is True
+
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        resp_on = CapabilitiesView().get(request)
+    assert resp_on.data["features"]["simulate.liveView"]["allowed"] is True

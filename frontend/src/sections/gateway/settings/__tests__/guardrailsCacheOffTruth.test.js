@@ -35,7 +35,8 @@ const on = {
 describe("What the console says runs, from the gateway's own config", () => {
   it.each([
     { cache: { enabled: false } },
-    { cache: { enabled: false }, org_sections_enforced: ["cache"] },
+    // Django's config shape: the gateway's own report sits under `gateway`.
+    { cache: { enabled: true }, gateway: { cache_enabled: false } },
     {
       org_sections_enforced: ["cache"],
       org_sections_not_enforced: { cache: "node disabled" },
@@ -49,6 +50,20 @@ describe("What the console says runs, from the gateway's own config", () => {
     expect(sectionEnforcement({ data, isLoading: true }, "cache")).toBeNull();
     expect([...hiddenQuickFilters({ data, isLoading: true })]).toEqual([]);
   });
+
+  // The org's own cache.enabled (top level, off by default) never says
+  // whether the gateway runs a cache: the gateway's report wins.
+  it.each([
+    { cache: { enabled: false }, gateway: { cache_enabled: true } },
+    { cache: { enabled: false }, org_sections_enforced: ["cache"] },
+  ])(
+    "an org cache saved off does not turn the gateway cache off: %j",
+    (data) => {
+      expect(sectionEnforcement({ data }, "cache")).toBe("enforced");
+      expect([...hiddenQuickFilters({ data })]).not.toContain("cache");
+      expect(notEnforcedSectionsText(data) ?? "").not.toContain("cache:");
+    },
+  );
 
   it.each([[[]], [["guardrails"]], [["routing"]]])(
     "includes the enabled pipeline exactly once: %j",

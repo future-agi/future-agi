@@ -10,8 +10,11 @@ NOTE: Each activity should be idempotent where possible.
 """
 
 import asyncio
+import hashlib
 import json
+import threading
 import types
+import uuid
 from typing import Any
 
 import json_repair
@@ -23,6 +26,9 @@ from temporalio.exceptions import ApplicationError
 
 from agentic_eval.core.utils.model_config import (
     ModelConfigs,
+)
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    usage_cost as _usage_cost,
 )
 
 logger = structlog.get_logger(__name__)
@@ -45,6 +51,7 @@ except ImportError:
     token_usage_properties = lambda token_usage: {}
 from agentic_eval.core.llm.llm import LLM
 from model_hub.models.choices import (
+    EXCLUDED_SCENARIO_SOURCES,
     CellStatus,
     DatasetSourceChoices,
     DataTypeChoices,
@@ -106,6 +113,59 @@ from tfc.temporal.simulate.types import (  # Scenario Generation; Scenario Creat
 
 # Redis TTL for large payloads passed between activities (6 hours)
 SCENARIO_PAYLOAD_TTL = 21600
+
+# Namespace of the usage event ids of scenario-generation steps.
+_SCENARIO_USAGE_EVENT_NS = uuid.UUID("826cc5c2-43c0-47e2-b7f1-f8fd05e885ad")
+
+
+def _scenario_usage_scope() -> tuple[str, str] | None:
+    """The scheduled activity running this code: its workflow run and its
+    activity id.
+
+    Both stay the same when Temporal runs the activity again after a failed or
+    lost attempt, and are new when a workflow schedules the activity again or a
+    new run starts. None outside an activity or when either cannot be read.
+    A thread that a helper starts does not see the activity, so read the scope
+    in the activity's own thread and pass it to the thread.
+    """
+    try:
+        if not activity.in_activity():
+            return None
+        info = activity.info()
+        run_id = info.workflow_run_id
+        activity_id = info.activity_id
+    except Exception:
+        logger.warning("scenario_usage_scope_unreadable", exc_info=True)
+        return None
+    if not run_id or not activity_id:
+        return None
+    return (str(run_id), str(activity_id))
+
+
+def _scenario_usage_event_id(
+    scope: tuple[str, str] | None, step: str, *slot: Any
+) -> str | None:
+    """The usage event id of one metered scenario-generation step.
+
+    ``step`` names the metered step and ``slot`` identifies the work within the
+    scheduled activity ``scope`` (for example by branch identity). Retries of
+    the same work get the same id, so the consumer keeps one event. None when
+    ``scope`` or a part of ``slot`` is missing: the event then gets a fresh id
+    and is still recorded.
+    """
+    if scope is None or any(part is None for part in slot):
+        return None
+    name = json.dumps(
+        ["simulate_scenario_generation", *scope, step, *(str(p) for p in slot)]
+    )
+    return str(uuid.uuid5(_SCENARIO_USAGE_EVENT_NS, name))
+
+
+def _usage_event_id_kwargs(event_id: str | None) -> dict[str, Any]:
+    """``UsageEvent`` keyword arguments for ``event_id``: none when it is
+    unknown, so the event gets a fresh id."""
+    return {"event_id": event_id} if event_id else {}
+
 
 # =============================================================================
 # Scenario Generation Activities
@@ -238,26 +298,28 @@ async def generate_synthetic_data_activity(
                 except ImportError:
                     emit = None
 
-                cost_dict = getattr(agent.llm, "cost", None) or {}
-                raw_cost = cost_dict.get("total_cost")
-                actual_cost = raw_cost or 0
-                cost_unknown = (
-                    raw_cost is None and cost_dict.get("pricing_source") == "unknown"
+                actual_cost, cost_flag = _usage_cost(
+                    getattr(agent.llm, "cost", None),
+                    source="simulate_scenario_generation",
                 )
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
                 act_props = {
                     "source": "simulate_scenario_generation",
                     **token_usage_properties(agent.llm.token_usage),
+                    "raw_cost_usd": str(actual_cost),
+                    **cost_flag,
                 }
-                act_props["raw_cost_usd"] = str(actual_cost)
-                if cost_unknown:
-                    act_props["pricing_source"] = "unknown"
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(),
+                    "generate_synthetic_data",
+                )
                 emit(
                     UsageEvent(
                         org_id=input.organization_id,
                         event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
                         amount=credits,
                         properties=act_props,
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
             except Exception:
@@ -645,8 +707,14 @@ async def generate_column_data_activity(
                 except ImportError:
                     emit = None
 
-                actual_cost = (agent.llm.cost or {}).get("total_cost") or 0
+                actual_cost, _cost_flag = _usage_cost(
+                    agent.llm.cost, source="simulate_column_generation"
+                )
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(),
+                    "generate_column_data",
+                )
                 emit(
                     UsageEvent(
                         org_id=input.organization_id,
@@ -655,8 +723,10 @@ async def generate_column_data_activity(
                         properties={
                             "source": "simulate_column_generation",
                             "raw_cost_usd": str(actual_cost),
+                            **_cost_flag,
                             **token_usage_properties(agent.llm.token_usage),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
             except Exception:
@@ -871,24 +941,12 @@ async def add_scenario_columns_activity(
 # =============================================================================
 
 
-# Excluded column sources when copying dataset for scenarios
-EXCLUDED_SCENARIO_SOURCES = [
-    SourceChoices.EXPERIMENT.value,
-    SourceChoices.EXPERIMENT_EVALUATION.value,
-    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-    SourceChoices.EVALUATION.value,
-    SourceChoices.EVALUATION_TAGS.value,
-    SourceChoices.EVALUATION_REASON.value,
-    SourceChoices.OPTIMISATION_EVALUATION.value,
-    SourceChoices.OPTIMISATION_EVALUATION_TAGS.value,
-]
-
-
 def _copy_source_dataset(
     source_dataset: Dataset,
     scenario: Scenarios,
     user: User,
     mode: str,
+    selected_column_ids: list[str] | None = None,
 ) -> tuple[Dataset, dict, list, set]:
     """Copy source dataset with columns, rows, and cells.
 
@@ -920,6 +978,8 @@ def _copy_source_dataset(
     source_columns = Column.objects.filter(
         dataset=source_dataset, deleted=False
     ).exclude(source__in=EXCLUDED_SCENARIO_SOURCES)
+    if selected_column_ids:
+        source_columns = source_columns.filter(id__in=selected_column_ids)
 
     existing_column_names = {col.name for col in source_columns}
 
@@ -1007,6 +1067,14 @@ def _add_scenario_columns(
     return new_scenario_columns, scenario_columns_config
 
 
+def _copied_row_metadata(source_dataset_id: str, source_row: Row) -> dict:
+    """Preserve source-row metadata and record source dataset/row provenance."""
+    copied = dict(source_row.metadata) if isinstance(source_row.metadata, dict) else {}
+    copied["source_dataset_id"] = source_dataset_id
+    copied["source_row_id"] = str(source_row.id)
+    return copied
+
+
 def _copy_rows_and_cells(
     source_dataset: Dataset,
     new_dataset: Dataset,
@@ -1019,7 +1087,10 @@ def _copy_rows_and_cells(
     """
     import uuid as uuid_module
 
-    source_rows = Row.objects.filter(dataset=source_dataset, deleted=False)
+    source_dataset_id = str(source_dataset.id)
+    source_rows = Row.objects.filter(dataset=source_dataset, deleted=False).order_by(
+        "order", "id"
+    )
     new_rows = []
     row_id_mapping = {}
     all_new_row_ids = []
@@ -1028,7 +1099,7 @@ def _copy_rows_and_cells(
     total_rows = source_rows.count()
 
     for i in range(0, total_rows, batch_size):
-        batch_rows = source_rows[i : i + batch_size]
+        batch_rows = list(source_rows[i : i + batch_size])
 
         for row in batch_rows:
             new_row_id = uuid_module.uuid4()
@@ -1040,6 +1111,7 @@ def _copy_rows_and_cells(
                     id=new_row_id,
                     dataset=new_dataset,
                     order=row.order,
+                    metadata=_copied_row_metadata(source_dataset_id, row),
                     deleted=False,
                 )
             )
@@ -1326,7 +1398,13 @@ def _create_dataset_scenario_sync(
             # PHASE 1: Copy source dataset
             # ========================================
             new_dataset, column_id_mapping, new_columns, existing_column_names = (
-                _copy_source_dataset(source_dataset, scenario, user, mode)
+                _copy_source_dataset(
+                    source_dataset,
+                    scenario,
+                    user,
+                    mode,
+                    selected_column_ids=validated_data.get("selected_column_ids"),
+                )
             )
 
             # Bulk create the copied source columns
@@ -1889,8 +1967,14 @@ def _create_dataset_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = graph_generator.sda.llm.cost.get("total_cost") or 0
+                _total_cost, _cost_flag = _usage_cost(
+                    graph_generator.sda.llm.cost,
+                    source="simulate_dataset_scenario_creation",
+                )
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(), "dataset_scenario", str(scenario_id)
+                )
                 emit(
                     UsageEvent(
                         org_id=_cds_org_id,
@@ -1900,10 +1984,12 @@ def _create_dataset_scenario_sync(
                             "source": "simulate_dataset_scenario_creation",
                             "source_id": str(scenario_id),
                             "raw_cost_usd": str(_total_cost),
+                            **_cost_flag,
                             **token_usage_properties(
                                 graph_generator.sda.llm.token_usage
                             ),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
         except Exception:
@@ -2107,7 +2193,12 @@ def _create_script_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _cost = enhanced_agent.llm.cost.get("total_cost") or 0
+                _cost, _cost_flag = _usage_cost(
+                    enhanced_agent.llm.cost, source="simulate_dataset_scenario"
+                )
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(), "script_scenario", str(scenario_id)
+                )
                 emit(
                     UsageEvent(
                         org_id=_org_id,
@@ -2117,8 +2208,10 @@ def _create_script_scenario_sync(
                             "source": "simulate_dataset_scenario",
                             "source_id": scenario_id,
                             "raw_cost_usd": str(_cost),
+                            **_cost_flag,
                             **token_usage_properties(enhanced_agent.llm.token_usage),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
         except Exception:
@@ -2666,7 +2759,12 @@ def _create_graph_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _cost = enhanced_agent.llm.cost.get("total_cost") or 0
+                _cost, _cost_flag = _usage_cost(
+                    enhanced_agent.llm.cost, source="simulate_script_scenario"
+                )
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(), "graph_scenario", str(scenario_id)
+                )
                 emit(
                     UsageEvent(
                         org_id=_org_id,
@@ -2676,8 +2774,10 @@ def _create_graph_scenario_sync(
                             "source": "simulate_script_scenario",
                             "source_id": scenario_id,
                             "raw_cost_usd": str(_cost),
+                            **_cost_flag,
                             **token_usage_properties(enhanced_agent.llm.token_usage),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
         except Exception:
@@ -3086,8 +3186,13 @@ def _setup_graph_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = graph_generator.sda.llm.cost.get("total_cost") or 0
+                _total_cost, _cost_flag = _usage_cost(
+                    graph_generator.sda.llm.cost, source="simulate_graph_scenario_setup"
+                )
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(), "graph_setup", str(scenario_id)
+                )
                 emit(
                     UsageEvent(
                         org_id=_sgs_org_id,
@@ -3097,10 +3202,12 @@ def _setup_graph_scenario_sync(
                             "source": "simulate_graph_scenario_setup",
                             "source_id": str(scenario_id),
                             "raw_cost_usd": str(_total_cost),
+                            **_cost_flag,
                             **token_usage_properties(
                                 graph_generator.sda.llm.token_usage
                             ),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
         except Exception:
@@ -3193,6 +3300,8 @@ def _extract_intents_sync(
     agent_definition_data: dict,
     transcripts: Any,
     no_of_rows: int = 20,
+    *,
+    usage_scope: tuple[str, str] | None = None,
 ) -> dict:
     """Synchronous implementation of intent extraction."""
     from django.db import close_old_connections
@@ -3334,7 +3443,8 @@ def _extract_intents_sync(
                     ensure_ascii=False,
                 )
                 cache_hash = hashlib.md5(
-                    (branches_json + agent_description).encode()
+                    (branches_json + agent_description).encode(),
+                    usedforsecurity=False,
                 ).hexdigest()
                 cache_key = f"intent_cache:{graph_id}:{cache_hash}"
 
@@ -3387,9 +3497,19 @@ def _extract_intents_sync(
                             except ImportError:
                                 emit = None
 
-                            _total_cost = llm.cost.get("total_cost") or 0
+                            _total_cost, _cost_flag = _usage_cost(
+                                llm.cost, source="simulate_extract_intents"
+                            )
                             credits = BillingConfig.get().calculate_ai_credits(
                                 _total_cost
+                            )
+                            scope = (
+                                usage_scope
+                                if usage_scope is not None
+                                else _scenario_usage_scope()
+                            )
+                            event_id = _scenario_usage_event_id(
+                                scope, "intent_extraction"
                             )
                             emit(
                                 UsageEvent(
@@ -3400,8 +3520,10 @@ def _extract_intents_sync(
                                         "source": "simulate_extract_intents",
                                         "source_id": str(graph_id),
                                         "raw_cost_usd": str(_total_cost),
+                                        **_cost_flag,
                                         **token_usage_properties(llm.token_usage),
                                     },
+                                    **_usage_event_id_kwargs(event_id),
                                 )
                             )
                     except Exception:
@@ -3447,6 +3569,7 @@ async def process_branches_activity(
 
     activity.logger.info(f"Processing branches for graph_id={input.graph_id}")
 
+    usage_scope = _scenario_usage_scope()
     try:
         async with Heartbeater():
             result = await otel_sync_to_async(
@@ -3457,6 +3580,7 @@ async def process_branches_activity(
                 input.custom_instruction,
                 input.no_of_rows,
                 input.mode,
+                usage_scope=usage_scope,
             )
 
         if result["status"] == "COMPLETED":
@@ -3485,6 +3609,8 @@ def _process_branches_sync(
     custom_instruction: str | None,
     no_of_rows: int,
     mode: str,
+    *,
+    usage_scope: tuple[str, str] | None = None,
 ) -> dict:
     """Synchronous implementation of branch processing."""
     from django.db import close_old_connections
@@ -3566,8 +3692,13 @@ def _process_branches_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = agent.llm.cost.get("total_cost") or 0
+                _total_cost, _cost_flag = _usage_cost(
+                    agent.llm.cost, source="simulate_process_branches"
+                )
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
+                event_id = _scenario_usage_event_id(
+                    usage_scope, "process_branches", graph_id
+                )
                 emit(
                     UsageEvent(
                         org_id=_pb_org_id,
@@ -3577,8 +3708,10 @@ def _process_branches_sync(
                             "source": "simulate_process_branches",
                             "source_id": str(graph_id),
                             "raw_cost_usd": str(_total_cost),
+                            **_cost_flag,
                             **token_usage_properties(agent.llm.token_usage),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
         except Exception:
@@ -3647,6 +3780,7 @@ async def generate_cases_for_intent_activity(
                 input.batch_size,
             )
 
+            usage_scope = _scenario_usage_scope()
             result = await otel_sync_to_async(
                 _generate_cases_for_intent_sync, thread_sensitive=False
             )(
@@ -3662,6 +3796,7 @@ async def generate_cases_for_intent_activity(
                 agent_context=input.agent_context,
                 custom_instruction=input.custom_instruction,
                 configuration_snapshot=input.configuration_snapshot,
+                usage_scope=usage_scope,
             )
 
         # Claim-check: store cases in Redis for v3 path only.
@@ -3716,6 +3851,7 @@ def _generate_cases_for_intent_sync(
     agent_context: dict[str, Any] | None = None,
     custom_instruction: str | None = None,
     configuration_snapshot: dict[str, Any] | None = None,
+    usage_scope: tuple[str, str] | None = None,
 ) -> dict:
     """Synchronous implementation of case generation for a single intent.
 
@@ -3738,7 +3874,15 @@ def _generate_cases_for_intent_sync(
             except ImportError:
                 check_usage = None
 
-            _gc_org_id = agent_context.get("organization_id") if agent_context else None
+            _gc_org_id = (
+                agent_context.get("organization_id")
+                if agent_context
+                else (
+                    agent_definition_data.get("organization_id")
+                    if isinstance(agent_definition_data, dict)
+                    else None
+                )
+            )
             if _gc_org_id:
                 usage_check = check_usage(
                     str(_gc_org_id), BillingEventType.SYNTHETIC_DATA_GENERATION
@@ -3834,7 +3978,12 @@ def _generate_cases_for_intent_sync(
                     except ImportError:
                         emit = None
 
-                    _cost = agent.llm.cost.get("total_cost") or 0
+                    _cost, _cost_flag = _usage_cost(
+                        agent.llm.cost, source="simulate_generate_cases_intent"
+                    )
+                    event_id = _scenario_usage_event_id(
+                        usage_scope, "generate_cases_for_intent", intent_id
+                    )
                     emit(
                         UsageEvent(
                             org_id=str(_gc_org_id),
@@ -3844,8 +3993,10 @@ def _generate_cases_for_intent_sync(
                                 "source": "simulate_generate_cases_intent",
                                 "source_id": str(intent_id),
                                 "raw_cost_usd": str(_cost),
+                                **_cost_flag,
                                 **token_usage_properties(agent.llm.token_usage),
                             },
+                            **_usage_event_id_kwargs(event_id),
                         )
                     )
             except Exception:
@@ -4609,11 +4760,69 @@ async def process_single_branch_activity(
         )
 
 
+class _BranchUsageKeys:
+    """Hands out the usage slot of each branch that one prepare attempt
+    processes, keyed by the input the branch metadata step reads.
+
+    The key is a digest of the hydrated branch, with this attempt's graph id
+    replaced by a placeholder, plus an ordinal among branches whose digest is
+    equal. A retry that regenerates the graph keeps a branch's id when the
+    branch is hydrated to the same input, even under new node ids, and gives a
+    branch whose input changed (a new prompt under the same node ids) a new id.
+    Equal inputs are the same work, so it does not matter which of them takes
+    which ordinal. Only the digest goes into the event id, never the content.
+    Thread-safe: pool threads claim keys concurrently.
+    """
+
+    _GRAPH_PLACEHOLDER = "\x00graph\x00"
+
+    def __init__(self, graph_id: Any) -> None:
+        self._graph_id = str(graph_id) if graph_id else ""
+        self._lock = threading.Lock()
+        self._counts: dict[str, int] = {}
+
+    def _without_graph_id(self, value: Any) -> Any:
+        if isinstance(value, str):
+            if self._graph_id:
+                return value.replace(self._graph_id, self._GRAPH_PLACEHOLDER)
+            return value
+        if isinstance(value, dict):
+            return {
+                self._without_graph_id(str(k)): self._without_graph_id(v)
+                for k, v in value.items()
+            }
+        if isinstance(value, (list, tuple)):
+            return [self._without_graph_id(v) for v in value]
+        return value
+
+    def claim(self, detailed_branch: Any) -> tuple[str, int] | None:
+        """The key of one processed branch; None when the input cannot be
+        read, so its event gets a fresh id and is still recorded."""
+        try:
+            canonical = json.dumps(
+                self._without_graph_id(detailed_branch),
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")
+            digest = hashlib.sha256(canonical).hexdigest()
+        except Exception:
+            logger.warning("branch_usage_key_unreadable", exc_info=True)
+            return None
+        with self._lock:
+            ordinal = self._counts.get(digest, 0)
+            self._counts[digest] = ordinal + 1
+        return (digest, ordinal)
+
+
 def _process_single_branch_sync(
     branch: dict[str, Any],
     graph_id: str,
     agent_context: dict[str, Any],
     mode: str,
+    *,
+    usage_scope: tuple[str, str] | None = None,
+    branch_usage_keys: _BranchUsageKeys | None = None,
 ) -> dict:
     """Synchronous implementation: process one branch with LLM."""
     from django.db import close_old_connections
@@ -4696,17 +4905,37 @@ def _process_single_branch_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = _branch_llm_cost.get("total_cost") or 0
+                _total_cost, _cost_flag = _usage_cost(
+                    _branch_llm_cost, source="simulate_process_single_branch"
+                )
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
+                if branch_usage_keys is None:
+                    # The direct per-branch activity already identifies the branch.
+                    event_id = _scenario_usage_event_id(
+                        usage_scope or _scenario_usage_scope(), "branch_metadata"
+                    )
+                else:
+                    # Several branches share the prepare activity's scope, so
+                    # each needs its own key; without one, no shared id.
+                    branch_usage_key = branch_usage_keys.claim(detailed_branch)
+                    event_id = (
+                        _scenario_usage_event_id(
+                            usage_scope, "branch_metadata", *branch_usage_key
+                        )
+                        if branch_usage_key is not None
+                        else None
+                    )
                 emit(
                     UsageEvent(
                         org_id=str(_psb_org_id),
                         event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
                         amount=credits,
+                        **_usage_event_id_kwargs(event_id),
                         properties={
                             "source": "simulate_process_single_branch",
                             "source_id": str(graph_id),
                             "raw_cost_usd": str(_total_cost),
+                            **_cost_flag,
                             **token_usage_properties(
                                 _branch_llm_cost.get("token_usage")
                             ),
@@ -5254,6 +5483,7 @@ def _prepare_scenario_sync(
 
         # Steps 2 & 3: Extract intents + get branches in parallel
         # (both depend only on step 1 output, independent of each other)
+        _intents_usage_scope = _scenario_usage_scope()
         with ThreadPoolExecutor(max_workers=2) as pool:
             intents_future = pool.submit(
                 _extract_intents_sync,
@@ -5261,6 +5491,7 @@ def _prepare_scenario_sync(
                 agent_definition_data,
                 transcripts,
                 no_of_rows,
+                usage_scope=_intents_usage_scope,
             )
             branches_future = pool.submit(_get_branches_sync, graph_id, agent_context)
             intents_result = intents_future.result()
@@ -5286,11 +5517,20 @@ def _prepare_scenario_sync(
         # Step 4: Process branch metadata (ThreadPoolExecutor)
         all_branches_metadata = []
         num_workers = min(len(branches), 15)
+        # Pool threads do not inherit the Temporal activity context.
+        usage_scope = _scenario_usage_scope()
+        branch_usage_keys = _BranchUsageKeys(graph_id)
 
         with ThreadPoolExecutor(max_workers=num_workers) as pool:
             futures = {
                 pool.submit(
-                    _process_single_branch_sync, branch, graph_id, agent_context, mode
+                    _process_single_branch_sync,
+                    branch,
+                    graph_id,
+                    agent_context,
+                    mode,
+                    usage_scope=usage_scope,
+                    branch_usage_keys=branch_usage_keys,
                 ): i
                 for i, branch in enumerate(branches)
             }

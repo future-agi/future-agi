@@ -1,6 +1,8 @@
 from rest_framework import serializers
 
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
+from agentcc.serializers.notification_filters import NotificationFiltersSerializer
+from agentcc.services.notification_filters import FilterError, normalize_filters
 from agentcc.services.org_config_secrets import (
     OrgConfigTextRefused,
     mask_url,
@@ -10,6 +12,17 @@ from agentcc.services.secret_mask import MASKED_SECRET
 from agentcc.services.url_safety import (
     WEBHOOK_PRIVATE_URL_ERROR,
     ensure_public_http_url,
+)
+from agentcc.services.webhook_credential_access import (
+    read_delivery_material,
+    read_masked_headers,
+)
+from agentcc.services.webhook_credential_storage import (
+    WebhookCredentialStorageError,
+)
+from agentcc.services.webhook_credential_updates import (
+    create_webhook,
+    update_webhook,
 )
 from agentcc.services.webhook_headers import (
     UnsupportedHeaders,
@@ -21,6 +34,8 @@ VALID_EVENTS = [e[0] for e in AgentccWebhook.EVENT_CHOICES]
 
 
 class AgentccWebhookSerializer(serializers.ModelSerializer):
+    filters = NotificationFiltersSerializer(required=False)
+
     class Meta:
         model = AgentccWebhook
         fields = [
@@ -33,6 +48,7 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
             "is_active",
             "headers",
             "description",
+            "filters",
             "created_at",
             "updated_at",
         ]
@@ -56,6 +72,12 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
                 )
         return value
 
+    def validate_filters(self, value):
+        try:
+            return normalize_filters(value)
+        except FilterError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
     def validate_name(self, value):
         try:
             return validate_safe_agentcc_name(value)
@@ -66,12 +88,15 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         if isinstance(data.get("url"), str) and data["url"]:
             data["url"] = mask_url(data["url"])
-        raw_headers = data.get("headers")
-        try:
-            normalized = header_map(raw_headers)
-        except UnsupportedHeaders:
-            normalized = {}
-        data["headers"] = dict.fromkeys(normalized, MASKED_SECRET)
+        if isinstance(instance, AgentccWebhook):
+            data["headers"] = read_masked_headers(instance)
+        else:
+            raw_headers = data.get("headers")
+            try:
+                normalized = header_map(raw_headers)
+            except UnsupportedHeaders:
+                normalized = {}
+            data["headers"] = dict.fromkeys(normalized, MASKED_SECRET)
         return data
 
     def validate_url(self, value):
@@ -132,8 +157,8 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
             return attrs
 
         try:
-            saved_headers = header_map(self.instance.headers)
-        except UnsupportedHeaders:
+            saved_headers = read_delivery_material(self.instance).headers
+        except WebhookCredentialStorageError:
             saved_headers = {}
         new_url = attrs.get("url", self.instance.url)
         url_changed = new_url != self.instance.url
@@ -164,6 +189,12 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
                 restored[name] = val
         attrs["headers"] = restored
         return attrs
+
+    def create(self, validated_data):
+        return create_webhook(validated_data)
+
+    def update(self, instance, validated_data):
+        return update_webhook(instance, validated_data)
 
 
 class AgentccWebhookEventSerializer(serializers.ModelSerializer):

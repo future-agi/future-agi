@@ -41,11 +41,11 @@ export const PromptEditor = ({
       sx={{
         "& .MuiInputBase-root": {
           fontFamily: MONO,
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: 1.55,
-          p: 1,
           bgcolor: "background.neutral",
         },
+        "& .MuiInputBase-input": { p: 1 },
       }}
     />
     <Typography

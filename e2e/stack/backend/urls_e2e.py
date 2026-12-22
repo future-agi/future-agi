@@ -92,6 +92,26 @@ urlpatterns = [
         "usage/v2/usage-workspace-breakdown/",
         CloudBillingFixtureUsageView.as_view(kind="workspace_breakdown"),
     ),
+    path(
+        "usage/v2/billing-overview/",
+        CloudBillingFixtureUsageView.as_view(kind="billing_overview"),
+    ),
+    path(
+        "usage/v2/budgets/",
+        CloudBillingFixtureUsageView.as_view(kind="budgets"),
+    ),
+    path(
+        "usage/v2/invoices/",
+        CloudBillingFixtureUsageView.as_view(kind="invoices"),
+    ),
+    path(
+        "usage/v2/payment-methods/",
+        CloudBillingFixtureUsageView.as_view(kind="payment_methods"),
+    ),
+    path(
+        "usage/v2/plans-and-addons/",
+        CloudBillingFixtureUsageView.as_view(kind="plans_and_addons"),
+    ),
     *product_urlpatterns,
     path("accounts/e2e/clean-signup/", clean_signup),
     path("sdk/e2e/legacy-eval/", E2ELegacyEvalView.as_view()),
@@ -100,6 +120,13 @@ if find_spec("tracer.services.feed_alerts") is not None:
     from tracer.views.e2e_feed_issue import E2EFeedIssueView
 
     urlpatterns.append(path("tracer/e2e/feed-issue/", E2EFeedIssueView.as_view()))
+
+if find_spec("tracer.views.e2e_attachment_scope") is not None:
+    from tracer.views.e2e_attachment_scope import E2EAttachmentScopeView
+
+    urlpatterns.append(
+        path("tracer/e2e/attachment-scope/", E2EAttachmentScopeView.as_view())
+    )
 
 # J4: test-image-only retention clock seam (see e2e_j4_evidence_clock.py).
 if find_spec("model_hub.views.e2e_j4_evidence_clock") is not None:
@@ -116,3 +143,12 @@ if find_spec("saml2_auth.views") is not None:
     from saml2_auth import views as _saml_views
 
     _saml_views._saml_sso_entitled = lambda: True
+
+# Observe public query read route (tracer/views/public_query.py, RequiresKeyScope(observe:read))
+# exposed in the E2E image for SET-E2E-017 until public/v1 URLs are mounted in tracer/urls.py.
+if find_spec("tracer.views.public_query") is not None:
+    from tracer.views.public_query import PublicProjectListView
+
+    urlpatterns.append(
+        path("tracer/e2e/public-projects/", PublicProjectListView.as_view())
+    )

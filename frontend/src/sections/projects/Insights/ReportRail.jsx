@@ -1,3 +1,4 @@
+import ChangeTemplate from "src/sections/insights-hub/ChangeTemplate";
 import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
@@ -5,6 +6,7 @@ import {
   Box,
   Button,
   IconButton,
+  InputAdornment,
   LinearProgress,
   ListItemIcon,
   ListItemText,
@@ -62,9 +64,19 @@ import { ErrorState, StackedBar, Swatch } from "./parts";
 
 export const RAIL_WIDTH = 340;
 const LEGEND_ITEMS = 6;
+const REPORT_PAGE_SIZE = 20;
+const EMPTY_CONFIGS = [];
 // Inside the Insights hub a card's legend keeps the top 3; the rest are
 // counted in "+N more", with their names and shares on hover.
 const HUB_LEGEND_ITEMS = 3;
+// In the hub New report is filled: beside an open report, whose Run now is
+// secondary there, it is the tab's main action. On the Observe page Run now
+// is the main action and New report is outlined. Set per page, not by a
+// selection.
+const NEW_REPORT_BUTTON = {
+  hub: { variant: "contained", color: "inherit" },
+  observe: { variant: "outlined", color: "inherit" },
+};
 
 const lensLabel = (key) => {
   const lens = lensFor(key);
@@ -73,8 +85,8 @@ const lensLabel = (key) => {
 
 // The run's own legend entries: every named category largest first, then
 // what no category took as one trailing Other. Ranked from the run itself,
-// since the bar folds categories past its colour slots into Other; each
-// swatch keeps the colour its category has in the bar.
+// since the bar folds its smaller categories into "N more"; each swatch
+// keeps the colour its category has in the bar, grey when the bar folds it.
 function hubLegendEntries(items, segments, otherColor) {
   const total = items.reduce((sum, item) => sum + (item.count || 0), 0);
   const shareOf = (count) => (total ? count / total : 0);
@@ -213,7 +225,7 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
         }}
         sx={{ mt: -0.5, mr: -0.75, color: "text.secondary" }}
       >
-        <Iconify icon="solar:menu-dots-bold" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={16} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -231,7 +243,7 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:play-linear" width={18} />
+            <Iconify icon="solar:play-linear" width={16} />
           </ListItemIcon>
           <ListItemText>{active ? "Running…" : "Run now"}</ListItemText>
         </MenuItem>
@@ -243,7 +255,7 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={18} />
+            <Iconify icon="solar:pen-linear" width={16} />
           </ListItemIcon>
           <ListItemText>Rename</ListItemText>
         </MenuItem>
@@ -255,7 +267,7 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
           }}
         >
           <ListItemIcon sx={{ color: "inherit" }}>
-            <Iconify icon="solar:trash-bin-trash-linear" width={18} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
           </ListItemIcon>
           <ListItemText>Delete</ListItemText>
         </MenuItem>
@@ -329,14 +341,17 @@ RenameField.propTypes = {
 };
 
 function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
+  const { inHub } = useInsightsHub();
   const theme = useTheme();
   const mode = theme.palette.mode;
   const [renaming, setRenaming] = useState(false);
   const run = config.latest_run;
   const active = isRunActive(run?.status);
+  // In the hub the bar names the run's largest categories and folds the rest
+  // into "N more", so Other is only what matched no category.
   const segments = useMemo(
-    () => railSegments(config, { mode, max: LEGEND_ITEMS }),
-    [config, mode],
+    () => railSegments(config, { mode, max: LEGEND_ITEMS, foldBySize: inHub }),
+    [config, mode, inHub],
   );
 
   const when = run
@@ -348,6 +363,9 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
   const failed = failedRunNext(run);
   const canRun = useCanStartRuns();
   const open = () => !renaming && onOpen(config.id);
+  // In the hub what the report reads and when it last ran are the title's
+  // tooltip, not a caption line under it.
+  const caption = `${unitTitle(config.unit)} · ${lensLabel(config.lens)} · ${when}`;
 
   return (
     <Box
@@ -368,6 +386,14 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
         border: "1px solid",
         borderColor: selected ? "border.selected" : "divider",
         bgcolor: selected ? "action.selected" : "background.paper",
+        ...(inHub && {
+          borderColor: selected ? "border.selected" : "transparent",
+          borderBottomColor: selected ? "border.selected" : "divider",
+          bgcolor: selected ? "background.paper" : "transparent",
+          outline: selected ? "1px solid" : undefined,
+          outlineOffset: -2,
+          outlineColor: "border.selected",
+        }),
         cursor: "pointer",
         display: "flex",
         flexDirection: "column",
@@ -388,7 +414,11 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
           ) : (
             <Typography
               variant="subtitle2"
-              title={config.name}
+              title={
+                inHub
+                  ? `${config.name || config.question}\n${caption}`
+                  : config.name
+              }
               sx={{
                 display: "-webkit-box",
                 WebkitLineClamp: 2,
@@ -400,15 +430,17 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
               {config.name || config.question}
             </Typography>
           )}
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            noWrap
-            component="div"
-            sx={{ mt: 0.25 }}
-          >
-            {unitTitle(config.unit)} · {lensLabel(config.lens)} · {when}
-          </Typography>
+          {!inHub && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              noWrap
+              component="div"
+              sx={{ mt: 0.25 }}
+            >
+              {unitTitle(config.unit)} · {lensLabel(config.lens)} · {when}
+            </Typography>
+          )}
         </Box>
         <CardMenu
           config={config}
@@ -499,17 +531,29 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
           Partial report · summary incomplete
         </Typography>
       )}
-      {run?.status === "completed" && (
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{ fontVariantNumeric: "tabular-nums" }}
-        >
-          {formatCount(run.analysed_count ?? run.sample_size)} of{" "}
-          {formatCount(run.sample_size)}{" "}
-          {unitWord(config.unit, run.sample_size)} analysed
-        </Typography>
-      )}
+      {run?.status === "completed" &&
+        (inHub ? (
+          // Numbers only in the hub ("24 of 24 sessions"); the full line is
+          // its tooltip.
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            title={`${formatCount(run.analysed_count ?? run.sample_size)} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)} analysed`}
+            sx={{ fontVariantNumeric: "tabular-nums" }}
+          >
+            {`${formatCount(run.analysed_count ?? run.sample_size)} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)}`}
+          </Typography>
+        ) : (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ fontVariantNumeric: "tabular-nums" }}
+          >
+            {formatCount(run.analysed_count ?? run.sample_size)} of{" "}
+            {formatCount(run.sample_size)}{" "}
+            {unitWord(config.unit, run.sample_size)} analysed
+          </Typography>
+        ))}
     </Box>
   );
 }
@@ -522,44 +566,51 @@ ReportCard.propTypes = {
   onDelete: PropTypes.func.isRequired,
 };
 
+const TEMPLATE_ROW_SX = {
+  px: 1,
+  py: 0.75,
+  mx: -1,
+  border: 0,
+  borderRadius: 1,
+  bgcolor: "transparent",
+  font: "inherit",
+  color: "text.primary",
+  textAlign: "left",
+  cursor: "pointer",
+  "&:hover": { bgcolor: "action.hover" },
+  "&:focus-visible": {
+    outline: "2px solid",
+    outlineColor: "border.focus",
+  },
+};
+
+// The template rows carry no icon shortcuts to Topics or Ask at their right
+// end: the hub's tabs are one click away.
 function RailTemplates({ onNew }) {
+  const { inHub } = useInsightsHub();
   return (
     <Stack spacing={0.5}>
       {TEMPLATES.map((template) => (
-        <Stack
-          key={template.lens}
-          direction="row"
-          spacing={1.25}
-          alignItems="center"
-          component="button"
-          type="button"
-          onClick={() => onNew(template.lens)}
-          sx={{
-            px: 1,
-            py: 0.75,
-            mx: -1,
-            border: 0,
-            borderRadius: 1,
-            bgcolor: "transparent",
-            font: "inherit",
-            color: "text.primary",
-            textAlign: "left",
-            cursor: "pointer",
-            "&:hover": { bgcolor: "action.hover" },
-            "&:focus-visible": {
-              outline: "2px solid",
-              outlineColor: "border.focus",
-            },
-          }}
-        >
-          <Iconify
-            icon={template.icon}
-            width={16}
-            sx={{ color: "text.secondary", flexShrink: 0 }}
-          />
-          <Typography variant="body2">{template.title}</Typography>
+        <Stack key={template.lens} direction="row" alignItems="center">
+          <Stack
+            direction="row"
+            spacing={1.25}
+            alignItems="center"
+            component="button"
+            type="button"
+            onClick={() => onNew(template.lens)}
+            sx={{ ...TEMPLATE_ROW_SX, flex: 1, minWidth: 0, mr: 0 }}
+          >
+            <Iconify
+              icon={template.icon}
+              width={14}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+            <Typography variant="body2">{template.title}</Typography>
+          </Stack>
         </Stack>
       ))}
+      {inHub && <ChangeTemplate />}
     </Stack>
   );
 }
@@ -581,7 +632,38 @@ export default function ReportRail({
   onDeleted,
 }) {
   const queryClient = useQueryClient();
-  const configs = configsQuery.data || [];
+  const { inHub } = useInsightsHub();
+  const configs = configsQuery.data || EMPTY_CONFIGS;
+  const [search, setSearch] = useState("");
+  const [limit, setLimit] = useState(REPORT_PAGE_SIZE);
+  const query = inHub ? search.trim().toLowerCase() : "";
+  // This endpoint returns the project's configs together. Avoid mounting
+  // hundreds of menus, charts and tooltips on each live progress refresh.
+  const matches = useMemo(
+    () =>
+      query
+        ? configs.filter(({ name, question }) =>
+            [name, question].some((text) =>
+              text?.toLowerCase().includes(query),
+            ),
+          )
+        : configs,
+    [configs, query],
+  );
+  const visible = inHub ? matches.slice(0, limit) : matches;
+  if (
+    inHub &&
+    !query &&
+    selectedId &&
+    !visible.some((item) => item.id === selectedId)
+  ) {
+    const active = matches.find((item) => item.id === selectedId);
+    if (active) visible.unshift(active);
+  }
+  const filterReports = (value) => {
+    setSearch(value);
+    setLimit(REPORT_PAGE_SIZE);
+  };
   // The page says the project is gone; the list adds no second error.
   const projectGone =
     configsQuery.isError && projectMissing(configsQuery.error);
@@ -616,7 +698,7 @@ export default function ReportRail({
       >
         <Tooltip title="Show reports" placement="right" arrow>
           <IconButton size="small" aria-label="Show reports" onClick={onToggle}>
-            <Iconify icon="solar:double-alt-arrow-right-linear" width={18} />
+            <Iconify icon="solar:double-alt-arrow-right-linear" width={16} />
           </IconButton>
         </Tooltip>
         <Tooltip title="New report" placement="right" arrow>
@@ -625,7 +707,7 @@ export default function ReportRail({
             aria-label="New report"
             onClick={() => onNew()}
           >
-            <Iconify icon="solar:add-linear" width={18} />
+            <Iconify icon="solar:add-linear" width={16} />
           </IconButton>
         </Tooltip>
       </Stack>
@@ -650,17 +732,17 @@ export default function ReportRail({
         <Stack direction="row" alignItems="center" spacing={0.5}>
           <Typography
             variant="m3"
-            component="h1"
+            component={inHub ? "h2" : "h1"}
             fontWeight={600}
             sx={{ flex: 1 }}
           >
-            Insights
+            {/* The hub's tab is Reports; on Observe the page is Insights. */}
+            {inHub ? "Reports" : "Insights"}
           </Typography>
           <Button
             size="small"
-            variant="outlined"
-            color="inherit"
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            {...NEW_REPORT_BUTTON[inHub ? "hub" : "observe"]}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             onClick={() => onNew()}
           >
             New report
@@ -672,19 +754,41 @@ export default function ReportRail({
               onClick={onToggle}
               sx={{ color: "text.secondary" }}
             >
-              <Iconify icon="solar:double-alt-arrow-left-linear" width={18} />
+              <Iconify icon="solar:double-alt-arrow-left-linear" width={16} />
             </IconButton>
           </Tooltip>
         </Stack>
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          component="p"
-          sx={{ mt: 0.5, mb: 0, pr: 4 }}
-        >
-          Find what users do and where the agent fails, with numbers you can
-          trust.
-        </Typography>
+        {inHub ? (
+          (configs.length > 1 || search) && (
+            <TextField
+              type="search"
+              size="small"
+              fullWidth
+              placeholder="Search reports"
+              value={search}
+              onChange={(event) => filterReports(event.target.value)}
+              inputProps={{ "aria-label": "Search reports" }}
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <Iconify icon="solar:magnifer-linear" width={14} />
+                  </InputAdornment>
+                ),
+              }}
+              sx={{ mt: 1.5, bgcolor: "background.paper" }}
+            />
+          )
+        ) : (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            component="p"
+            sx={{ mt: 0.5, mb: 0, pr: 4 }}
+          >
+            Find what users do and where the agent fails, with numbers you can
+            trust.
+          </Typography>
+        )}
       </Box>
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, pb: 2 }}>
@@ -704,7 +808,31 @@ export default function ReportRail({
           />
         ) : (
           <Stack spacing={1.25}>
-            {configs.map((config) => (
+            {query && (
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+              >
+                <Typography
+                  role="status"
+                  variant="caption"
+                  color="text.secondary"
+                >
+                  {matches.length
+                    ? `${matches.length.toLocaleString()} matching`
+                    : "No reports found"}
+                </Typography>
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => filterReports("")}
+                >
+                  Clear search
+                </Button>
+              </Stack>
+            )}
+            {visible.map((config) => (
               <ReportCard
                 key={config.id}
                 config={config}
@@ -714,6 +842,15 @@ export default function ReportRail({
                 onDelete={setToDelete}
               />
             ))}
+            {visible.length < matches.length && (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => setLimit((count) => count + REPORT_PAGE_SIZE)}
+              >
+                Show more reports
+              </Button>
+            )}
             <Box sx={{ pt: configs.length ? 1.5 : 0 }}>
               <Typography
                 variant="caption"
@@ -723,6 +860,7 @@ export default function ReportRail({
                   mb: 0.5,
                   fontWeight: "fontWeightMedium",
                   color: "text.secondary",
+                  ...(inHub && { letterSpacing: "0.02em" }),
                 }}
               >
                 Start from a template

@@ -16,6 +16,10 @@ from model_hub.services.skills_hub.v12.capture import (
 from model_hub.services.skills_hub.v12.trace_source import read_trace_source
 from tracer.models.project import Project
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -87,7 +91,10 @@ def trace(principal, monkeypatch):
         "span_id": row["id"],
         "start_time": now,
     }
-    return ref, row, rows, calls, project
+    # These rows are inline dev rows; the read runs exactly as before the
+    # trajectory store existed. Compacted rows: test_capture_trajectory.py.
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        yield ref, row, rows, calls, project
 
 
 def case_input():

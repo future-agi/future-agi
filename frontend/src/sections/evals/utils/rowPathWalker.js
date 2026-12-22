@@ -7,9 +7,13 @@ import {
   canonicalKeys,
   stripAttributePathPrefix,
 } from "src/utils/utils";
+import {
+  knownUnavailableSides,
+  unavailableSideForKey,
+} from "src/components/traceDetailDrawer/contentUnavailable";
 import { isMappingPath } from "./evalMappingPath";
 
-export const EAGER_DEPTH = 4;
+export const EAGER_DEPTH = 5;
 export const ARRAY_PEEK = 500;
 export const DICT_LIMIT = 5000;
 
@@ -29,6 +33,40 @@ export const NO_RECURSE_KEYS = new Set([
 ]);
 
 const isObjectLike = (v) => v !== null && typeof v === "object";
+
+// Strict JSON.parse only (BE parse_json_safely also accepts repaired JSON and
+// Python-literal dicts, which remain missing in the preview). Bounded cache
+// avoids re-parsing multi-MB attribute strings across mappings.
+const PARSE_CACHE_LIMIT = 16;
+const parseCache = new Map();
+
+function tryParseJsonContainer(value) {
+  if (typeof value !== "string") return null;
+  if (parseCache.has(value)) {
+    const hit = parseCache.get(value);
+    parseCache.delete(value);
+    parseCache.set(value, hit);
+    return hit;
+  }
+  const trimmed = value.trim();
+  let result = null;
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (isObjectLike(parsed)) result = parsed;
+    } catch {
+      result = null;
+    }
+  }
+  parseCache.set(value, result);
+  if (parseCache.size > PARSE_CACHE_LIMIT) {
+    parseCache.delete(parseCache.keys().next().value);
+  }
+  return result;
+}
 
 // Wrapper keys that stripAttributePathPrefix removes from surfaced paths.
 // They must not consume a depth level either — otherwise the visible
@@ -98,18 +136,31 @@ export function walkPaths(root, { maxDepth = EAGER_DEPTH } = {}) {
 // enumerated through. Mirror the BE resolver (_resolve_attr): at every
 // object node try the longest literal dotted-key join first, backtrack to
 // shorter joins, then retry the whole tail inside node.span_attributes.
-// Returns { found: boolean, value, unknown: boolean }.
+// Returns { found: boolean, value, unknown: boolean }; a found result also
+// carries `side`: the `content_unavailable` side the value was read from,
+// else null.
+//
+// `ownerSides` are the unavailable sides of the object whose span_attributes
+// bag `node` is (at the root: extra sides describing the root itself). A
+// child object's sides come only from its own marker.
 const NOT_FOUND = { found: false, unknown: false };
 
-function descendSegments(node, segments) {
-  if (!segments.length) return { found: true, value: node, unknown: false };
+function descendSegments(
+  node,
+  segments,
+  ownerSides = [],
+  allowStringFallback = true,
+) {
+  if (!segments.length) {
+    return { found: true, value: node, unknown: false, side: null };
+  }
   if (!isObjectLike(node)) return NOT_FOUND;
   if (Array.isArray(node)) {
     const idx = Number(segments[0]);
     if (!Number.isInteger(idx) || idx < 0 || idx >= node.length) {
       return NOT_FOUND;
     }
-    return descendSegments(node[idx], segments.slice(1));
+    return descendSegments(node[idx], segments.slice(1), ownerSides, false);
   }
   // Descending into a collection whose contents were never fetched
   // (session traces beyond the first) is unknowable, not missing.
@@ -117,16 +168,51 @@ function descendSegments(node, segments) {
     return { found: false, unknown: true };
   }
   const entries = Object.fromEntries(canonicalEntries(node));
+  const sides = [
+    ...ownerSides,
+    ...knownUnavailableSides(node.content_unavailable),
+  ];
   for (let k = segments.length; k >= 1; k -= 1) {
     const key = segments.slice(0, k).join(".");
     if (key in entries) {
-      const res = descendSegments(entries[key], segments.slice(k));
-      if (res.found || res.unknown) return res;
+      // An explicit span_attributes prefix still reads this node's sides.
+      const res = descendSegments(
+        entries[key],
+        segments.slice(k),
+        FREE_KEYS.has(key) ? sides : [],
+        FREE_KEYS.has(key),
+      );
+      if (res.found) {
+        return { ...res, side: res.side ?? unavailableSideForKey(sides, key) };
+      }
+      if (res.unknown) return res;
+    }
+  }
+  // Mirror BE _resolve_attr flat JSON-stringified attribute fallback: try flat
+  // `<prefix>.value` then `<prefix>`, parse the string once, and walk the
+  // remainder without further string parsing.
+  if (allowStringFallback) {
+    for (let k = segments.length - 1; k >= 1; k -= 1) {
+      const prefix = segments.slice(0, k).join(".");
+      const remainder = segments.slice(k);
+      for (const candidateKey of [`${prefix}.value`, prefix]) {
+        if (!(candidateKey in entries)) continue;
+        const container = tryParseJsonContainer(entries[candidateKey]);
+        if (!container) continue;
+        const res = descendSegments(container, remainder, [], false);
+        if (res.found) {
+          return {
+            ...res,
+            side: res.side ?? unavailableSideForKey(sides, candidateKey),
+          };
+        }
+        if (res.unknown) return res;
+      }
     }
   }
   const attrs = entries.span_attributes ?? entries.spanAttributes;
   if (isObjectLike(attrs) && !Array.isArray(attrs) && attrs !== node) {
-    return descendSegments(attrs, segments);
+    return descendSegments(attrs, segments, sides, true);
   }
   return NOT_FOUND;
 }
@@ -151,6 +237,36 @@ export function resolvePath(root, path) {
   const result = descend(root, path);
   if (result.found) return { status: "resolved", value: result.value };
   return { status: result.unknown ? "unknown" : "missing" };
+}
+
+// The first `content_unavailable` side marked on `value` or on any object
+// nested in it, else null. A whole span or collection is stringified with
+// every side it holds, so mapping it reads any marked side inside it.
+function markedSideWithin(value) {
+  if (!isObjectLike(value)) return null;
+  if (!Array.isArray(value)) {
+    const own = knownUnavailableSides(value.content_unavailable);
+    if (own.length) return own[0];
+  }
+  for (const child of Object.values(value)) {
+    const side = markedSideWithin(child);
+    if (side) return side;
+  }
+  return null;
+}
+
+// The `content_unavailable` side that the value `path` resolves to in `root`
+// was read from, else null. `rootSides` are extra unavailable sides that
+// describe the root itself (e.g. a voice call's root span).
+export function unavailableSideForPath(root, path, rootSides = []) {
+  if (!isObjectLike(root) || !isMappingPath(path)) return null;
+  const result = descendSegments(
+    root,
+    path.split("."),
+    knownUnavailableSides(rootSides),
+  );
+  if (!result.found) return null;
+  return result.side ?? markedSideWithin(result.value);
 }
 
 // BE parity: _resolve_trace_path orders spans.<n> by (start_time, id) with

@@ -1,6 +1,8 @@
 import math
 
 import structlog
+from django.db import transaction
+from django.db.models import Q
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
@@ -11,19 +13,24 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.utils import get_request_organization
+from common.utils.page_limits import clamp_page_size
 from simulate.models import AgentDefinition
 from simulate.services.agent_definition import (
     is_masked,
     resolve_stored_api_key,
 )
 from simulate.services.harness_agent_versions import environment_owned
+from tfc.routers import force_primary
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tracer.models.observability_provider import ProviderChoices
+from tracer.models.observability_provider import (
+    ObservabilityProvider,
+    ProviderChoices,
+)
 from tracer.models.project import ProjectSourceChoices
 from tracer.serializers.observability_provider import (
     ObservabilityProviderSerializer,
@@ -31,8 +38,10 @@ from tracer.serializers.observability_provider import (
     VerifyAssistantIdRequestSerializer,
     VerifyResponseSerializer,
 )
+from tracer.services.collector_ingest import collector_grants_enabled
 from tracer.services.observability_providers import ObservabilityService
 from tracer.services.observability_switch import (
+    PROVIDER_IMPORT_DISABLED,
     ObservabilityRefused,
     check_observability_prerequisites,
     refusal_body,
@@ -42,14 +51,49 @@ from tracer.utils.otel import get_or_create_project
 logger = structlog.get_logger(__name__)
 
 
-def _environment_managed_refusal(provider) -> Response | None:
-    # The environment that made an agent decides its observability; turning off or
-    # removing its poller here would also drop the poller its production link needs.
-    agent_ids = AgentDefinition.no_workspace_objects.filter(
+def _linked_agent(provider, *, lock: bool = False) -> AgentDefinition | None:
+    queryset = AgentDefinition.no_workspace_objects.filter(
         observability_provider=provider,
         organization_id=provider.organization_id,
+        deleted=False,
+    ).order_by("pk")
+    if lock:
+        queryset = queryset.select_for_update(no_key=True, of=("self",))
+    return queryset.first()
+
+
+def _project_environment_managed_refusal(project, organization_id) -> Response | None:
+    if project is None or organization_id is None:
+        return None
+    provider_ids = ObservabilityProvider.no_workspace_objects.filter(
+        project=project,
+        organization_id=organization_id,
     ).values_list("pk", flat=True)
-    if not any(environment_owned(agent_id) for agent_id in agent_ids):
+    agents = list(
+        AgentDefinition.no_workspace_objects.filter(
+            Q(production_project=project)
+            | Q(observability_provider_id__in=provider_ids),
+            organization_id=organization_id,
+            deleted=False,
+        )
+        .order_by("pk")
+        .select_for_update(no_key=True, of=("self",))
+    )
+    for agent in agents:
+        refusal = _environment_managed_refusal(agent)
+        if refusal is not None:
+            return refusal
+    return None
+
+
+def _environment_managed_refusal(agent: AgentDefinition | None) -> Response | None:
+    # The environment that made an agent decides its observability; turning off or
+    # removing its poller here would also drop the poller its production link needs.
+    if agent is None:
+        return None
+    with force_primary():
+        owned = environment_owned(agent.pk)
+    if not owned:
         return None
     return Response(
         build_error_envelope(
@@ -91,8 +135,10 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             queryset = self.get_queryset()
             total_count = queryset.count()
 
-            page_number = int(request.query_params.get("page_number", 0))
-            page_size = int(request.query_params.get("page_size", 20))
+            page_number = max(0, int(request.query_params.get("page_number", 0)))
+            page_size = clamp_page_size(
+                int(request.query_params.get("page_size", 20)), default=20
+            )
 
             start = page_number * page_size
             end = start + page_size
@@ -129,6 +175,15 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
 
+            if (
+                serializer.validated_data.get("enabled", True)
+                and not collector_grants_enabled()
+            ):
+                return Response(
+                    refusal_body(ObservabilityRefused((PROVIDER_IMPORT_DISABLED,))),
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             project_name = serializer.validated_data["project_name"]
 
             _org = get_request_organization(request)
@@ -142,12 +197,20 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 source=ProjectSourceChoices.SIMULATOR.value,
             )
 
-            serializer.save(
-                project=project,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-                workspace=workspace,
+            target_org = (
+                getattr(request, "organization", None) or request.user.organization
             )
+            with transaction.atomic():
+                refusal = _project_environment_managed_refusal(
+                    project, target_org.id if target_org else None
+                )
+                if refusal is not None:
+                    return refusal
+                serializer.save(
+                    project=project,
+                    organization=target_org,
+                    workspace=workspace,
+                )
             return self._gm.success_response(serializer.data)
         except Exception as e:
             logger.exception(f"Error creating observability provider: {e}")
@@ -165,19 +228,22 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def update(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
-            refusal = _environment_managed_refusal(instance)
-            if refusal is not None:
-                return refusal
-            serializer = self.get_serializer(instance, data=request.data, partial=True)
-            if not serializer.is_valid():
-                return self._gm.bad_request(serializer.errors)
-            if serializer.validated_data.get("enabled") and not instance.enabled:
-                agent = AgentDefinition.no_workspace_objects.filter(
-                    observability_provider=instance
-                ).first()
-                if agent is not None:
-                    check_observability_prerequisites(agent)
-            self.perform_update(serializer)
+            with transaction.atomic():
+                agent = _linked_agent(instance, lock=True)
+                refusal = _environment_managed_refusal(agent)
+                if refusal is not None:
+                    return refusal
+                serializer = self.get_serializer(
+                    instance, data=request.data, partial=True
+                )
+                if not serializer.is_valid():
+                    return self._gm.bad_request(serializer.errors)
+                if serializer.validated_data.get("enabled") and not instance.enabled:
+                    if agent is not None:
+                        check_observability_prerequisites(agent)
+                    elif not collector_grants_enabled():
+                        raise ObservabilityRefused((PROVIDER_IMPORT_DISABLED,))
+                self.perform_update(serializer)
             return self._gm.success_response(serializer.data)
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
@@ -192,10 +258,13 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
-            refusal = _environment_managed_refusal(instance)
-            if refusal is not None:
-                return refusal
-            self.perform_destroy(instance)
+            with transaction.atomic():
+                refusal = _environment_managed_refusal(
+                    _linked_agent(instance, lock=True)
+                )
+                if refusal is not None:
+                    return refusal
+                self.perform_destroy(instance)
             return self._gm.success_response(
                 "Observability provider deleted successfully."
             )

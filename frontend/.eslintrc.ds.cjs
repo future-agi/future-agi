@@ -21,14 +21,15 @@ const styleRestrictions = [
     "Literal[value=/^(red|green|blue|orange|purple|pink|yellow|black|whiteScale)\\.(o?\\d+)$/]",
     "Legacy palette hue. Use status.<role>.* or text/border/background tokens.",
   ),
-  // `raw` (not `value`) so bare numbers match too: fontSize: 14, 12.5, "12.5px", and off-scale rem like "0.7rem" / "0.8rem".
+  // `raw` (not `value`) so bare numbers match too: fontSize: 9, 12.5, "12.5px", and off-scale rem like "0.7rem" / "0.8rem".
+  // 10 / 18 / 22 are on the scale: the 90% type roles (label-sm, title-md, title-lg).
   DS(
-    "Property[key.name='fontSize'] > Literal[raw=/^[\"']?((8|9|10|17|18|19|21|22|28)(px)?|\\d+\\.\\d+(px)?|(0\\.(6|65|7|8|85|9|95)|1\\.(05|1|15|3|4))rem)[\"']?$/]",
-    "Font size off the type scale (11 / 12 / 13 / 14 / 15 / 16 / 20 / 24 / 32; no fractional px or off-scale rem). Use a typography variant.",
+    "Property[key.name='fontSize'] > Literal[raw=/^[\"']?((8|9|17|19|21|28)(px)?|\\d+\\.\\d+(px)?|(0\\.(6|65|7|8|85|9|95)|1\\.(05|1|15|3|4))rem)[\"']?$/]",
+    "Font size off the type scale (10 / 11 / 12 / 13 / 14 / 15 / 16 / 18 / 20 / 22 / 24 / 32; no fractional px or off-scale rem). Use a typography variant.",
   ),
   DS(
-    "JSXAttribute[name.name='fontSize'] Literal[raw=/^[\"']?((8|9|10|17|18|19|21|22|28)(px)?|\\d+\\.\\d+(px)?|(0\\.(6|65|7|8|85|9|95)|1\\.(05|1|15|3|4))rem)[\"']?$/]",
-    "Font size off the type scale (11 / 12 / 13 / 14 / 15 / 16 / 20 / 24 / 32; no fractional px or off-scale rem). Use a typography variant.",
+    "JSXAttribute[name.name='fontSize'] Literal[raw=/^[\"']?((8|9|17|19|21|28)(px)?|\\d+\\.\\d+(px)?|(0\\.(6|65|7|8|85|9|95)|1\\.(05|1|15|3|4))rem)[\"']?$/]",
+    "Font size off the type scale (10 / 11 / 12 / 13 / 14 / 15 / 16 / 18 / 20 / 22 / 24 / 32; no fractional px or off-scale rem). Use a typography variant.",
   ),
   DS(
     "JSXOpeningElement[name.name=/^(Button|LoadingButton)$/] > JSXAttribute[name.name='variant'] > JSXExpressionContainer > ConditionalExpression[consequent.value='contained'][alternate.value=/^(outlined|text)$/]",
@@ -180,6 +181,9 @@ module.exports = {
     ],
     "ds-no-bare-dialog": "error",
     "ds-no-bare-right-drawer": "error",
+    // Solar icons only. Existing mdi/eva/mingcute names are counted in
+    // scripts/ds-lint-baseline.json; that count can only go down.
+    "ds-no-non-solar-icon": "error",
     "no-restricted-syntax": ["error", ...styleRestrictions],
   },
 };

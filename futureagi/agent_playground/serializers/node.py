@@ -1,5 +1,6 @@
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from agent_playground.models.choices import (
@@ -22,12 +23,27 @@ from agent_playground.utils.reference_locks import (
 from tfc.utils.serializer_fields import StringOrObjectField
 
 
+def _validate_node_position(value: Any) -> Any:
+    """Validate node position via Node._validate_position so write serializers
+    enforce the same rule and error messages as model clean()."""
+    node = Node()
+    node.position = value
+    try:
+        node._validate_position()
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError(exc.messages) from exc
+    return value
+
+
 class NodeReadSerializer(serializers.ModelSerializer):
     """Serializer for reading node data in responses."""
 
     ports = PortReadSerializer(many=True, read_only=True)
     node_template_id = serializers.UUIDField(
         source="node_template.id", read_only=True, allow_null=True
+    )
+    node_template_name = serializers.CharField(
+        source="node_template.name", read_only=True, allow_null=True, default=None
     )
     ref_graph_version_id = serializers.UUIDField(
         source="ref_graph_version.id", read_only=True, allow_null=True
@@ -57,6 +73,7 @@ class NodeReadSerializer(serializers.ModelSerializer):
             "config",
             "position",
             "node_template_id",
+            "node_template_name",
             "ref_graph_version_id",
             "ref_graph_name",
             "ref_graph_id",
@@ -441,6 +458,35 @@ class PromptTemplateDataSerializer(serializers.Serializer):
         )
 
 
+class TestNodeRequestSerializer(serializers.Serializer):
+    """Serializer for POST /nodes/{node_id}/test/ — test a node before saving.
+
+    ``prompt_template`` carries the (possibly unsaved) prompt form values for
+    llm_prompt nodes, using the same shape accepted when creating/updating a
+    node. It is optional — omitting it tests the node's last-saved config.
+    """
+
+    prompt_template = PromptTemplateDataSerializer(
+        required=False, allow_null=True, default=None
+    )
+    inputs = serializers.JSONField(
+        required=False,
+        default=dict,
+        help_text=(
+            "Sample input port values (routing key -> value) used to fill the "
+            "node's variables for this test run."
+        ),
+    )
+
+
+class TestNodeResponseSerializer(serializers.Serializer):
+    """Serializer for the response of a node test run."""
+
+    status = serializers.ChoiceField(choices=["SUCCESS", "FAILED"])
+    outputs = serializers.JSONField()
+    error = serializers.CharField(allow_null=True)
+
+
 class NodeWriteSerializer(serializers.Serializer):
     """Serializer for writing node data in requests."""
 
@@ -479,6 +525,9 @@ class NodeWriteSerializer(serializers.Serializer):
         if not isinstance(value, dict):
             raise serializers.ValidationError("config must be an object")
         return value
+
+    def validate_position(self, value: Any) -> Any:
+        return _validate_node_position(value)
 
     def validate(self, attrs):
         version_status = self.context.get("version_status")
@@ -540,6 +589,7 @@ class CreateNodeSerializer(serializers.Serializer):
     prompt_template = PromptTemplateDataSerializer(
         required=False, allow_null=True, default=None
     )
+    config = serializers.JSONField(required=False, default=dict)
     ports = PortCreateSerializer(many=True, required=False, default=list)
     input_mappings = InputMappingSerializer(
         many=True,
@@ -555,6 +605,13 @@ class CreateNodeSerializer(serializers.Serializer):
             )
         return value
 
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("config must be an object")
+        return value
+
     def validate_input_mappings(self, value):
         """Ensure all keys are unique in the list."""
         if not value:
@@ -565,6 +622,9 @@ class CreateNodeSerializer(serializers.Serializer):
             raise serializers.ValidationError("Duplicate keys found in input_mappings")
 
         return value
+
+    def validate_position(self, value: Any) -> Any:
+        return _validate_node_position(value)
 
     def validate(self, attrs):
         node_type = attrs.get("type")
@@ -589,6 +649,7 @@ class UpdateNodeSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, max_length=255)
     position = serializers.JSONField(required=False)
     prompt_template = PromptTemplateDataSerializer(required=False, allow_null=True)
+    config = serializers.JSONField(required=False, allow_null=True)
     ref_graph_version_id = serializers.UUIDField(required=False, allow_null=True)
     input_mappings = InputMappingSerializer(
         many=True,
@@ -608,6 +669,13 @@ class UpdateNodeSerializer(serializers.Serializer):
             )
         return value
 
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("config must be an object")
+        return value
+
     def validate_input_mappings(self, value):
         """Ensure all keys are unique in the list."""
         if not value:
@@ -618,3 +686,6 @@ class UpdateNodeSerializer(serializers.Serializer):
             raise serializers.ValidationError("Duplicate keys found in input_mappings")
 
         return value
+
+    def validate_position(self, value: Any) -> Any:
+        return _validate_node_position(value)

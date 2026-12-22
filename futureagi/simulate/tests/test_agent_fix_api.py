@@ -675,6 +675,47 @@ class TestEngineCalls:
         fix_run.refresh_from_db()
         assert fix_run.stage == "Diagnose"
 
+    def test_engine_report_persists_top_level_and_candidate_pr_title(
+        self, api_client, request
+    ):
+        fix_run = _armed(_fix_run(request.getfixturevalue("source_run")))
+        candidate = _candidate(fix_run)
+
+        response = _engine(
+            api_client,
+            "post",
+            fix_run,
+            "report/",
+            data={
+                "stage": "Done",
+                "ending": "ready",
+                "summary": "Fixed refund guard.",
+                "pr_title": "fix refund eligibility guard",
+                "winner_candidate_id": str(candidate.id),
+                "candidates": [
+                    {
+                        "candidate_id": str(candidate.id),
+                        "outcome": "winner",
+                        "pr_title": "fix refund guard for zero-amount orders",
+                        "verdict": {
+                            "accepted": True,
+                            "reason": "Passed target and protected checks.",
+                            "must_pass_regressions": [],
+                        },
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == 200, response.content
+        fix_run.refresh_from_db()
+        candidate.refresh_from_db()
+        assert fix_run.report["pr_title"] == "fix refund eligibility guard"
+        assert (
+            candidate.verdict["pr_title"] == "fix refund guard for zero-amount orders"
+        )
+
     def test_a_progress_report_s_step_plan_diagnosis_and_tiers_reach_the_read(
         self, api_client, browser_client, source_run
     ):
@@ -2695,6 +2736,15 @@ class TestUserApi:
         found = listed(search="zephyr")
         assert found[0] == by_agent.count()
         assert set(found[1]) == {str(one.id) for one in by_agent}
+
+        # Moving an environment to a new agent must not relabel its past epochs.
+        from simulate.tests.test_agent_overview_api import _agent, _run_test
+
+        replacement = _agent(user.organization, workspace, "Replacement agent")
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            run_test=_run_test(replacement)
+        )
+        assert listed(search="replacement agent")[0] == 0
 
     def test_the_list_offers_every_environment_with_epochs_and_only_listed_ones(
         self, auth_client, user, workspace, storage, environment, source_run

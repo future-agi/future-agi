@@ -77,8 +77,10 @@ test('DASH-E2E-001: an imported numeric dataset column works in a saved widget',
 
   // CustomDevelopDetailColumn's menu -> common.js Edit Column Name ->
   // EditColumnName.jsx PUT {new_column_name}; avoid a generic quantity locator.
+  // The header also holds the role/stats line (a second button), so name the menu button.
   await expect(page).toHaveURL(new RegExp(`/dashboard/develop/${datasetId}`), { timeout: UI_READY });
-  await page.locator(`.ag-header-cell[col-id="${columnId}"]`).getByRole('button').click();
+  await page.locator(`.ag-header-cell[col-id="${columnId}"]`)
+    .getByRole('button', { name: 'quantity column menu', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Edit Column Name', exact: true }).click();
   const renameDialog = page.getByRole('dialog').filter({ has: page.getByText('Edit Column Name', { exact: true }) });
   await renameDialog.getByPlaceholder('Enter column name').fill(columnName);
@@ -132,7 +134,7 @@ test('DASH-E2E-001: an imported numeric dataset column works in a saved widget',
     ['PUT', 'PATCH'].includes(r.request().method()), { timeout: UI_READY });
   await page.getByPlaceholder('Untitled Dashboard').press('Enter');
   expect((await named).status()).toBe(200);
-  await page.getByRole('button', { name: /^add widget$/i }).first().click();
+  await page.getByTestId('empty-dashboard-custom-chart-card').click();
   await page.getByText('Untitled widget', { exact: true }).click();
   await page.getByPlaceholder('Untitled widget').fill(widgetName);
   await page.getByPlaceholder('Untitled widget').press('Enter');

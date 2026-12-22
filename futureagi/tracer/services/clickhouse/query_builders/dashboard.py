@@ -72,6 +72,10 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     bounded_survivor_map_subquery,
     resolved_id_expr,
 )
+from tracer.services.clickhouse.v2.query_builders.env_release_sql import (
+    ENVIRONMENT_READ_SQL,
+    RELEASE_READ_SQL,
+)
 from tracer.services.clickhouse.value_recording_gate import (
     decide_url_values,
     value_holds_a_url,
@@ -246,6 +250,8 @@ SYSTEM_METRICS: dict[str, tuple[str, str]] = {
     "service_name": ("spans", "service_name"),
     "span_kind": ("spans", "observation_type"),
     "provider": ("spans", "provider"),
+    "environment": ("spans", ENVIRONMENT_READ_SQL),
+    "release": ("spans", RELEASE_READ_SQL),
     "session": ("spans", "trace_session_id"),
     "user": ("spans", "end_user_id"),
     "user_id_type": ("spans", "end_user_id"),  # resolved via dict in column map
@@ -300,6 +306,8 @@ METRIC_UNITS: dict[str, str] = {
     "service_name": "",
     "span_kind": "",
     "provider": "",
+    "environment": "",
+    "release": "",
     "session": "",
     "user": "",
     "user_id_type": "",
@@ -330,6 +338,8 @@ _COUNT_DISTINCT_METRICS = frozenset(
         "service_name",
         "span_kind",
         "provider",
+        "environment",
+        "release",
         "prompt_name",
         "prompt_version",
         "prompt_label",
@@ -398,6 +408,43 @@ def eval_pass_expr(score_col: str, output_str_col: str) -> str:
 def eval_pass_fail_label_expr(score_col: str, output_str_col: str) -> str:
     """Return the canonical public PASS_FAIL label for an eval row."""
     return f"if({eval_pass_expr(score_col, output_str_col)}, 'Passed', 'Failed')"
+
+
+def _json_string_array_label_expr(json_args: str) -> str:
+    """Join non-empty JSON string array elements with ', '."""
+    return (
+        "arrayStringConcat("
+        "arrayFilter(x -> notEmpty(x), "
+        "arrayMap(c -> if(JSONType(c) = 'String', JSONExtractString(c), ''), "
+        f"JSONExtractArrayRaw({json_args}))), ', ')"
+    )
+
+
+def eval_choice_label_expr(output_str_col: str) -> str:
+    """Return a readable breakdown label for a CHOICE/CHOICES eval row.
+
+    Structured evals store a JSON object such as ``{"score": 0.5, "choice":
+    "Partial"}`` or ``{"score": 0.5, "choices": ["A", "B"]}`` in
+    ``eval_output_str``. Extract the choice label instead of emitting the raw
+    JSON blob while preserving legacy bare labels and JSON string arrays.
+    """
+    nested_choices = _json_string_array_label_expr(f"{output_str_col}, 'choices'")
+    bare_choices = _json_string_array_label_expr(output_str_col)
+    return (
+        "multiIf("
+        f"JSONType({output_str_col}, 'choice') = 'String' "
+        f"AND notEmpty(JSONExtractString({output_str_col}, 'choice')), "
+        f"JSONExtractString({output_str_col}, 'choice'), "
+        f"JSONType({output_str_col}, 'choices') = 'Array', "
+        f"if(empty({nested_choices}), '(not set)', {nested_choices}), "
+        f"JSONType({output_str_col}) = 'Array', "
+        f"if(empty({bare_choices}), '(not set)', {bare_choices}), "
+        f"JSONHas({output_str_col}, 'choice') "
+        f"OR JSONHas({output_str_col}, 'choices'), "
+        "'(not set)', "
+        f"empty({output_str_col}), '(not set)', "
+        f"{output_str_col})"
+    )
 
 
 def eval_fail_expr(score_col: str, output_str_col: str) -> str:
@@ -990,7 +1037,8 @@ class DashboardQueryBuilder:
             bd
             for bd in self.breakdowns
             if bd.get("type", "system_metric") == "system_metric"
-            and bd.get("name") in {"skill", "skill_version", "skill_agent"}
+            and bd.get("name")
+            in {"skill", "skill_version", "skill_agent", "skill_file"}
         ]
         if skill_dimensions:
             return self._build_skill_cohort_metric(metric, skill_dimensions)
@@ -1774,6 +1822,16 @@ class DashboardQueryBuilder:
             {literal_branches}
         )"""
 
+    def _maybe_wrap_spans_source_with_saved_tags(
+        self,
+        base_source: str,
+        alias: str,
+        *,
+        metric_name: str | None = None,
+        per_metric_filters: list[dict] | None = None,
+    ) -> str:
+        return base_source
+
     def _spans_source(
         self,
         metric_name: str | None,
@@ -1846,7 +1904,11 @@ class DashboardQueryBuilder:
             "end_user_id",
             "user_id_type",
             "prompt_tokens",
+            "resource_attrs",
+            "attrs_string",
             "service_name",
+            "environment",
+            "release",
             "span_attributes_raw",
             "span_attr_bool",
             "span_attr_num",
@@ -2472,9 +2534,7 @@ class DashboardQueryBuilder:
                             "e.eval_score", "e.eval_output_str"
                         )
                     elif bd_output_type in ("CHOICE", "CHOICES"):
-                        bd_expr = (
-                            "if(e.eval_output_str = '', '(not set)', e.eval_output_str)"
-                        )
+                        bd_expr = eval_choice_label_expr("e.eval_output_str")
                     else:
                         bd_expr = (
                             "if(e.eval_score = 0, '(not set)', "
@@ -2489,10 +2549,13 @@ class DashboardQueryBuilder:
                         )
                         bd_expr = f"if({not_matched}, '(not set)', {label_expr})"
                     elif bd_output_type in ("CHOICE", "CHOICES"):
+                        label_expr = eval_choice_label_expr(
+                            f"{ev_alias}.eval_output_str"
+                        )
                         bd_expr = (
                             f"if({not_matched} OR "
                             f"{ev_alias}.eval_output_str = '', '(not set)', "
-                            f"{ev_alias}.eval_output_str)"
+                            f"{label_expr})"
                         )
                     else:
                         bd_expr = (
@@ -2541,6 +2604,7 @@ class DashboardQueryBuilder:
                 predicate, predicate_params = compile_span_attribute_row_predicate(
                     canonical_filter,
                     index=i,
+                    project_ids=self.project_ids,
                 )
                 where_parts.append(predicate)
                 params.update(predicate_params)
@@ -2762,6 +2826,12 @@ class DashboardQueryBuilder:
                     eval_roots=roots,
                     candidate_source=f"({witnesses})",
                 )
+            spans_joined = self._maybe_wrap_spans_source_with_saved_tags(
+                spans_joined,
+                "s",
+                metric_name=None,
+                per_metric_filters=per_metric_filters,
+            )
             bounded_spans_join = f"""(
                 SELECT *, toUInt8(1) AS span_matched FROM {spans_joined}
             ) AS s"""
@@ -3157,6 +3227,7 @@ class DashboardQueryBuilder:
                     predicate, predicate_params = compile_span_attribute_row_predicate(
                         canonical_filter,
                         index=filter_index,
+                        project_ids=self.project_ids,
                     )
                     span_predicates.append(
                         self._qualify_span_expression(predicate, alias="s")
@@ -3192,6 +3263,18 @@ class DashboardQueryBuilder:
                     }.get(attribute_type, "span_attr_str")
                     expression = f"s.{attribute_map}[%({key_param})s]"
                     is_string_filter = attribute_type not in ("number", "boolean")
+
+                if (
+                    filter_type == "system_metric"
+                    and filter_name.lower() == "environment"
+                    and operation in ("is_set", "is_not_set")
+                ):
+                    span_predicates.append(
+                        f"({expression} != '' AND {expression} != 'default')"
+                        if operation == "is_set"
+                        else f"({expression} = '' OR {expression} = 'default')"
+                    )
+                    continue
 
                 if operation in (
                     "is_set",
@@ -3534,7 +3617,16 @@ class DashboardQueryBuilder:
         trace_execute: "EvidenceExecute | None" = None,
         memo: dict[Any, Any] | None = None,
     ) -> list[tuple[dict, list[dict]]]:
-        """Gate URL-bearing dashboard breakdown labels by trace recording verdicts."""
+        """Gate URL-bearing dashboard breakdown labels by trace recording verdicts.
+
+        A row whose label holds a URL is kept only when every URL-bearing part
+        has a source trace that keeps its recordings. Rows that are withheld or
+        cannot be verified (a slot with no span source such as an annotation
+        label or an end user, a label that does not split into the breakdown
+        slots, a failed or timed-out lookup, a read-only lane) are dropped. The
+        metric keeps its completeness, so the widget still renders every other
+        row instead of failing the whole query.
+        """
         if not self.breakdowns or not metric_results:
             return metric_results
         has_url_row = any(
@@ -3565,7 +3657,6 @@ class DashboardQueryBuilder:
             widen_on_miss = metric_type == "eval_metric"
             needed: dict[tuple[int, str, str], list[str]] = {}
             parsed_rows: list[tuple[dict, bool, list[str] | None]] = []
-            metric_incomplete = False
 
             for row in rows:
                 raw_label = row.get("breakdown_value")
@@ -3573,12 +3664,10 @@ class DashboardQueryBuilder:
                     parsed_rows.append((row, False, None))
                     continue
                 if not slots:
-                    metric_incomplete = True
                     parsed_rows.append((row, True, None))
                     continue
                 parts = [raw_label] if len(slots) == 1 else raw_label.split(" / ")
                 if len(parts) != len(slots):
-                    metric_incomplete = True
                     parsed_rows.append((row, True, None))
                     continue
                 row_checkable = True
@@ -3592,7 +3681,6 @@ class DashboardQueryBuilder:
                         )
                     else:
                         row_checkable = False
-                        metric_incomplete = True
                 parsed_rows.append((row, True, parts if row_checkable else None))
 
             served_by_slot: dict[int, frozenset[str]] = {}
@@ -3613,7 +3701,6 @@ class DashboardQueryBuilder:
 
                     spec = system_metric_url_source_spec(slot_key)
                     if spec is None:
-                        metric_incomplete = True
                         continue
                     value_sql, held_sql, use_tag_array = spec
 
@@ -3633,8 +3720,6 @@ class DashboardQueryBuilder:
                     memo=active_memo,
                 )
                 served_by_slot[slot_idx] = verdicts.served
-                if not verdicts.complete:
-                    metric_incomplete = True
 
             filtered_rows: list[dict] = []
             for row, is_url_row, row_parts in parsed_rows:
@@ -3650,14 +3735,7 @@ class DashboardQueryBuilder:
                 ):
                     filtered_rows.append(row)
 
-            if metric_incomplete:
-                updated_info = dict(metric_info)
-                updated_info["query_complete"] = False
-                updated_info["query_status"] = "degraded"
-                updated_info["query_error_code"] = "query_failed"
-                gated_results.append((updated_info, filtered_rows))
-            else:
-                gated_results.append((metric_info, filtered_rows))
+            gated_results.append((metric_info, filtered_rows))
 
         return gated_results
 
@@ -3717,12 +3795,26 @@ class DashboardQueryBuilder:
                 bd.get("name")
                 for bd in self.breakdowns
                 if bd.get("type", "system_metric") == "system_metric"
-                and bd.get("name") in {"skill", "skill_version", "skill_agent"}
+                and bd.get("name")
+                in {"skill", "skill_version", "skill_agent", "skill_file"}
             ),
             None,
         )
         skill_labels = {}
-        if skill_dimension in {"skill", "skill_version"}:
+        if skill_dimension == "skill_file":
+            from tracer.services.clickhouse.query_builders.filters import (
+                skill_file_cohort_labels,
+            )
+
+            skill_labels = skill_file_cohort_labels(
+                self.project_ids,
+                {
+                    str(row.get("breakdown_value"))
+                    for _, rows in metric_results
+                    for row in rows
+                },
+            )
+        elif skill_dimension in {"skill", "skill_version"}:
             from tracer.services.clickhouse.query_builders.filters import (
                 resolve_skill_cohort_catalog,
             )
@@ -3748,7 +3840,11 @@ class DashboardQueryBuilder:
                 ):
                     continue
                 breakdown_key = str(raw_breakdown)
-                if skill_dimension in {"skill", "skill_version"}:
+                if skill_dimension == "skill_file":
+                    if breakdown_key not in skill_labels:
+                        continue
+                    breakdown_key = skill_labels[breakdown_key]
+                elif skill_dimension in {"skill", "skill_version"}:
                     breakdown_key = skill_labels.get(breakdown_key, "Unknown skill")
                 elif skill_dimension == "skill_agent":
                     project, service, agent = json.loads(breakdown_key)
@@ -3893,6 +3989,8 @@ class DashboardQueryBuilder:
         "service_name": "service_name",
         "span_kind": "observation_type",
         "provider": "provider",
+        "environment": ENVIRONMENT_READ_SQL,
+        "release": RELEASE_READ_SQL,
         "session": "toString(trace_session_id)",
         "user": (
             "dictGetOrDefault('end_users_dict', 'user_id', "
@@ -3920,6 +4018,8 @@ class DashboardQueryBuilder:
         "service_name": "service_name",
         "span_kind": "observation_type",
         "provider": "provider",
+        "environment": ENVIRONMENT_READ_SQL,
+        "release": RELEASE_READ_SQL,
         "session": "toString(trace_session_id)",
         "user": "dictGetOrDefault('end_users_dict', 'user_id', end_user_id, toString(end_user_id))",
         "user_id_type": "dictGetOrDefault('end_users_dict', 'user_id_type', end_user_id, '')",
@@ -4085,6 +4185,7 @@ class DashboardQueryBuilder:
                 "skill",
                 "skill_version",
                 "skill_agent",
+                "skill_file",
             }:
                 result.append(
                     {"type": "skill_cohort", "expr": "cohort_key", "join": None}
@@ -4223,9 +4324,8 @@ class DashboardQueryBuilder:
                     )
                     val_expr = f"if({not_matched}, '(not set)', {label_expr})"
                 elif output_type in ("CHOICE", "CHOICES"):
-                    val_expr = (
-                        f"if({not_matched}, '(not set)', {alias}.eval_output_str)"
-                    )
+                    label_expr = eval_choice_label_expr(f"{alias}.eval_output_str")
+                    val_expr = f"if({not_matched}, '(not set)', {label_expr})"
                 else:
                     # SCORE: show as percentage
                     val_expr = (
@@ -4235,34 +4335,57 @@ class DashboardQueryBuilder:
 
                 # Scope the eval rows to the workspace (or organization when no
                 # workspace is set) and skip deleted rows, like the other eval
-                # joins.
+                # joins. Restrict the physical read to the immutable tenant,
+                # template, and lower time bound before collapsing row versions
+                # with LIMIT 1 BY id so ClickHouse avoids an unbounded FINAL
+                # merge across the tenant's full usage_apicalllog history.
+                # For breakdowns the outer query filters spans to the window;
+                # omit an upper created_at < end_date bound because an eval can
+                # finish after the span window closes (e.g. yesterday preset,
+                # past custom ranges, or later eval runs over older traces)
+                # while never finishing before its span.
                 params["organization_id"] = self.organization_id
                 params["workspace_id"] = self.workspace_id
+                if "start_date" not in params:
+                    start_date, _ = self.parse_time_range()
+                    params["start_date"] = start_date
                 eval_scope = (
                     f"{alias}.workspace_id = toUUID(%(workspace_id)s)"
                     if self.workspace_id
                     else f"{alias}.organization_id = toUUID(%(organization_id)s)"
                 )
                 scan_alias = f"usage_{alias}_scan"
+                latest_alias = f"usage_{alias}_latest"
                 scan_scope = (
                     f"{scan_alias}.workspace_id = toUUID(%(workspace_id)s)"
                     if self.workspace_id
                     else f"{scan_alias}.organization_id = toUUID(%(organization_id)s)"
                 )
-                # The tombstone predicate stays on the scan alias: the v2
-                # builder keeps ``_peerdb_is_deleted`` only on ``usage_*``
-                # aliases and on aliases written right after the table name.
-                eval_rows = (
-                    "(SELECT "
-                    "toUInt8(1) AS eval_matched, "
-                    f"{_usage_eval_latest_projection(scan_alias)} "
-                    f"FROM usage_apicalllog AS {scan_alias} FINAL "
-                    f"WHERE {scan_scope} "
-                    f"AND eval_project_id != toUUID('{NIL_UUID}') "
-                    f"AND {scan_alias}.source_id = %({param_key})s "
-                    f"AND {scan_alias}.status = 'success' "
-                    f"AND {scan_alias}._peerdb_is_deleted = 0 "
-                    f"AND {scan_alias}.deleted = 0)"
+                # Keep the CDC columns on ``usage_*`` aliases so the v2
+                # builder preserves ``_peerdb_version`` and
+                # ``_peerdb_is_deleted``. Live/status predicates deliberately
+                # stay outside LIMIT 1 BY so a tombstone cannot resurrect an
+                # older successful version.
+                eval_rows = exact_datetime_bounds_in_sql(
+                    (
+                        "(SELECT "
+                        f"toUInt8(1) AS eval_matched, {latest_alias}.* "
+                        "FROM ("
+                        f"SELECT {_usage_eval_latest_projection(scan_alias)} "
+                        f"FROM usage_apicalllog AS {scan_alias} "
+                        f"PREWHERE {scan_scope} "
+                        f"AND {scan_alias}.source_id = %({param_key})s "
+                        f"AND {scan_alias}.created_at >= %(start_date)s "
+                        f"ORDER BY {scan_alias}._peerdb_version DESC "
+                        f"LIMIT 1 BY {scan_alias}.id"
+                        f") AS {latest_alias} "
+                        f"WHERE {latest_alias}._peerdb_is_deleted = 0 "
+                        f"AND {latest_alias}.deleted = 0 "
+                        f"AND {latest_alias}.status = 'success' "
+                        f"AND {latest_alias}.eval_project_id != toUUID('{NIL_UUID}'))"
+                    ),
+                    params,
+                    ("start_date",),
                 )
                 join_clause = (
                     f"LEFT JOIN {eval_rows} AS {alias} "
@@ -4378,6 +4501,14 @@ class DashboardQueryBuilder:
                     clauses.append(f"{col} {null_test}")
                     continue
 
+                if f_name == "environment" and op in ("is_set", "is_not_set"):
+                    clauses.append(
+                        f"({col} != '' AND {col} != 'default')"
+                        if op == "is_set"
+                        else f"({col} = '' OR {col} = 'default')"
+                    )
+                    continue
+
                 # No-value operators
                 if op in ("is_set", "is_not_set", "is_numeric", "is_not_numeric"):
                     op_tpl = FILTER_OPERATORS.get(op)
@@ -4425,6 +4556,7 @@ class DashboardQueryBuilder:
                     predicate, predicate_params = compile_span_attribute_row_predicate(
                         canonical_filter,
                         index=idx,
+                        project_ids=self.project_ids,
                     )
                     clauses.append(predicate)
                     params.update(predicate_params)

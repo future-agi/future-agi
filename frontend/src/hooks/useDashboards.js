@@ -383,6 +383,31 @@ export function useDashboardDetail(id) {
     queryFn: () => axios.get(endpoints.dashboard.detail(id)),
     select: (res) => res.data?.result || null,
     enabled: Boolean(id),
+    // A 404 here means the dashboard isn't in the current workspace (or
+    // doesn't exist) — retrying just delays the cross-workspace recovery.
+    // Only give transient failures (network errors, 5xx) one extra attempt.
+    retry: (failureCount, error) => {
+      const status = error?.statusCode;
+      const transient = status == null || status >= 500;
+      return transient && failureCount < 1;
+    },
+    // The dashboards views render their own inline not-found state and
+    // auto-recover across workspaces; keep the global query error toast
+    // (app.jsx) out of the way.
+    meta: { errorHandled: true },
+  });
+}
+
+export function useResolveDashboardWorkspace(id) {
+  return useQuery({
+    queryKey: [...DASHBOARD_KEYS.all, "resolveWorkspace", id],
+    queryFn: () => axios.get(endpoints.dashboard.resolveWorkspace(id)),
+    select: (res) => res.data?.result || null,
+    enabled: false,
+    retry: false,
+    // The recovery flow renders its own inline error state; don't also fire
+    // the global query error toast (app.jsx) for the same failure.
+    meta: { errorHandled: true },
   });
 }
 
@@ -644,18 +669,19 @@ export function usePropertyCatalog({
       fallbackScopeKey &&
       legacyFallbackScopeKey === fallbackScopeKey,
   );
+  const catalogKey = DASHBOARD_KEYS.propertyCatalog(
+    category,
+    boundedSearch,
+    source,
+    canonicalProjectIds,
+    agentDefinitionId,
+    perEvalConfig,
+    role,
+    pageSize,
+    cacheScopeKey,
+  );
   const query = useInfiniteQuery({
-    queryKey: DASHBOARD_KEYS.propertyCatalog(
-      category,
-      boundedSearch,
-      source,
-      canonicalProjectIds,
-      agentDefinitionId,
-      perEvalConfig,
-      role,
-      pageSize,
-      cacheScopeKey,
-    ),
+    queryKey: catalogKey,
     queryFn: ({ pageParam, signal }) =>
       readQuery(endpoints.dashboard.metrics, {
         signal,
@@ -786,6 +812,8 @@ export function usePropertyCatalog({
 
   return {
     ...query,
+    // The walk's own cache key, so a caller refused the read can drop it.
+    catalogKey,
     continuationKey:
       !cursorChainStopped && query.hasNextPage
         ? checkedPages.at(-1)?.next_cursor || null
@@ -974,6 +1002,20 @@ export function buildFilterValueRetryScope({
   });
 }
 
+const DASHBOARD_FILTER_VALUE_SOURCES = new Set([
+  "traces",
+  "spans",
+  "sessions",
+  "users",
+  "voice_calls",
+  "prompts",
+  "datasets",
+  "dataset_column",
+  "simulation",
+  "both",
+  "all",
+]);
+
 export function useDashboardFilterValues({
   propertyId,
   metricName,
@@ -1151,7 +1193,10 @@ export function useDashboardFilterValues({
         ? undefined
         : nextCursor;
     },
-    enabled: enabled && Boolean(metricName),
+    enabled:
+      enabled &&
+      Boolean(metricName) &&
+      DASHBOARD_FILTER_VALUE_SOURCES.has(source),
     retry: false,
     staleTime: FILTER_VALUE_STALE_TIME_MS,
     gcTime: FILTER_VALUE_CACHE_TIME_MS,

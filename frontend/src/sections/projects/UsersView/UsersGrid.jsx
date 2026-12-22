@@ -66,7 +66,7 @@ const getUsersGridThemeParams = (theme) => ({
   wrapperBorder: { width: 0 },
   wrapperBorderRadius: 0,
   rowBorder: { width: 1, color: theme.palette.border.subtle },
-  headerFontSize: "13px",
+  headerFontSize: "12px",
   headerFontWeight: theme.typography.fontWeightMedium,
   headerBackgroundColor: "transparent",
   headerTextColor: theme.palette.text.primary,
@@ -229,7 +229,8 @@ const UsersGrid = React.forwardRef(
     useImperativeHandle(ref, () => ({ refresh: refreshRows }), [refreshRows]);
 
     useEffect(() => {
-      const autoRefresh = () => {
+      const autoRefresh = (event) => {
+        if (event?.detail?.passive) return;
         const currentPage =
           Number(gridApiRef.current?.api?.paginationGetCurrentPage?.()) + 1;
         if (Number.isSafeInteger(currentPage) && currentPage > 1) {
@@ -788,7 +789,7 @@ const UsersGrid = React.forwardRef(
         suppressHeaderContextMenu: true,
         cellStyle: {
           padding: "0px 20px",
-          fontSize: "12px",
+          fontSize: "11px",
           height: "100%",
           display: "flex",
           alignItems: "center",

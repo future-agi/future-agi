@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { patchHarnessEnvironmentBlockerField } from "./harnessEnvironments";
 import {
   VERSION_PIECES,
   environmentVersionsKey,
@@ -14,11 +15,16 @@ import {
   runPlanKey,
   versionPickFields,
 } from "./versions";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 // Run readiness for an agent, environment and scenario version together (the pair): what can run, what is held
 // back and why. Worked out on every read; Re-check starts a new check of the pair, read again while it runs.
 
-const CHECK_POLL_MS = 5000;
+const CHECK_POLL_MS = MIN_FALLBACK_POLL_MS;
 // The cases route reads at most this many scenario keys.
 export const MAX_CASE_KEYS = 200;
 
@@ -81,15 +87,36 @@ export function useReadiness(
     keepPrevious = false,
   } = {},
 ) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && enabled;
+  const queryKey = readinessKey(envId, picks, keys, trials, exclude);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
+        (!event.environment_id || event.environment_id === String(envId))) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        (event.job_id === String(envId) ||
+          event.environment_id === String(envId))),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
   return useQuery({
-    queryKey: readinessKey(envId, picks, keys, trials, exclude),
+    queryKey,
     // The run plan keeps the last report on screen while a changed pick of scenarios is read.
     placeholderData: keepPrevious ? keepPreviousData : undefined,
     queryFn: () => getReadiness(envId, picks, keys, trials, exclude),
-    enabled: Boolean(envId) && enabled,
+    enabled: isEnabled,
     retry: retryServerFailures,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
-      stillChecking(query.state.data) ? CHECK_POLL_MS : false,
+      fallbackRefetchInterval(query, {
+        active: stillChecking(query.state.data),
+        baseMs: CHECK_POLL_MS,
+      }),
     meta: { errorHandled: true },
   });
 }
@@ -108,6 +135,27 @@ export const useRecheck = (envId) => {
   return useMutation({
     mutationFn: (picks) => recheckReadiness(envId, picks),
     onSettled: () => refreshReadiness(queryClient, envId),
+    meta: { errorHandled: true },
+  });
+};
+
+export const usePatchRunPlanBlocker = (envId) => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ field, value }) =>
+      patchHarnessEnvironmentBlockerField(envId, field, value),
+    onSuccess: (detail) => {
+      if (detail) {
+        queryClient.setQueryData(["harness-environment", envId], detail);
+      }
+      queryClient.invalidateQueries({
+        queryKey: ["harness-environment", envId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: environmentVersionsKey(envId),
+      });
+      refreshReadiness(queryClient, envId);
+    },
     meta: { errorHandled: true },
   });
 };
@@ -165,6 +213,7 @@ export function useReadinessCases(
       (keys?.length ?? 0) <= MAX_CASE_KEYS &&
       (exclude?.length ?? 0) <= MAX_CASE_KEYS,
     retry: retryServerFailures,
+    refetchOnWindowFocus: false,
     meta: { errorHandled: true },
   });
 }

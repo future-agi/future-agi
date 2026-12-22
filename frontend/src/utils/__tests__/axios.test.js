@@ -545,4 +545,114 @@ describe("user-info refusals and the tab's selection", () => {
       localStorage.clear();
     }
   });
+
+  it("preserves non-remember-me sessions without logout on 401 omega_reauthentication_required from session-exchange", async () => {
+    mocks.resetPostHogUser.mockClear();
+    localStorage.setItem("accessToken", "synthetic-sso-or-stale-access");
+    const post = vi.spyOn(axiosInstance, "post").mockResolvedValue({
+      data: { access: "synthetic-refreshed-access" },
+    });
+    const config = {
+      url: "/accounts/omega/session-exchange/",
+      method: "post",
+    };
+    const payload = {
+      status: false,
+      type: "authentication_error",
+      code: "omega_reauthentication_required",
+      detail: "Sign in again to use Omega.",
+      message: "Sign in again to use Omega.",
+      error: "Sign in again to use Omega.",
+      result: "Sign in again to use Omega.",
+    };
+    try {
+      await expect(
+        rejectedHandler()({
+          config,
+          response: { status: 401, data: payload, config },
+        }),
+      ).rejects.toMatchObject({
+        code: "omega_reauthentication_required",
+        statusCode: 401,
+      });
+      expect(post).not.toHaveBeenCalled();
+      expect(mocks.resetPostHogUser).not.toHaveBeenCalled();
+      expect(localStorage.getItem("accessToken")).toBe(
+        "synthetic-sso-or-stale-access",
+      );
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("skips token refresh on 401 omega_reauthentication_required from session-exchange even with remember-me", async () => {
+    mocks.resetPostHogUser.mockClear();
+    localStorage.setItem("rememberMe", "true");
+    localStorage.setItem("refreshToken", "synthetic-refresh");
+    localStorage.setItem("accessToken", "synthetic-refreshed-access");
+    const post = vi.spyOn(axiosInstance, "post").mockResolvedValue({
+      data: { access: "synthetic-another-refreshed-access" },
+    });
+    const config = {
+      url: "/accounts/omega/session-exchange/",
+      method: "post",
+    };
+    const payload = {
+      status: false,
+      type: "authentication_error",
+      code: "omega_reauthentication_required",
+      detail: "Sign in again to use Omega.",
+      message: "Sign in again to use Omega.",
+      error: "Sign in again to use Omega.",
+      result: "Sign in again to use Omega.",
+    };
+    try {
+      await expect(
+        rejectedHandler()({
+          config,
+          response: { status: 401, data: payload, config },
+        }),
+      ).rejects.toMatchObject({
+        code: "omega_reauthentication_required",
+        statusCode: 401,
+      });
+      expect(post).not.toHaveBeenCalled();
+      expect(mocks.resetPostHogUser).not.toHaveBeenCalled();
+      expect(localStorage.getItem("refreshToken")).toBe("synthetic-refresh");
+      expect(localStorage.getItem("accessToken")).toBe(
+        "synthetic-refreshed-access",
+      );
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("still runs normal 401 refresh when session-exchange returns a generic authentication failure", async () => {
+    localStorage.setItem("rememberMe", "true");
+    localStorage.setItem("refreshToken", "synthetic-refresh");
+    const post = vi
+      .spyOn(axiosInstance, "post")
+      .mockRejectedValue(new Error("refresh invoked"));
+    const config = {
+      url: "/accounts/omega/session-exchange/",
+      method: "post",
+    };
+    const payload = {
+      status: false,
+      type: "authentication_error",
+      code: "not_authenticated",
+      detail: "Invalid browser access token",
+    };
+    try {
+      await expect(
+        rejectedHandler()({
+          config,
+          response: { status: 401, data: payload, config },
+        }),
+      ).rejects.toMatchObject({ message: "refresh invoked" });
+      expect(post).toHaveBeenCalled();
+    } finally {
+      localStorage.clear();
+    }
+  });
 });

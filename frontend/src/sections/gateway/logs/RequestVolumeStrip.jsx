@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
 
+import { isGatewayControlHidden } from "../shell/page-status";
 import {
+  isVolumeRouteMissing,
   requestLogQueryParams,
   useOldestRequestTime,
   useRequestVolume,
@@ -61,8 +65,11 @@ LegendItem.propTypes = {
 
 export default function RequestVolumeStrip({ filters, now }) {
   const theme = useTheme();
+  const volumeHidden = isGatewayControlHidden("requestLogVolume");
   const { startedAfter, startedBefore } = filters;
-  const oldest = useOldestRequestTime(filters, { enabled: !startedAfter });
+  const oldest = useOldestRequestTime(filters, {
+    enabled: !volumeHidden && !startedAfter,
+  });
   const waiting = !startedAfter && oldest.isLoading;
   const none = !startedAfter && !oldest.isLoading && oldest.data === null;
   const range = useMemo(
@@ -74,12 +81,22 @@ export default function RequestVolumeStrip({ filters, now }) {
       ),
     [startedAfter, startedBefore, oldest.data, now],
   );
-  const { data, isLoading, isError, isFetching, dataUpdatedAt } =
-    useRequestVolume(
-      filters,
-      { start: range.start, end: range.end, granularity: range.granularity },
-      { meta: { errorHandled: true }, enabled: !waiting && !none },
-    );
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
+    isFetching,
+    dataUpdatedAt,
+    refetch,
+  } = useRequestVolume(
+    filters,
+    { start: range.start, end: range.end, granularity: range.granularity },
+    {
+      meta: { errorHandled: true },
+      enabled: !volumeHidden && !waiting && !none,
+    },
+  );
 
   // Keep a failed moving-clock read usable, but never retain another filter's
   // data or relabel a previous successful range as the newly requested range.
@@ -154,7 +171,10 @@ export default function RequestVolumeStrip({ filters, now }) {
         tickAmount: 2,
         labels: {
           formatter: (v) => Math.round(v).toLocaleString(),
-          style: { colors: [theme.palette.text.secondary], fontSize: "11px" },
+          style: {
+            colors: [theme.palette.text.secondary],
+            fontSize: `${theme.typography.s3?.fontSize ?? 11}px`,
+          },
         },
       },
       tooltip: {
@@ -165,6 +185,20 @@ export default function RequestVolumeStrip({ filters, now }) {
       },
     }),
     [theme, okColor, errorColor, refusedColor, hasRefused, buckets, day, utc],
+  );
+
+  const retryButton = (
+    <Button
+      variant="outlined"
+      color="inherit"
+      size="small"
+      onClick={() => {
+        if (oldest.isError) oldest.refetch?.();
+        if (isError) refetch?.();
+      }}
+    >
+      Try again
+    </Button>
   );
 
   let body;
@@ -178,9 +212,9 @@ export default function RequestVolumeStrip({ filters, now }) {
     body = <Skeleton variant="rounded" height={CHART_HEIGHT} />;
   } else if ((isError || oldest.isError) && !displayed) {
     body = (
-      <Typography typography="s2" color="text.secondary">
+      <Alert severity="error" action={retryButton}>
         Request volume could not be loaded.
-      </Typography>
+      </Alert>
     );
   } else if (volume.requests === 0) {
     body = (
@@ -206,6 +240,10 @@ export default function RequestVolumeStrip({ filters, now }) {
         />
       </Box>
     );
+  }
+
+  if (volumeHidden || (isError && isVolumeRouteMissing(error) && !displayed)) {
+    return null;
   }
 
   return (
@@ -256,19 +294,13 @@ export default function RequestVolumeStrip({ filters, now }) {
           {hasRefused && <LegendItem color={refusedColor} label="Refused" />}
         </Box>
       </Box>
-      {isFetching && (
-        <Typography role="status" typography="s2" color="text.secondary">
-          Updating request volume…
-          {displayed
-            ? " Showing the last successful window until this read completes."
-            : ""}
-        </Typography>
-      )}
+      {/* The table reports only the logs read, so a failed volume refresh
+          says here that the chart shows the last successful load. */}
       {(isError || oldest.isError) && displayed && (
-        <Typography role="status" typography="s2" color="warning.dark">
+        <Alert severity="warning" action={retryButton} sx={{ mt: 0.5 }}>
           Request volume could not be refreshed. Showing stale data from the
           last successful load.
-        </Typography>
+        </Alert>
       )}
       <Box sx={{ mt: 0.5 }}>{body}</Box>
     </Box>

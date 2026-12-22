@@ -1,9 +1,16 @@
-import { Box, IconButton, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  CircularProgress,
+  IconButton,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useRef, useEffect, useState } from "react";
+import { RUN_STATUS } from "src/utils/runStatus";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
-import { evalColumnStatusTitle } from "./evalColumnStatusTitle";
+import { EvalColumnStatusIcon } from "./EvalColumnStatusIcon";
 import CustomTooltip from "src/components/tooltip";
 import ColumnStatsPopover from "./ColumnStatsPopover";
 import {
@@ -16,6 +23,47 @@ import {
 } from "src/sections/develop-detail/DataTab/DataGrid/gridFilterActions";
 import { useDataGridViewStore } from "src/sections/develop-detail/DataTab/DataGrid/useDataGridView";
 import { useStickyHeaderLabel } from "src/sections/develop-detail/DataTab/DataGrid/stickyHeaderLabel";
+import {
+  RefreshStatus,
+  StatusTypes,
+} from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
+
+// RunPrompter reports the job outcome, independently of individual cell errors.
+const promptIcons = {
+  not_started: "solar:minus-circle-linear",
+  queued: "solar:hourglass-linear",
+  running: null,
+  completed: "solar:check-circle-linear",
+  failed: "solar:danger-circle-linear",
+  partialcompleted: "solar:danger-triangle-linear",
+  cancelled: "solar:stop-circle-linear",
+};
+
+function renderPromptStatus(status) {
+  let key = String(status).toLowerCase();
+  if (key === "notstarted") key = "not_started";
+  else if (key === "error") key = "failed";
+  else if (RefreshStatus.includes(status)) key = "running";
+  if (!Object.hasOwn(promptIcons, key)) return null;
+
+  const { label, role } = RUN_STATUS[key];
+  const title = `Run Prompt: ${label}`;
+  return (
+    <Tooltip title={title} arrow>
+      <Box
+        role="status"
+        aria-label={title}
+        sx={{ display: "flex", flexShrink: 0, color: `status.${role}.fg` }}
+      >
+        {key === "running" ? (
+          <CircularProgress size={14} color="inherit" />
+        ) : (
+          <Iconify icon={promptIcons[key]} width={16} />
+        )}
+      </Box>
+    </Tooltip>
+  );
+}
 
 const ROLE_TAG_COLOR = {
   input: "text.secondary",
@@ -31,7 +79,13 @@ const ROLE_TAG_COLOR = {
 const HeaderLine2 = ({ col, api, datasetId }) => {
   const [anchor, setAnchor] = useState(null);
   const isUser = col?.originType === "OTHERS";
-  const line = statsLine(col?.stats, { status: col?.status });
+  // The generic stats line also calls queued and unstarted columns "Running".
+  const waiting =
+    col.originType === "run_prompt" &&
+    ["NotStarted", "Queued"].includes(col.status);
+  const line = statsLine(col?.stats, {
+    status: waiting ? undefined : col?.status,
+  });
   const role = col?.role ?? null;
 
   const runAction = (action) => {
@@ -241,49 +295,14 @@ export const CustomDevelopDetailColumn = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
-          sx={{ width: 20, height: 20, color: "info.main" }}
+          sx={{ width: 18, height: 18, color: "info.main" }}
         />
       );
     } else if (col.originType === "evaluation") {
-      const colStatus = (col?.status || "").toLowerCase();
-      if (colStatus === "failed" || colStatus === "error") {
-        const title = evalColumnStatusTitle("Failed", col?.metadata);
-        return (
-          <Tooltip title={title} arrow>
-            <Box sx={{ display: "flex" }}>
-              <Iconify
-                icon="solar:danger-circle-linear"
-                aria-label={title}
-                sx={{ color: "error.main" }}
-              />
-            </Box>
-          </Tooltip>
-        );
-      }
-      if (
-        colStatus === "partialcompleted" ||
-        colStatus === "partial_completed"
-      ) {
-        const title = evalColumnStatusTitle(
-          "Partially completed",
-          col?.metadata,
-        );
-        return (
-          <Tooltip title={title} arrow>
-            <Box sx={{ display: "flex" }}>
-              <Iconify
-                icon="solar:danger-triangle-linear"
-                aria-label={title}
-                sx={{ color: "warning.main" }}
-              />
-            </Box>
-          </Tooltip>
-        );
-      }
       return (
-        <Iconify
-          icon="material-symbols:check-circle-outline"
-          sx={{ color: "info.success" }}
+        <EvalColumnStatusIcon
+          col={col}
+          defaultIcon="material-symbols:check-circle-outline"
         />
       );
     } else if (
@@ -293,7 +312,7 @@ export const CustomDevelopDetailColumn = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_optimize.svg`}
-          sx={{ width: 20, height: 20, color: "primary.main" }}
+          sx={{ width: 18, height: 18, color: "primary.main" }}
         />
       );
     } else if (col.originType === "annotation_label") {
@@ -332,31 +351,88 @@ export const CustomDevelopDetailColumn = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_image.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (col.dataType === "audio") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_audio.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (col.dataType === "document") {
       return (
         <SvgColor
           src={`/assets/icons/files/ic_file_head.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (col.dataType === "images") {
       return (
         <Iconify
           icon="material-symbols:art-track-outline"
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     }
+  };
+
+  const renderStatusIndicator = () => {
+    const status = col?.status;
+    if (!status) return null;
+
+    if (datasetId && (col.originType ?? col.origin_type) === "run_prompt") {
+      return renderPromptStatus(status);
+    }
+
+    const isQueued = status === "NotStarted";
+    const isRunning = RefreshStatus.includes(status) && !isQueued;
+    // Backend column failures are written as StatusType.FAILED ("Failed");
+    // keep accepting "error"/"Error" too.
+    const normalizedStatus = String(status).toLowerCase();
+    const isError =
+      normalizedStatus === StatusTypes.ERROR || normalizedStatus === "failed";
+
+    if (isQueued) {
+      return (
+        <Box
+          data-testid="column-status-queued"
+          sx={{ display: "flex", alignItems: "center", ml: 0.5 }}
+        >
+          <Iconify
+            icon="material-symbols:schedule"
+            sx={{ width: 14, height: 14, color: "text.disabled" }}
+          />
+        </Box>
+      );
+    }
+    if (isRunning) {
+      return (
+        <Box
+          data-testid="column-status-running"
+          sx={{ display: "flex", alignItems: "center", ml: 0.5 }}
+        >
+          <CircularProgress size={14} sx={{ color: "info.main" }} />
+        </Box>
+      );
+    }
+    if (isError) {
+      return (
+        <Tooltip title="This column failed to run. Open the column menu to retry.">
+          <Box
+            data-testid="column-status-error"
+            sx={{ display: "flex", alignItems: "center", ml: 0.5 }}
+          >
+            <Iconify
+              icon="material-symbols:error-outline"
+              sx={{ width: 14, height: 14, color: "error.main" }}
+            />
+          </Box>
+        </Tooltip>
+      );
+    }
+    return null;
   };
 
   const getBackgroundColor = (originType) => {
@@ -440,6 +516,7 @@ export const CustomDevelopDetailColumn = (props) => {
                 {displayName}
               </Typography>
             </CustomTooltip>
+            {!compact && renderStatusIndicator()}
           </Box>
           {!hideMenu && !compact && (
             <IconButton
@@ -472,9 +549,10 @@ export const CustomDevelopDetailColumn = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={500} fontSize="12px" color={"text.secondary"}>
+        <Typography fontWeight={500} fontSize="11px" color={"text.secondary"}>
           {displayName}
         </Typography>
+        {renderStatusIndicator()}
       </Box>
       {!hideMenu && (
         <IconButton size="small" ref={refButton} onClick={onMenuClicked}>

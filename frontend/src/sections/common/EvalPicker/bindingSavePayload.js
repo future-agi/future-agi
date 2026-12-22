@@ -1,6 +1,7 @@
 import isEqual from "lodash/isEqual";
 import isPlainObject from "lodash/isPlainObject";
 import juryBindingPayload from "src/sections/evals/jury/juryBindingPayload";
+import { configDescriptionField } from "src/sections/develop-detail/Common/EvaluationConfigure/instanceDescription";
 import { getDecisionRunConfigOverrides } from "./serializeEvalConfig";
 
 // The raw binding wins over the list endpoint's lossy run_config view (which
@@ -69,6 +70,11 @@ export function buildBindingSavePayload(selection) {
     ) {
       runConfig.choice_scores = selection.choice_scores;
     }
+    // Judge model generation params (temperature / max_tokens). The picker
+    // emits them only when applied for a provider judge model.
+    if (selection.model_params && Object.keys(selection.model_params).length) {
+      runConfig.model_params = selection.model_params;
+    }
   }
   if (selection.data_injection)
     runConfig.data_injection = selection.data_injection;
@@ -89,6 +95,9 @@ export function buildBindingSavePayload(selection) {
     config: {
       mapping: selection.mapping || {},
       config: composite ? {} : selection.config || {},
+      // Present only when the dataset editor included a string. Other hosts
+      // omit it, so this does not invent a blank description key.
+      ...configDescriptionField(selection.description),
       ...(Object.keys(params).length ? { params } : {}),
       ...(Object.keys(runConfig).length ? { run_config: runConfig } : {}),
     },

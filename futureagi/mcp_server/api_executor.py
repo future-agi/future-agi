@@ -76,6 +76,8 @@ def load_urlconf_outside_workspace() -> None:
         get_current_user(),
         no_workspace_access_bound(),
     )
+    # An organization bound on its own also scopes workspace-scoped and opted-in
+    # models (``tenant_organization_field``), so it is cleared too.
     if saved[0] is None and saved[1] is None and not saved[3]:
         ensure_urlconf_loaded()
         return

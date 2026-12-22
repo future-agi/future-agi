@@ -91,6 +91,13 @@ export default function RunCostSection({
       }}
     >
       <Typography sx={{ typography: "m3" }}>Cost</Typography>
+      <Typography
+        data-testid="run-cost-basis-note"
+        sx={{ typography: "s3", color: "text.secondary" }}
+      >
+        RL environments bill active sandbox minutes plus model credits and
+        Evals.
+      </Typography>
 
       {totalCalls != null && totalCalls > 0 && (
         <Stack
@@ -146,7 +153,7 @@ export default function RunCostSection({
                 cursor: "help",
               }}
             >
-              <Iconify icon="solar:info-circle-linear" width={14} />
+              <Iconify icon="solar:info-circle-linear" width={13} />
             </Box>
           </Tooltip>
         </Stack>

@@ -1,15 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  Grid,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import { Alert, Box, Button, Typography, useTheme } from "@mui/material";
 import ErrorState from "src/components/error-state";
 import PageHeader from "src/components/page-header";
 import Section from "src/components/section";
@@ -29,7 +21,8 @@ import IntegrationCard from "./IntegrationCard";
 import StatusBadge from "./StatusBadge";
 import PlatformLogo from "./PlatformLogo";
 import AddIntegrationWizard from "./AddIntegrationWizard";
-import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS, PLATFORMS } from "./constants";
+import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS } from "./constants";
+import useOfferedPlatforms from "./useOfferedPlatforms";
 import { useAuthContext } from "src/auth/hooks";
 import {
   PERMISSIONS,
@@ -40,9 +33,22 @@ import { safeInAppPath } from "src/utils/safeInAppPath";
 import { fToNow } from "src/utils/format-time";
 import { getErrorMessage } from "./utils";
 import { reportInstallOutcome } from "./useGitHubInstallWindow";
+import useIntegrationOAuthWindow, {
+  reportOAuthInstallOutcome,
+} from "./useIntegrationOAuthWindow";
 
 const SLACK_RETURN_TO_KEY = "slack-integration-return-to";
 const GITHUB_RETURN_TO_KEY = "github-integration-return-to";
+const CARD_GRID_SX = {
+  display: "grid",
+  gap: 1.5,
+  gridTemplateColumns: {
+    xs: "1fr",
+    sm: "repeat(2, minmax(0, 1fr))",
+    md: "repeat(3, minmax(0, 1fr))",
+  },
+  gridAutoRows: "1fr",
+};
 
 export default function IntegrationsList() {
   const { role, user } = useAuthContext();
@@ -64,11 +70,24 @@ export default function IntegrationsList() {
   const { data: githubConnection } = useGitHubConnection();
   const githubConnected = githubConnection?.status === "active";
   const githubSettled = githubConnected || githubRequested;
+  const offeredPlatforms = useOfferedPlatforms();
   const settled = (platformId) => platformId === "github" && githubSettled;
   const wasGitHubRequested = useRef(false);
   const completingGitHub = useRef(false);
   const autoStartedInstall = useRef(false);
   const [installMessage, setInstallMessage] = useState(null);
+  const oauthWindow = useIntegrationOAuthWindow({
+    onOutcome: ({ platform, outcome }) => {
+      if (platform === "slack" && outcome === "connected") {
+        setInstallMessage({
+          severity: "success",
+          text: INSTALL_FLOWS.slack.connected,
+        });
+      } else if (platform === "github" && GITHUB_INSTALL_OUTCOMES[outcome]) {
+        setInstallMessage(GITHUB_INSTALL_OUTCOMES[outcome]);
+      }
+    },
+  });
   // null = wizard closed, "" = wizard open (no platform), "langfuse" = wizard open with platform
   const [selectedPlatform, setSelectedPlatform] = useState(null);
 
@@ -90,6 +109,13 @@ export default function IntegrationsList() {
       queryClient.invalidateQueries({
         queryKey: integrationKeys.connections(),
       });
+      if (reportOAuthInstallOutcome({ platform: "slack", outcome: "connected" })) {
+        setInstallMessage({
+          severity: "success",
+          text: INSTALL_FLOWS.slack.connected,
+        });
+        return;
+      }
       const returnTo = safeInAppPath(
         sessionStorage.getItem(SLACK_RETURN_TO_KEY),
       );
@@ -106,9 +132,15 @@ export default function IntegrationsList() {
         });
       }
     } else if (params.get("slack") === "error") {
+      const text = "Could not connect Slack. Please try again.";
+      reportOAuthInstallOutcome({
+        platform: "slack",
+        outcome: "error",
+        message: text,
+      });
       setInstallMessage({
         severity: "error",
-        text: "Could not connect Slack. Please try again.",
+        text,
       });
     }
     const githubOutcome = params.get("github");
@@ -116,7 +148,12 @@ export default function IntegrationsList() {
       queryClient.invalidateQueries({
         queryKey: integrationKeys.connections(),
       });
-      if (reportInstallOutcome({ outcome })) {
+      const handledByGitHubWindow = reportInstallOutcome({ outcome });
+      const handledByOAuthWindow = reportOAuthInstallOutcome({
+        platform: "github",
+        outcome,
+      });
+      if (handledByGitHubWindow || handledByOAuthWindow) {
         setInstallMessage(GITHUB_INSTALL_OUTCOMES[outcome]);
         return;
       }
@@ -152,6 +189,11 @@ export default function IntegrationsList() {
             "Could not connect GitHub. Please try again.",
           );
           reportInstallOutcome({ outcome: "error", message: text });
+          reportOAuthInstallOutcome({
+            platform: "github",
+            outcome: "error",
+            message: text,
+          });
           setInstallMessage({ severity: "error", text });
         },
         onSettled: () => {
@@ -163,6 +205,11 @@ export default function IntegrationsList() {
     } else if (githubOutcome === "error") {
       const text = "Could not connect GitHub. Please try again.";
       reportInstallOutcome({ outcome: "error", message: text });
+      reportOAuthInstallOutcome({
+        platform: "github",
+        outcome: "error",
+        message: text,
+      });
       setInstallMessage({ severity: "error", text });
     }
   }, [
@@ -174,7 +221,7 @@ export default function IntegrationsList() {
   ]);
 
   const startInstall = useCallback(
-    (platformId) => {
+    (platformId, { sameTab = false } = {}) => {
       const flow = INSTALL_FLOWS[platformId];
       setInstallMessage(null);
       const returnTo = safeInAppPath(
@@ -185,6 +232,10 @@ export default function IntegrationsList() {
           platformId === "github" ? GITHUB_RETURN_TO_KEY : SLACK_RETURN_TO_KEY,
           returnTo,
         );
+      }
+      if (!sameTab && !returnTo) {
+        oauthWindow.open(platformId);
+        return;
       }
       const start =
         platformId === "github" ? startGitHubInstall : startSlackInstall;
@@ -207,7 +258,7 @@ export default function IntegrationsList() {
           }),
       });
     },
-    [location.search, startGitHubInstall, startSlackInstall],
+    [location.search, oauthWindow, startGitHubInstall, startSlackInstall],
   );
 
   useEffect(() => {
@@ -227,7 +278,7 @@ export default function IntegrationsList() {
         });
         return;
       }
-      startInstall(platformId);
+      startInstall(platformId, { sameTab: true });
     }
   }, [startInstall, isLoading, location.search, role]);
 
@@ -255,6 +306,112 @@ export default function IntegrationsList() {
       {installMessage && (
         <Alert severity={installMessage.severity} sx={{ mb: 2 }}>
           {installMessage.text}
+        </Alert>
+      )}
+      {oauthWindow.status === "waiting" && (
+        <Alert
+          severity="info"
+          sx={{ mb: 2 }}
+          action={
+            <Box display="flex" gap={1}>
+              <Button color="inherit" size="small" onClick={oauthWindow.focus}>
+                Focus window
+              </Button>
+              <Button
+                color="inherit"
+                size="small"
+                onClick={oauthWindow.dismiss}
+              >
+                Cancel
+              </Button>
+            </Box>
+          }
+        >
+          Complete {INSTALL_FLOWS[oauthWindow.platform]?.label || "integration"}{" "}
+          authorization in the separate window. This page updates automatically
+          when it finishes.
+        </Alert>
+      )}
+      {oauthWindow.status === "checking" && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Checking{" "}
+          {INSTALL_FLOWS[oauthWindow.platform]?.label || "integration"}{" "}
+          connection status…
+        </Alert>
+      )}
+      {oauthWindow.status === "closed" && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={
+            <Box display="flex" gap={1}>
+              <Button color="inherit" size="small" onClick={oauthWindow.retry}>
+                Try again
+              </Button>
+              <Button
+                color="inherit"
+                size="small"
+                onClick={oauthWindow.dismiss}
+              >
+                Dismiss
+              </Button>
+            </Box>
+          }
+        >
+          {INSTALL_FLOWS[oauthWindow.platform]?.label || "Integration"}{" "}
+          authorization window was closed before completing.
+        </Alert>
+      )}
+      {oauthWindow.status === "blocked" && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={
+            <Box display="flex" gap={1}>
+              <Button color="inherit" size="small" onClick={oauthWindow.retry}>
+                Try again
+              </Button>
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => {
+                  const platformId = oauthWindow.platform;
+                  oauthWindow.dismiss();
+                  if (platformId) startInstall(platformId, { sameTab: true });
+                }}
+              >
+                Continue here
+              </Button>
+            </Box>
+          }
+        >
+          Your browser blocked the{" "}
+          {INSTALL_FLOWS[oauthWindow.platform]?.label || "integration"}{" "}
+          authorization window. Allow pop-ups and try again, or continue in this
+          tab.
+        </Alert>
+      )}
+      {oauthWindow.status === "error" && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Box display="flex" gap={1}>
+              <Button color="inherit" size="small" onClick={oauthWindow.retry}>
+                Try again
+              </Button>
+              <Button
+                color="inherit"
+                size="small"
+                onClick={oauthWindow.dismiss}
+              >
+                Dismiss
+              </Button>
+            </Box>
+          }
+        >
+          {oauthWindow.error ||
+            `Could not connect ${INSTALL_FLOWS[oauthWindow.platform]?.label || "integration"}. Please try again.`}
         </Alert>
       )}
       {finishingGitHub ? (
@@ -300,13 +457,11 @@ export default function IntegrationsList() {
           >
             Connections ({connections.length})
           </Typography>
-          <Grid container spacing={1.5}>
+          <Box sx={CARD_GRID_SX}>
             {connections.map((conn) => (
-              <Grid item xs={12} sm={6} md={4} key={conn.id}>
-                <IntegrationCard connection={conn} />
-              </Grid>
+              <IntegrationCard key={conn.id} connection={conn} />
             ))}
-          </Grid>
+          </Box>
         </Box>
       ) : (
         <Section
@@ -320,7 +475,7 @@ export default function IntegrationsList() {
           <Box display="flex" alignItems="center" gap={theme.spacing(2)}>
             <Iconify
               icon="solar:chart-2-linear"
-              width={20}
+              width={18}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
             <Box flex={1} minWidth={0}>
@@ -363,83 +518,78 @@ export default function IntegrationsList() {
       >
         Available Platforms
       </Typography>
-      <Grid container spacing={1.5}>
-        {PLATFORMS.map((platform) => (
-          <Grid item xs={12} sm={6} md={4} key={platform.id}>
-            <Section
-              variant="panel"
-              sx={{ opacity: platform.available ? 1 : 0.5 }}
-              disabled={!platform.available || settled(platform.id)}
-              onClick={() => selectPlatform(platform.id)}
+      <Box sx={CARD_GRID_SX}>
+        {offeredPlatforms.map((platform) => (
+          <Section
+            key={platform.id}
+            variant="panel"
+            fillBody
+            disabled={settled(platform.id)}
+            onClick={() => selectPlatform(platform.id)}
+            sx={{ display: "flex", flexDirection: "column" }}
+          >
+            <Box
+              display="flex"
+              alignItems="center"
+              gap={theme.spacing(1.5)}
+              flex={1}
             >
-              <Box display="flex" alignItems="center" gap={theme.spacing(1.5)}>
-                <PlatformLogo platform={platform.id} size={28} />
-                <Box flex={1}>
-                  <Box
-                    display="flex"
-                    alignItems="center"
-                    gap={theme.spacing(1)}
+              <PlatformLogo platform={platform.id} size={28} />
+              <Box flex={1}>
+                <Box display="flex" alignItems="center" gap={theme.spacing(1)}>
+                  <Typography
+                    sx={{
+                      typography: "s2_1",
+                      fontWeight: "fontWeightSemiBold",
+                      color: "text.primary",
+                    }}
                   >
-                    <Typography
-                      sx={{
-                        typography: "s2_1",
-                        fontWeight: "fontWeightSemiBold",
-                        color: "text.primary",
-                      }}
-                    >
-                      {platform.name}
-                    </Typography>
-                    {!platform.available && (
-                      <Chip
-                        label="Coming Soon"
-                        size="small"
-                        variant="outlined"
-                      />
-                    )}
-                    {platform.id === "github" && githubConnected && (
-                      <StatusBadge status="active" />
-                    )}
-                    {platform.id === "github" &&
-                      !githubConnected &&
-                      githubRequested && <StatusBadge status="requested" />}
-                  </Box>
-                  <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-                    {platform.id === "github" && githubRequested
-                      ? `Waiting for a GitHub organization owner to approve. Requested ${fToNow(githubRequest.requested_at)}.`
-                      : platform.description}
+                    {platform.name}
                   </Typography>
+
+                  {platform.id === "github" && githubConnected && (
+                    <StatusBadge status="active" />
+                  )}
                   {platform.id === "github" &&
-                    githubRequested &&
-                    [ROLES.OWNER, ROLES.ADMIN].includes(
-                      user?.organization_role,
-                    ) && (
-                      <Button
-                        variant="text"
-                        size="small"
-                        disabled={cancelingGitHubRequest}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          cancelGitHubRequest();
-                        }}
-                        sx={{ mt: 0.5, ml: -1 }}
-                      >
-                        Cancel request
-                      </Button>
-                    )}
+                    !githubConnected &&
+                    githubRequested && <StatusBadge status="requested" />}
                 </Box>
-                {platform.available && !settled(platform.id) && (
-                  <Iconify
-                    icon="solar:alt-arrow-right-linear"
-                    width={16}
-                    height={16}
-                    sx={{ color: "text.disabled" }}
-                  />
-                )}
+                <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
+                  {platform.id === "github" && githubRequested
+                    ? `Waiting for a GitHub organization owner to approve. Requested ${fToNow(githubRequest.requested_at)}.`
+                    : platform.description}
+                </Typography>
+                {platform.id === "github" &&
+                  githubRequested &&
+                  [ROLES.OWNER, ROLES.ADMIN].includes(
+                    user?.organization_role,
+                  ) && (
+                    <Button
+                      variant="text"
+                      size="small"
+                      disabled={cancelingGitHubRequest}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        cancelGitHubRequest();
+                      }}
+                      sx={{ mt: 0.5, ml: -1 }}
+                    >
+                      Cancel request
+                    </Button>
+                  )}
               </Box>
-            </Section>
-          </Grid>
+              {!settled(platform.id) && (
+                <Iconify
+                  icon="solar:alt-arrow-right-linear"
+                  width={14}
+                  height={14}
+                  sx={{ color: "text.disabled" }}
+                />
+              )}
+            </Box>
+          </Section>
         ))}
-      </Grid>
+      </Box>
 
       {/* Wizard Dialog */}
       <AddIntegrationWizard

@@ -26,6 +26,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.services import run_compare
+from simulate.services.eval_config_edit import has_own_mapping, is_harness_managed
 from simulate.services.harness_scenarios import scenario_fields
 from simulate.services.hosted_harness_ingestion import live_web_run_metrics_from_rows
 from simulate.services.run_call_match import (
@@ -36,6 +37,7 @@ from simulate.services.run_call_match import (
 )
 from simulate.services.run_reliability_v3 import (
     cause_trial,
+    rollup_trial_outcome,
     run_ended,
     run_scenario_totals,
     scenario_counts,
@@ -43,6 +45,7 @@ from simulate.services.run_reliability_v3 import (
     trial_cause,
 )
 from simulate.services.run_results_v3 import (
+    SCENARIO_TITLE_METADATA_KEYS,
     build_call_rows,
     build_evaluation_catalog,
     call_scenario_sources,
@@ -93,6 +96,7 @@ ROW_METADATA_KEYS = (
     "use_case",
     "goal",
     "harness_scenario_key",
+    *SCENARIO_TITLE_METADATA_KEYS,
 )
 MOVEMENT_ORDER = {
     "regressed": 0,
@@ -198,7 +202,13 @@ def _read_compare_facts(
         CallExecution.objects.filter(id__in=list(representatives))
         .select_related("scenario")
         .only(
-            "id", "test_execution_id", "row_id", "scenario__name", "scenario__metadata"
+            "id",
+            "test_execution_id",
+            "row_id",
+            "scenario__name",
+            "scenario__metadata",
+            "scenario__scenario_type",
+            "scenario__dataset_id",
         )
         .annotate(row_metadata=JsonbKeySubset("call_metadata", ROW_METADATA_KEYS))
         .order_by()
@@ -251,7 +261,12 @@ def _read_compare_facts(
 
 
 def _counts(rows: Iterable[dict[str, Any]]) -> tuple[int, int, int]:
-    """Count passed, decided and undecided trials for a scenario's movement."""
+    """Count passed, decided and undecided trials for a scenario's movement.
+
+    Movement stays on raw ``result_outcome`` so unrun errors without a sealed
+    failure domain remain outside the statistical comparison denominator, while
+    scenario results and run totals use ``_rollup_outcome``.
+    """
     passed = failed = undecided = 0
     for row in rows:
         outcome = row["result_outcome"]
@@ -553,6 +568,17 @@ def _trial_outcomes(
     ]
 
 
+def _rollup_outcome(row: Mapping[str, Any]) -> str | None:
+    outcome = row["result_outcome"]
+    if not isinstance(outcome, str):
+        return None
+    return rollup_trial_outcome(
+        outcome,
+        environment_error=bool(row.get("result_environment_error")),
+        stopped_skip=bool(row.get("result_stopped_skip")),
+    )
+
+
 def _scenario_result(
     call_ids: list[str],
     facts: dict[str, Any],
@@ -569,7 +595,7 @@ def _scenario_result(
         ),
         key=_trial_order,
     )
-    outcomes = [(call["id"], values[call["id"]]["result_outcome"]) for call in ordered]
+    outcomes = [(call["id"], _rollup_outcome(values[call["id"]])) for call in ordered]
     passed = sum(outcome == "passed" for _, outcome in outcomes)
     return {
         "result": (
@@ -638,7 +664,9 @@ def build_compare_page(
     # Runs of one environment share its run test, so its evals are read once.
     live_evals = live_eval_specs(baseline.run_test_id)
     runnable_ids = {
-        eval_id for eval_id, live in live_evals.items() if live.config.mapping
+        eval_id
+        for eval_id, live in live_evals.items()
+        if not is_harness_managed(live.config) and has_own_mapping(live.config)
     }
     now = timezone.now()
     configs = list(
@@ -891,7 +919,7 @@ def build_compare_page(
         # The run's scenarios by result over all their trials, as its runs list row.
         run_scenarios = scenario_counts(
             scenario_result(
-                (values[execution.id][call_id]["result_outcome"] for call_id in ids),
+                (_rollup_outcome(values[execution.id][call_id]) for call_id in ids),
                 ended=ended[execution.id],
             )
             for entry in scenario_rows.values()

@@ -34,8 +34,10 @@ from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.node_execution import NodeExecution
 from agent_playground.models.port import Port
-from agent_playground.services.node_crud import _replace_output_ports
-from agent_playground.utils.version_content import create_node
+from agent_playground.services.node_crud import (
+    _replace_output_ports,
+    create_node_with_ports,
+)
 from agent_playground.views import graph_execution as graph_execution_views
 from model_hub.models.develop_dataset import Cell, Column, Row
 
@@ -524,7 +526,12 @@ class TestNodePortReferenceScope:
         response = send(ref_port.id)
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert f"Referenced port '{ref_port.id}' not found" in response.content.decode()
+        if case != "atomic":
+            # An atomic node's template port rules answer first, the same for both ids.
+            assert (
+                f"Referenced port '{ref_port.id}' not found"
+                in response.content.decode()
+            )
         _assert_same_answer(
             response, missing_response, swap=(str(ref_port.id), str(missing_id))
         )
@@ -659,7 +666,7 @@ class TestNodePatchPortsStepScope:
 
 
 # =====================================================================
-# version_content.create_node: scope of the owner graph
+# create_node_with_ports: scope of the owner graph
 # =====================================================================
 
 
@@ -672,9 +679,15 @@ class TestVersionContentOwnerScope:
         active_template_graph_version,
         other_org,
     ):
-        """Called directly, create_node resolves versions in the owner graph's
-        organization and workspace and system templates; a version of another
-        organization answers like a random id."""
+        """Called directly with the owner graph's organization and workspace,
+        create_node_with_ports resolves versions in that scope and system
+        templates; a version of another organization answers like a random id."""
+        owner = graph_version.graph
+
+        def create_node(version, data):
+            return create_node_with_ports(
+                version, data, None, owner.organization, owner.workspace
+            )
 
         def _subgraph(ref_version_id, name="Subgraph"):
             return {
@@ -687,9 +700,9 @@ class TestVersionContentOwnerScope:
         other_ref = other_org["inactive"].id
         missing_ref = uuid.uuid4()
         with pytest.raises(ValidationError, match="not found") as other_error:
-            create_node(graph_version, _subgraph(other_ref), skip_validation=True)
+            create_node(graph_version, _subgraph(other_ref))
         with pytest.raises(ValidationError, match="not found") as missing_error:
-            create_node(graph_version, _subgraph(missing_ref), skip_validation=True)
+            create_node(graph_version, _subgraph(missing_ref))
 
         assert other_error.value.messages == [
             message.replace(str(missing_ref), str(other_ref))
@@ -700,12 +713,10 @@ class TestVersionContentOwnerScope:
         own = create_node(
             graph_version,
             _subgraph(active_referenced_graph_version.id, name="Own Subgraph"),
-            skip_validation=True,
         )
         template = create_node(
             graph_version,
             _subgraph(active_template_graph_version.id, name="Template Subgraph"),
-            skip_validation=True,
         )
         assert own.ref_graph_version_id == active_referenced_graph_version.id
         assert template.ref_graph_version_id == active_template_graph_version.id
@@ -1140,6 +1151,46 @@ class TestMaskedPortsAcrossRoutes:
         assert result["data_schema"] == {}
         assert result["ref_port_id"] is None
         _assert_masked_names_absent(response, case, other_org)
+
+    @pytest.mark.parametrize("case", LINK_MASKED_CASES)
+    def test_port_patch_collision_matches_non_colliding_masked_response(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        user,
+        node_template,
+        other_org,
+        case,
+    ):
+        _, ports = _masked_node(case, graph_version, other_org, user, node_template)
+        output_port = ports[PortDirection.OUTPUT]
+        colliding_name = ports[PortDirection.INPUT].display_name
+        url = reverse(
+            "graph-version-port-update",
+            kwargs={
+                "pk": graph.id,
+                "version_id": graph_version.id,
+                "port_id": output_port.id,
+            },
+        )
+
+        colliding = authenticated_client.patch(
+            url, {"display_name": colliding_name}, format="json"
+        )
+        assert colliding.status_code == status.HTTP_200_OK
+        _assert_masked_names_absent(colliding, case, other_org)
+        output_port.refresh_from_db()
+        assert output_port.display_name == MASKED_NAMES[1]
+
+        non_colliding = authenticated_client.patch(
+            url, {"display_name": "renamed_without_collision"}, format="json"
+        )
+        assert non_colliding.status_code == status.HTTP_200_OK
+        assert colliding.data == non_colliding.data
+        _assert_masked_names_absent(non_colliding, case, other_org)
+        output_port.refresh_from_db()
+        assert output_port.display_name == "renamed_without_collision"
 
     @pytest.mark.parametrize("case", MASKED_CASES)
     def test_possible_edge_mappings(

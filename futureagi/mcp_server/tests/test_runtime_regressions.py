@@ -97,6 +97,32 @@ def test_usage_never_persists_nested_provider_credentials(mcp_session):
 
 
 @pytest.mark.django_db
+def test_usage_filters_vapi_public_key_and_public_api_key(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    params = {
+        "agent_name": "Voice agent",
+        "vapi_public_key": "vapi-pub-secret",
+        "config": {"public_api_key": "legacy-pub-secret"},
+    }
+    record_usage(
+        mcp_session,
+        "create_agent",
+        "simulation",
+        params,
+        "error",
+        "Failed with vapi-pub-secret",
+        10,
+    )
+    record = mcp_session.usage_records.get()
+    assert record.request_params["agent_name"] == "Voice agent"
+    assert record.request_params["vapi_public_key"] == "[Filtered]"
+    assert record.request_params["config"]["public_api_key"] == "[Filtered]"
+    assert "vapi-pub-secret" not in record.error_message
+    assert params["vapi_public_key"] == "vapi-pub-secret"
+
+
+@pytest.mark.django_db
 def test_usage_keeps_candidate_ids_and_token_counts_with_their_errors(mcp_session):
     from mcp_server.usage_helpers import record_usage
 

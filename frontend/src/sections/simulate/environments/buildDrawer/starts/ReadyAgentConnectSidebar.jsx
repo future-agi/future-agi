@@ -119,7 +119,7 @@ export default function ReadyAgentConnectSidebar({
             color="inherit"
             disabled={busy}
             onClick={() => changeSource("new")}
-            startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
+            startIcon={<Iconify icon="solar:arrow-left-linear" width={13} />}
           >
             Back
           </Button>
@@ -138,7 +138,7 @@ export default function ReadyAgentConnectSidebar({
           }}
           sx={{ color: "text.secondary" }}
         >
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       </Stack>
       <Box>
@@ -179,7 +179,7 @@ export default function ReadyAgentConnectSidebar({
                       : null
               }
               uploadSlot={({ item, onPick }) => (
-                <Button sx={{ m: 2 }} onClick={() => onPick(item)}>
+                <Button variant="outlined" sx={{ m: 2 }} onClick={() => onPick(item)}>
                   Upload a folder
                 </Button>
               )}

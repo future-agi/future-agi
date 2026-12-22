@@ -129,6 +129,11 @@ def _with_connected(scan: AgentScan, agents: list) -> list:
                     found.get("required_env_choices") or (), required_env_names
                 ),
                 "instrumentation": found.get("instrumentation") or "none",
+                "code_project": (
+                    (code_project.strip() or None)
+                    if isinstance((code_project := found.get("code_project")), str)
+                    else None
+                ),
                 "entry_options": clean_entry_options(found.get("entry_options")),
                 "connected_agent_id": (
                     connected[0].id if connected is not None else None
@@ -372,6 +377,7 @@ class AgentConnectAvailabilityView(_ConnectView):
         responses={200: AgentConnectAvailabilityResponseSerializer},
     )
     def get(self, request, *args, **kwargs):
+        from integrations.services.github_app import github_app_configured
         from simulate.services.hosted_harness_ingress import (
             hosted_runner_preflight_blockers,
         )
@@ -381,6 +387,7 @@ class AgentConnectAvailabilityView(_ConnectView):
             AgentConnectAvailabilityResponseSerializer(
                 {
                     "reading_enabled": reading_enabled(),
+                    "github_app_configured": github_app_configured(),
                     "hosted_runner_ready": len(blockers) == 0,
                     "hosted_runner_blockers": blockers,
                 }

@@ -299,6 +299,69 @@ class TestGatewayClient:
         mock_client_instance.request.assert_not_called()
 
     @patch("agentcc.services.gateway_client.httpx.Client")
+    def test_customer_gateway_key_payload_omits_key_type_while_internal_keeps_it(
+        self, mock_client_cls
+    ):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b'{"received":2,"loaded":2}'
+        mock_resp.json.return_value = {"received": 2, "loaded": 2}
+        mock_client_instance = MagicMock()
+        mock_client_instance.__enter__ = MagicMock(return_value=mock_client_instance)
+        mock_client_instance.__exit__ = MagicMock(return_value=False)
+        mock_client_instance.request.return_value = mock_resp
+        mock_client_cls.return_value = mock_client_instance
+
+        customer_row = auth_bridge.BulkKeyRow(
+            id="row-1",
+            gateway_key_id="gw-customer-1",
+            name="customer-key",
+            owner="owner@example.com",
+            key_hash="a" * 64,
+            key_prefix="sk-agentcc-a...",
+            allowed_models=["gpt-4o"],
+            allowed_providers=["openai"],
+            metadata={},
+            metadata_enforcement="off",
+            created_at=None,
+            expires_at=None,
+            organization_id="org-1",
+            user_id="user-1",
+            previous_key_hash="",
+            previous_key_expires_at=None,
+            is_platform_key=False,
+        )
+        customer_payload = auth_bridge.gateway_key_payload(customer_row)
+        assert "key_type" not in customer_payload
+
+        internal_payload = {
+            "id": "harness_authoring_1",
+            "name": "Hosted authoring",
+            "owner": "harness",
+            "key_hash": "b" * 64,
+            "key_type": "internal",
+            "key_prefix": "",
+            "providers": [],
+            "models": ["gemini-2.5-flash"],
+            "metadata": {"access_groups": "internal"},
+            "metadata_enforcement": "off",
+            "expires_at": (timezone.now() + timedelta(hours=1)).isoformat(),
+        }
+
+        client = GatewayClient("http://localhost:8080", "token")
+        assert client.import_keys([customer_payload, internal_payload]) == {
+            "received": 2,
+            "loaded": 2,
+        }
+
+        sent_keys = mock_client_instance.request.call_args.kwargs["json"]["keys"]
+        assert len(sent_keys) == 2
+        assert sent_keys[0]["id"] == "gw-customer-1"
+        assert "key_type" not in sent_keys[0]
+        assert sent_keys[1]["id"] == "harness_authoring_1"
+        assert sent_keys[1]["key_type"] == "internal"
+
+    @patch("agentcc.services.gateway_client.httpx.Client")
     def test_update_key_stringifies_metadata_for_gateway(self, mock_client_cls):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -1215,6 +1278,55 @@ class TestLogIngestion:
             last_triggered_at=timezone.now() - timedelta(minutes=6)
         )
         ingest_request_logs([{**failed, "request_id": "email-failed-4"}])
+        assert mock_start.call_count == 2
+
+    @patch("agentcc.services.email_sender.send_alert_email_activity.apply_async")
+    @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
+    def test_email_alert_keeps_its_cooldown_when_the_send_cannot_start(
+        self, mock_deliver_webhook_events, mock_start, organization
+    ):
+        """TH-15427: with no Temporal the dispatch raises, and the alert must
+        not lose its cooldown to a send that never started."""
+        AgentccAPIKey.objects.create(
+            gateway_key_id="test-key-for-email-dispatch",
+            name="email-dispatch-key",
+            organization=organization,
+        )
+        previous = timezone.now() - timedelta(minutes=30)
+        alert = AgentccEmailAlert.objects.create(
+            organization=organization,
+            name="errors-dispatch",
+            recipients=["ops@example.com"],
+            events=["error.occurred"],
+            provider="sendgrid",
+            cooldown_minutes=5,
+            last_triggered_at=previous,
+        )
+        failed = {
+            "model": "gpt-5.5",
+            "auth_key_id": "test-key-for-email-dispatch",
+            "metadata": {"org_id": str(organization.id)},
+            "status_code": 500,
+            "error_message": "upstream failed",
+        }
+
+        mock_start.side_effect = RuntimeError("temporal unavailable")
+        ingest_request_logs([{**failed, "request_id": "dispatch-down"}])
+        assert mock_start.call_count == 1
+        alert.refresh_from_db()
+        assert alert.last_triggered_at == previous
+
+        # The next event, still inside what would have been the cooldown,
+        # sends once dispatch works again.
+        mock_start.side_effect = None
+        ingest_request_logs([{**failed, "request_id": "dispatch-up"}])
+        assert mock_start.call_count == 2
+        assert mock_start.call_args.kwargs["args"][2]["request_id"] == "dispatch-up"
+        alert.refresh_from_db()
+        assert alert.last_triggered_at > previous
+
+        # A successful send starts the cooldown as before.
+        ingest_request_logs([{**failed, "request_id": "dispatch-cooling"}])
         assert mock_start.call_count == 2
 
     @patch(

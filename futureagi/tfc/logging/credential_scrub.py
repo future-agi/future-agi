@@ -52,24 +52,38 @@ SK+32-hex and FutureAGI's own 32-hex platform keys have no distinctive format
 and are never pattern-matched.
 """
 
+import copy
 import functools
+import logging
 import re
 import string
 import time
+from collections.abc import Mapping
 
 __all__ = [
     "FAMILIES",
     "MARKER_FORMAT",
+    "MASK",
+    "WITHHELD",
     "CredentialScrubErrorResponseMiddleware",
     "count_matches",
+    "is_credential_name",
     "redact_known_values",
     "redact_upstream_body",
     "scrub_bytes",
     "scrub_credentials_event",
+    "scrub_credentials_processor",
+    "scrub_error_payload",
+    "scrub_log_attributes",
     "scrub_sentry_event",
     "scrub_text",
     "scrub_value",
+    "scrubbed_record_copy",
 ]
+
+MASK = "***"
+WITHHELD = "log entry withheld: credential scrubbing failed"
+_WITHHELD_KEEPS = ("timestamp", "level", "logger", "logger_name")
 
 MARKER_FORMAT = "[hidden: {}]"
 MAX_DEPTH = 32
@@ -927,12 +941,17 @@ def _spans(text):
     return merged
 
 
-def _render(text, merged):
+def _render(text, merged, *, marker_format=None):
     pieces = []
     cursor = 0
+    use_default = marker_format is None or marker_format == MARKER_FORMAT
     for start, end, index in merged:
         pieces.append(text[cursor:start])
-        pieces.append(_MARKERS[index])
+        pieces.append(
+            _MARKERS[index]
+            if use_default
+            else marker_format.format(FAMILIES[index].name)
+        )
         cursor = end
     pieces.append(text[cursor:])
     return "".join(pieces)
@@ -1118,7 +1137,7 @@ def _all_spans(text):
     return _merge_spans(spans)
 
 
-def scrub_text(s):
+def scrub_text(s, *, marker_format=None):
     """s with every credential replaced by its family marker.
 
     Returns s itself when nothing matches (and any non-str unchanged). Never
@@ -1129,6 +1148,24 @@ def scrub_text(s):
     try:
         text = s if type(s) is str else str.__str__(s)
         merged = _all_spans(text)
+        if not merged:
+            return s
+        return _render(text, merged, marker_format=marker_format)
+    except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
+        return _SCRUB_FAILED
+
+
+def _scrub_text_excluding(s, excluded_families):
+    """Like :func:`scrub_text`, skipping spans whose family is in ``excluded_families``."""
+    if not isinstance(s, str):
+        return s
+    try:
+        text = s if type(s) is str else str.__str__(s)
+        merged = [
+            span
+            for span in _all_spans(text)
+            if FAMILIES[span[2]].name not in excluded_families
+        ]
         if not merged:
             return s
         return _render(text, merged)
@@ -1413,11 +1450,12 @@ class _ValueScrubber:
     walked normally: its own keys decide.
     """
 
-    __slots__ = ("mask", "path", "memo", "charset")
+    __slots__ = ("mask", "path", "memo", "charset", "text_scrubber")
 
-    def __init__(self, mask, charset=None):
+    def __init__(self, mask, charset=None, text_scrubber=scrub_text):
         self.mask = mask
         self.charset = charset
+        self.text_scrubber = text_scrubber
         self.path = set()
         self.memo = {}
 
@@ -1428,7 +1466,7 @@ class _ValueScrubber:
             text = value if type(value) is str else str.__str__(value)
             if len(text) > DECODED_BODY_LIMIT:
                 return _SCRUB_FAILED
-            rendered = scrub_text(value)
+            rendered = self.text_scrubber(value)
             if text.lstrip().startswith(("{", "[")):
                 if depth > MAX_DEPTH:
                     return _DEPTH
@@ -1489,7 +1527,7 @@ class _ValueScrubber:
         entries = []
         for key, item in dict.items(value):
             if isinstance(key, str):
-                safe_key = scrub_text(key)
+                safe_key = self.text_scrubber(key)
             elif isinstance(key, bytes):
                 safe_key = scrub_bytes(key)
             else:
@@ -2176,3 +2214,168 @@ class CredentialScrubErrorResponseMiddleware:
 
     async def __acall__(self, request):
         return _scrub_error_response(await self.get_response(request))
+
+
+# --- caller helpers layered on platform credential_scrub ----------------------
+
+
+def is_credential_name(name: object) -> bool:
+    """Whether ``name`` names a credential."""
+    return bool(_is_credential_name(name))
+
+
+def _scrub_mapping_or_value(value, *, mask_credential_keys: bool = True):
+    target = (
+        dict(value)
+        if isinstance(value, Mapping) and not isinstance(value, dict)
+        else value
+    )
+    return scrub_value(target, mask_credential_keys=mask_credential_keys)
+
+
+_BEARER_TOKEN_INDEX = _HEADER_INDEX["bare"]
+_PLAIN_BEARER_PROSE_WORDS = frozenset(
+    {
+        "token",
+        "tokens",
+        "auth",
+        "authentication",
+        "authorization",
+        "scheme",
+        "header",
+        "credentials",
+        "required",
+    }
+)
+_PLAIN_BEARER_PROSE_MAX_LEN = max(map(len, _PLAIN_BEARER_PROSE_WORDS)) + 1
+
+
+def _is_plain_bearer_prose_span(text: str, start: int, end: int, index: int) -> bool:
+    """Whether one ``bearer-token`` span is plain English prose (e.g. ``"Missing Bearer token"``).
+
+    Evaluated per span in linear total time across ``text`` so a prose phrase
+    never disables ``bearer-token`` masking elsewhere in the same string.
+    Requires literal ``bearer`` followed by one ASCII space and a closed
+    lowercase prose word; any other word, extra whitespace, encoding, backslash
+    escape, non-space separator, quoted value, multi-word or credential-shaped
+    run, or following ``:`` / ``=`` stays masked.
+    """
+    if index != _BEARER_TOKEN_INDEX:
+        return False
+    if end <= start or end - start > _PLAIN_BEARER_PROSE_MAX_LEN:
+        return False
+    word = text[start:end]
+    if word.endswith((".", "!", "?")):
+        word = word[:-1]
+    if word not in _PLAIN_BEARER_PROSE_WORDS:
+        return False
+    if start < 7 or text[start - 1] != " ":
+        return False
+    scheme = text[start - 7 : start - 1]
+    if not (scheme.isascii() and scheme.lower() == "bearer"):
+        return False
+    if start > 7 and (text[start - 8].isalnum() or text[start - 8] == "_"):
+        return False
+    after = end
+    length = len(text)
+    while after < length and text[after] in " \t\"'":
+        after += 1
+    return not (after < length and text[after] in ":=")
+
+
+def _scrub_error_text(value):
+    """Like :func:`scrub_text`, dropping only single-span plain English
+    ``Bearer <word>`` prose when the text contains no encodings or escapes."""
+    if not isinstance(value, str):
+        return value
+    try:
+        text = value if type(value) is str else str.__str__(value)
+        merged = _all_spans(text)
+        if not merged:
+            return value
+        if _ENCODING.search(text) is None and "\\" not in text:
+            merged = [
+                span
+                for span in merged
+                if not _is_plain_bearer_prose_span(text, span[0], span[1], span[2])
+            ]
+            if not merged:
+                return value
+        return _render(text, merged)
+    except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
+        return _SCRUB_FAILED
+
+
+def scrub_error_payload(data):
+    """Mask credentials in an API error body's text; field names and the
+    body's shape are kept."""
+    try:
+        target = (
+            dict(data)
+            if isinstance(data, Mapping) and not isinstance(data, dict)
+            else data
+        )
+        return _ValueScrubber(False, text_scrubber=_scrub_error_text).scrub(target, 0)
+    except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
+        return _SCRUB_FAILED
+
+
+def scrub_credentials_processor(logger, method_name, event_dict):
+    """structlog processor: mask credentials in every field of a log entry.
+
+    Fields whose names start with ``_`` are structlog's own (``_record``) and
+    are left alone. If checking fails, the entry is withheld (its text fields
+    are dropped) rather than logged unchecked; logging itself never fails.
+    """
+    try:
+        for key, value in list(event_dict.items()):
+            if isinstance(key, str) and key.startswith("_"):
+                continue
+            if is_credential_name(key) and value not in (None, ""):
+                event_dict[key] = _CREDENTIAL_FIELD
+            elif isinstance(value, (str, Mapping, list, tuple)):
+                event_dict[key] = _scrub_mapping_or_value(value)
+        return event_dict
+    except Exception:  # noqa: BLE001 - fail closed, never break the caller's log call
+        withheld = {
+            key: value
+            for key, value in event_dict.items()
+            if (isinstance(key, str) and key.startswith("_")) or key in _WITHHELD_KEEPS
+        }
+        withheld["event"] = WITHHELD
+        return withheld
+
+
+def scrubbed_record_copy(record: logging.LogRecord) -> logging.LogRecord:
+    """A copy of ``record`` whose message has credentials masked.
+
+    For handlers that read a record directly rather than through the
+    structured formatter, such as the OTLP log handler. The record itself is
+    never changed: later handlers and Sentry's logging integration read it
+    after this one. The copy carries the formatted message and no arguments;
+    if the message cannot be checked, it says so instead.
+    """
+    clone = copy.copy(record)
+    try:
+        if isinstance(record.msg, Mapping):
+            # A structlog entry handed to stdlib (wrap_for_formatter).
+            clone.msg = _scrub_mapping_or_value(record.msg)
+            return clone
+        clone.msg = scrub_text(record.getMessage())
+        clone.args = None
+    except Exception:  # noqa: BLE001 - fail closed: never pass the text on unchecked
+        clone.msg = WITHHELD
+        clone.args = None
+        clone.exc_info = None
+        clone.exc_text = None
+    return clone
+
+
+def scrub_log_attributes(attributes):
+    """Mask credentials in a log record's exported attributes (extra fields,
+    exception message and stack trace). Fails closed to no attributes."""
+    try:
+        scrubbed = _scrub_mapping_or_value(attributes)
+    except Exception:  # noqa: BLE001 - fail closed: drop, never export unchecked
+        return {}
+    return scrubbed if isinstance(scrubbed, Mapping) else {}

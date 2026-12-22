@@ -178,8 +178,8 @@ export default function PathsView({
     Boolean(absentTemplateOf("/model-hub/r4/runs/launch-check/paths/"));
   const A = useRunPaths(prun, { enabled: !pathsHeld && Boolean(prun) });
   const B = useRunPaths(pcmp, { enabled: !pathsHeld && Boolean(pcmp) });
-  const agg = pathsHeld ? null : A.data ?? null;
-  const cmpAgg = !pathsHeld && pcmp ? B.data ?? null : null;
+  const agg = pathsHeld || A.held ? null : A.data ?? null;
+  const cmpAgg = !pathsHeld && !B.held && pcmp ? B.data ?? null : null;
   const compare = Boolean(pcmp && cmpAgg);
   // While the paths route is not in this release the tab is one notice that
   // says what Paths will do and opens Matrix — no toolbar of dead controls.
@@ -499,7 +499,7 @@ export default function PathsView({
                 variant="contained"
                 color="primary"
                 onClick={() => openExamples(featured)}
-                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
                 sx={{ flexShrink: 0, ml: "auto", whiteSpace: "nowrap" }}
               >
                 {`Open ${exN} examples side by side`}
@@ -604,7 +604,7 @@ export default function PathsView({
           color="inherit"
           onClick={(e) => setMenu({ el: e.currentTarget, which: "prun" })}
           disabled={Boolean(runsHeld && !cfg)}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           sx={{ typography: "s2", border: "1px solid", borderColor: "divider" }}
           data-testid="paths-run"
         >
@@ -626,7 +626,7 @@ export default function PathsView({
           color="inherit"
           disabled={emptyPaths}
           onClick={(e) => setMenu({ el: e.currentTarget, which: "pcmp" })}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           sx={{ typography: "s2" }}
           data-testid="paths-compare"
         >
@@ -662,7 +662,7 @@ export default function PathsView({
             disabled={emptyPaths}
             color={failingOnly ? "primary" : "inherit"}
             onClick={() => set({ pfail: failingOnly ? null : "1" })}
-            startIcon={<Iconify icon="solar:filter-linear" width={16} />}
+            startIcon={<Iconify icon="solar:filter-linear" width={14} />}
             sx={{ typography: "s2" }}
           >
             {failingOnly ? "Failing paths only" : "Filter"}
@@ -680,7 +680,7 @@ export default function PathsView({
             aria-label="Columns and graph labels"
             onClick={(e) => setMenu({ el: e.currentTarget, which: "cols" })}
           >
-            <Iconify icon="solar:tuning-2-linear" width={18} />
+            <Iconify icon="solar:tuning-2-linear" width={16} />
           </IconButton>
         </CustomTooltip>
         <ItemsMenu

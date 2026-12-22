@@ -2,13 +2,12 @@ import {
   Box,
   Button,
   Divider,
-  Drawer,
   IconButton,
   LinearProgress,
   Link,
   Typography,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeleteAnnotationLabel } from "./useDeleteAnnotationLabel";
 import PropTypes from "prop-types";
@@ -208,7 +207,7 @@ const AnnotateDrawerChild = ({
             sx={{ mt: 2 }}
             startIcon={
               <SvgColor
-                width={16}
+                width={14}
                 sx={{ color: "inherit" }}
                 src={"/assets/icons/ic_add.svg"}
               />
@@ -306,13 +305,12 @@ const AnnotateDrawer = ({
       notes: spanAnnotationData?.notes?.[0]?.notes ?? "",
     };
   }, [spanAnnotationData]);
-  const covered = useDrawerCovered(open, { overlay: true });
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
+      overlay
       open={open}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
       BackdropProps={{ invisible: true }}
       PaperProps={{
         sx: { width: "40%", p: 2, display: "flex", flexDirection: "column" },
@@ -341,14 +339,14 @@ const AnnotateDrawer = ({
                 </ShowComponent>
               </Typography>
               <IconButton onClick={onClose}>
-                <Iconify icon="solar:close-linear" width={20} />
+                <Iconify icon="solar:close-linear" width={18} />
               </IconButton>
             </Box>
 
             <Typography
               sx={{
                 mb: 1,
-                fontSize: "16px",
+                fontSize: "14px",
                 fontWeight: 400,
               }}
             >
@@ -387,7 +385,7 @@ const AnnotateDrawer = ({
                   Learn more
                 </Link>
                 <IconButton onClick={onClose}>
-                  <Iconify icon="solar:close-linear" width={20} />
+                  <Iconify icon="solar:close-linear" width={18} />
                 </IconButton>
               </Box>
             </Box>
@@ -409,7 +407,7 @@ const AnnotateDrawer = ({
           </ShowComponent>
         </Box>
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

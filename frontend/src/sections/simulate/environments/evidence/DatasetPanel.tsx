@@ -370,7 +370,7 @@ function DatasetList({
           >
             <Iconify
               icon="solar:database-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Box minWidth={0}>
@@ -631,7 +631,7 @@ function RowsPicker({
       >
         <Iconify
           icon="solar:info-circle-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.tertiary" }}
         />
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
@@ -643,7 +643,7 @@ function RowsPicker({
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" size="small" onClick={heldRead.retry}>
+              <Button variant="outlined" color="inherit" size="small" onClick={heldRead.retry}>
                 {DATASET_COPY.retry}
               </Button>
             }
@@ -790,6 +790,7 @@ function RowsPicker({
       ) : read.rows.length < shown ? (
         <Box sx={{ p: 1, textAlign: "center" }}>
           <LoadingButton
+            variant="outlined"
             size="small"
             loading={read.isFetchingMore}
             onClick={() => setPages((n) => n + 1)}

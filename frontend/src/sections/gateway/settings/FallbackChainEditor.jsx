@@ -10,6 +10,7 @@ import {
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { Glyph } from "./ui";
+import { fieldRowSx } from "../components/frame/fieldRow";
 import FallbackChainWarning from "../fallbacks/FallbackChainWarning";
 import {
   MAX_MODEL_FALLBACKS,
@@ -59,7 +60,13 @@ const FallbackChainEditor = ({
     <Section variant="panel" sx={{ mb: 1 }}>
       {confirmation}
 
-      <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        flexWrap="wrap"
+        sx={fieldRowSx}
+      >
         <TextField
           select
           size="small"
@@ -137,6 +144,7 @@ const FallbackChainEditor = ({
           ))}
         </TextField>
         <Button
+          variant="outlined"
           size="small"
           onClick={handleAddFallback}
           disabled={
@@ -156,16 +164,10 @@ const FallbackChainEditor = ({
             }
             sx={{ ml: "auto" }}
           >
-            <Glyph name="delete" sx={{ color: "error.main" }} />
+            <Glyph name="delete" sx={{ color: "text.secondary" }} />
           </IconButton>
         )}
       </Stack>
-      {!atLimit && (
-        <Typography variant="caption" color="text.secondary">
-          Choose a model, then select Add fallback to append it. Only added
-          models are saved.
-        </Typography>
-      )}
       <FallbackChainWarning
         fallbacks={fallbacks}
         onTrim={() =>

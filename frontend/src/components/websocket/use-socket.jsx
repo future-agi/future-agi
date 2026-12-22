@@ -9,11 +9,13 @@ import React, {
   useMemo,
 } from "react";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import { isWaitlistGated } from "src/auth/waitlist";
 import logger from "src/utils/logger";
 import {
   AUTH_REJECTED_CLOSE_CODE,
   MAX_AUTH_FAILURES,
   getCurrentAccessToken,
+  notifyAccountSwitchedClose,
   refreshRejectedSocketToken,
 } from "./socket-auth";
 import {
@@ -62,6 +64,10 @@ const RECONNECT_INTERVAL = 5000;
 const MAX_RECONNECT_DELAY = 30000; // 30 seconds max delay
 const MAX_RECONNECT_ATTEMPTS = 10; // Give up after this many consecutive failures
 const HEARTBEAT_INTERVAL = 10000;
+// A connection must stay open this long (and receive a server frame) before
+// clearing reconnect backoff and auth-refusal counters, so a short-lived
+// socket that is refused right after connecting still hits its retry limits.
+const STABLE_CONNECTION_MS = 5000;
 
 // Close codes the server sends when this credential or organization no longer
 // authorizes the socket (sockets/consumer.py, sockets/membership.py,
@@ -87,10 +93,13 @@ export const WebSocketProvider = ({ children }) => {
   const socketRef = useRef(null);
   const reconnectTimeoutRef = useRef(null);
   const heartbeatIntervalRef = useRef(null);
+  const stableConnectionTimeoutRef = useRef(null);
   const accessToken = useRef(null);
   const sessionToken = useSocketSessionToken(user?.accessToken);
   const organizationId = user?.organization?.id;
   const requiresOrgSetup = Boolean(user?.requires_org_setup);
+  // The server refuses the socket for a waitlisted organization.
+  const waitlistGated = isWaitlistGated(user);
   const refusedCredentialRef = useRef(null);
   const authFailuresRef = useRef(0);
   const socketIdRef = useRef(0);
@@ -114,8 +123,16 @@ export const WebSocketProvider = ({ children }) => {
     }
   }, []);
 
+  const clearStableConnectionTimer = useCallback(() => {
+    if (stableConnectionTimeoutRef.current) {
+      clearTimeout(stableConnectionTimeoutRef.current);
+      stableConnectionTimeoutRef.current = null;
+    }
+  }, []);
+
   const closeConnection = useCallback(() => {
     stopHeartbeat();
+    clearStableConnectionTimer();
 
     if (socketRef.current) {
       const socket = socketRef.current;
@@ -138,7 +155,7 @@ export const WebSocketProvider = ({ children }) => {
       socketRef.current = null;
       setIsConnected(false);
     }
-  }, [stopHeartbeat]);
+  }, [stopHeartbeat, clearStableConnectionTimer]);
 
   const startHeartbeat = useCallback(() => {
     if (authenticated) {
@@ -305,8 +322,19 @@ export const WebSocketProvider = ({ children }) => {
     }
     socketRef.current = socket;
 
+    let openedAt = null;
+    let connectionStabilized = false;
+
+    const resetRetryBudgets = () => {
+      connectionStabilized = true;
+      authenticationUnavailableRef.current = false;
+      reconnectAttempts.current = 0;
+      authFailuresRef.current = 0;
+    };
+
     // Create and store event handlers
     const openHandler = () => {
+      openedAt = Date.now();
       setIsConnected(true);
       setError(null);
       // The handshake is accepted before the server validates the token.
@@ -315,10 +343,22 @@ export const WebSocketProvider = ({ children }) => {
     };
 
     const messageHandler = (event) => {
-      // A server frame confirms authentication and restores both retry budgets.
-      authenticationUnavailableRef.current = false;
-      reconnectAttempts.current = 0;
-      authFailuresRef.current = 0;
+      // A server frame confirms authentication; wait for the stability window
+      // before resetting retry and refusal budgets so short-lived sockets that
+      // are refused right after connecting still hit their limits.
+      if (!connectionStabilized && !stableConnectionTimeoutRef.current) {
+        const elapsed = openedAt === null ? 0 : Date.now() - openedAt;
+        const remaining = STABLE_CONNECTION_MS - elapsed;
+        if (remaining <= 0) {
+          resetRetryBudgets();
+        } else {
+          stableConnectionTimeoutRef.current = setTimeout(() => {
+            stableConnectionTimeoutRef.current = null;
+            if (socketRef.current !== socket) return;
+            resetRetryBudgets();
+          }, remaining);
+        }
+      }
       let message = event.data;
       try {
         message = JSON.parse(event.data);
@@ -391,6 +431,7 @@ export const WebSocketProvider = ({ children }) => {
       setIsConnected(false);
       socketRef.current = null;
       stopHeartbeat();
+      clearStableConnectionTimer();
 
       if (
         AUTHORIZATION_CLOSE_CODES.has(event.code) ||
@@ -408,6 +449,7 @@ export const WebSocketProvider = ({ children }) => {
       }
 
       if (AUTHORIZATION_CLOSE_CODES.has(event.code)) {
+        notifyAccountSwitchedClose(event);
         logger.addBreadcrumb({
           category: "websocket",
           level: "info",
@@ -466,6 +508,7 @@ export const WebSocketProvider = ({ children }) => {
     closeConnection,
     startHeartbeat,
     stopHeartbeat,
+    clearStableConnectionTimer,
     attemptReconnect,
     refreshTokenThenReconnect,
   ]);
@@ -501,6 +544,7 @@ export const WebSocketProvider = ({ children }) => {
       !authenticated ||
       !accessToken.current ||
       requiresOrgSetup ||
+      waitlistGated ||
       pendingRef.current ||
       socketRef.current?.readyState === WebSocket.OPEN
     ) {
@@ -515,7 +559,7 @@ export const WebSocketProvider = ({ children }) => {
 
   // Consolidated authentication state handling
   useEffect(() => {
-    if (authenticated && sessionToken && !requiresOrgSetup) {
+    if (authenticated && sessionToken && !requiresOrgSetup && !waitlistGated) {
       accessToken.current = sessionToken;
       createWebSocketConnection();
     }
@@ -538,6 +582,7 @@ export const WebSocketProvider = ({ children }) => {
     sessionToken,
     organizationId,
     requiresOrgSetup,
+    waitlistGated,
     createWebSocketConnection,
     closeConnection,
   ]);

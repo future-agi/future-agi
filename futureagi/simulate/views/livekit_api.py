@@ -1230,6 +1230,10 @@ LIVEKIT_CLEANUP_RESERVE_SECONDS = 2
 LIVEKIT_AGENT_MISSING_STATUSES = frozenset({404, 503})
 
 
+class LiveKitDispatchFailed(Exception):
+    """Raised when dispatching the named LiveKit agent fails."""
+
+
 class LiveKitAgentMissing(Exception):
     """The named agent worker is not registered on the LiveKit server."""
 
@@ -1405,14 +1409,41 @@ class ValidateLiveKitCredentialsView(APIView):
                         )
                     except SsrfBlocked:
                         raise
-                    except (ValueError, TimeoutError):
-                        # An unavailable worker does not invalidate the credentials.
+                    except TimeoutError as exc:
+                        raise LiveKitDispatchFailed(
+                            f"dispatch_timeout:Dispatching agent '{agent_name}' on "
+                            f"{http_url} timed out, so the agent could not be "
+                            "confirmed. Check that the agent worker is running "
+                            "and try again."
+                        ) from exc
+                    except ValueError:
+                        # An unreadable 200 body does not invalidate the credentials.
                         pass
                     else:
                         if 300 <= dispatched < 400:
                             raise ValueError(LIVEKIT_CHECK_FAILED_MESSAGE)
                         if dispatched in LIVEKIT_AGENT_MISSING_STATUSES:
                             raise LiveKitAgentMissing()
+                        if dispatched in (401, 403):
+                            raise LiveKitDispatchFailed(
+                                "dispatch_permission_denied:These credentials are "
+                                f"not allowed to dispatch agent '{agent_name}' on "
+                                f"{http_url}. Check that the API key has agent "
+                                "dispatch permission."
+                            )
+                        if dispatched in (408, 504):
+                            raise LiveKitDispatchFailed(
+                                f"dispatch_timeout:Dispatching agent '{agent_name}' "
+                                f"on {http_url} timed out, so the agent could not be "
+                                "confirmed. Check that the agent worker is running "
+                                "and try again."
+                            )
+                        if not 200 <= dispatched < 300:
+                            raise LiveKitDispatchFailed(
+                                f"dispatch_failed:Could not dispatch agent "
+                                f"'{agent_name}' on {http_url}, so the agent could "
+                                "not be confirmed. Try again."
+                            )
             finally:
                 try:
                     deleted = call(
@@ -1433,6 +1464,16 @@ class ValidateLiveKitCredentialsView(APIView):
                 {"valid": False, "error": message}
             )
             return missing
+        except LiveKitDispatchFailed as exc:
+            logger.warning(
+                "livekit_validate_credentials_dispatch_failed",
+                error=str(exc),
+                url=livekit_url,
+            )
+            dispatch_failed: Response = self.gm.success_response(
+                {"valid": False, "error": str(exc)}
+            )
+            return dispatch_failed
         except Exception as exc:
             logger.warning(
                 "livekit_validate_credentials_failed",
@@ -1503,15 +1544,28 @@ class LiveKitWebhookView(AsyncAPIView):
         TokenVerifier, WebhookReceiver = _lk_api.TokenVerifier, _lk_api.WebhookReceiver
 
         try:
-            verifier = TokenVerifier(
-                api_key=settings.LIVEKIT_API_KEY,
-                api_secret=settings.LIVEKIT_API_SECRET,
-            )
-            receiver = WebhookReceiver(verifier)
-            event = receiver.receive(
-                body=request.body.decode("utf-8"),
-                auth_token=token,
-            )
+            body_text = request.body.decode("utf-8")
+            key_pairs = _livekit_webhook_key_pairs()
+            if not key_pairs:
+                raise ValueError("No LiveKit webhook credentials configured")
+            event = None
+            last_exc: Exception | None = None
+            for api_key, api_secret in key_pairs:
+                try:
+                    verifier = TokenVerifier(
+                        api_key=api_key,
+                        api_secret=api_secret,
+                    )
+                    receiver = WebhookReceiver(verifier)
+                    event = receiver.receive(
+                        body=body_text,
+                        auth_token=token,
+                    )
+                    break
+                except Exception as exc:  # noqa: BLE001 - try next configured key pair
+                    last_exc = exc
+            if event is None:
+                raise last_exc or ValueError("Webhook verification failed")
         except Exception as exc:  # noqa: BLE001 - any failure is a 401, class logged
             logger.warning(
                 "livekit_webhook_verification_failed",
@@ -1545,6 +1599,20 @@ class LiveKitWebhookView(AsyncAPIView):
             await _handle_egress_ended(event)
 
         return Response({"ok": True})
+
+
+def _livekit_webhook_key_pairs() -> list[tuple[str, str]]:
+    """Return configured (api_key, api_secret) pairs for LiveKit webhook verification."""
+    pairs: list[tuple[str, str]] = []
+    for key_attr, secret_attr in (
+        ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+        ("LIVEKIT_NEXT_API_KEY", "LIVEKIT_NEXT_API_SECRET"),
+    ):
+        api_key = getattr(settings, key_attr, "") or ""
+        api_secret = getattr(settings, secret_attr, "") or ""
+        if api_key and api_secret and (api_key, api_secret) not in pairs:
+            pairs.append((api_key, api_secret))
+    return pairs
 
 
 def _extract_call_id(room_name: str) -> str | None:

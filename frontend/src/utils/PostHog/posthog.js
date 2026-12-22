@@ -24,6 +24,10 @@ import {
   REDACTED_LOCAL_SERVER,
   SHARE_TOKEN_RULE,
 } from "src/sections/omega/embed/telemetry/guard";
+import {
+  POSTHOG_AUTH_FAST_CHECK,
+  POSTHOG_AUTH_URL_RULES,
+} from "src/sections/omega/embed/telemetry/auth-url-rules";
 import { POSTHOG_AUTOCAPTURED_EVENTS } from "src/sections/omega/embed/telemetry/sdk-guards";
 import {
   analyticsUrl,
@@ -373,8 +377,8 @@ const CIRCULAR_PLACEHOLDER = "[circular]";
 // the address of a server on this computer (a local Studio or Console). The
 // Studio connect link's connect= and t= values are already one-time secret
 // parameters (analytics-url.js).
-const redactOmegaLinks = (text) =>
-  text
+const redactOmegaLinks = (text) => {
+  const base = text
     .replace(SHARE_TOKEN_RULE.regex, SHARE_TOKEN_RULE.replacement)
     .replace(LOCAL_SERVER_ORIGIN, (origin) =>
       typeof window !== "undefined" &&
@@ -382,6 +386,12 @@ const redactOmegaLinks = (text) =>
         ? origin
         : REDACTED_LOCAL_SERVER,
     );
+  if (!POSTHOG_AUTH_FAST_CHECK.test(base)) return base;
+  return POSTHOG_AUTH_URL_RULES.reduce(
+    (current, { regex, replacement }) => current.replace(regex, replacement),
+    base,
+  );
+};
 
 // A replaced code reads as a placeholder that matches again and is replaced
 // by itself, so text that was already replaced comes back unchanged.
@@ -483,11 +493,144 @@ const isFramePageAutocapture = (event) =>
   POSTHOG_AUTOCAPTURED_EVENTS.includes(event?.event) &&
   isEmbedFramePath(eventPathname(event));
 
+// Pages whose browser tab title includes a record name or identifier.
+// PostHog receives a fixed page name while the browser tab title stays as-is.
+const DYNAMIC_TITLE_ROUTES = [
+  { pattern: /^\/dashboard\/users\/[^/]+(?:\/|$)/, title: "User Details" },
+  {
+    pattern: /^\/dashboard\/observe\/[^/]+\/trace\/[^/]+(?:\/|$)/,
+    title: "Trace",
+  },
+  {
+    pattern: /^\/dashboard\/observe\/[^/]+\/voice\/[^/]+(?:\/|$)/,
+    title: "Voice call",
+  },
+  {
+    pattern: /^\/dashboard\/develop\/[^/]+(?:\/|$)/,
+    title: "Dataset",
+  },
+  {
+    pattern: /^\/dashboard\/models\/[^/]+\/datasets\/[^/]+(?:\/|$)/,
+    title: "Dataset Detail",
+  },
+  {
+    pattern: /^\/dashboard\/models\/[^/]+\/optimize\/[^/]+(?:\/|$)/,
+    title: "Optimize Detail",
+  },
+  {
+    pattern: /^\/dashboard\/agents\/connected\/[^/]+(?:\/|$)/,
+    title: "Agents",
+  },
+  { pattern: /^\/dashboard\/falcon-ai\/[^/]+(?:\/|$)/, title: "Falcon AI" },
+  { pattern: /^\/shared(?:\/|$)/, title: "Shared View" },
+];
+
+const DYNAMIC_TITLE_PATTERNS = [
+  { pattern: /^.+ - User Details$/, title: "User Details" },
+  { pattern: /^Trace — .+$/, title: "Trace" },
+  { pattern: /^Voice call — .+$/, title: "Voice call" },
+  {
+    pattern: /^(?:Row \d+|New row) · .+ · Future AGI$/,
+    title: "Dataset Row",
+  },
+  {
+    pattern: /^.+ · (?:Data|Experiments|Summary|Optimization) · Future AGI$/,
+    title: "Dataset",
+  },
+  { pattern: /^Compare · .+ · Future AGI$/, title: "Dataset" },
+  { pattern: /^.+ \| Chat$/, title: "Chat" },
+  {
+    pattern:
+      /^Shared (?:dataset|Trace|Dashboard|Project|Issue|Session|Chat|Voice Call) — .*$/,
+    title: "Shared View",
+  },
+  { pattern: /^.+ · Deployments$/, title: "Deployments" },
+  { pattern: /^.+ · Sandboxes$/, title: "Sandboxes" },
+  { pattern: /^Agent · .+$/, title: "Agent" },
+  { pattern: /^.+ · Models$/, title: "Model" },
+  { pattern: /^.+ \| Webhooks$/, title: "Webhooks" },
+  { pattern: /^.+ · Agents$/, title: "Agents" },
+];
+
+const MAX_SANITIZED_TITLE_CACHE = 100;
+// Remember raw record titles that were sanitized so multi-hop SPA redirects
+// (A -> B -> <Navigate replace> -> C) still strip A's stale document.title
+// even after $prev_pageview_pathname advances to B.
+const sanitizedTitleCache = new Map();
+
+const rememberSanitizedTitle = (rawTitle, fixedTitle) => {
+  if (!rawTitle || rawTitle === fixedTitle) return;
+  if (sanitizedTitleCache.has(rawTitle)) {
+    sanitizedTitleCache.delete(rawTitle);
+  } else if (sanitizedTitleCache.size >= MAX_SANITIZED_TITLE_CACHE) {
+    const oldestKey = sanitizedTitleCache.keys().next().value;
+    sanitizedTitleCache.delete(oldestKey);
+  }
+  sanitizedTitleCache.set(rawTitle, fixedTitle);
+};
+
+export const sanitizePageTitle = (title, pathname = "", prevPathname = "") => {
+  if (typeof title !== "string" || !title) return title;
+  const titleMatch = DYNAMIC_TITLE_PATTERNS.find(({ pattern }) =>
+    pattern.test(title),
+  );
+  if (titleMatch) {
+    rememberSanitizedTitle(title, titleMatch.title);
+    return titleMatch.title;
+  }
+  for (const candidate of [pathname, prevPathname]) {
+    if (typeof candidate === "string" && candidate) {
+      const routeMatch = DYNAMIC_TITLE_ROUTES.find(({ pattern }) =>
+        pattern.test(candidate),
+      );
+      if (routeMatch) {
+        rememberSanitizedTitle(title, routeMatch.title);
+        return routeMatch.title;
+      }
+    }
+  }
+  const cached = sanitizedTitleCache.get(title);
+  return cached ?? title;
+};
+
+export const withoutRecordTitles = (event) => {
+  if (!event || typeof event !== "object") return event;
+  const props = event.properties;
+  if (!props || typeof props !== "object") return event;
+  const hasTitle = typeof props.title === "string";
+  const hasDollarTitle = typeof props.$title === "string";
+  if (!hasTitle && !hasDollarTitle) return event;
+  const pathname = eventPathname(event);
+  const prevPathname =
+    typeof props.$prev_pageview_pathname === "string"
+      ? props.$prev_pageview_pathname
+      : "";
+  const nextTitle = hasTitle
+    ? sanitizePageTitle(props.title, pathname, prevPathname)
+    : props.title;
+  const nextDollarTitle = hasDollarTitle
+    ? sanitizePageTitle(props.$title, pathname, prevPathname)
+    : props.$title;
+  if (nextTitle === props.title && nextDollarTitle === props.$title) {
+    return event;
+  }
+  return {
+    ...event,
+    properties: {
+      ...props,
+      ...(hasTitle ? { title: nextTitle } : {}),
+      ...(hasDollarTitle ? { $title: nextDollarTitle } : {}),
+    },
+  };
+};
+
 // The before_send hook: stored values first, then the event itself.
 const beforeSend = (event) => {
   keepSharedTokensOutOfStoredValues();
   if (isFramePageAutocapture(event)) return null;
-  return withoutDocumentAddresses(withoutSharedTokens(event));
+  return withoutRecordTitles(
+    withoutDocumentAddresses(withoutSharedTokens(event)),
+  );
 };
 
 const isReplayBlockedLocation = (href, pathname) => {
@@ -557,9 +700,10 @@ export const initPostHog = () => {
       // Session replay
       session_recording: {
         maskAllInputs: false,
-        // Never record network request/response bodies (e.g. one-time keys or
-        // provider credentials) in session replay.
+        // Never record network requests, headers, or bodies in session replay.
+        recordHeaders: false,
         recordBody: false,
+        maskNetworkRequestFn: () => null,
         // maskReplayInput decides per input value as it is recorded: passwords
         // everywhere, credential inputs carrying AUTH_REPLAY_MASK_CLASS, and
         // all values on replay-blocked pages (authentication, shared, and other
@@ -577,8 +721,11 @@ export const initPostHog = () => {
         // URL blocklist; kept for that setting.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
       },
-      // Capture performance / web vitals
-      capture_performance: true,
+      // Capture web vitals without recording network requests in session replay
+      capture_performance: {
+        network_timing: false,
+        web_vitals: true,
+      },
       capture_pageleave: true,
       // SPA: capture pageview on history change (pushState/replaceState)
       capture_pageview: "history_change",

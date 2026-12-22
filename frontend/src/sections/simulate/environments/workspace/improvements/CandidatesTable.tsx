@@ -17,11 +17,13 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import type {
   AgentFixCheckRunApi,
+  AgentFixOverrideApi,
   AgentFixRunDetailApi,
 } from "src/generated/api-contracts/api.schemas";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import { fDateTime } from "src/utils/format-time";
 
 import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 
@@ -117,7 +119,7 @@ function ResultCell({ row, winner }: { row: CandidateRow; winner: boolean }) {
         status="passed"
         role="success"
         label="Winner"
-        icon={<Iconify icon="solar:crown-bold" width={12} />}
+        icon={<Iconify icon="solar:crown-bold" width={11} />}
       />
     );
   }
@@ -134,6 +136,24 @@ function ResultCell({ row, winner }: { row: CandidateRow; winner: boolean }) {
         {row.result}
       </Typography>
     </Tooltip>
+  );
+}
+
+// A trial only its must-pass check refused: the checks it broke and, once
+// shipped anyway, who shipped it, when and why.
+function OverrideLines({ override }: { override?: AgentFixOverrideApi | null }) {
+  if (!override?.allowed) return null;
+  return (
+    <>
+      <Typography sx={{ typography: "s3", color: "status.warning.fg" }}>
+        {`Broke must-pass: ${override.regressions.join(", ")}`}
+      </Typography>
+      {override.at && (
+        <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+          {`Shipped anyway by ${override.by?.name || "a teammate"} · ${fDateTime(override.at)}: ${override.reason}`}
+        </Typography>
+      )}
+    </>
   );
 }
 
@@ -169,14 +189,14 @@ export default function CandidatesTable({
               describeChild
               title="Pass rate on the scenarios the epoch tuned on, against the agent before the change. Sorted high to low in each group."
             >
-              <TableCell align="right">Target scenarios</TableCell>
+              <TableCell align="right">Tests it practised on</TableCell>
             </Tooltip>
             <Tooltip
               arrow
               describeChild
-              title="Scenarios kept out of the search. Only finalists run on them."
+              title="Tests kept out of the search. Only finalists run on them."
             >
-              <TableCell align="right">Held back</TableCell>
+              <TableCell align="right">Tests it never saw</TableCell>
             </Tooltip>
             <TableCell align="right">Cost</TableCell>
             <TableCell>Result</TableCell>
@@ -208,7 +228,7 @@ export default function CandidatesTable({
                           ? "solar:alt-arrow-down-linear"
                           : "solar:alt-arrow-right-linear"
                       }
-                      width={12}
+                      width={11}
                       sx={{ color: "text.tertiary", flexShrink: 0 }}
                     />
                     <Typography
@@ -291,6 +311,12 @@ export default function CandidatesTable({
                     </TableCell>
                     <TableCell sx={{ maxWidth: 280 }}>
                       <ResultCell row={row} winner={g.id === "winner"} />
+                      <OverrideLines
+                        override={
+                          (fix.candidates || []).find((c) => c.id === row.id)
+                            ?.override
+                        }
+                      />
                     </TableCell>
                     <TableCell align="right">
                       <Box

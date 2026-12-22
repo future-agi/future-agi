@@ -24,13 +24,17 @@ from simulate.models import (
     HostedHarnessJob,
     ProviderCredentials,
 )
-from simulate.serializers.harness_job import CONNECTOR_ALIASES
+from simulate.serializers.harness_job import CONNECTOR_ALIASES, source_entry
 from simulate.services.agent_fix_runs import refuse_outside_the_epoch
-from simulate.services.connected_agent_config import runtime_connection
+from simulate.services.connected_agent_config import (
+    is_chat_endpoint,
+    runtime_connection,
+)
 from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
     POLICY_PINNED,
+    becomes_production,
     bound_environments,
     create_agent_version,
     discard_agent_version,
@@ -53,9 +57,12 @@ from simulate.services.harness_agent_versions import (
     uploaded_fingerprint,
     values_made_by_environment,
     version_credential_names,
+    version_of,
     version_provider_keys,
 )
+from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 from simulate.services.voice_binding import MARKER, logical
 from tracer.models.observability_provider import ObservabilityProvider
 
@@ -69,6 +76,7 @@ Status = HarnessAgentVersionRuntime.PreflightStatus
 _SYNC_PROVIDERS = {"retell_chat": "retell"}
 _CONFIGURED_KINDS = {"livekit": SourceKind.LIVEKIT, "phone": SourceKind.PHONE}
 _CONNECTOR_ALIASES = {"livekit_bridge": "livekit"}
+_FIRST_VERSION_KINDS = {**_CONFIGURED_KINDS, "http": SourceKind.PROVIDER}
 _TARGET_KEYS = {"vapi": "assistant_id", "retell": "agent_id", "retell_chat": "agent_id"}
 KIND_SYNC = "sync"
 KIND_UPLOAD = "upload"
@@ -101,6 +109,7 @@ def connected_payload(
     speaks_first: bool | None,
     prompt: str = "",
     livekit_url: str = "",
+    model: str = "",
 ) -> dict[str, Any]:
     chat = connector in ("retell_chat", "http", "chat_endpoint")
     config: dict[str, Any] = {}
@@ -112,6 +121,7 @@ def connected_payload(
         config["phone_number"] = target
     elif connector in ("http", "chat_endpoint"):
         config["url"] = target
+        config["model"] = model
     if not chat:
         config["inbound"] = inbound
         config["target_speaks_first"] = speaks_first
@@ -182,6 +192,14 @@ def _configured_connector(definition: AgentDefinition) -> str:
     ):
         return "phone"
     return connector
+
+
+def _first_version_connector(definition: AgentDefinition) -> str:
+    if is_chat_endpoint(
+        definition.provider, definition.agent_type, definition.websocket_url
+    ):
+        return "http"
+    return _configured_connector(definition)
 
 
 def configured_connector_expression() -> Case:
@@ -798,11 +816,53 @@ def upload_version(
         parent=parent,
         env=None,
         source=source,
+        agent_payload=_upload_payload(
+            definition.organization_id, archive_artifact_id, runtime
+        ),
         trigger=Trigger.UPLOAD,
         user=user,
         source_fingerprint=uploaded_fingerprint(definition.organization_id, source),
     )
     return version
+
+
+def _upload_payload(
+    organization_id: Any,
+    archive_artifact_id: UUID | None,
+    parent_runtime: HarnessAgentVersionRuntime | None,
+) -> dict[str, Any] | None:
+    """The parent's settings for a version of this upload when the upload does not
+    hold the entry file they name: the entry without its first folder when the upload
+    holds that, else no entry, so the version's check detects it again. None keeps
+    the parent's settings as they are."""
+    from simulate.services.harness_source_inspection import _archive_paths
+    from simulate.services.harness_versioning.archives import get_archive
+    from simulate.services.hosted_harness_gateway import _source_object_key
+
+    payload = dict(parent_runtime.agent_payload or {}) if parent_runtime else {}
+    entry = source_entry(payload.get("entry"))
+    if not entry:
+        return None
+    try:
+        paths = _archive_paths(
+            get_archive(_source_object_key(organization_id, str(archive_artifact_id)))
+        )
+    except (S3Error, HTTPError, OSError) as exc:
+        logger.warning(
+            "agent_upload_entry_unread",
+            archive=str(archive_artifact_id),
+            error=type(exc).__name__,
+        )
+        return None
+    if paths is None or entry in paths[0]:
+        return None
+    payload.pop("no_code_changes_from", None)
+    unwrapped = entry.partition("/")[2]
+    if unwrapped in paths[0]:
+        payload["entry"] = unwrapped
+    else:
+        payload.pop("entry")
+    return payload
 
 
 _UPLOAD_COMPARE_LIMIT = 5
@@ -901,6 +961,7 @@ def credentials_version(
     secret_values: Mapping[str, str],
     remove_names: Iterable[str] = (),
     secret_files: Iterable[Any] = (),
+    source_version_id: UUID | None = None,
     user: Any = None,
 ) -> AgentVersion:
     """The agent's values with these set and these removed, as its next version. A
@@ -912,7 +973,11 @@ def credentials_version(
             "An environment manages this agent; change its values from there",
             status_code=409,
         )
-    parent = _parent(definition)
+    parent = (
+        _parent(definition)
+        if source_version_id is None
+        else version_of(definition.id, source_version_id)
+    )
     values_made_by_environment(secret_values, generated_value_names(parent.id))
     _refuse_rejected_values(parent, secret_values, remove_names)
     runtime = _runtime(parent)
@@ -940,6 +1005,41 @@ def credentials_version(
     return version
 
 
+def endpoint_version(
+    definition: AgentDefinition, *, user: Any = None
+) -> AgentVersion | None:
+    if not is_chat_endpoint(
+        definition.provider, definition.agent_type, definition.websocket_url
+    ):
+        return None
+    parent = _parent(definition)
+    runtime = _runtime(parent)
+    payload = dict(runtime.agent_payload or {}) if runtime else {}
+    if payload.get("connector") not in HTTP_CHAT_CONNECTORS:
+        return None
+    config = {
+        **(payload.get("config") or {}),
+        "url": str(definition.websocket_url or "").strip(),
+        "model": str(definition.model or "").strip(),
+    }
+    key = str(definition.api_key or "").strip()
+    return create_agent_version(
+        definition,
+        parent=parent,
+        env=None,
+        agent_payload={
+            **payload,
+            "config": {
+                name: value for name, value in config.items() if value not in (None, "")
+            },
+        },
+        secret_values={TARGET_API_KEY_ENV: key} if key else None,
+        remove_names=() if key else (TARGET_API_KEY_ENV,),
+        trigger=Trigger.AGENT_PAYLOAD,
+        user=user,
+    )
+
+
 def _configured_payload(
     definition: AgentDefinition, parent: AgentVersion, connector: str
 ) -> dict[str, Any]:
@@ -948,6 +1048,8 @@ def _configured_payload(
     snapshot = parent.configuration_snapshot or {}
     target = str(definition.contact_number or "")
     livekit_url = ""
+    if connector in HTTP_CHAT_CONNECTORS:
+        target = str(definition.websocket_url or "").strip()
     if connector == "livekit":
         rows = (
             getattr(parent, "credentials", None),
@@ -967,6 +1069,22 @@ def _configured_payload(
         speaks_first=definition.target_speaks_first,
         prompt=parent.description or "",
         livekit_url=livekit_url,
+        model=str(definition.model or "").strip()
+        if connector in HTTP_CHAT_CONNECTORS
+        else "",
+    )
+
+
+def _has_runtime_version(definition: AgentDefinition) -> bool:
+    """Return True when any non-deleted version of ``definition`` already carries
+    an active (non-failed, non-discarded) runtime side row."""
+    return (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version__agent_definition=definition,
+            agent_version__deleted=False,
+        )
+        .exclude(preflight_status__in=(Status.FAILED, Status.DISCARDED))
+        .exists()
     )
 
 
@@ -978,7 +1096,8 @@ def manual_version(
     user: Any = None,
 ) -> AgentVersion:
     """A version from an edited prompt or settings, or the parent when they are the
-    ones it already has."""
+    ones it already has (except when a legacy configured agent has no active runtime
+    version yet, in which case an unchanged save backfills one draft)."""
     from simulate.services.harness_agent_changes import edit_agent_config
 
     parent = _parent(definition)
@@ -992,8 +1111,8 @@ def manual_version(
             "A code agent's prompt lives in its source; sync or upload it instead",
             status_code=422,
         )
-    connector = _configured_connector(definition)
-    if runtime is None and connector not in _CONFIGURED_KINDS:
+    connector = _first_version_connector(definition)
+    if runtime is None and connector not in _FIRST_VERSION_KINDS:
         if settings:
             raise HostedHarnessError(
                 "agent_change_unsupported",
@@ -1011,9 +1130,12 @@ def manual_version(
             trigger=Trigger.PROMPT,
             user=user,
         )
+    secret_values: dict[str, str] | None = None
     if runtime is None:
-        kind: str = _CONFIGURED_KINDS[connector]
+        kind: str = _FIRST_VERSION_KINDS[connector]
         current = _configured_payload(definition, parent, connector)
+        if connector in HTTP_CHAT_CONNECTORS and str(definition.api_key or "").strip():
+            secret_values = {TARGET_API_KEY_ENV: str(definition.api_key).strip()}
     else:
         kind = runtime.source_kind
         current = dict(runtime.agent_payload or {})
@@ -1025,7 +1147,7 @@ def manual_version(
         settings=settings,
         settings_field="settings",
     )
-    if not edit.changed:
+    if not edit.changed and (runtime is not None or _has_runtime_version(definition)):
         return parent
     changes: dict[str, Any] = {}
     if runtime is None:
@@ -1044,6 +1166,7 @@ def manual_version(
         prompt=edit.prompt,
         trigger=edit.trigger,
         user=user,
+        secret_values=secret_values,
         **changes,
     )
 
@@ -1356,6 +1479,7 @@ def change_version(
     *,
     kind: str,
     user: Any = None,
+    source_version_id: UUID | None = None,
     archive_artifact_id: UUID | None = None,
     secret_values: Mapping[str, str] | None = None,
     remove_names: Iterable[str] = (),
@@ -1388,6 +1512,7 @@ def change_version(
             secret_values=secret_values or {},
             remove_names=remove_names,
             secret_files=secret_files,
+            source_version_id=source_version_id,
             user=user,
         )
     elif kind == KIND_MANUAL:
@@ -1454,8 +1579,9 @@ def version_values(version: AgentVersion) -> dict[str, Any]:
 def followers_to_rebuild(version: AgentVersion) -> int:
     """How many built environments following production keep their values although
     ``version`` becomes production: nothing is prepared for it there and preparing
-    is turned off, so each moves only when it is rebuilt. A number: the agent's
-    environments may be in workspaces the caller does not see."""
+    is turned off, so each moves only when it is rebuilt. 0 where activating
+    ``version`` leaves production where it is. A number: the agent's environments
+    may be in workspaces the caller does not see."""
     from simulate.services.harness_versioning.assembly import (
         bundle_ready,
         certify_enabled,
@@ -1463,7 +1589,7 @@ def followers_to_rebuild(version: AgentVersion) -> int:
     from simulate.services.hosted_harness import replays_default_pair
 
     runtime = _runtime(version)
-    if runtime is None or certify_enabled():
+    if runtime is None or certify_enabled() or not becomes_production(version, runtime):
         return 0
     left = 0
     for environment in bound_environments(version.agent_definition_id):
@@ -1520,14 +1646,14 @@ def set_production(version: AgentVersion) -> list[Any]:
     return promote_to_production(version)
 
 
-def retry_version(version: AgentVersion) -> None:
+def retry_version(version: AgentVersion) -> bool:
     if _runtime(version) is None:
         raise HostedHarnessError(
             "version_not_checked",
             "This version has no check to retry",
             status_code=409,
         )
-    retry_preflight(version)
+    return retry_preflight(version)
 
 
 def discard_version(version: AgentVersion) -> None:
@@ -1634,7 +1760,7 @@ def unchecked_version_message(definition: AgentDefinition | None, label: str) ->
     )
     if definition is None:
         return unchecked
-    if _configured_connector(definition) in _CONFIGURED_KINDS:
+    if _first_version_connector(definition) in _FIRST_VERSION_KINDS:
         return f"{unchecked}. Add a version of the agent to make a version that can be built"
     if _syncs_from_provider(definition):
         return f"{unchecked}. Sync the agent to make a version that can be built"

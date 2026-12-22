@@ -23,6 +23,7 @@ from model_hub.utils.custom_model_credentials import (
     API_BASE_NOT_ALLOWED,
     CustomModelCredentialError,
     model_name_provider,
+    private_model_endpoints_allowed,
 )
 from tfc.utils.ssrf_httpx import pinned_async_client, pinned_client
 
@@ -150,7 +151,7 @@ class _GuardedHTTPHandler(HTTPHandler):
         if self.timeout is not None:
             client_kwargs["timeout"] = self.timeout
         return pinned_client(
-            allow_private=False,
+            allow_private=private_model_endpoints_allowed(),
             follow_redirects=False,
             **client_kwargs,
         )
@@ -192,7 +193,7 @@ class _GuardedAsyncHTTPHandler(AsyncHTTPHandler):
         if timeout is not None:
             client_kwargs["timeout"] = timeout
         return pinned_async_client(
-            allow_private=False,
+            allow_private=private_model_endpoints_allowed(),
             follow_redirects=False,
             **client_kwargs,
         )
@@ -376,12 +377,18 @@ def _build_sync_client(
 
     api_key = payload.get("api_key")
     api_key_str = api_key if isinstance(api_key, str) and api_key.strip() else None
+    retry_kwargs: dict[str, Any] = (
+        {"max_retries": int(payload["num_retries"])}
+        if payload.get("num_retries") is not None
+        else {}
+    )
 
     if kind == "openai":
         return OpenAI(
             api_key=api_key_str or "",
             base_url=endpoint,
             http_client=pinned,
+            **retry_kwargs,
         )
 
     api_version = _azure_api_version(payload)
@@ -391,6 +398,7 @@ def _build_sync_client(
             api_key=api_key_str or "",
             base_url=v1_base,
             http_client=pinned,
+            **retry_kwargs,
         )
 
     azure_ad_token = payload.get("azure_ad_token")
@@ -408,12 +416,14 @@ def _build_sync_client(
                 api_version=api_version,
                 api_key=api_key_str,
                 http_client=pinned,
+                **retry_kwargs,
             )
         return AzureOpenAI(
             base_url=endpoint,
             api_version=api_version,
             azure_ad_token=ad_token_str,
             http_client=pinned,
+            **retry_kwargs,
         )
     if api_key_str is not None:
         return AzureOpenAI(
@@ -421,12 +431,14 @@ def _build_sync_client(
             api_version=api_version,
             api_key=api_key_str,
             http_client=pinned,
+            **retry_kwargs,
         )
     return AzureOpenAI(
         azure_endpoint=endpoint,
         api_version=api_version,
         azure_ad_token=ad_token_str,
         http_client=pinned,
+        **retry_kwargs,
     )
 
 
@@ -442,12 +454,18 @@ def _build_async_client(
 
     api_key = payload.get("api_key")
     api_key_str = api_key if isinstance(api_key, str) and api_key.strip() else None
+    retry_kwargs: dict[str, Any] = (
+        {"max_retries": int(payload["num_retries"])}
+        if payload.get("num_retries") is not None
+        else {}
+    )
 
     if kind == "openai":
         return AsyncOpenAI(
             api_key=api_key_str or "",
             base_url=endpoint,
             http_client=pinned,
+            **retry_kwargs,
         )
 
     api_version = _azure_api_version(payload)
@@ -457,6 +475,7 @@ def _build_async_client(
             api_key=api_key_str or "",
             base_url=v1_base,
             http_client=pinned,
+            **retry_kwargs,
         )
 
     azure_ad_token = payload.get("azure_ad_token")
@@ -474,12 +493,14 @@ def _build_async_client(
                 api_version=api_version,
                 api_key=api_key_str,
                 http_client=pinned,
+                **retry_kwargs,
             )
         return AsyncAzureOpenAI(
             base_url=endpoint,
             api_version=api_version,
             azure_ad_token=ad_token_str,
             http_client=pinned,
+            **retry_kwargs,
         )
     if api_key_str is not None:
         return AsyncAzureOpenAI(
@@ -487,12 +508,14 @@ def _build_async_client(
             api_version=api_version,
             api_key=api_key_str,
             http_client=pinned,
+            **retry_kwargs,
         )
     return AsyncAzureOpenAI(
         azure_endpoint=endpoint,
         api_version=api_version,
         azure_ad_token=ad_token_str,
         http_client=pinned,
+        **retry_kwargs,
     )
 
 
@@ -512,7 +535,7 @@ def guarded_litellm_client(
     effective_provider = _resolve_effective_provider(payload, provider)
     kind = _client_kind(payload, effective_provider, endpoint, operation)
     pinned = pinned_client(
-        allow_private=False,
+        allow_private=private_model_endpoints_allowed(),
         follow_redirects=False,
         timeout=_DEFAULT_GUARDED_TIMEOUT,
     )
@@ -539,7 +562,7 @@ async def async_guarded_litellm_client(
     effective_provider = _resolve_effective_provider(payload, provider)
     kind = _client_kind(payload, effective_provider, endpoint, operation)
     pinned = pinned_async_client(
-        allow_private=False,
+        allow_private=private_model_endpoints_allowed(),
         follow_redirects=False,
         timeout=_DEFAULT_GUARDED_TIMEOUT,
     )

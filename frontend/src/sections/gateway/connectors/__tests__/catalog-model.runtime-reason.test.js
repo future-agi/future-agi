@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { heldNextStep, heldReason } from "../catalog-model";
+import {
+  CONNECTORS_RUNTIME_DOCS_URL,
+  heldBadgeLabel,
+  heldNextStep,
+  heldReason,
+} from "../catalog-model";
 
 describe("heldReason and heldNextStep for connectors runtime", () => {
   it.each([
@@ -7,7 +12,7 @@ describe("heldReason and heldNextStep for connectors runtime", () => {
     ["jira", "Jira"],
     ["confluence", "Confluence"],
   ])(
-    "explains missing connectors runtime instead of local-machine setup for %s",
+    "explains missing connectors runtime with role-aware next steps for %s",
     (id, name) => {
       const appWithCode = {
         id,
@@ -19,8 +24,15 @@ describe("heldReason and heldNextStep for connectors runtime", () => {
         servers: [],
       };
       const reason = heldReason(appWithCode);
-      expect(reason).toContain("AGENTCC_CONNECTORS_RUNTIME_URL");
-      expect(reason.toLowerCase()).not.toContain("local setup on your own machine");
+      expect(reason.toLowerCase()).toContain("connectors runtime");
+      expect(reason.toLowerCase()).not.toContain(
+        "local setup on your own machine",
+      );
+      expect(reason).not.toContain("AGENTCC_CONNECTORS_RUNTIME_URL");
+      expect(heldBadgeLabel(appWithCode)).toBe("Requires connectors runtime");
+      expect(heldBadgeLabel(appWithCode)).not.toMatch(
+        /not available in this release/i,
+      );
 
       const appCardWithoutCode = {
         id,
@@ -31,11 +43,23 @@ describe("heldReason and heldNextStep for connectors runtime", () => {
         servers: [],
       };
       const cardReason = heldReason(appCardWithoutCode);
-      expect(cardReason).toContain("AGENTCC_CONNECTORS_RUNTIME_URL");
-      expect(cardReason.toLowerCase()).not.toContain("local setup on your own machine");
+      expect(cardReason.toLowerCase()).toContain("connectors runtime");
+      expect(cardReason.toLowerCase()).not.toContain(
+        "local setup on your own machine",
+      );
 
-      const step = heldNextStep(appCardWithoutCode, []);
-      expect(step?.text).toContain("AGENTCC_CONNECTORS_RUNTIME_URL");
+      // Owner / Admin sees setup step + docs link
+      const adminStep = heldNextStep(appWithCode, [], { canManage: true });
+      expect(adminStep?.text).toContain("AGENTCC_CONNECTORS_RUNTIME_URL");
+      expect(adminStep?.docsUrl).toBe(CONNECTORS_RUNTIME_DOCS_URL);
+
+      // Member is told to ask whoever runs the deployment, without env var leakage
+      const memberStep = heldNextStep(appWithCode, [], { canManage: false });
+      expect(memberStep?.text.toLowerCase()).toContain(
+        "ask whoever runs this deployment",
+      );
+      expect(memberStep?.text).not.toContain("AGENTCC_CONNECTORS_RUNTIME_URL");
+      expect(memberStep?.docsUrl).toBeUndefined();
     },
   );
 
@@ -48,8 +72,15 @@ describe("heldReason and heldNextStep for connectors runtime", () => {
       providers: [{ unavailable_reason: "rest_runtime_not_configured" }],
       servers: [],
     };
-    expect(heldReason(app)).toContain("AGENTCC_CONNECTORS_RUNTIME_URL");
+    expect(heldReason(app).toLowerCase()).toContain("connectors runtime");
+    expect(heldReason(app)).not.toContain("AGENTCC_CONNECTORS_RUNTIME_URL");
     expect(heldReason(app).toLowerCase()).not.toContain("local setup");
+    expect(heldNextStep(app, [], { canManage: true })?.docsUrl).toBe(
+      CONNECTORS_RUNTIME_DOCS_URL,
+    );
+    expect(heldNextStep(app, [], { canManage: false })?.text).not.toContain(
+      "AGENTCC_CONNECTORS_RUNTIME_URL",
+    );
   });
 
   it("preserves local-setup wording only for explicit local/stdio connectors", () => {
@@ -63,5 +94,18 @@ describe("heldReason and heldNextStep for connectors runtime", () => {
       servers: [],
     };
     expect(heldReason(localApp)).toContain("local setup on your own machine");
+    expect(heldBadgeLabel(localApp)).toBe("Not available in this release");
+
+    const stdioApp = {
+      id: "stdio-tool",
+      name: "Stdio Tool",
+      status: "coming_soon",
+      auth_kind: null,
+      transport: "stdio",
+      providers: [],
+      servers: [],
+    };
+    expect(heldReason(stdioApp)).toContain("local setup on your own machine");
+    expect(heldBadgeLabel(stdioApp)).toBe("Not available in this release");
   });
 });

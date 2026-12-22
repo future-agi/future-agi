@@ -127,7 +127,29 @@ describe("Email alerts on General", () => {
     });
     expect(toggle).toBeChecked();
     await user.click(toggle);
-    expect(state.update).toHaveBeenCalledWith({ id: "a1", is_active: false });
+    expect(state.update).toHaveBeenCalledWith(
+      { id: "a1", is_active: false },
+      expect.anything(),
+    );
+  });
+
+  it("opens an alert to fill in when switching it on is refused", async () => {
+    const user = userEvent.setup();
+    state.update = vi.fn((_, { onError }) => onError({ statusCode: 400 }));
+    render(<EmailAlertsCard />);
+    const Active = column("Active").cellRenderer;
+    render(
+      <Active
+        data={{ ...ALERT, is_active: false }}
+        context={grid.props.context}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Errors to on-call active" }),
+    );
+
+    expect(screen.getByText("editing Errors to on-call")).toBeInTheDocument();
   });
 
   it("says when an alert was last sent and why its last delivery failed", () => {
@@ -138,6 +160,23 @@ describe("Email alerts on General", () => {
     expect(container).toHaveTextContent(
       /Last delivery failed .*: SMTP 535 authentication failed/,
     );
+  });
+
+  it("warns when no Temporal worker is there to send event emails", () => {
+    state.alerts = [{ ...ALERT, delivery_worker_available: false }];
+    render(<EmailAlertsCard />);
+    const panel = screen.getByRole("region", { name: "Email alerts" });
+    expect(within(panel).getByRole("alert")).toHaveTextContent(
+      /No Temporal worker is sending alert emails/,
+    );
+  });
+
+  it("shows no worker warning while a worker sends them", () => {
+    state.alerts = [{ ...ALERT, delivery_worker_available: true }];
+    render(<EmailAlertsCard />);
+    expect(
+      screen.queryByTestId("gateway-email-alerts-no-worker"),
+    ).not.toBeInTheDocument();
   });
 
   it("sends a test email from the row and says how it went", async () => {
@@ -165,6 +204,12 @@ describe("Email alerts on General", () => {
     await user.click(
       screen.getByRole("button", { name: "Delete Errors to on-call" }),
     );
+    // Delete asks first; the alert goes only after the confirm.
+    expect(state.remove).not.toHaveBeenCalled();
+    const confirm = await screen.findByRole("dialog", {
+      name: "Delete email alert?",
+    });
+    await user.click(within(confirm).getByRole("button", { name: "Delete" }));
     expect(state.remove).toHaveBeenCalledWith("a1");
   });
 

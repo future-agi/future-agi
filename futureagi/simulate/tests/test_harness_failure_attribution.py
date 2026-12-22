@@ -448,6 +448,26 @@ class TestSanitizeAndPublicFailure:
             == "We can build Python and Node.js agents; this repo is Go. Changing the repo won't fix this today."
         )
 
+    def test_blocked_egress_names_only_validated_hosts(self):
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+            public_sentence_for_receipt_failure,
+        )
+
+        failure = {
+            "code": "egress_blocked",
+            "message": "private guest text",
+            "details": {"blocked_hosts": ["api.stripe.com", "invalid host"]},
+        }
+        pub = public_failure_for_dict(failure)
+        assert pub is not None
+        assert pub["attribution"] == "user_actionable"
+        assert pub["message"] == public_sentence_for_receipt_failure(failure)
+        assert "api.stripe.com" in pub["message"]
+        assert "Additional egress domains" in pub["message"]
+        assert "invalid host" not in pub["message"]
+        assert "private guest text" not in pub["message"]
+
     def test_source_schema_unsupported_outside_scope_copy_and_no_retry(self):
         from simulate.services.harness_failure_attribution import (
             public_failure_for_dict,
@@ -1442,8 +1462,21 @@ class TestProviderConfigFailures:
                 "credentials_rejected",
                 {},
             ),
+            (
+                "provider_import/spawn_failed: "
+                "provider_import_public_capability_invalid: 'x' is not an HTTP "
+                "capability",
+                "entrypoint_ambiguous",
+                {},
+            ),
         ],
-        ids=["capability-ambiguous", "tool-missing", "key-401", "rejected-403"],
+        ids=[
+            "capability-ambiguous",
+            "tool-missing",
+            "key-401",
+            "rejected-403",
+            "capability-invalid",
+        ],
     )
     @pytest.mark.parametrize("guest", [_REPAIR_EXHAUSTED, None])
     def test_a_provider_config_error_is_the_users_to_fix(
@@ -1462,13 +1495,34 @@ class TestProviderConfigFailures:
         assert verdict.fields == fields
         assert verdict.evidence_source == "guest"
 
+    def test_an_invalid_public_capability_reads_as_an_unclear_start(self):
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=_REPAIR_EXHAUSTED,
+            preflight_reason=None,
+            message=(
+                "provider_import/spawn_failed: "
+                "provider_import_public_capability_invalid: 'x' is not an HTTP "
+                "capability"
+            ),
+        )
+
+        assert (
+            render_code_sentence(verdict.code, verdict.fields)
+            == "We couldn't tell which way to start your agent."
+        )
+
     @pytest.mark.parametrize(
         "message",
         [
             "provider_import/spawn_failed: provider_api_error: vapi returned HTTP 500",
             "provider_import/spawn_failed: provider_api_error: vapi returned HTTP 429",
-            "provider_import_public_capability_invalid: 'x' is not an HTTP capability",
             "provider_lifecycle_connector_mismatch: job=vapi, manifest=retell",
+            "provider_import_public_capability_ambiguous: configure public_capability; "
+            "found []",
             "",
         ],
     )
@@ -2466,3 +2520,892 @@ class TestAgentDomainAndEgressAttribution:
         assert pub["attribution"] == expected_attr
         assert pub["code"] == expected_code
         assert pub["charge_waived"] is False
+
+
+class TestExit78ValidationErrorAttribution:
+    """Regression tests for exit_code=78 authoring validation failures with guest=None."""
+
+    def test_pip_install_failure_with_guest_none_is_dependency_install_failed(self):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=(
+                "RuntimeValidationError: ProcessRuntimeError: build/build_failed (agent): "
+                "build step exited 1: command ['.venv/bin/python', '-m', 'pip', 'install', "
+                "'--requirement', 'requirements.txt']"
+            ),
+            log_tail="ERROR: No matching distribution found for fi-instrumentation>=0.1.0",
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "dependency_install_failed"
+        assert verdict.evidence_source == "guest"
+
+    def test_unknown_chat_completions_404_with_guest_none_is_provider_endpoint_invalid(
+        self,
+    ):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=(
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stderr: OpenAIModelNotFoundError: "
+                "Error code: 404 - Unknown endpoint: /chat/completions"
+            ),
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "provider_endpoint_invalid"
+        assert verdict.evidence_source == "guest"
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        rendered = render_code_sentence(verdict.code, verdict.fields)
+        assert "/v1" in rendered
+
+    def test_model_not_available_403_with_guest_none_is_credentials_rejected(self):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=(
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                'stderr: PermissionDeniedError: Error code: 403 - model "gpt-4o-mini" '
+                "is not available for this API key"
+            ),
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "credentials_rejected"
+        assert verdict.evidence_source == "guest"
+
+    def test_runtime_missing_env_var_with_guest_none_is_env_var_missing(self):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=(
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "Error: AGENTCC_API_KEY is set: also set AGENTCC_MODEL, for example gpt-4o-mini."
+            ),
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "env_var_missing"
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        assert verdict.fields == {"name": "AGENTCC_MODEL"}
+        assert "AGENTCC_MODEL" in render_code_sentence(verdict.code, verdict.fields)
+
+    def test_exit_code_2_still_stays_platform_internal_even_with_matching_message(self):
+        verdict = attribute(
+            exit_code=2,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message="OpenAIModelNotFoundError: Error code: 404 - Unknown endpoint: /chat/completions",
+        )
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+
+    def test_harness_owned_still_stays_platform_internal_even_with_matching_message(
+        self,
+    ):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message="OpenAIModelNotFoundError: Error code: 404 - Unknown endpoint: /chat/completions",
+            harness_owned=True,
+        )
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+
+    def test_agent_import_error_with_guest_none_is_agent_crashed_on_start(self):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=(
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stderr: ImportError: `pydantic_ai.models.openai.OpenAIModel` was removed "
+                "in Pydantic AI V2: use `OpenAIChatModel`"
+            ),
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "agent_crashed_on_start"
+        assert verdict.evidence_source == "guest"
+
+    @pytest.mark.parametrize(
+        ("message", "code"),
+        [
+            (
+                "submitted command exited 1: stdout: starting\nstderr: Error code: "
+                '403 - model "gpt-4o-mini" is not available for this API key',
+                "credentials_rejected",
+            ),
+            (
+                "submitted command exited 1: stdout: starting\n\nstderr: Error code: "
+                '403 - model "gpt-4o-mini" is not available for this API key\n',
+                "credentials_rejected",
+            ),
+            (
+                "submitted command exited 1: stdout: starting\n"
+                "stderr: ModuleNotFoundError: No module named 'httpx'",
+                "agent_crashed_on_start",
+            ),
+            (
+                "submitted command exited 1: stderr: Traceback (most recent call last):\n"
+                '  File "agent.py", line 1\n'
+                "ModuleNotFoundError: No module named 'httpx'\n\n",
+                "agent_crashed_on_start",
+            ),
+            (
+                "submitted command exited 1: stderr: Traceback (most recent call last):\\n"
+                '  File "agent.py", line 1\\n'
+                "ModuleNotFoundError: No module named 'httpx'",
+                "agent_crashed_on_start",
+            ),
+            (
+                "submitted command exited 1: stderr: ModuleNotFoundError: "
+                "No module named 'httpx'",
+                "agent_crashed_on_start",
+            ),
+            (
+                "submitted command exited 1: stdout: \u2502 Tracing Status \u2502\n"
+                "\u2570\u2500\u2500\u256f\n\n\u256d\u2500\u2500\u256e\n"
+                "\u2502 Info: Tracing is disabled. \u2502\n\u2570\u2500\u2500\u256f\n\n"
+                "stderr: Traceback (most recent call last):\n"
+                '  File "agent.py", line 9, in run\n'
+                "openai.PermissionDeniedError: Error code: 403 - model "
+                '"gpt-4o-mini" is not available for this API key\n\n'
+                "<untrusted_response>\n{}",
+                "credentials_rejected",
+            ),
+            (
+                "submitted command exited 1: stderr: Traceback (most recent call last):\n"
+                '  File "agent.py", line 3, in send\n'
+                "httpx.HTTPStatusError: Client error '403 Forbidden'\n\n"
+                "During handling of the above exception, another exception occurred:\n\n"
+                "Traceback (most recent call last):\n"
+                '  File "agent.py", line 9, in run\n'
+                "openai.PermissionDeniedError: Error code: 403 - model "
+                '"gpt-4o-mini" is not available for this API key\n\n',
+                "credentials_rejected",
+            ),
+            (
+                "submitted command exited 1: stdout: starting\n"
+                'error: model "gpt-4o-mini" is not available for this API key\n\n',
+                "credentials_rejected",
+            ),
+            (
+                '{"error": "RuntimeError: submitted command exited 1: stderr: '
+                'Traceback (most recent call last):\\n  File \\"agent.py\\", '
+                "line 1\\nModuleNotFoundError: No module named 'httpx'\\n\", "
+                '"content": ""}',
+                "agent_crashed_on_start",
+            ),
+        ],
+        ids=[
+            "two-streams-model-refused",
+            "two-streams-blank-line-between",
+            "two-streams-import-error",
+            "traceback-real-newlines",
+            "traceback-escaped-newlines",
+            "single-line-import-error",
+            "stdout-with-blank-lines-then-stderr",
+            "chained-traceback",
+            "lowercase-word-line-inside-the-block",
+            "json-escaped-response-body",
+        ],
+    )
+    def test_the_whole_command_block_is_the_agents_output(self, message, code):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=message,
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == code
+        assert verdict.evidence_source == "guest"
+
+    @pytest.mark.parametrize(
+        "log_tail",
+        [
+            "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+            'stderr: PermissionDeniedError: Error code: 403 - model "gpt-4o-mini" '
+            "is not available for this API key",
+            "RuntimeValidationError: ProcessRuntimeError: build/build_failed (agent): "
+            "API key does not have access to model: gpt-4o-mini",
+        ],
+        ids=["submitted-command", "agent-build-line"],
+    )
+    def test_the_agents_own_model_refusal_in_the_log_tail_is_credentials_rejected(
+        self, log_tail
+    ):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message="failed real-runtime validation: agent exited before ready",
+            log_tail=log_tail,
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "credentials_rejected"
+
+    @pytest.mark.parametrize(
+        ("message", "log_tail"),
+        [
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "simulator: PermissionDeniedError: Error code: 403 - "
+                'model "claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "fi.alk.harness: API key does not have access to model: gpt-5-mini",
+            ),
+            (
+                "failed real-runtime validation: PermissionDeniedError: Error code: "
+                '403 - model "gpt-4o-mini" is not available for this API key',
+                None,
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "provider_import/spawn_failed: provider_api_error: vapi returned "
+                "HTTP 500\nsimulator: gateway returned HTTP 403",
+            ),
+            (
+                "failed real-runtime validation: provider_import/spawn_failed: "
+                "provider_api_error: vapi returned HTTP 500\n"
+                "simulator: gateway returned HTTP 403",
+                None,
+            ),
+            (
+                "failed real-runtime validation: RuntimeError: "
+                "submitted command exited 1: stdout: ready",
+                "Traceback (most recent call last):\n"
+                '  File "/opt/alk-venv/lib/fi/alk/harness/simulator.py", line 3\n'
+                "ModuleNotFoundError: No module named 'fi.alk.harness.voice'",
+            ),
+            (
+                "failed real-runtime validation: RuntimeError: "
+                "submitted command exited 1: stdout: Traceback; agent: "
+                "ModuleNotFoundError: No module named 'fi.alk.harness.voice'",
+                None,
+            ),
+            (
+                "failed real-runtime validation: ProcessRuntimeError: "
+                "build/build_failed (world-door): OpenAIModelNotFoundError: "
+                "Error code: 404 - Unknown endpoint: /chat/completions",
+                None,
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "runtime validation: runtime: RuntimeError: submitted command "
+                "exited 1: stdout: ready\n\nsimulator: PermissionDeniedError: Error "
+                'code: 403 - model "claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "runtime validation: runtime: RuntimeError: submitted command "
+                "exited 1: stdout: ready\n2026-12-18 10:00:00,123 WARNING job=j1 "
+                "fi.alk.harness.simulator: ModuleNotFoundError: No module named 'x'",
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "runtime validation: runtime: RuntimeError: submitted command "
+                "exited 1: stdout: ready\nTraceback (most recent call last):\n"
+                '  File "/opt/alk-venv/lib/fi/alk/harness/simulator.py", line 3\n'
+                "ModuleNotFoundError: No module named 'fi.alk.harness.voice'",
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stdout: ready\n\nfailed real-runtime validation: simulator turn "
+                'failed: model "claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stdout: ready\n\nSimulator turn failed: PermissionDeniedError: Error "
+                'code: 403 - model "claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stderr: boom\n\nTraceback (most recent call last):\n"
+                '  File "/srv/harness/simulator.py", line 3, in turn\n'
+                "PermissionDeniedError: Error code: 403 - model "
+                '"claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeError: submitted command exited 1: stdout: ready\n"
+                "<untrusted_response>\nPermissionDeniedError: Error code: 403 - "
+                'model "claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeError: submitted command exited 1: stdout: " + "a" * 1990 + "\n"
+                "Simulator turn failed: PermissionDeniedError: Error code: 403 - "
+                'model "claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                '{"error": "RuntimeError: submitted command exited 1: stdout: ready", '
+                '"content": ""} simulator: PermissionDeniedError: Error code: 403 - '
+                'model "claude-haiku-4-5" is not available for this API key',
+                None,
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "scenario 2 failed: RuntimeError: submitted command exited 137: "
+                "no stdout or stderr\nsimulator turn failed: model "
+                '"claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: submitted command exited 1: "
+                "no stdout or stderr",
+                "failed real-runtime validation: submitted command exited 1: "
+                "no stdout or stderr\nthe harness did not finish the build in time\n"
+                "simulator: PermissionDeniedError: Error code: 403 - model "
+                '"claude-haiku-4-5" is not available for this API key\n',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stdout: ready\nthe harness did not finish the build in time\n"
+                + "harness: waiting for the simulator turn\n"
+                * 35
+                + "simulator: PermissionDeniedError: Error code: 403 - model "
+                '"claude-haiku-4-5" is not available for this API key\n',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stderr: boom\nTraceback (most recent call last):\n"
+                '  File "/srv/harness/simulator.py", line 3, in turn\n'
+                "ModuleNotFoundError: No module named 'fi.alk.harness.voice'\n",
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeError: submitted command exited 1: stdout: ready\n\n"
+                "simulator: PermissionDeniedError: Error code: 403 - model "
+                '"claude-haiku-4-5" is not available for this API key\n'
+                "RuntimeError: submitted command exited 1: stdout: again\n"
+                "stderr: boom\n\n",
+            ),
+        ],
+        ids=[
+            "harness-gateway-model-unavailable",
+            "harness-gateway-no-model-access",
+            "gateway-refusal-outside-a-command-block",
+            "provider-line-and-403-on-separate-tail-lines",
+            "provider-line-and-403-on-separate-message-lines",
+            "harness-import-error-after-the-command-block",
+            "harness-import-error-in-the-agent-suffix",
+            "harness-owned-build-line",
+            "harness-log-line-after-the-block",
+            "harness-worker-record-after-the-block",
+            "harness-traceback-after-the-block",
+            "entrypoint-failure-line-after-the-block",
+            "capitalised-harness-line-after-the-block",
+            "harness-traceback-outside-the-venv-after-the-block",
+            "untrusted-response-after-the-block",
+            "line-past-the-stream-budget",
+            "text-after-the-json-escaped-block",
+            "killed-process-with-no-output",
+            "silent-process-then-harness-timeout-line",
+            "stdout-without-trailing-newline-then-harness-lines",
+            "stderr-without-trailing-newline-then-harness-traceback",
+            "harness-line-between-two-command-blocks",
+        ],
+    )
+    def test_platform_side_text_outside_the_agents_output_stays_internal(
+        self, message, log_tail
+    ):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=message,
+            log_tail=log_tail,
+        )
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+
+
+class TestRemoteCuaAndSurfaceMismatchAttribution:
+    """TH-15460 Layer 4: remote cua_endpoint_* and surface-mismatch attribution,
+    title overrides, D3 boundaries, and step-3b non-collision."""
+
+    @pytest.mark.parametrize(
+        "hf_code",
+        [
+            "cua_endpoint_unreachable",
+            "cua_endpoint_auth_failed",
+            "cua_endpoint_timeout",
+            "cua_endpoint_protocol_error",
+        ],
+    )
+    def test_cua_endpoint_agent_domain_exit_78_is_user_actionable(
+        self, settings, hf_code: str
+    ):
+        from simulate.serializers.harness_job import HarnessPublicFailureSerializer
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "message": f"{hf_code}: remote endpoint validation failed",
+            "details": {
+                "harness_failure": {
+                    "domain": "agent",
+                    "stage": "connecting_agent",
+                    "code": hf_code,
+                    "message": f"{hf_code}: remote endpoint validation failed",
+                },
+            },
+        }
+        attempt = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            state="failed",
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure=dict(failure),
+        )
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+        )
+        assert verdict is not None
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == hf_code
+        assert verdict.evidence_source == "guest"
+        assert attempt.failure_attribution == Attribution.USER_ACTIONABLE
+        assert attempt.incident_ref is None
+        assert attempt.terminal_failure["public_code"] == hf_code
+
+        for pub in (
+            public_failure_for_dict(failure, attempt=attempt, can_retry=True),
+            public_failure_for_dict(failure, can_retry=True),
+        ):
+            assert pub is not None
+            assert pub["attribution"] == Attribution.USER_ACTIONABLE
+            assert pub["code"] == hf_code
+            assert pub["title"] == "Your CUA endpoint needs a change"
+            assert pub["title"] != "Your repo needs a change"
+            assert pub["message"] == COPY[hf_code]
+            assert "Retrying usually works." not in pub["message"]
+            assert pub["actions"] == ["edit_source", "retry"]
+            assert pub["charge_waived"] is False
+            assert pub["incident_ref"] is None
+            assert pub["retryable"] is True
+            ser = HarnessPublicFailureSerializer(data=pub)
+            assert ser.is_valid(), ser.errors
+
+    @pytest.mark.parametrize(
+        "hf_code",
+        ["desktop_environment_required", "browser_environment_required"],
+    )
+    def test_surface_mismatch_environment_domain_is_user_actionable(
+        self, settings, hf_code: str
+    ):
+        from simulate.serializers.harness_job import HarnessPublicFailureSerializer
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "message": f"{hf_code}: surface does not match agent requirements",
+            "details": {
+                "harness_failure": {
+                    "domain": "environment",
+                    "stage": "understanding_agent",
+                    "code": hf_code,
+                    "retryable": False,
+                },
+            },
+        }
+        attempt = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            state="failed",
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure=dict(failure),
+        )
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+        )
+        assert verdict is not None
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "surface_mismatch"
+        assert verdict.evidence_source == "guest"
+        assert attempt.failure_attribution == Attribution.USER_ACTIONABLE
+        assert attempt.incident_ref is None
+        assert attempt.terminal_failure["public_code"] == "surface_mismatch"
+
+        for pub in (
+            public_failure_for_dict(failure, attempt=attempt, can_retry=True),
+            public_failure_for_dict(failure, can_retry=True),
+        ):
+            assert pub is not None
+            assert pub["attribution"] == Attribution.USER_ACTIONABLE
+            assert pub["code"] == "surface_mismatch"
+            assert pub["title"] == "Choose a different surface"
+            assert pub["title"] != "Your repo needs a change"
+            assert pub["message"] == COPY["surface_mismatch"]
+            assert "Retrying usually works." not in pub["message"]
+            assert pub["actions"] == ["edit_source", "retry"]
+            assert pub["charge_waived"] is False
+            assert pub["incident_ref"] is None
+            assert pub["retryable"] is True
+            ser = HarnessPublicFailureSerializer(data=pub)
+            assert ser.is_valid(), ser.errors
+
+    @pytest.mark.parametrize(
+        "hf_code",
+        [
+            "cua_endpoint_unreachable",
+            "cua_endpoint_auth_failed",
+            "cua_endpoint_timeout",
+            "cua_endpoint_protocol_error",
+            "desktop_environment_required",
+            "browser_environment_required",
+        ],
+    )
+    def test_harness_domain_stays_platform_internal_for_cua_and_surface_codes(
+        self, settings, hf_code: str
+    ):
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "details": {
+                "harness_failure": {"domain": "harness", "code": hf_code},
+            },
+        }
+        attempt = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            state="failed",
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure=dict(failure),
+        )
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+        )
+        assert verdict is not None
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+        assert verdict.evidence_source == "guest"
+        assert attempt.incident_ref is not None
+        assert attempt.incident_ref.startswith("HX-")
+
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.PLATFORM_INTERNAL
+        assert pub["code"] == "internal_error"
+        assert pub["title"] == "Something went wrong on our side"
+        assert pub["charge_waived"] is False
+
+    @pytest.mark.parametrize(
+        "hf_code",
+        [
+            "cua_endpoint_unreachable",
+            "egress_blocked",
+            "tool_not_bound",
+        ],
+    )
+    def test_environment_domain_only_trusts_surface_mismatch_codes(self, hf_code: str):
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "details": {
+                "harness_failure": {"domain": "environment", "code": hf_code},
+            },
+        }
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.PLATFORM_INTERNAL
+        assert pub["code"] == "internal_error"
+        assert pub["charge_waived"] is False
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "cua_endpoint authentication failed (HTTP 401)",
+            "cua_endpoint authentication failed (HTTP 403)",
+        ],
+    )
+    def test_cua_endpoint_auth_message_does_not_hit_credentials_rejected(
+        self, settings, message: str
+    ):
+        from simulate.services.harness_failure_attribution import (
+            provider_config_failure,
+        )
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        assert provider_config_failure(message) is None
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "message": message,
+            "details": {
+                "harness_failure": {
+                    "domain": "agent",
+                    "stage": "connecting_agent",
+                    "code": "cua_endpoint_auth_failed",
+                    "message": message,
+                },
+            },
+        }
+        attempt = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            state="failed",
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure=dict(failure),
+        )
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+        )
+        assert verdict is not None
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "cua_endpoint_auth_failed"
+        assert attempt.incident_ref is None
+
+        pub = public_failure_for_dict(failure, attempt=attempt, can_retry=True)
+        assert pub is not None
+        assert pub["code"] == "cua_endpoint_auth_failed"
+        assert pub["title"] == "Your CUA endpoint needs a change"
+        assert pub["message"] == COPY["cua_endpoint_auth_failed"]
+        assert pub["charge_waived"] is False
+        assert pub["incident_ref"] is None
+
+    def test_code_titles_apply_only_in_user_actionable_branch(self):
+        from simulate.services.harness_failure_attribution import _format_public_failure
+
+        pi = _format_public_failure(
+            attribution=Attribution.PLATFORM_INTERNAL,
+            code="cua_endpoint_unreachable",
+            fields={},
+            incident_ref="HX-ABCDEF12",
+            charge_waived=False,
+        )
+        assert pi["title"] == "Something went wrong on our side"
+
+        os_pub = _format_public_failure(
+            attribution=Attribution.OUTSIDE_SCOPE,
+            code="surface_mismatch",
+            fields={},
+            incident_ref=None,
+            charge_waived=False,
+        )
+        assert os_pub["title"] == "This agent isn't supported yet"
+
+    def test_top_level_cua_code_does_not_short_circuit_to_preflight_pi(self):
+        failure = {
+            "domain": "agent",
+            "stage": "connecting_agent",
+            "code": "cua_endpoint_auth_failed",
+            "details": {
+                "harness_failure": {
+                    "domain": "agent",
+                    "stage": "connecting_agent",
+                    "code": "cua_endpoint_auth_failed",
+                },
+            },
+        }
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.USER_ACTIONABLE
+        assert pub["code"] == "cua_endpoint_auth_failed"
+        assert pub["title"] == "Your CUA endpoint needs a change"
+        assert pub["charge_waived"] is False
+
+
+def test_service_schema_change_refused_maps_to_expected_copy_without_error_codes():
+    from simulate.services import harness_failure_attribution
+
+    expected = (
+        "This environment's service tried to change the database schema, "
+        "which isn't allowed while it runs. Move the schema change into "
+        "the environment's setup."
+    )
+    assert harness_failure_attribution.COPY["service_schema_change_refused"] == expected
+    assert "42501" not in expected
+    assert harness_failure_attribution._GUEST_V1_CAUSE_MAP[
+        "service_schema_change_refused"
+    ] == (
+        harness_failure_attribution.Attribution.USER_ACTIONABLE,
+        "service_schema_change_refused",
+    )
+
+
+class TestBundleAuthorErrorAttribution:
+    """Unmapped ALK BundleAuthorError authoring failures must not misblame the customer
+    as agent_crashed_on_start; mapped reason_codes and customer stdout remain unaffected."""
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "BundleAuthorError: compose_interpolation_unsupported: agent.PATH",
+            "BundleAuthorError: component_ambiguous: multiple services match",
+            "BundleAuthorError: runtime_entrypoint_missing: agent:app.py",
+        ],
+    )
+    def test_unmapped_bundle_author_error_attributes_platform_internal_without_waiver(
+        self, settings, message
+    ):
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "reason_code": "repair_exhausted",
+            "message": f"We couldn't run this agent version in its environment: {message}",
+            "details": {
+                "harness_failure": {
+                    "code": None,
+                    "phase": "runtime",
+                    "stage": None,
+                    "domain": "agent",
+                    "message": message,
+                    "process": None,
+                },
+            },
+        }
+        attempt = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure=dict(failure),
+        )
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown", reason_code="repair_exhausted"),
+        )
+        assert verdict is not None
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+        assert verdict.evidence_source == "guest"
+        assert attempt.incident_ref is not None
+        assert attempt.incident_ref.startswith("HX-")
+
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.PLATFORM_INTERNAL
+        assert pub["code"] == "internal_error"
+        assert pub["charge_waived"] is False
+
+    @pytest.mark.parametrize(
+        ("message", "process"),
+        [
+            (
+                "ProcessRuntimeError: agent exited 1; agent: BundleAuthorError: spoofed",
+                None,
+            ),
+            (
+                "ProcessRuntimeError: build/build_failed (agent): stdout: BundleAuthorError: spoofed",
+                None,
+            ),
+            ("BundleAuthorError: spoofed_from_running_process", "agent"),
+        ],
+    )
+    def test_bundle_author_error_in_agent_output_suffix_still_attributes_agent_crash(
+        self, message: str, process: str | None
+    ):
+        from simulate.services.harness_failure_attribution import agent_domain_failure
+
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "reason_code": "repair_exhausted",
+            "details": {
+                "harness_failure": {
+                    "code": None,
+                    "phase": "runtime",
+                    "domain": "agent",
+                    "message": message,
+                    "process": process,
+                },
+            },
+        }
+        assert agent_domain_failure(failure) is True
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.USER_ACTIONABLE
+        assert pub["code"] == "agent_crashed_on_start"
+
+    def test_mapped_reason_code_still_wins_with_bundle_author_error_message(self):
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "reason_code": "runtime_language_unsupported",
+            "details": {
+                "harness_failure": {
+                    "code": None,
+                    "phase": "runtime",
+                    "domain": "agent",
+                    "message": "BundleAuthorError: runtime_language_unsupported: Go",
+                },
+            },
+        }
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.OUTSIDE_SCOPE
+        assert pub["code"] == "language_unsupported"

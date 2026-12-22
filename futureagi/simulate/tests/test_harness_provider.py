@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import tarfile
+import zipfile
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -13,8 +15,10 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError
 from django.test import override_settings
 from django.utils import timezone
+from minio.error import S3Error
 from rest_framework.response import Response
 from rest_framework.test import APIClient
+from urllib3.exceptions import MaxRetryError
 
 from simulate.models import (
     AgentScan,
@@ -54,6 +58,7 @@ from simulate.services.hosted_harness_ingestion import (
     ingest_result_receipt,
 )
 from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
+from tfc.utils.private_storage import PrivateStorageConfigurationError
 
 _LIVEKIT_REFS = {
     "LIVEKIT_URL": {
@@ -152,6 +157,21 @@ def test_e2b_health_exposes_relayed_public_ingress(settings):
         "provider": "e2b",
         "sandbox_provider": "e2b",
         "public_ingress": True,
+    }
+
+
+def test_boxd_health_says_public_callbacks_are_unsupported(settings):
+    settings.HOSTED_SANDBOX_PROVIDER = "boxd"
+    settings.BOXD_API_KEY = "configured"
+    settings.ALK_BOXD_SNAPSHOT = "alk-hosted"
+    settings.ALK_BOXD_SNAPSHOT_DIGEST = "sha256:" + "ab" * 32
+
+    assert HostedHarnessProvider().health() == {
+        "configured": True,
+        "provider": "boxd",
+        "sandbox_provider": "boxd",
+        "public_ingress": False,
+        "public_ingress_detail": "public callbacks are not supported on boxd sandboxes",
     }
 
 
@@ -386,9 +406,12 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
     assert listing.status_code == 200, listing.content
     assert listing.json()["results"][0]["id"] == str(environment.id)
     assert listing.json()["count"] == 1
-    with patch(
-        "simulate.temporal.client.start_hosted_harness_gateway_workflow"
-    ) as start:
+    with (
+        override_settings(SIMULATE_LIVE_VIEW_ENABLED=True),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+    ):
         start.side_effect = RuntimeError("scheduler unavailable")
         failed_dispatch = client.post(
             f"/simulate/api/harness-environments/{environment.id}/run/",
@@ -398,12 +421,8 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
             HTTP_X_WORKSPACE_ID=str(workspace.id),
         )
         assert failed_dispatch.status_code == 503
-        child = environment.simulation_runs.get(scenario_count=2)
-        assert child.state == HostedHarnessJob.State.FAILED
-        assert (
-            child.test_execution.status
-            == SimulationTestExecution.ExecutionStatus.FAILED
-        )
+        assert failed_dispatch.json()["code"] == "run_not_created"
+        assert not environment.simulation_runs.filter(scenario_count=2).exists()
 
         start.side_effect = None
         response = client.post(
@@ -418,8 +437,9 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
         assert response.json()["trials"] == 2
         assert response.json()["total_calls"] == 2
         assert start.call_count == 2
-        assert start.call_args_list[0].args[0] == str(child.id)
-        assert start.call_args_list[1].args == start.call_args_list[0].args
+        child = environment.simulation_runs.get(scenario_count=2)
+        assert start.call_args_list[1].args[0] == str(child.id)
+        assert start.call_args_list[1].args[0] != start.call_args_list[0].args[0]
         child.refresh_from_db()
         child.test_execution.refresh_from_db()
         assert child.state == HostedHarnessJob.State.QUEUED
@@ -1954,6 +1974,55 @@ def test_sandbox_provider_selected_by_setting():
     assert isinstance(get_harness_provider(), SandboxHarnessProvider)
 
 
+_SANDBOX_URL = "http://alk-sandbox.test:8788"
+
+
+def _token_checking_sandbox(token, seen):
+    """ALK's sandbox server: /health is open, every other route needs the token."""
+
+    def answer(method, url, **kwargs):
+        path = url.removeprefix(_SANDBOX_URL)
+        seen.append((method, path))
+        if path == "/health":
+            return SimpleNamespace(status_code=200, json=lambda: {"status": "ok"})
+        if kwargs["headers"].get("Authorization") == f"Bearer {token}":
+            return SimpleNamespace(status_code=200, json=lambda: [])
+        return SimpleNamespace(
+            status_code=401, json=lambda: {"detail": "invalid token"}
+        )
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    ("platform_token", "configured"),
+    [(None, False), ("not-the-token", False), ("sandbox-token", True)],
+)
+def test_sandbox_health_is_configured_only_when_the_token_is_accepted(
+    monkeypatch, platform_token, configured
+):
+    monkeypatch.setenv("ALK_HARNESS_SANDBOX_URL", _SANDBOX_URL)
+    if platform_token is None:
+        monkeypatch.delenv("ALK_HARNESS_SANDBOX_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("ALK_HARNESS_SANDBOX_TOKEN", platform_token)
+    seen: list[tuple[str, str]] = []
+
+    with patch(
+        "simulate.services.harness_sandbox.requests.request",
+        side_effect=_token_checking_sandbox("sandbox-token", seen),
+    ):
+        health = SandboxHarnessProvider().health()
+
+    assert health == {
+        "configured": configured,
+        "provider": "sandbox",
+        "url": _SANDBOX_URL,
+    }
+    # /health answers without the token, so only the authenticated read can tell.
+    assert seen == [("GET", "/health"), ("GET", "/v1/jobs")]
+
+
 def test_sandbox_flatten_maps_github_source():
     flat = SandboxHarnessProvider._flatten_source(
         {
@@ -2021,10 +2090,16 @@ def test_sandbox_create_forwards_mapped_flat_payload(user):
     client.force_authenticate(user=user)
     expected = {"job": {"job_id": "job-1"}, "status": {"stage": "queued"}}
 
-    with patch(
-        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
-        return_value=expected,
-    ) as submit:
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value="b" * 40,
+        ),
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+            return_value=expected,
+        ) as submit,
+    ):
         response = client.post(
             "/simulate/api/harness-jobs/", _v1_payload(), format="json"
         )
@@ -2033,6 +2108,7 @@ def test_sandbox_create_forwards_mapped_flat_payload(user):
     assert response.json() == expected
     forwarded = submit.call_args.args[0]
     assert forwarded["github_repository"] == "acme/agent"
+    assert forwarded["github_commit_sha"] == "b" * 40
     assert forwarded["connector"] == "auto"
     assert "source" not in forwarded  # v1.6 nesting was flattened
 
@@ -2673,9 +2749,15 @@ def test_harness_job_adjustment_is_validated_and_forwarded(user):
     }
 
     # The job belongs to this caller: it was created through the same API.
-    with patch(
-        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
-        return_value={"job": {"job_id": "job-1"}, "status": {"stage": "queued"}},
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value="b" * 40,
+        ),
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+            return_value={"job": {"job_id": "job-1"}, "status": {"stage": "queued"}},
+        ),
     ):
         created = client.post(
             "/simulate/api/harness-jobs/", _v1_payload(), format="json"
@@ -3631,6 +3713,126 @@ def test_check_creation_credentials_enforces_nullable_choice_and_hard_reads(sett
         assert missing_hard.value.message == "Missing credentials: ANTHROPIC_API_KEY"
 
 
+def test_preflight_is_ready_for_a_selector_repo_when_the_agent_scan_lists_every_provider(
+    settings,
+):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    all_providers = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    selector_alternatives = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+    ]
+    with patch(
+        "simulate.services.harness_provider._scan_required_env_spec",
+        return_value=(all_providers, []),
+    ):
+        response, by_id = _preflight_with_api_keys(
+            {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+            all_providers,
+            nullable_api_keys=selector_alternatives,
+        )
+
+    assert response.data["ready_to_submit"] is True
+    assert by_id["credentials_present"]["status"] == "passed"
+    assert by_id["credentials_present"]["missing"] == []
+    assert response.data["missing_env_prompt"]["required"] == []
+
+
+def test_creation_accepts_one_hard_model_key_beside_scan_listed_alternatives(settings):
+    from simulate.services.harness_agent_versions import check_creation_credentials
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    all_providers = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    selector_alternatives = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+    ]
+    toolkit_scan = ([], [], 4, all_providers, [], selector_alternatives)
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_credential_probe",
+            return_value=[],
+        ),
+        patch(
+            "simulate.services.harness_provider._scan_required_env_spec",
+            return_value=(all_providers, []),
+        ),
+    ):
+        ok = check_creation_credentials(
+            None,
+            _creation_payload(
+                {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")}
+            ),
+            _submitted({"OPENAI_API_KEY": "sk-test"}),
+            toolkit_scan,
+        )
+        with pytest.raises(HostedHarnessError) as refused:
+            check_creation_credentials(
+                None,
+                _creation_payload({}),
+                _submitted({}),
+                toolkit_scan,
+            )
+
+    assert ok.required_variable_names == ["OPENAI_API_KEY"]
+    assert refused.value.code == "agent_preflight_failed"
+    assert refused.value.status_code == 422
+    assert refused.value.message == "Missing credentials: OPENAI_API_KEY"
+
+
+def test_scan_listed_alternatives_never_relax_hard_or_service_keys(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    source_keys = [
+        "ANTHROPIC_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+        "TAVILY_API_KEY",
+    ]
+    nullable_keys = ["ANTHROPIC_API_KEY", "GROQ_API_KEY"]
+    scan_required = [
+        "ANTHROPIC_API_KEY",
+        "DATABASE_URL",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+        "TAVILY_API_KEY",
+    ]
+    with patch(
+        "simulate.services.harness_provider._scan_required_env_spec",
+        return_value=(scan_required, []),
+    ):
+        response, by_id = _preflight_with_api_keys(
+            {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+            source_keys,
+            nullable_api_keys=nullable_keys,
+        )
+
+    assert response.data["ready_to_submit"] is False
+    assert by_id["credentials_present"]["missing"] == [
+        "DATABASE_URL",
+        "TAVILY_API_KEY",
+    ]
+
+
 _FALLBACK_MODEL_KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
 _MODEL_PROVIDER_CHOICE = {
     "id": "model_provider",
@@ -3917,6 +4119,33 @@ def test_source_upload_rejects_a_lone_archive(user):
     assert "archives are not supported" in response.json()["detail"]
 
 
+def test_source_upload_reports_the_request_limit_including_framing():
+    limit = (
+        harness_provider._SOURCE_UPLOAD_MAX_BYTES
+        + harness_provider._SOURCE_UPLOAD_FRAMING_BYTES
+    )
+    request = SimpleNamespace(META={"CONTENT_LENGTH": str(limit)})
+    assert harness_provider._oversized_upload(request) is None
+
+    request.META["CONTENT_LENGTH"] = str(limit + 1)
+    response = harness_provider._oversized_upload(request)
+    assert response is not None
+    assert response.status_code == 413
+    assert response.data["detail"] == (
+        f"source upload request may not exceed {limit // (1024 * 1024)} MiB"
+    )
+
+
+def test_source_upload_reports_the_configured_field_limit(rf, settings):
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 64
+    request = rf.post("/simulate/api/harness-jobs/sources/", {"paths": "x" * 65})
+
+    response = harness_provider._unparsable_upload(request)
+    assert response is not None
+    assert response.status_code == 413
+    assert response.data["detail"] == "source upload fields may not exceed 64 bytes"
+
+
 _SOURCE_STORES = [
     ("hosted", "simulate.services.hosted_harness_gateway.store_source_archive"),
     ("sandbox", "simulate.services.harness_sandbox.HarnessSandboxClient.upload_source"),
@@ -3985,6 +4214,92 @@ def test_source_upload_over_the_part_limits_is_a_json_error(
     assert body["code"] == "source_file_limit_exceeded"
     assert "at most 1000 files" in body["detail"]
     put.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("error", "expected_code", "expected_retryable"),
+    [
+        (
+            PrivateStorageConfigurationError("https://storage.example.test/bucket/key"),
+            "storage_configuration_error",
+            False,
+        ),
+        (
+            S3Error(
+                None,
+                "AccessDenied",
+                "denied at https://storage.example.test/bucket/key",
+                "resource",
+                "request",
+                "host",
+            ),
+            "storage_unavailable",
+            True,
+        ),
+        (
+            MaxRetryError(None, "https://storage.example.test/bucket/key"),
+            "storage_unavailable",
+            True,
+        ),
+    ],
+    ids=["misconfigured", "s3-error", "transport-retry-exhausted"],
+)
+@pytest.mark.parametrize("shape", ["folder", "zip"])
+def test_source_upload_storage_failure_is_a_json_503(
+    user, caplog, error, expected_code, expected_retryable, shape
+):
+    """Storage outages and private-bucket misconfiguration return a 503 JSON error, not HTML 500."""
+    client = APIClient()
+    client.force_authenticate(user=user)
+    if shape == "folder":
+        payload = {
+            "files": [SimpleUploadedFile("hello.py", b"print('hi')\n")],
+            "paths": ["hello.py"],
+            "name": "agent",
+        }
+    else:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("hello.py", "print('hi')\n")
+        payload = {
+            "archive": SimpleUploadedFile(
+                "agent.zip", buf.getvalue(), content_type="application/zip"
+            ),
+        }
+
+    with (
+        override_settings(HARNESS_PROVIDER="hosted"),
+        patch(
+            "simulate.services.hosted_harness_gateway.put_private_object",
+            side_effect=error,
+        ) as put,
+        caplog.at_level(logging.ERROR, logger="simulate.services.harness_provider"),
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/sources/",
+            payload,
+            format="multipart",
+        )
+
+    assert response.status_code == 503
+    assert response["Content-Type"].startswith("application/json")
+    body = response.json()
+    assert body["error"] == expected_code
+    assert body["retryable"] is expected_retryable
+    assert body["message"]
+    assert b"storage.example.test" not in response.content
+    put.assert_called_once()
+    error_records = [
+        r
+        for r in caplog.records
+        if r.name == "simulate.services.harness_provider" and r.levelno == logging.ERROR
+    ]
+    assert len(error_records) == 1
+    assert type(error).__name__ in error_records[0].getMessage()
+    assert "storage.example.test" not in error_records[0].getMessage()
+    if isinstance(error, S3Error):
+        assert "code=AccessDenied" in error_records[0].getMessage()
 
 
 @pytest.mark.django_db
@@ -4953,7 +5268,21 @@ def test_all_hosted_intake_serializers_accept_fi_vars_and_reject_reserved_case_i
         assert "environment_values" in rerun_bad.errors
 
 
-@pytest.mark.parametrize("name", ["GOOGLE_API_KEY", "GROQ_API_KEY"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "GOOGLE_API_KEY",
+        "GROQ_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "MOONSHOT_API_KEY",
+        "OPENROUTER_API_KEY",
+        "TOGETHER_API_KEY",
+        "FIREWORKS_API_KEY",
+        "XAI_API_KEY",
+        "CEREBRAS_API_KEY",
+        "PERPLEXITY_API_KEY",
+    ],
+)
 def test_an_unprobed_model_key_groups_with_model_keys_and_waives_no_vertex_file(name):
     from simulate.services.harness_credential_probes import (
         LLM_API_KEYS,
@@ -5266,6 +5595,36 @@ def test_the_creation_check_keeps_no_choice_its_given_key_satisfies(
 
     assert result.required_variable_names == ["ANTHROPIC_API_KEY"]
     assert result.required_variable_choices is None
+
+
+def test_a_google_generative_ai_key_read_by_the_code_is_a_required_gemini_key():
+    from simulate.services.harness_provider import (
+        _connector_credential_readiness,
+        _required_credential_files,
+    )
+
+    name = "GOOGLE_GENERATIVE_AI_API_KEY"
+    readiness = _connector_credential_readiness(
+        _auto_readiness_payload(secret_refs={}), source_api_keys=[name]
+    )
+
+    (row,) = [
+        item
+        for item in readiness["report"]["requirements"]
+        if item["environment_name"] == name
+    ]
+    assert (row["provider"], row["purpose"], row["required"]) == (
+        "Gemini",
+        "Gemini key for the agent's LLM",
+        True,
+    )
+    assert name in readiness["missing"]
+    assert (
+        _required_credential_files(
+            {"GOOGLE_APPLICATION_CREDENTIALS_JSON"}, [name], {name}
+        )
+        == set()
+    )
 
 
 def test_non_catalog_agent_service_api_keys_are_surfaced_as_required():
@@ -5750,3 +6109,304 @@ def test_source_upload_empty_after_skip_dirs_uses_common_error_envelope():
     assert response.data["status"] is False
     assert response.data["code"] == "empty_source_upload"
     assert {"status", "type", "code", "detail", "message"} <= set(response.data)
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_create_forwards_typed_credentials_as_environment_values(user):
+    from simulate.models import HarnessEnvironmentCredentials, HostedHarnessSecret
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+    expected = {"job": {"job_id": "job-creds-1"}, "status": {"stage": "queued"}}
+    body = {
+        **_v1_payload(),
+        "credential_values": {"OPENAI_API_KEY": "sk-sandbox-test-key"},
+        "agent": {
+            "connector": "auto",
+            "secret_refs": {
+                "OPENAI_API_KEY": {
+                    "manager": "platform-vault",
+                    "key": "OPENAI_API_KEY",
+                    "purpose": "target_provider",
+                },
+                "OTHER_REF": {
+                    "manager": "platform-vault",
+                    "key": "OTHER_REF",
+                    "purpose": "target_provider",
+                },
+            },
+        },
+    }
+
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value="b" * 40,
+        ),
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+            return_value=expected,
+        ) as submit,
+    ):
+        response = client.post("/simulate/api/harness-jobs/", body, format="json")
+
+    assert response.status_code == 202, response.content
+    forwarded = submit.call_args.args[0]
+    assert forwarded["environment_values"] == {"OPENAI_API_KEY": "sk-sandbox-test-key"}
+    assert set(forwarded["secret_refs"]) == {"OTHER_REF"}
+    assert set(forwarded["environment_values"]).isdisjoint(forwarded["secret_refs"])
+    assert forwarded["secret_refs"]["OTHER_REF"] == {
+        "manager": "platform-vault",
+        "key": "OTHER_REF",
+        "purpose": "target_provider",
+    }
+    assert not HostedHarnessSecret.all_objects.filter(
+        organization=user.organization
+    ).exists()
+    stored = HarnessEnvironmentCredentials.no_workspace_objects.get(
+        harness_job_id="job-creds-1"
+    )
+    assert stored.get_environment() == {"OPENAI_API_KEY": "sk-sandbox-test-key"}
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_create_drops_seeded_names_only_refs_without_overlap(user):
+    from simulate.models import HarnessEnvironmentCredentials, HostedHarnessSecret
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+    expected = {"job": {"job_id": "job-creds-seeded"}, "status": {"stage": "queued"}}
+    body = {
+        **_v1_payload(),
+        "credential_values": {"OPENAI_API_KEY": "sk-seeded-only"},
+        "agent": {"connector": "auto"},
+    }
+
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value="b" * 40,
+        ),
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+            return_value=expected,
+        ) as submit,
+    ):
+        response = client.post("/simulate/api/harness-jobs/", body, format="json")
+
+    assert response.status_code == 202, response.content
+    forwarded = submit.call_args.args[0]
+    assert forwarded["environment_values"] == {"OPENAI_API_KEY": "sk-seeded-only"}
+    assert forwarded["secret_refs"] == {}
+    assert set(forwarded["environment_values"]).isdisjoint(forwarded["secret_refs"])
+    assert not HostedHarnessSecret.all_objects.filter(
+        organization=user.organization
+    ).exists()
+    stored = HarnessEnvironmentCredentials.no_workspace_objects.get(
+        harness_job_id="job-creds-seeded"
+    )
+    assert stored.get_environment() == {"OPENAI_API_KEY": "sk-seeded-only"}
+
+
+def test_sandbox_flatten_source_excludes_env_aliases_from_secret_refs():
+    base = {
+        "source": {"kind": "github", "repository": "acme/agent"},
+        "agent": {
+            "connector": "auto",
+            "secret_refs": {
+                "OPENAI_API_KEY": {
+                    "manager": "platform-vault",
+                    "key": "OPENAI_API_KEY",
+                    "purpose": "target_provider",
+                },
+                "KEEP_REF": {
+                    "manager": "platform-vault",
+                    "key": "KEEP_REF",
+                    "purpose": "target_provider",
+                },
+            },
+        },
+    }
+
+    without_env = SandboxHarnessProvider._flatten_source(base)
+    assert "environment_values" not in without_env
+    assert set(without_env["secret_refs"]) == {"OPENAI_API_KEY", "KEEP_REF"}
+
+    with_env = SandboxHarnessProvider._flatten_source(
+        base, environment_values={"OPENAI_API_KEY": "sk-test"}
+    )
+    assert with_env["environment_values"] == {"OPENAI_API_KEY": "sk-test"}
+    assert set(with_env["secret_refs"]) == {"KEEP_REF"}
+    assert set(with_env["environment_values"]).isdisjoint(with_env["secret_refs"])
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_create_resolves_github_ref_to_commit_sha_before_submit(user):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    resolved_sha = "c" * 40
+    expected = {"job": {"job_id": "job-sha-1"}, "status": {"stage": "queued"}}
+
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value=resolved_sha,
+        ) as resolve_head,
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+            return_value=expected,
+        ) as submit,
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/", _v1_payload(), format="json"
+        )
+
+    assert response.status_code == 202, response.content
+    resolve_head.assert_called_once()
+    org_id, workspace_id, source = resolve_head.call_args.args
+    assert org_id == user.organization_id
+    assert workspace_id is None
+    assert source["repository"] == "acme/agent"
+    assert source["ref"] == "main"
+    forwarded = submit.call_args.args[0]
+    assert forwarded["github_repository"] == "acme/agent"
+    assert forwarded["github_ref"] == "main"
+    assert forwarded["github_commit_sha"] == resolved_sha
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_create_preserves_explicit_github_commit_sha_without_lookup(user):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    explicit_sha = "a" * 40
+    body = _v1_payload()
+    body["source"]["commit_sha"] = explicit_sha
+    expected = {"job": {"job_id": "job-sha-2"}, "status": {"stage": "queued"}}
+
+    with (
+        patch("simulate.services.agent_versions.branch_head_of") as resolve_head,
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+            return_value=expected,
+        ) as submit,
+    ):
+        response = client.post("/simulate/api/harness-jobs/", body, format="json")
+
+    assert response.status_code == 202, response.content
+    resolve_head.assert_not_called()
+    forwarded = submit.call_args.args[0]
+    assert forwarded["github_commit_sha"] == explicit_sha
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_create_surfaces_github_resolution_error_without_submitting(user):
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            side_effect=HostedHarnessError(
+                "github_source_not_found",
+                "That GitHub repository or branch wasn't found.",
+                status_code=422,
+            ),
+        ),
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+        ) as submit,
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/", _v1_payload(), format="json"
+        )
+
+    assert response.status_code == 422, response.content
+    assert response.json()["error"] == "github_source_not_found"
+    submit.assert_not_called()
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_preflight_resolves_github_ref_to_commit_sha_before_forwarding(user):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    resolved_sha = "d" * 40
+
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value=resolved_sha,
+        ) as resolve_head,
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.preflight",
+            return_value={},
+        ) as preflight,
+        patch(
+            "simulate.services.harness_provider._sandbox_preflight_body",
+            return_value={"ok": True},
+        ),
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/preflight/", _v1_payload(), format="json"
+        )
+
+    assert response.status_code == 200, response.content
+    resolve_head.assert_called_once()
+    forwarded = preflight.call_args.args[0]
+    assert forwarded["github_repository"] == "acme/agent"
+    assert forwarded["github_ref"] == "main"
+    assert forwarded["github_commit_sha"] == resolved_sha
+
+
+def test_multi_provider_nullable_keys_satisfied_by_single_openai_key():
+    """Mindgenius-style repos with ANTHROPIC/DEEPSEEK/MOONSHOT/OPENAI nullable keys
+    join the model_provider OR-group and are satisfied when OPENAI_API_KEY is given."""
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    payload = {
+        "source": {"kind": "github", "repository": "acme/mindgenius"},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+    nullable = [
+        "ANTHROPIC_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "MOONSHOT_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    unsatisfied = _connector_credential_readiness(
+        payload,
+        nullable_source_api_keys=nullable,
+    )
+    assert unsatisfied["report"]["credential_choices"] == [
+        {
+            **_MODEL_PROVIDER_CHOICE,
+            "satisfied": False,
+            "options": [[key] for key in nullable],
+        }
+    ]
+    assert unsatisfied["missing"] == nullable
+
+    payload_with_openai = {
+        "source": {"kind": "github", "repository": "acme/mindgenius"},
+        "agent": {
+            "connector": "auto",
+            "config": {},
+            "secret_refs": {"OPENAI_API_KEY": "ref-openai"},
+        },
+    }
+    readiness = _connector_credential_readiness(
+        payload_with_openai,
+        nullable_source_api_keys=nullable,
+    )
+    assert readiness["missing"] == []
+    choices = readiness["report"]["credential_choices"]
+    assert len(choices) == 1
+    assert choices[0]["satisfied"] is True
+    assert choices[0]["options"] == [[key] for key in nullable]

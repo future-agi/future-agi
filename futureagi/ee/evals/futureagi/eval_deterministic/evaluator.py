@@ -1,4 +1,3 @@
-import gc
 import json
 import time
 from typing import Any
@@ -17,6 +16,7 @@ from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import detect_input_type
 from agentic_eval.core.utils.model_config import ModelConfig, ModelConfigs
 from agentic_eval.core_evals.fi_evals.eval_type import FutureAgiEvalTypeId
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from agentic_eval.core_evals.fi_utils.fi_model import Model
 
 logger = structlog.get_logger(__name__)
@@ -272,7 +272,7 @@ class DeterministicEvaluator(LLM):
 
         # Validate deterministic rubric inputs.
         if not self.rule_prompt:
-            raise ValueError("Required arguments are missing rule_prompt")
+            raise EvalConfigError("Required arguments are missing rule_prompt")
         if not self.choices:
             self.choices = ["0.0", "0.2", "0.4", "0.6", "0.8", "1.0"]
             self.rule_prompt = f"{self.rule_prompt} "
@@ -550,7 +550,6 @@ class DeterministicEvaluator(LLM):
                 self.cost["total_cost"] = (self.cost.get("total_cost") or 0.0) + (
                     agent_cost.get("total_cost") or 0.0
                 )
-        gc.collect()
 
         end_time = time.time()
         eval_runtime_ms = int((end_time - start_time) * 1000)

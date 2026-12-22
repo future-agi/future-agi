@@ -239,7 +239,7 @@ class TopologyProfile:
         return tuple(sorted({component for _, component in self.products}))
 
 
-def topology_profile(mode: str, profiles: Any) -> TopologyProfile:
+def topology_profile(mode: str, profiles: Any, *, has_code_executor: bool = False) -> TopologyProfile:
     """Checked-in compose layouts only; reject unknown/ambiguous profiles.
 
     Standalone redis explicitly has save/appendonly disabled (bin/start), while
@@ -256,7 +256,7 @@ def topology_profile(mode: str, profiles: Any) -> TopologyProfile:
         products = [("app", "standalone")]
         if "ml" in selected:
             products.append(("serving", "serving"))
-        if "sandbox" in selected:
+        if has_code_executor or "sandbox" in selected:
             products.append(("code-executor", "code_executor"))
         return TopologyProfile(tuple(sorted(products)), ("clickhouse", "postgres"), (
             ("postgres_app", True), ("clickhouse", True), ("object_store", True),
@@ -270,7 +270,8 @@ def topology_profile(mode: str, profiles: Any) -> TopologyProfile:
                 ("fi-property-catalog-consumer", "fi_collector"),
                 ("postgres-schema-bootstrap", "backend"), ("clickhouse-native-bootstrap", "backend"),
                 ("clickhouse-cdc-bootstrap", "backend"), ("metrics-schema-bootstrap", "backend"),
-                ("peerdb-temporal-init", "backend"), ("peerdb-init", "backend")]
+                ("peerdb-temporal-init", "backend"), ("peerdb-init", "backend"),
+                ("post-rollout-reconcile", "backend")]
     if selected & {"workers", "all", "full"}:
         # Inherits queue-worker's profiles, unlike the always-on SQL and exact
         # aggregation workers, which explicitly clear profiles in Compose.
@@ -328,7 +329,11 @@ def _validate_legacy_compatibility(manifest: Mapping[str, Any]) -> None:
         require(bool(domains) and bool(rows) and compatibility["validation"] is not None)
         required_domains = set()
         for row in rows:
-            layout = topology_profile(row["mode"], row["profiles"])
+            layout = topology_profile(
+                row["mode"],
+                row["profiles"],
+                has_code_executor=(row["mode"] == "standalone" and "code_executor" in row["active_components"]),
+            )
             require(set(row["active_components"]) == set(layout.active_components))
             require(parse_version(manifest["minimum_version"]) <= parse_version(row["version"])
                     < parse_version(manifest["version"]))
@@ -378,7 +383,11 @@ def validate_release_proof(raw: bytes, manifest: Mapping[str, Any], *, repositor
             == {canonical_json(row) for row in compatibility["predecessors"]})
     for row in rows:
         previous = row["predecessor"]
-        layout = topology_profile(previous["mode"], previous["profiles"])
+        layout = topology_profile(
+            previous["mode"],
+            previous["profiles"],
+            has_code_executor=(previous["mode"] == "standalone" and "code_executor" in previous["active_components"]),
+        )
         require(row["persistence"] == dict(layout.persistence))
         require(set(row["suites"]) == set(SUITES if value["schema_version"] == 2 else LEGACY_SUITES) and all(result == "passed" for result in row["suites"].values()))
         dependencies = row["dependencies"]
@@ -598,10 +607,12 @@ def validate_compatibility(manifest: Mapping[str, Any]) -> None:
     for row in rows:
         require(row["restore_certified"] is affirmative, ReasonCode.RESTORE_NOT_CERTIFIED)
         require(row["mode"] == "standalone" and row["profiles"] == []
-                and row["active_components"] == ["standalone"], ReasonCode.UNSUPPORTED_INSTALLATION)
+                and row["active_components"] in (["standalone"], ["code_executor", "standalone"]),
+                ReasonCode.UNSUPPORTED_INSTALLATION)
         require(parse_version(manifest["minimum_version"]) <= parse_version(row["version"])
                 < parse_version(manifest["version"]))
-        require(row["platform"] in manifest["components"]["standalone"].get("platforms", ()),
+        require(all(row["platform"] in manifest["components"][name].get("platforms", ())
+                    for name in row["active_components"]),
                 ReasonCode.PLATFORM_NOT_REHEARSED)
     if compatibility["validation"] is not None:
         require(compatibility["validation"]["inputs_hash"] == inputs_hash(manifest))
@@ -783,12 +794,12 @@ def _common(prepared: PreparedUpdate, obs: Observations, controls: Controls):
     require(compatibility["automatic_apply"] is True
             and compatibility["automatic_rollback"]["strategy"] == "restore_backup", ReasonCode.RESTORE_NOT_CERTIFIED)
     require(not compatibility["requires_operator_initialization"], ReasonCode.INITIALIZATION_REQUIRED)
-    layout = topology_profile("standalone", ())
     require(obs.runtime_complete is True, ReasonCode.RUNNING_VERSIONS_UNKNOWN)
     proof = validate_release_proof(obs.release_proof, target, repository=_repository(controls, target["version"]))
     row = _select_row(proof, previous, mode="standalone", profiles=(), platform=obs.platform,
                       deployment_files=obs.deployment_files)
     predecessor = row["predecessor"]
+    layout = topology_profile("standalone", (), has_code_executor=("code_executor" in predecessor["active_components"]))
     require(predecessor["restore_certified"] is True, ReasonCode.RESTORE_NOT_CERTIFIED)
     require(predecessor["manifest_hash"] == manifest_hash(previous)
             and predecessor["raw_manifest_sha256"] == hashlib.sha256(obs.predecessor_raw).hexdigest()

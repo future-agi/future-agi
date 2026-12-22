@@ -129,3 +129,16 @@ def test_deployment_status_surfaces_stripe_webhook_check_without_leaks(
         assert line in stdout_text.splitlines()
     assert "whsec_" not in stdout_text
     assert "secret_value" not in stdout_text
+
+
+def test_deployment_status_runs_from_the_command_line():
+    """Operators run it as `manage.py deployment_status`, not via call_command."""
+    from model_hub.apps import (
+        OPERATOR_STARTUP_MUTATION_COMMANDS,
+        STARTUP_SAFE_MANAGEMENT_COMMANDS,
+        guarded_management_command,
+    )
+
+    assert "deployment_status" in STARTUP_SAFE_MANAGEMENT_COMMANDS
+    assert "deployment_status" not in OPERATOR_STARTUP_MUTATION_COMMANDS
+    assert guarded_management_command(["manage.py", "deployment_status"]) is None

@@ -323,7 +323,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 
 	if (source == models.CostSourceModelDB || source == models.CostSourceUnpriced || source == "") && (card.Source == models.PriceSourceModelDB || card.Source == "") {
 		for _, model := range candidates {
-			if cost, ok := db.CalculateProviderCost(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts); ok {
+			if cost, ok := db.CalculateProviderCostAt(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts, billingTime(rc)); ok {
 				return cost * p.aliasFactor(rc), true, true
 			}
 		}
@@ -344,7 +344,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 			}
 		}
 		for _, model := range orgCandidates {
-			if cat, ok := db.GetPricing(db.PriceKey(model, a.Provider, table)); ok && cat.InputPerToken > 0 {
+			if cat, ok := db.ProviderPricingAt(model, a.Provider, table, billingTime(rc)); ok && cat.InputPerToken > 0 {
 				input := cat.OrgPromptCost(usage.PromptTokens, opts, card.Prompt)
 				output := float64(usage.CompletionTokens) * card.Completion
 				return input + output, true, true

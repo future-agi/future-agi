@@ -9,25 +9,48 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+const (
+	// RPMWindowSeconds is the 60-second sliding window used for RPM and TPM counters.
+	RPMWindowSeconds int64 = windowSeconds
+	// RPSWindowSeconds is the 1-second sliding window used for RPS counters.
+	RPSWindowSeconds int64 = 1
+)
+
 // LimitCheck is one counter a request must fit under.
-// Key, Limit and Cost are inputs; Remaining and ResetSeconds are written by
-// AllowN.
+// Key, Limit, Cost and WindowSeconds are inputs; Remaining and ResetSeconds
+// are written by AllowN.
 type LimitCheck struct {
 	// Key names the counter, without the limiter's prefix or window. The
 	// per-key RPM counter is the key id, as Allow keys it, so the two paths
 	// share one count.
 	Key string
-	// Limit is the most the sliding minute may hold.
+	// Limit is the maximum allowed count within the sliding window.
 	Limit int64
 	// Cost is what an admitted request adds: 1 for a request limit, the
 	// request's token estimate for a token limit.
 	Cost int64
+	// WindowSeconds is the sliding-window size in seconds. Values <= 0 default
+	// to RPMWindowSeconds (60); set RPSWindowSeconds (1) for RPS limits.
+	WindowSeconds int64
+	// Strict enforces total + Cost <= Limit on admission (used for strict TPM
+	// once callers bound output token estimates). When false (default), AllowN
+	// preserves legacy total >= Limit admission.
+	Strict bool
 
 	// Remaining is what is left under Limit once the request is counted (or,
 	// for the check that refused, before it), never below 0.
 	Remaining int64
 	// ResetSeconds is when the counter's window rolls, at least 1.
 	ResetSeconds int
+}
+
+// EffectiveWindowSeconds returns the check's window duration in seconds,
+// defaulting to RPMWindowSeconds (60) when unset.
+func (c LimitCheck) EffectiveWindowSeconds() int64 {
+	if c.WindowSeconds > 0 {
+		return c.WindowSeconds
+	}
+	return RPMWindowSeconds
 }
 
 // LimitDecision is what AllowN decided.
@@ -37,7 +60,8 @@ type LimitDecision struct {
 	// Refused is the index of the first check that did not fit (-1 when
 	// allowed). A refused request adds to no counter.
 	Refused int
-	// Window identifies where the costs were added; Settle takes it back.
+	// Window identifies the 60-second window where TPM costs were added; Settle
+	// adjusts that window.
 	Window int64
 	// Local is true when the local fallback decided, so Settle goes there.
 	Local bool
@@ -54,28 +78,33 @@ type MultiLimiter interface {
 	Settle(keys []string, window int64, delta int64, local bool)
 }
 
-// multiWindowScript is slidingWindowScript over several counters at once:
-// it admits the request only when every counter's weighted total is under its
-// limit, and only then adds each counter's cost.
+// multiWindowScript evaluates heterogeneous sliding windows (for example 60s
+// RPM/TPM and 1s RPS) in one atomic Lua script. A request is admitted only when
+// every counter fits under its limit (strict: total + cost <= limit when
+// strict == 1; legacy: total < limit when strict == 0); only then is each
+// counter incremented.
 //
 // KEYS[2i-1], KEYS[2i] = counter i's current and previous window keys
-// ARGV[1] = window seconds, ARGV[2] = now (unix seconds)
-// ARGV[1+2i], ARGV[2+2i] = counter i's limit and cost
+// ARGV[1]              = now in unix milliseconds
+// ARGV[4i-2], ARGV[4i-1], ARGV[4i], ARGV[4i+1] = counter i's window_ms, limit, cost, strict (0/1)
 //
 // Returns {0, i, total_i} when counter i refused, else
 // {1, 0, total_1 + cost_1, ..., total_n + cost_n}.
 var multiWindowScript = redis.NewScript(`
-local window = tonumber(ARGV[1])
-local now    = tonumber(ARGV[2])
-local weight = (window - (now % window)) / window
+local now_ms = tonumber(ARGV[1])
 local n      = #KEYS / 2
 
 local totals = {}
 for i = 1, n do
-    local curr  = tonumber(redis.call('GET', KEYS[2*i-1]) or "0")
-    local prev  = tonumber(redis.call('GET', KEYS[2*i]) or "0")
-    local total = math.floor(prev * weight) + curr
-    if total >= tonumber(ARGV[1 + 2*i]) then
+    local w_ms   = tonumber(ARGV[4*i - 2])
+    local limit  = tonumber(ARGV[4*i - 1])
+    local cost   = tonumber(ARGV[4*i])
+    local strict = tonumber(ARGV[4*i + 1])
+    local weight = (w_ms - (now_ms % w_ms)) / w_ms
+    local curr   = tonumber(redis.call('GET', KEYS[2*i - 1]) or "0")
+    local prev   = tonumber(redis.call('GET', KEYS[2*i]) or "0")
+    local total  = math.floor(prev * weight) + curr
+    if total >= limit or (strict == 1 and cost > 0 and total + cost > limit) then
         return {0, i, total}
     end
     totals[i] = total
@@ -85,11 +114,16 @@ end
 -- estimate): the request's settle adds its usage to this key.
 local out = {1, 0}
 for i = 1, n do
-    local cost = tonumber(ARGV[2 + 2*i])
-    local key  = KEYS[2*i-1]
+    local w_ms = tonumber(ARGV[4*i - 2])
+    local cost = tonumber(ARGV[4*i])
+    local key  = KEYS[2*i - 1]
     redis.call('INCRBY', key, cost)
     if redis.call('TTL', key) < 0 then
-        redis.call('EXPIRE', key, window * 2)
+        local ttl_sec = math.floor((w_ms * 2) / 1000)
+        if ttl_sec < 4 then
+            ttl_sec = 4
+        end
+        redis.call('EXPIRE', key, ttl_sec)
     end
     out[#out + 1] = totals[i] + cost
 end
@@ -110,23 +144,56 @@ end
 return 1
 `)
 
+// counterWindowKey formats a Redis sliding-window counter key. Non-60s windows
+// (such as 1s RPS) include ":w<sec>:" so they can never collide with 60s
+// RPM/TPM keys at a minute boundary while 60s keys remain compatible with Allow
+// and Settle.
+func counterWindowKey(prefix, key string, windowSec, windowStart int64) string {
+	if windowSec == RPMWindowSeconds {
+		return prefix + key + ":" + strconv.FormatInt(windowStart, 10)
+	}
+	return prefix + key + ":w" + strconv.FormatInt(windowSec, 10) + ":" + strconv.FormatInt(windowStart, 10)
+}
+
+func resetSecondsFor(nowMs, windowSec int64) int {
+	wMs := windowSec * 1000
+	remMs := wMs - (nowMs % wMs)
+	reset := int((remMs + 999) / 1000)
+	if reset < 1 {
+		return 1
+	}
+	return reset
+}
+
 // AllowN checks every counter on Redis in one round trip, or on the local
 // limiter when Redis is unavailable or fails.
 func (r *RateLimiter) AllowN(checks []LimitCheck) LimitDecision {
+	if len(checks) == 0 {
+		return LimitDecision{Allowed: true, Refused: -1}
+	}
 	if r.client == nil || !r.client.Available() {
 		return r.localAllowN(checks)
 	}
 
-	now := time.Now().Unix()
-	windowStart := now - (now % windowSeconds)
-	curr := ":" + strconv.FormatInt(windowStart, 10)
-	prev := ":" + strconv.FormatInt(windowStart-windowSeconds, 10)
+	nowMs := time.Now().UnixMilli()
+	nowSec := nowMs / 1000
+	minuteWindowStart := nowSec - (nowSec % windowSeconds)
+
 	keys := make([]string, 0, 2*len(checks))
-	args := make([]interface{}, 0, 2+2*len(checks))
-	args = append(args, windowSeconds, now)
+	args := make([]interface{}, 0, 1+4*len(checks))
+	args = append(args, nowMs)
 	for _, c := range checks {
-		keys = append(keys, r.prefix+c.Key+curr, r.prefix+c.Key+prev)
-		args = append(args, c.Limit, c.Cost)
+		w := c.EffectiveWindowSeconds()
+		wStart := nowSec - (nowSec % w)
+		keys = append(keys,
+			counterWindowKey(r.prefix, c.Key, w, wStart),
+			counterWindowKey(r.prefix, c.Key, w, wStart-w),
+		)
+		strictFlag := 0
+		if c.Strict {
+			strictFlag = 1
+		}
+		args = append(args, w*1000, c.Limit, c.Cost, strictFlag)
 	}
 
 	var result []int64
@@ -145,23 +212,19 @@ func (r *RateLimiter) AllowN(checks []LimitCheck) LimitDecision {
 		return r.localAllowN(checks)
 	}
 
-	reset := int(windowSeconds - (now % windowSeconds))
-	if reset < 1 {
-		reset = 1
-	}
 	switch {
 	case len(result) == 3 && result[0] == 0 && result[1] >= 1 && int(result[1]) <= len(checks):
 		i := int(result[1]) - 1
 		checks[i].Remaining = nonNegative(checks[i].Limit - result[2])
-		checks[i].ResetSeconds = reset
-		return LimitDecision{Refused: i, Window: windowStart}
+		checks[i].ResetSeconds = resetSecondsFor(nowMs, checks[i].EffectiveWindowSeconds())
+		return LimitDecision{Refused: i, Window: minuteWindowStart}
 	case len(result) == 2+len(checks) && result[0] == 1:
 		for i := range checks {
 			checks[i].Remaining = nonNegative(checks[i].Limit - result[2+i])
-			checks[i].ResetSeconds = reset
+			checks[i].ResetSeconds = resetSecondsFor(nowMs, checks[i].EffectiveWindowSeconds())
 		}
 		r.mirrorLocal(checks)
-		return LimitDecision{Allowed: true, Refused: -1, Window: windowStart}
+		return LimitDecision{Allowed: true, Refused: -1, Window: minuteWindowStart}
 	}
 	slog.Debug("redis rate limit: unexpected script reply, fallback to local", "reply", result)
 	return r.localAllowN(checks)

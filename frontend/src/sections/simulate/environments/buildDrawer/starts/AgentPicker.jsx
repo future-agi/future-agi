@@ -62,7 +62,7 @@ export function AgentRow({
     >
       <Iconify
         icon={agentIconOf(agent)}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Box flex={1} minWidth={0}>
@@ -85,7 +85,7 @@ export function AgentRow({
       </Box>
       <Iconify
         icon={selected ? "solar:check-circle-bold" : "solar:circle-linear"}
-        width={16}
+        width={14}
         sx={{
           color: selected ? "primary.main" : "text.disabled",
           flexShrink: 0,
@@ -112,7 +112,7 @@ export function useWorldAgents(
   { persistedOnly = false } = {},
 ) {
   const { data, isLoading } = useConnectedAgents(
-    { page: 0, pageSize: AGENTS_LIMIT },
+    { page: "all", pageSize: AGENTS_LIMIT },
     // A connection in the Agents tab doesn't invalidate this tab's cache.
     persistedOnly ? { refetchOnWindowFocus: "always" } : undefined,
   );
@@ -185,7 +185,7 @@ export default function AgentPicker({
               ? `Your ${typeWord} agents. This world is for ${typeWord} agents.`
               : "The environment belongs to this agent in Agents.")}
         </Typography>
-        <Button
+        <Button variant="outlined"
           size="small"
           disabled={disabled}
           {...(connectHref
@@ -195,7 +195,7 @@ export default function AgentPicker({
                 rel: "noopener noreferrer",
               }
             : { onClick: onConnect || connectAgent })}
-          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={13} />}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         >
           {connectHref ? "Connect in Agents (new tab)" : "Connect a new agent"}

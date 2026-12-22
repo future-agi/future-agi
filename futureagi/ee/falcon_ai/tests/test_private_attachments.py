@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from minio.error import S3Error
 from rest_framework.test import APIClient
 
 from ee.falcon_ai.consumers import FalconAIConsumer
@@ -58,18 +59,39 @@ class _InMemoryPolicyStorageSDK:
     def bucket_exists(self, bucket: str) -> bool:
         return True
 
+    def make_bucket(self, bucket: str) -> None:
+        return None
+
     def get_bucket_policy(self, bucket: str) -> str:
         return json.dumps(self.policy)
 
     def set_bucket_policy(self, bucket: str, policy_json: str) -> None:
         self.policy = json.loads(policy_json)
 
+    def delete_bucket_policy(self, bucket: str) -> None:
+        self.policy = {"Version": "2012-10-17", "Statement": []}
+
     def put_object(
-        self, bucket: str, object_key: str, data, size, content_type, metadata=None
+        self,
+        bucket_name: str,
+        object_name: str,
+        data,
+        length,
+        content_type="application/octet-stream",
+        metadata=None,
     ):
-        self.objects[(bucket, object_key)] = data.read()
+        self.objects[(bucket_name, object_name)] = data.read()
 
     def get_object(self, bucket: str, object_key: str):
+        if (bucket, object_key) not in self.objects:
+            raise S3Error(
+                None,
+                "NoSuchKey",
+                "The specified key does not exist.",
+                object_key,
+                "",
+                "",
+            )
         return _FakeObjectResponse(self.objects[(bucket, object_key)])
 
     def remove_object(self, bucket: str, object_key: str):
@@ -175,7 +197,7 @@ class TestPrivateFalconAttachments:
         assert owner_resp.status_code == 200
         assert owner_resp.content == SYNTHETIC_PDF
         assert owner_resp["Content-Type"] == "application/pdf"
-        assert owner_resp["Content-Disposition"].startswith("inline;")
+        assert owner_resp["Content-Disposition"].startswith("attachment;")
         assert owner_resp["Content-Security-Policy"] == "sandbox"
         assert owner_resp["X-Content-Type-Options"] == "nosniff"
         assert "no-store" in owner_resp["Cache-Control"]
@@ -340,3 +362,32 @@ class TestPrivateFalconAttachments:
 
         meta = await consumer._get_files_metadata([str(falcon_file.id)])
         assert meta[0]["url"] == f"/falcon-ai/files/{falcon_file.id}/"
+
+    @pytest.mark.parametrize(
+        "filename,content_type,payload",
+        [
+            ("chart.png", "image/png", b"\x89PNG\r\n\x1a\nfake-png"),
+            ("notes.txt", "text/plain", b"hello falcon"),
+        ],
+    )
+    def test_safe_listed_uploads_also_force_attachment_disposition(
+        self,
+        auth_client,
+        conversation,
+        private_storage,
+        filename,
+        content_type,
+        payload,
+    ):
+        upload = SimpleUploadedFile(filename, payload, content_type=content_type)
+        upload_resp = auth_client.post(
+            "/falcon-ai/files/upload/",
+            {"file": upload, "conversation_id": str(conversation.id)},
+            format="multipart",
+        )
+        assert upload_resp.status_code == 201
+        download_resp = auth_client.get(upload_resp.data["result"]["url"])
+        assert download_resp.status_code == 200
+        assert download_resp["Content-Disposition"].startswith("attachment;")
+        assert download_resp["X-Content-Type-Options"] == "nosniff"
+        assert download_resp["Content-Security-Policy"] == "sandbox"

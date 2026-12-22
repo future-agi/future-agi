@@ -10,6 +10,10 @@ from model_hub.queries.tts_voices import resolve_voice_id
 
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
 
+from agentic_eval.core_evals.run_prompt.otel_spans import (
+    record_run_prompt_result_on_span,
+    run_prompt_span,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
@@ -143,6 +147,78 @@ def _handler_failure_cause(handler_response):
     return None
 
 
+_DEFAULT_JSON_SCHEMA_NAME = "response"
+
+
+def _normalize_json_schema_obj(spec: dict) -> dict:
+    """Build a non-mutated LiteLLM/OpenAI ``json_schema`` payload."""
+    raw_schema = spec.get("schema")
+    schema = dict(raw_schema) if isinstance(raw_schema, dict) else raw_schema
+    if isinstance(schema, dict) and "additional_properties" in schema:
+        schema["additionalProperties"] = schema.pop("additional_properties")
+    raw_name = spec.get("name")
+    name = (
+        raw_name.strip()
+        if isinstance(raw_name, str) and raw_name.strip()
+        else _DEFAULT_JSON_SCHEMA_NAME
+    )
+    strict = spec.get("strict")
+    json_schema_obj: dict = {
+        "name": name,
+        "strict": True if strict is None else bool(strict),
+        "schema": schema,
+    }
+    if spec.get("description") is not None:
+        json_schema_obj["description"] = spec["description"]
+    return json_schema_obj
+
+
+def _normalize_response_format(raw_response_format) -> dict:
+    """Normalize flat or nested ``response_format`` into LiteLLM's expected dict
+    without mutating caller input or emitting ``name: None``."""
+    if isinstance(raw_response_format, dict):
+        if raw_response_format.get("type") == "json_schema" and isinstance(
+            raw_response_format.get("json_schema"), dict
+        ):
+            return {
+                "type": "json_schema",
+                "json_schema": _normalize_json_schema_obj(
+                    raw_response_format["json_schema"]
+                ),
+            }
+        if raw_response_format.get("schema"):
+            return {
+                "type": "json_schema",
+                "json_schema": _normalize_json_schema_obj(raw_response_format),
+            }
+        if "type" in raw_response_format:
+            format_type = raw_response_format["type"]
+            if format_type in ("text", "json_object", "json_schema"):
+                return {"type": format_type}
+            logger.error(
+                "invalid_response_format_type",
+                response_format=raw_response_format,
+                format_type=format_type,
+                message="Invalid response_format type",
+            )
+            raise ValueError(f"Invalid response_format type '{format_type}'")
+    elif isinstance(raw_response_format, str):
+        logger.warning(
+            "deprecated_response_format_string",
+            response_format=raw_response_format,
+            message="String response_format is deprecated. Use dict format instead.",
+        )
+        return {
+            "type": ("text" if raw_response_format.lower() == "text" else "json_object")
+        }
+    logger.error(
+        "invalid_response_format",
+        response_format=raw_response_format,
+        message="Invalid response_format. Must be dict with 'type' or 'schema' key",
+    )
+    raise ValueError("Invalid response_format format")
+
+
 class RunPrompt:
     def __init__(
         self,
@@ -161,6 +237,11 @@ class RunPrompt:
         ws_manager=None,
         run_prompt_config=None,
         workspace_id=None,
+        dataset_id=None,
+        run_id=None,
+        source=None,
+        timeout=None,
+        num_retries=None,
     ):
         self.model = model
         self.messages = messages
@@ -199,6 +280,42 @@ class RunPrompt:
         self.organization_id = organization_id
         self.workspace_id = workspace_id
         self.ws_manager = ws_manager
+        self.dataset_id = (
+            str(dataset_id)
+            if dataset_id is not None
+            else (
+                str(self.run_prompt_config["dataset_id"])
+                if self.run_prompt_config.get("dataset_id")
+                else None
+            )
+        )
+        self.run_id = (
+            str(run_id)
+            if run_id is not None
+            else (
+                str(
+                    self.run_prompt_config.get("run_id")
+                    or self.run_prompt_config.get("experiment_id")
+                )
+                if (
+                    self.run_prompt_config.get("run_id")
+                    or self.run_prompt_config.get("experiment_id")
+                )
+                else None
+            )
+        )
+        self.source = (
+            str(source)
+            if source is not None
+            else (
+                str(self.run_prompt_config["source"])
+                if self.run_prompt_config.get("source")
+                else None
+            )
+        )
+
+        self.timeout = timeout
+        self.num_retries = num_retries
 
         # Extract reasoning parameters from run_prompt_config
         # Note: Config can have either camelCase (from frontend/DB) or snake_case (from converted requests)
@@ -246,6 +363,8 @@ class RunPrompt:
             Exception: If all retries are exhausted
         """
         last_exception = None
+        if self.num_retries is not None:
+            max_retries = max(1, int(self.num_retries) + 1)
 
         for attempt in range(max_retries):
             try:
@@ -625,8 +744,9 @@ class RunPrompt:
         if "style" in config:
             image_params["style"] = config["style"]
 
-        # Handle n parameter (number of images)
-        if "n" in config:
+        # Handle n parameter (number of images). A null count means the
+        # provider default of one image, which is also what is priced.
+        if config.get("n") is not None:
             image_params["n"] = config["n"]
         else:
             image_params["n"] = 1
@@ -1694,61 +1814,7 @@ class RunPrompt:
             "image_generation",
         )
         if self.response_format and not is_non_text_output:
-            #'json_object', 'json_schema', and 'text'
-
-            # Handle json_schema format (structured outputs)
-            if isinstance(self.response_format, dict) and self.response_format.get(
-                "schema"
-            ):
-                schema = self.response_format.get("schema", {})
-                if schema and "additional_properties" in schema:
-                    schema["additionalProperties"] = schema.pop("additional_properties")
-                json_schema_obj = {
-                    "name": self.response_format.get("name"),
-                    "strict": True,
-                    "schema": self.response_format.get("schema"),
-                }
-                response_format = {
-                    "type": "json_schema",
-                    "json_schema": json_schema_obj,
-                }
-            # Handle dict with explicit type
-            elif (
-                isinstance(self.response_format, dict)
-                and "type" in self.response_format
-            ):
-                format_type = self.response_format["type"]
-                if format_type in ("text", "json_object", "json_schema"):
-                    response_format = {"type": format_type}
-                else:
-                    logger.error(
-                        "invalid_response_format_type",
-                        response_format=self.response_format,
-                        format_type=format_type,
-                        message="Invalid response_format type",
-                    )
-                    raise ValueError(f"Invalid response_format type '{format_type}'")
-            # Handle string values (DEPRECATED - backward compatibility)
-            elif isinstance(self.response_format, str):
-                logger.warning(
-                    "deprecated_response_format_string",
-                    response_format=self.response_format,
-                    message="String response_format is deprecated. Use dict format instead.",
-                )
-                response_format = {
-                    "type": (
-                        "text"
-                        if self.response_format.lower() == "text"
-                        else "json_object"
-                    )
-                }
-            else:
-                logger.error(
-                    "invalid_response_format",
-                    response_format=self.response_format,
-                    message="Invalid response_format. Must be dict with 'type' or 'schema' key",
-                )
-                raise ValueError("Invalid response_format format")
+            response_format = _normalize_response_format(self.response_format)
 
         # OpenAI requires the word "json" in messages when using json_object response_format
         if response_format and response_format.get("type") == "json_object":
@@ -3339,6 +3405,9 @@ class RunPrompt:
                 api_key=api_key,
             )
             context.uses_saved_provider_key = key_entry is not None
+            context.uses_gateway_provider_key = bool(
+                getattr(model_manager, "uses_gateway_provider_key", False)
+            )
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
@@ -3460,6 +3529,9 @@ class RunPrompt:
                 api_key=api_key,
             )
             context.uses_saved_provider_key = key_entry is not None
+            context.uses_gateway_provider_key = bool(
+                getattr(model_manager, "uses_gateway_provider_key", False)
+            )
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
@@ -3561,30 +3633,43 @@ class RunPrompt:
             streaming=streaming,
         )
 
-        if USE_NEW_RUNPROMPT_HANDLERS:
-            logger.info(
-                "[RunPrompt] Using NEW handler implementation",
-                model=self.model,
-                streaming=streaming,
-                template_id=template_id,
-            )
-            return self._litellm_response_new(
-                streaming=streaming,
-                template_id=template_id,
-                version=version,
-                index=index,
-                max_index=max_index,
-                run_type=run_type,
-            )
-        else:
-            return self._litellm_response_old(
-                streaming=streaming,
-                template_id=template_id,
-                version=version,
-                index=index,
-                max_index=max_index,
-                run_type=run_type,
-            )
+        self._last_span_context = None
+        with run_prompt_span(
+            model=self.model,
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
+            run_prompt_config=self.run_prompt_config,
+            streaming=streaming,
+            run_type=run_type,
+        ) as span_ctx:
+            self._last_span_context = span_ctx
+            if USE_NEW_RUNPROMPT_HANDLERS:
+                logger.info(
+                    "[RunPrompt] Using NEW handler implementation",
+                    model=self.model,
+                    streaming=streaming,
+                    template_id=template_id,
+                )
+                result = self._litellm_response_new(
+                    streaming=streaming,
+                    template_id=template_id,
+                    version=version,
+                    index=index,
+                    max_index=max_index,
+                    run_type=run_type,
+                )
+            else:
+                result = self._litellm_response_old(
+                    streaming=streaming,
+                    template_id=template_id,
+                    version=version,
+                    index=index,
+                    max_index=max_index,
+                    run_type=run_type,
+                )
+            if isinstance(result, tuple) and len(result) >= 2:
+                record_run_prompt_result_on_span(span_ctx, result[1])
+            return result
 
     async def litellm_response_async(
         self,
@@ -3624,27 +3709,40 @@ class RunPrompt:
             streaming=streaming,
         )
 
-        if USE_NEW_RUNPROMPT_HANDLERS:
-            logger.info(
-                "[RunPrompt] Using NEW handler implementation (async)",
-                model=self.model,
-                streaming=streaming,
-                template_id=template_id,
-            )
-            return await self._litellm_response_async_new(
-                streaming=streaming,
-                template_id=template_id,
-                version=version,
-                index=index,
-                max_index=max_index,
-                type=type,
-            )
-        else:
-            return await self._litellm_response_async_old(
-                streaming=streaming,
-                template_id=template_id,
-                version=version,
-                index=index,
-                max_index=max_index,
-                type=type,
-            )
+        self._last_span_context = None
+        with run_prompt_span(
+            model=self.model,
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
+            run_prompt_config=self.run_prompt_config,
+            streaming=streaming,
+            run_type=type,
+        ) as span_ctx:
+            self._last_span_context = span_ctx
+            if USE_NEW_RUNPROMPT_HANDLERS:
+                logger.info(
+                    "[RunPrompt] Using NEW handler implementation (async)",
+                    model=self.model,
+                    streaming=streaming,
+                    template_id=template_id,
+                )
+                result = await self._litellm_response_async_new(
+                    streaming=streaming,
+                    template_id=template_id,
+                    version=version,
+                    index=index,
+                    max_index=max_index,
+                    type=type,
+                )
+            else:
+                result = await self._litellm_response_async_old(
+                    streaming=streaming,
+                    template_id=template_id,
+                    version=version,
+                    index=index,
+                    max_index=max_index,
+                    type=type,
+                )
+            if isinstance(result, tuple) and len(result) >= 2:
+                record_run_prompt_result_on_span(span_ctx, result[1])
+            return result

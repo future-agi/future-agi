@@ -169,6 +169,9 @@ class FeedListRowSerializer(serializers.Serializer):
     cluster_id = serializers.CharField()
     source = serializers.CharField()
     modality = serializers.CharField()
+    voice_provider = serializers.CharField(
+        allow_null=True, required=False, default=None
+    )
     error = ErrorNameSerializer()
     status = serializers.CharField()
     severity = serializers.CharField()
@@ -252,7 +255,24 @@ class RcaSummarySerializer(serializers.Serializer):
     )
     analyzed_at = serializers.DateTimeField(allow_null=True, required=False)
     failures_at_run = serializers.IntegerField(allow_null=True, required=False)
-    trace = RcaTrailStepSerializer(many=True, required=False)
+    # Optional in schema for contract compatibility; omitted on core detail
+    # responses where the trail is fetched lazily via /rca-trace/.
+    trace = RcaTrailStepSerializer(many=True, required=False, allow_null=True)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get("trace") is None:
+            data.pop("trace", None)
+        return data
+
+
+class RcaTraceResponseSerializer(serializers.Serializer):
+    trace = RcaTrailStepSerializer(many=True)
+
+
+class RcaTraceApiResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = RcaTraceResponseSerializer()
 
 
 class FeedDetailCoreSerializer(serializers.Serializer):
@@ -376,6 +396,9 @@ class OverviewResponseSerializer(serializers.Serializer):
     pattern_summary = PatternSummarySerializer()
     representative_traces = RepresentativeTraceSerializer(many=True)
     representative_total = serializers.IntegerField(default=0)
+    voice_provider = serializers.CharField(
+        allow_null=True, required=False, default=None
+    )
 
 
 class OverviewApiResponseSerializer(serializers.Serializer):

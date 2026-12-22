@@ -139,7 +139,7 @@ export const VOICE_COLUMNS = Object.freeze([
 const VOICE_CELL_STYLE = {
   textAlign: "right",
   fontVariantNumeric: "tabular-nums",
-  fontSize: 13,
+  fontSize: 12,
   paddingTop: 8,
 };
 
@@ -257,7 +257,7 @@ export function rollupEntries(summary) {
 const ROLLUP_CELL_STYLE = {
   textAlign: "right",
   fontVariantNumeric: "tabular-nums",
-  fontSize: 13,
+  fontSize: 12,
   paddingTop: 8,
 };
 
@@ -361,8 +361,12 @@ export function resolveAgg(entry, agg) {
   return own && entry?.reducers?.[own] ? own : "avg";
 }
 
-/** The rule a header aggregate reads: a reducer, `avg`, `median`, `pass_rate`. */
+/**
+ * The rule a header aggregate reads: a reducer, `avg`, `median`, `lowest`,
+ * `highest`, `pass_rate`.
+ */
 const ruleOfAggregate = (a) => (a ? a.reducer ?? a.agg ?? null : null);
+const RANGE_RULES = new Set(["lowest", "highest"]);
 
 /** `pass^3`, `Mean`, `Median`, `Pass rate`: a rule as a header names it. */
 export function ruleLabelOf(rule, k = null) {
@@ -370,6 +374,8 @@ export function ruleLabelOf(rule, k = null) {
   if (rule === "avg") return "Mean";
   if (rule === "pass_rate") return "Pass rate";
   if (rule === "na_rate") return "N/A rate";
+  if (rule === "lowest") return "Minimum";
+  if (rule === "highest") return "Maximum";
   return reducerLabel(rule, k);
 }
 
@@ -388,6 +394,10 @@ export function aggregateFor(def, entry, aggMode) {
   if (agg === "na_rate" && entry.n_na != null)
     return { value: entry.na_rate ?? 0, agg: "na_rate" };
   if (agg === "median") return { value: entry.median, agg: "median" };
+  // The lowest and highest row value. A summary without them (an older
+  // read) leaves the header unknown, never the Average under their name.
+  if (agg === "lowest" || agg === "highest")
+    return { value: entry[agg] ?? null, agg };
   // Review S4 (W1-8): Average and Pass rate carry their 95% interval too
   // (R3 `value_ci95` for the mean; Wilson over the run's scored rows for a
   // pass rate), shown under the value like a reducer's.
@@ -841,9 +851,12 @@ export function buildResultColumns({
             isBaseline,
             aggregate,
             runMeanText,
-            ruleLabel: mixedRules
-              ? ruleLabelOf(ruleOfAggregate(aggregate), def.trials_k)
-              : undefined,
+            // A Minimum or Maximum always names itself, so the lowest or
+            // highest row never reads as the run's average.
+            ruleLabel:
+              mixedRules || RANGE_RULES.has(ruleOfAggregate(aggregate))
+                ? ruleLabelOf(ruleOfAggregate(aggregate), def.trials_k)
+                : undefined,
             // W1-4: rows left out of the value (N/A, score errors).
             counts: entry?.n_na || entry?.n_err ? entry : undefined,
             baselineCounts:
@@ -873,6 +886,9 @@ export function buildResultColumns({
               !isBaseline &&
               !single &&
               agg !== "na_rate" &&
+              // The delta and its interval are of the mean, so a Minimum
+              // or Maximum header shows none.
+              !RANGE_RULES.has(agg) &&
               !entry?.reducers?.[resolveAgg(entry, agg)] &&
               Number.isFinite(entry?.delta)
                 ? {

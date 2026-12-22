@@ -6,10 +6,10 @@ organization/workspace by the ViewSet mixin) plus time range parameters,
 and returns a plain Python dictionary ready for JSON serialization.
 """
 
-import math
 from collections import defaultdict
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.db.models import (
     Avg,
@@ -123,9 +123,7 @@ def _parse_dt(raw, default):
     if dt is None:
         return default
     if dt.tzinfo is None:
-        from datetime import timezone as dt_tz
-
-        dt = dt.replace(tzinfo=dt_tz.utc)
+        dt = dt.replace(tzinfo=UTC)
     return dt
 
 
@@ -141,7 +139,7 @@ def get_trunc_class(granularity):
 def _compute_percentiles(values_list, percentiles=(0.50, 0.90, 0.95, 0.99)):
     """Compute percentiles from a sorted list of numeric values."""
     if not values_list:
-        return {p: 0.0 for p in percentiles}
+        return dict.fromkeys(percentiles, 0.0)
     n = len(values_list)
     result = {}
     for p in percentiles:
@@ -282,8 +280,61 @@ def _truncate_dt(dt, granularity):
 # ---------------------------------------------------------------------------
 
 
-def get_overview_kpis(queryset, period_start, period_end):
-    """Return high-level KPIs with trend comparison vs previous period."""
+def _unstored_totals(metric_buckets, start, end):
+    """Totals of the requests counted without a stored row (log storage off)."""
+    if metric_buckets is None:
+        return None
+    qs = metric_buckets.filter(bucket_start__gte=start, bucket_start__lte=end)
+    totals = qs.aggregate(
+        total_requests=Coalesce(
+            Sum("request_count"), Value(0), output_field=IntegerField()
+        ),
+        unpriced_requests=Coalesce(
+            Sum("unpriced_request_count"), Value(0), output_field=IntegerField()
+        ),
+        total_tokens=Coalesce(
+            Sum("total_tokens"), Value(0), output_field=IntegerField()
+        ),
+        total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
+        latency_ms_sum=Coalesce(
+            Sum("latency_ms_sum"), Value(0), output_field=IntegerField()
+        ),
+        error_count=Coalesce(Sum("error_count"), Value(0), output_field=IntegerField()),
+        cache_hit_count=Coalesce(
+            Sum("cache_hit_count"), Value(0), output_field=IntegerField()
+        ),
+    )
+    totals["priced_requests"] = totals["total_requests"] - totals["unpriced_requests"]
+    totals["models"] = set(
+        qs.filter(request_count__gt=0).values_list("model", flat=True).distinct()
+    )
+    return totals
+
+
+def _add_unstored(stored, unstored):
+    """Fold unstored-request totals into a stored-row aggregate, in place."""
+    if not unstored or not unstored["total_requests"]:
+        return
+    stored_count = stored["total_requests"]
+    count = stored_count + unstored["total_requests"]
+    latency_total = stored["avg_latency_ms"] * stored_count + unstored["latency_ms_sum"]
+    stored["avg_latency_ms"] = latency_total / count if count else 0.0
+    stored["total_requests"] = count
+    stored["priced_requests"] += unstored["priced_requests"]
+    stored["unpriced_requests"] += unstored["unpriced_requests"]
+    stored["total_tokens"] += unstored["total_tokens"]
+    stored["total_cost"] += unstored["total_cost"]
+    stored["error_count"] += unstored["error_count"]
+    stored["cache_hit_count"] += unstored["cache_hit_count"]
+
+
+def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
+    """Return high-level KPIs with trend comparison vs previous period.
+
+    ``metric_buckets`` holds the counters of requests whose log is not stored
+    (Gateway log storage off). They add to every count, sum and average here.
+    P95 latency is read from stored rows only.
+    """
     current_qs = queryset.filter(
         started_at__gte=period_start, started_at__lte=period_end
     )
@@ -305,6 +356,8 @@ def get_overview_kpis(queryset, period_start, period_end):
         error_count=Count("id", filter=_ANALYTICS_ERROR_Q),
         cache_hit_count=Count("id", filter=Q(cache_hit=True)),
     )
+    current_unstored = _unstored_totals(metric_buckets, period_start, period_end)
+    _add_unstored(current, current_unstored)
 
     total_requests = current["total_requests"]
     error_rate = (
@@ -316,17 +369,27 @@ def get_overview_kpis(queryset, period_start, period_end):
         else 0.0
     )
 
-    # P95 latency (Python-side)
+    # P95 latency (Python-side; read from stored rows only).
     latency_values = list(
         current_qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
             :MAX_PERCENTILE_SAMPLE
         ]
     )
-    percentiles = _compute_percentiles(latency_values, (0.95,))
-    p95_latency = percentiles[0.95]
+    if latency_values:
+        p95_latency = _compute_percentiles(latency_values, (0.95,))[0.95]
+    elif total_requests > 0:
+        p95_latency = None
+    else:
+        p95_latency = 0.0
 
     # Active models
-    active_models = current_qs.values("model").distinct().count()
+    if current_unstored and current_unstored["models"]:
+        active_models = len(
+            set(current_qs.values_list("model", flat=True).distinct())
+            | current_unstored["models"]
+        )
+    else:
+        active_models = current_qs.values("model").distinct().count()
 
     # Previous period
     delta = period_end - period_start
@@ -350,6 +413,8 @@ def get_overview_kpis(queryset, period_start, period_end):
         error_count=Count("id", filter=_ANALYTICS_ERROR_Q),
         cache_hit_count=Count("id", filter=Q(cache_hit=True)),
     )
+    prev_unstored = _unstored_totals(metric_buckets, prev_start, prev_end)
+    _add_unstored(prev, prev_unstored)
 
     prev_total = prev["total_requests"]
     prev_error_rate = (
@@ -364,10 +429,20 @@ def get_overview_kpis(queryset, period_start, period_end):
             :MAX_PERCENTILE_SAMPLE
         ]
     )
-    prev_percentiles = _compute_percentiles(prev_latency_values, (0.95,))
-    prev_p95 = prev_percentiles[0.95]
+    if prev_latency_values:
+        prev_p95 = _compute_percentiles(prev_latency_values, (0.95,))[0.95]
+    elif prev_total > 0:
+        prev_p95 = None
+    else:
+        prev_p95 = 0.0
 
-    prev_active_models = prev_qs.values("model").distinct().count()
+    if prev_unstored and prev_unstored["models"]:
+        prev_active_models = len(
+            set(prev_qs.values_list("model", flat=True).distinct())
+            | prev_unstored["models"]
+        )
+    else:
+        prev_active_models = prev_qs.values("model").distinct().count()
 
     current_cost = priced_total_or_none(
         current["total_cost"],
@@ -413,8 +488,12 @@ def get_overview_kpis(queryset, period_start, period_end):
             "trend": _compute_trend(cache_hit_rate, prev_cache_hit_rate),
         },
         "p95_latency_ms": {
-            "value": round(p95_latency, 2),
-            "trend": _compute_trend(p95_latency, prev_p95),
+            "value": round(p95_latency, 2) if p95_latency is not None else None,
+            "trend": (
+                None
+                if p95_latency is None or prev_p95 is None
+                else _compute_trend(p95_latency, prev_p95)
+            ),
         },
         "active_models": {
             "value": active_models,
@@ -430,10 +509,95 @@ def get_overview_kpis(queryset, period_start, period_end):
 # ---------------------------------------------------------------------------
 
 
-def get_usage_timeseries(
-    queryset, period_start, period_end, granularity, group_by=None
+def _unstored_usage_rows(
+    metric_buckets, period_start, period_end, TruncClass, group_by
 ):
-    """Return time-bucketed usage data for charts."""
+    """Usage rows, shaped like the stored-row ones, from unstored-request counters.
+
+    The counters keep model and provider; a metadata tag group puts them under
+    the unknown group, as a stored row without that tag is.
+    """
+    if metric_buckets is None:
+        return []
+    qs = metric_buckets.filter(
+        bucket_start__gte=period_start, bucket_start__lte=period_end
+    ).annotate(bucket=TruncClass("bucket_start"))
+    fields = ["bucket"]
+    if group_by in ("model", "provider"):
+        fields.append(group_by)
+    rows = list(
+        qs.values(*fields).annotate(
+            request_count=Coalesce(
+                Sum("request_count"), Value(0), output_field=IntegerField()
+            ),
+            unpriced_request_count=Coalesce(
+                Sum("unpriced_request_count"), Value(0), output_field=IntegerField()
+            ),
+            total_tokens=Coalesce(
+                Sum("total_tokens"), Value(0), output_field=IntegerField()
+            ),
+            input_tokens=Coalesce(
+                Sum("input_tokens"), Value(0), output_field=IntegerField()
+            ),
+            output_tokens=Coalesce(
+                Sum("output_tokens"), Value(0), output_field=IntegerField()
+            ),
+            total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
+            error_count=Coalesce(
+                Sum("error_count"), Value(0), output_field=IntegerField()
+            ),
+            latency_ms_sum=Coalesce(
+                Sum("latency_ms_sum"), Value(0), output_field=IntegerField()
+            ),
+        )
+    )
+    for row in rows:
+        row["priced_request_count"] = (
+            row["request_count"] - row["unpriced_request_count"]
+        )
+        if group_by in TAG_GROUPS:
+            row[group_by] = UNKNOWN_GROUP
+    return [row for row in rows if row["request_count"]]
+
+
+def _merge_usage_rows(rows, unstored_rows, group_by):
+    """Add unstored-request rows to stored-row usage rows of the same bucket and group."""
+    if not unstored_rows:
+        return rows
+    by_key = {
+        (row["bucket"], row.get(group_by) if group_by else None): row for row in rows
+    }
+    for extra in unstored_rows:
+        key = (extra["bucket"], extra.get(group_by) if group_by else None)
+        latency_sum = extra.pop("latency_ms_sum")
+        row = by_key.get(key)
+        if row is None:
+            extra["avg_latency_ms"] = (
+                latency_sum / extra["request_count"] if extra["request_count"] else 0.0
+            )
+            rows.append(extra)
+            by_key[key] = extra
+            continue
+        count = row["request_count"] + extra["request_count"]
+        row["avg_latency_ms"] = (
+            (row["avg_latency_ms"] * row["request_count"] + latency_sum) / count
+            if count
+            else 0.0
+        )
+        for field in USAGE_SUMMED_FIELDS:
+            row[field] += extra[field]
+    rows.sort(key=lambda row: row["bucket"])
+    return rows
+
+
+def get_usage_timeseries(
+    queryset, period_start, period_end, granularity, group_by=None, metric_buckets=None
+):
+    """Return time-bucketed usage data for charts.
+
+    ``metric_buckets`` holds the counters of requests whose log is not stored
+    (Gateway log storage off); they add to the same buckets.
+    """
     TruncClass = get_trunc_class(granularity)
 
     filtered_qs = queryset.filter(
@@ -477,6 +641,13 @@ def get_usage_timeseries(
 
     rows = list(
         annotated.values(*values_fields).annotate(**base_annotate).order_by("bucket")
+    )
+    rows = _merge_usage_rows(
+        rows,
+        _unstored_usage_rows(
+            metric_buckets, period_start, period_end, TruncClass, group_by
+        ),
+        group_by,
     )
     if group_by in TAG_GROUPS:
         rows = _fold_small_usage_groups(rows, group_by)
@@ -1202,4 +1373,192 @@ def get_guardrail_trends(queryset, start, end, granularity="hour"):
     return {
         "granularity": granularity,
         "series": series,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Request-log volume strip (follows AgentccRequestLogViewSet filters)
+# ---------------------------------------------------------------------------
+
+MAX_CHART_BUCKETS = 2000
+MAX_ZONE_NAME_LENGTH = 64
+UTC_ZONE_NAME = "UTC"
+CALENDAR_GRANULARITIES = frozenset({"day", "week", "month"})
+REFUSED_CATEGORIES = ("denied", "budget", "rate_limit")
+
+
+class InvalidGranularity(ValueError):
+    """An unsupported bucket granularity value."""
+
+
+class ChartWindowTooLarge(ValueError):
+    """A chart window with more than MAX_CHART_BUCKETS buckets."""
+
+
+def parse_time_zone(query_params):
+    """The zone calendar buckets are cut in: ``tz`` when it names a known IANA
+    zone, else UTC."""
+    name = (query_params.get("tz") or "").strip()
+    if not name or len(name) > MAX_ZONE_NAME_LENGTH or name == UTC_ZONE_NAME:
+        return UTC
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return UTC
+
+
+def zone_name(zone):
+    """The name a series echoes as ``time_zone``: the IANA key, or UTC."""
+    return getattr(zone, "key", None) or UTC_ZONE_NAME
+
+
+def parse_volume_time_range(query_params):
+    """Strict time-range parser for the volume strip: rejects unknown granularities."""
+    raw_granularity = query_params.get("granularity")
+    if raw_granularity and raw_granularity not in ALLOWED_GRANULARITIES:
+        raise InvalidGranularity(f"Unsupported granularity: {raw_granularity}")
+    return parse_time_range(query_params)
+
+
+def _calendar_bucket_date(dt, granularity, zone):
+    local = dt.astimezone(zone)
+    if granularity == "day":
+        return local.date()
+    if granularity == "week":
+        return local.date() - timedelta(days=local.weekday())
+    return date(local.year, local.month, 1)
+
+
+def _next_calendar_bucket_date(bucket_date, granularity):
+    if granularity == "day":
+        return bucket_date + timedelta(days=1)
+    if granularity == "week":
+        return bucket_date + timedelta(days=7)
+    if bucket_date.month == 12:
+        return date(bucket_date.year + 1, 1, 1)
+    return date(bucket_date.year, bucket_date.month + 1, 1)
+
+
+def _volume_bucket_start(dt, granularity, zone=UTC):
+    if granularity in CALENDAR_GRANULARITIES:
+        bucket_date = _calendar_bucket_date(dt, granularity, zone)
+        return datetime(
+            bucket_date.year, bucket_date.month, bucket_date.day, tzinfo=zone
+        ).astimezone(UTC)
+    utc_dt = dt.astimezone(UTC)
+    if granularity == "minute":
+        return utc_dt.replace(second=0, microsecond=0)
+    return utc_dt.replace(minute=0, second=0, microsecond=0)
+
+
+def _volume_bucket_count(period_start, period_end, granularity, zone):
+    if granularity in CALENDAR_GRANULARITIES:
+        start_date = _calendar_bucket_date(period_start, granularity, zone)
+        end_date = _calendar_bucket_date(period_end, granularity, zone)
+        if granularity == "day":
+            return (end_date - start_date).days + 1
+        if granularity == "week":
+            return ((end_date - start_date).days // 7) + 1
+        return (
+            (end_date.year - start_date.year) * 12
+            + (end_date.month - start_date.month)
+            + 1
+        )
+    delta = GRANULARITY_DELTA[granularity]
+    return int((period_end - period_start) / delta) + 1
+
+
+def _iter_volume_buckets(period_start, period_end, granularity, zone):
+    if granularity in CALENDAR_GRANULARITIES:
+        current_date = _calendar_bucket_date(period_start, granularity, zone)
+        end_date = _calendar_bucket_date(period_end, granularity, zone)
+        while current_date <= end_date:
+            yield datetime(
+                current_date.year, current_date.month, current_date.day, tzinfo=zone
+            ).astimezone(UTC)
+            current_date = _next_calendar_bucket_date(current_date, granularity)
+        return
+    delta = GRANULARITY_DELTA[granularity]
+    current = _volume_bucket_start(period_start, granularity, zone)
+    while current <= period_end:
+        yield current
+        current += delta
+
+
+def get_request_volume(queryset, period_start, period_end, granularity, zone=UTC):
+    """Requests, errors and refusals per time bucket over ``queryset``."""
+    if granularity not in ALLOWED_GRANULARITIES:
+        raise InvalidGranularity(f"Unsupported granularity: {granularity}")
+    buckets = _volume_bucket_count(period_start, period_end, granularity, zone)
+    if buckets > MAX_CHART_BUCKETS:
+        raise ChartWindowTooLarge(
+            f"This window has {buckets:,} {granularity} buckets; a chart takes "
+            f"at most {MAX_CHART_BUCKETS:,}. Choose a shorter window or a "
+            "larger bucket size."
+        )
+
+    trunc_cls = TRUNC_MAP[granularity]
+    trunc_expr = (
+        trunc_cls("started_at", tzinfo=zone)
+        if granularity in CALENDAR_GRANULARITIES
+        else trunc_cls("started_at", tzinfo=UTC)
+    )
+    has_error_category = any(
+        f.name == "error_category" for f in queryset.model._meta.get_fields()
+    )
+    if has_error_category:
+        refused = Q(error_category__in=REFUSED_CATEGORIES)
+        not_refused = ~refused | Q(error_category__isnull=True)
+    else:
+        refused = Q(metadata__error_category__in=REFUSED_CATEGORIES)
+        not_refused = ~refused | Q(metadata__error_category__isnull=True)
+
+    rows = list(
+        queryset.filter(started_at__gte=period_start, started_at__lte=period_end)
+        .annotate(bucket=trunc_expr)
+        .values("bucket")
+        .annotate(
+            request_count=Count("id"),
+            error_count=Count("id", filter=_ANALYTICS_ERROR_Q & not_refused),
+            refused_count=Count("id", filter=refused),
+        )
+        .order_by("bucket")
+    )
+
+    series_by_bucket = defaultdict(list)
+    for row in rows:
+        b = row["bucket"]
+        if b is not None:
+            b = b.astimezone(UTC)
+            series_by_bucket[b].append(
+                {
+                    "bucket": b,
+                    "request_count": row["request_count"],
+                    "error_count": row["error_count"],
+                    "refused_count": row["refused_count"],
+                }
+            )
+
+    filled = []
+    for current in _iter_volume_buckets(period_start, period_end, granularity, zone):
+        if current in series_by_bucket:
+            filled.extend(series_by_bucket.pop(current))
+        else:
+            filled.append(
+                {
+                    "bucket": current,
+                    "request_count": 0,
+                    "error_count": 0,
+                    "refused_count": 0,
+                }
+            )
+    if series_by_bucket:
+        for bucket in sorted(series_by_bucket):
+            filled.extend(series_by_bucket[bucket])
+        filled.sort(key=lambda point: point["bucket"])
+
+    return {
+        "granularity": granularity,
+        "time_zone": zone_name(zone),
+        "series": filled,
     }

@@ -84,6 +84,32 @@ def _create_log_exporter():
     return log_exporter(protocol, endpoint=endpoint, insecure=True)
 
 
+def credential_scrubbing_handler_class():
+    """The OTLP ``LoggingHandler``, masking credentials in what it exports.
+
+    This handler reads records directly, not through the structured
+    formatter, so it masks the message, the extra fields and the exception
+    message and stack trace itself. It works on a copy: the record is left
+    as it was for Sentry's logging integration, which reads it afterwards.
+    """
+    from opentelemetry.sdk._logs import LoggingHandler
+
+    from tfc.logging.credential_scrub import (
+        scrub_log_attributes,
+        scrubbed_record_copy,
+    )
+
+    class CredentialScrubbingLoggingHandler(LoggingHandler):
+        @staticmethod
+        def _get_attributes(record):
+            return scrub_log_attributes(LoggingHandler._get_attributes(record))
+
+        def _translate(self, record):
+            return super()._translate(scrubbed_record_copy(record))
+
+    return CredentialScrubbingLoggingHandler
+
+
 def init_otel_logging(
     service_name: Optional[str] = None,
     log_level: int = logging.INFO,
@@ -121,7 +147,7 @@ def init_otel_logging(
 
     try:
         from opentelemetry import _logs as logs_api
-        from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+        from opentelemetry.sdk._logs import LoggerProvider
         from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
         from opentelemetry.sdk.resources import SERVICE_NAME, SERVICE_VERSION, Resource
 
@@ -158,7 +184,8 @@ def init_otel_logging(
         logs_api.set_logger_provider(_logger_provider)
 
         # Create handler that sends logs via OTLP
-        otel_handler = LoggingHandler(
+        # Credentials are masked in every exported log record (always on).
+        otel_handler = credential_scrubbing_handler_class()(
             level=log_level,
             logger_provider=_logger_provider,
         )
@@ -198,6 +225,7 @@ def get_logger_provider() -> Optional["LoggerProvider"]:
 
 __all__ = [
     "OTEL_LOGS_ENABLED",
+    "credential_scrubbing_handler_class",
     "init_otel_logging",
     "get_logger_provider",
     "get_logs_endpoint",

@@ -428,7 +428,7 @@ export default function NodeDrawer({
                         >
                           <SvgColor
                             src="/assets/icons/ic_delete.svg"
-                            sx={{ height: 18, width: 18 }}
+                            sx={{ height: 16, width: 16 }}
                           />
                         </IconButton>
                       </span>
@@ -449,13 +449,13 @@ export default function NodeDrawer({
                 >
                   <IconButton
                     size="small"
-                    aria-label="Close"
+                    aria-label="Close node editor"
                     onClick={handleClose}
                     sx={{ color: "text.primary" }}
                   >
                     <SvgColor
                       src="/assets/icons/ic_close.svg"
-                      sx={{ height: 20, width: 20 }}
+                      sx={{ height: 18, width: 18 }}
                     />
                   </IconButton>
                 </CustomTooltip>

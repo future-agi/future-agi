@@ -165,7 +165,7 @@ export function validateEnvironmentEntries(service: string, env: Record<string, 
  * mail key. Distributed checks them with the opt-in only; Standalone always.
  */
 export function requiredMockValues(topology: MockTopology, evalBackground: boolean): Record<string, string> {
-  // Opt-out still permits a minimal registration ping. Keep that ping local too.
+  // An opted-out install sends nothing; the loopback URL keeps any send local anyway.
   const pins = { ...gatewayValues(topology).allowed, FUTURE_AGI_TELEMETRY_DISABLED: 'true',
     FUTURE_AGI_TELEMETRY_URL: 'http://127.0.0.1:9' };
   if (!evalBackground) return pins;
@@ -404,7 +404,7 @@ function distributedMockStack(evalBackground: boolean): MockStack {
       ...(evalBackground ? ['temporal'] : [])],
     endpoints: [
       ['mock-google', '28443/tcp', E2E.googleMockUrl],
-      ['frontend', '80/tcp', E2E.appUrl], ['backend', '80/tcp', E2E.apiUrl],
+      ['frontend', '8080/tcp', E2E.appUrl], ['backend', '80/tcp', E2E.apiUrl],
       ['agentcc-gateway', '8080/tcp', E2E.gatewayUrl], ['postgres', '5432/tcp', E2E.pgUrl],
       ['clickhouse', '8123/tcp', E2E.chUrl], ['mock-slack', '8080/tcp', E2E.slackMockUrl],
     ],

@@ -12,6 +12,7 @@ import { useController } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import { ACTORS_COPY } from "./actors.constants";
 import { ACTOR_FORM_SHAPE } from "./actors.shapes";
+import InScenarios from "./InScenarios";
 import { MONO, Problems, TextView, problemId } from "./ActorSentence";
 
 const C = ACTORS_COPY.worldActors;
@@ -93,7 +94,7 @@ export default function ActorFormHeader({
             {typedName.trim() ? (
               initialsOf(typedName)
             ) : (
-              <Iconify icon="solar:user-linear" width={18} />
+              <Iconify icon="solar:user-linear" width={16} />
             )}
           </Box>
           <Box flex={1} minWidth={0}>
@@ -196,7 +197,7 @@ export default function ActorFormHeader({
                     px: 0.75,
                     borderRadius: 0.75,
                     typography: "s2",
-                    lineHeight: "28px",
+                    lineHeight: "25px",
                     display: "block",
                     whiteSpace: "nowrap",
                     overflow: "hidden",
@@ -219,7 +220,15 @@ export default function ActorFormHeader({
           <Typography
             sx={{ typography: "s3", color: "text.secondary", mt: 0.75 }}
           >
-            {channelLock ? channelLock.reason : chosen?.description}
+            {channelLock && actor.scenario_names?.length ? (
+              <InScenarios
+                name={actor.name || actor.id}
+                names={actor.scenario_names}
+                then="rejoin"
+              />
+            ) : (
+              channelLock?.reason ?? chosen?.description
+            )}
           </Typography>
           <Problems form={form} names={["channel"]} />
         </Box>

@@ -5,7 +5,6 @@ import Button from "@mui/material/Button";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Divider from "@mui/material/Divider";
-import Link from "@mui/material/Link";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
@@ -22,7 +21,6 @@ import CopyReferenceButton from "../components/CopyReferenceButton";
 import SectionTitle from "../components/SectionTitle";
 import { deniedByLabel, denialReason } from "../../logs/enforcement";
 import { refusalSettingsLink } from "../../settings/settingsLinks";
-import { RouterLink } from "src/routes/components";
 import CallOutcomes from "./CallOutcomes";
 import ReviewApprovalLink from "./ReviewApprovalLink";
 import ToolCallResult from "./ToolCallResult";
@@ -36,6 +34,8 @@ import {
   isHeldForApproval,
   toolLabel,
 } from "./toolCalls";
+import { GATEWAY_MONO } from "../../utils/fonts";
+import { PageLink } from "../../components/frame";
 
 const TraceDetailDrawer = lazy(
   () => import("src/components/traceDetail/TraceDetailDrawerV2"),
@@ -105,7 +105,7 @@ function WithheldArguments({ fingerprint }) {
         <Typography
           typography="s2"
           aria-label="Arguments keyed fingerprint (HMAC-SHA256)"
-          sx={{ fontFamily: "monospace", wordBreak: "break-all" }}
+          sx={{ fontFamily: GATEWAY_MONO, wordBreak: "break-all" }}
         >
           {fingerprint}
         </Typography>
@@ -125,6 +125,7 @@ function DeveloperDetails({ children }) {
         aria-controls={panelId}
         aria-expanded={expanded}
         size="small"
+        variant="outlined"
         onClick={() => setExpanded((open) => !open)}
         endIcon={
           <GatewayIcon
@@ -199,14 +200,12 @@ function Content({
               {
                 label: "Setting",
                 value: settingsLink ? (
-                  <Link
-                    component={RouterLink}
-                    href={settingsLink.href}
-                    typography="s2"
+                  <PageLink
+                    to={settingsLink.href}
                     data-testid="refusal-settings-link"
                   >
                     {settingsLink.label}
-                  </Link>
+                  </PageLink>
                 ) : undefined,
               },
             ]
@@ -383,6 +382,7 @@ function Content({
           severity="warning"
           action={
             <Button
+              variant="outlined"
               aria-label="Try loading call details again"
               disabled={detailFetching}
               onClick={retryDetail}
@@ -482,7 +482,10 @@ function EnabledToolCallDrawer({
         subtitle="Tool call"
         actions={
           call?.agent_trace_id ? (
-            <Button onClick={() => setTraceId(call.agent_trace_id)}>
+            <Button
+              variant="outlined"
+              onClick={() => setTraceId(call.agent_trace_id)}
+            >
               Open trace
             </Button>
           ) : undefined
@@ -506,7 +509,11 @@ function EnabledToolCallDrawer({
       </GatewayDetailDrawer>
       {traceId && (
         <Suspense
-          fallback={<Typography role="status">Loading trace…</Typography>}
+          fallback={
+            <Box role="status" aria-label="Loading trace">
+              <Skeleton variant="rectangular" height={120} />
+            </Box>
+          }
         >
           <TraceDetailDrawer
             open

@@ -28,6 +28,13 @@ const DEFAULT_ACTIONS = [
     icon: "solar:clipboard-list-linear",
   },
   {
+    id: "compare",
+    label: "Compare traces",
+    icon: "solar:columns-2-linear",
+    requiresExactCount: 2,
+    prominent: true,
+  },
+  {
     id: "annotate",
     label: "Annotate",
     icon: "solar:pen-new-square-linear",
@@ -53,7 +60,11 @@ const BulkActionsBar = ({
     (a) =>
       (!a.simulatorOnly || isSimulator) &&
       (!a.requiresSingle ||
-        (!selectedCountIsLowerBound && selectedCount === 1)),
+        (!selectedCountIsLowerBound && !allMatching && selectedCount === 1)) &&
+      (a.requiresExactCount == null ||
+        (!selectedCountIsLowerBound &&
+          !allMatching &&
+          selectedCount === a.requiresExactCount)),
   );
 
   const formattedCount = `${selectedCountIsLowerBound ? "≥" : ""}${selectedCount.toLocaleString()}`;
@@ -71,7 +82,7 @@ const BulkActionsBar = ({
         size="small"
         variant="text"
         color="inherit"
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         onClick={() => setMenuOpen(true)}
         sx={{ color: "text.secondary", "&:hover": { color: "text.primary" } }}
       >
@@ -117,10 +128,10 @@ const BulkActionsBar = ({
               }
             >
               <ListItemIcon>
-                <Iconify icon={action.icon} width={16} />
+                <Iconify icon={action.icon} width={14} />
               </ListItemIcon>
               <ListItemText
-                primaryTypographyProps={{ variant: "body2", fontSize: 12 }}
+                primaryTypographyProps={{ variant: "body2", fontSize: 11 }}
               >
                 {action.label}
               </ListItemText>
@@ -158,11 +169,37 @@ const BulkActionsBar = ({
     </>
   );
 
+  const prominentActions = visibleActions
+    .filter((action) => action.prominent && !action.disabled)
+    .map((action) => ({
+      label: action.label,
+      node: (
+        <Button
+          key={action.id}
+          size="small"
+          variant="outlined"
+          color="inherit"
+          data-testid={`bulk-action-${action.id}`}
+          startIcon={<Iconify icon={action.icon} width={16} />}
+          onClick={(event) =>
+            onAction(action.id, { currentTarget: event.currentTarget })
+          }
+          sx={{
+            color: "text.primary",
+            borderColor: "divider",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {action.label}
+        </Button>
+      ),
+    }));
+
   return (
     <SelectionBar
       count={selectedCount}
       label={label}
-      actions={[{ label: "Actions", node: menu }]}
+      actions={[...prominentActions, { label: "Actions", node: menu }]}
       onCancel={onClearSelection}
     />
   );

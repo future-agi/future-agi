@@ -12,6 +12,7 @@ export default function PageHeader({
   info,
   actions,
   back,
+  titleProps,
   sx,
 }) {
   return (
@@ -38,13 +39,15 @@ export default function PageHeader({
           >
             <Typography
               component="h1"
+              {...titleProps}
               sx={{
                 ...dsTypography.title_md,
-                fontSize: 15,
-                lineHeight: "22px",
+                fontSize: 14,
+                lineHeight: "20px",
                 fontWeight: 600,
                 color: "text.primary",
                 overflowWrap: "anywhere",
+                ...(titleProps?.sx || {}),
               }}
             >
               {title}
@@ -59,7 +62,7 @@ export default function PageHeader({
                 >
                   <Iconify
                     icon="solar:info-circle-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.secondary" }}
                   />
                 </Box>
@@ -71,7 +74,7 @@ export default function PageHeader({
             <Typography
               sx={{
                 ...dsTypography.body_sm,
-                lineHeight: "20px",
+                lineHeight: "18px",
                 color: "text.tertiary",
               }}
             >
@@ -101,5 +104,6 @@ PageHeader.propTypes = {
   info: PropTypes.node,
   actions: PropTypes.node,
   back: PropTypes.node,
+  titleProps: PropTypes.object,
   sx: PropTypes.object,
 };

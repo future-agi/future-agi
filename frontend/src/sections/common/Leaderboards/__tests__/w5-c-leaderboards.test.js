@@ -109,7 +109,7 @@ describe("w5-c leaderboards: ranking", () => {
     const res = rankRows(rows, { column: "k", dir: "desc" });
     expect(res.rows.map((r) => [r.rank, r.run_id])).toEqual([
       [1, "b"],
-      [2, "d"],
+      [1, "d"],
       [3, "a"],
     ]);
     expect(res.noValue.map((r) => r.run_id)).toEqual(["c", "e"]);

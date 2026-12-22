@@ -356,24 +356,97 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(screen.queryByText(/billed annually/i)).not.toBeInTheDocument();
   });
 
-  it("previews add-ons monthly even with Annual billing on", async () => {
+  it("skips plan/preview for Security Pack and keeps confirm enabled", async () => {
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.reject({
+          response: { status: 400, data: { result: "Invalid plan." } },
+        });
+      }
+      return Promise.resolve({
+        data: { result: { plan: "security_pack" } },
+      });
+    });
     await renderPage(v2Reply({ plan: "business" }));
 
     fireEvent.click(
       within(screen.getByTestId("annual-billing-toggle")).getByRole("checkbox"),
     );
-
     fireEvent.click(screen.getByRole("button", { name: "Add Security Pack" }));
+
+    expect(await screen.findByTestId("addon-preview-fallback")).toBeInTheDocument();
+    const confirmBtn = screen.getByRole("button", { name: "Add for $250.00/mo" });
+    expect(confirmBtn).toBeEnabled();
+    expect(mockPost).not.toHaveBeenCalledWith(
+      "/usage/v2/plan/preview/",
+      expect.anything(),
+    );
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/add-addon/", {
+        plan: "security_pack",
+      });
+    });
+  });
+
+  it("skips plan/preview for Dedicated Warm Pool and keeps confirm enabled", async () => {
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.reject({
+          response: { status: 400, data: { result: "Invalid plan." } },
+        });
+      }
+      return Promise.resolve({
+        data: { result: { plan: "sandbox_burst" } },
+      });
+    });
+    await renderPage(v2Reply({ plan: "business" }));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add Dedicated Warm Pool" }),
+    );
+
+    expect(await screen.findByTestId("addon-preview-fallback")).toBeInTheDocument();
+    const confirmBtn = screen.getByRole("button", { name: "Add for $200.00/mo" });
+    expect(confirmBtn).toBeEnabled();
+    expect(mockPost).not.toHaveBeenCalledWith(
+      "/usage/v2/plan/preview/",
+      expect.anything(),
+    );
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/add-addon/", {
+        plan: "sandbox_burst",
+      });
+    });
+  });
+
+  it("calls plan/preview for a Developer -> Team upgrade and disables confirm on HTTP 400", async () => {
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.reject({
+          response: { status: 400, data: { result: "Invalid plan transition." } },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+    await renderPage(v2Reply({ plan: "developer" }));
+
+    const teamCard = screen.getByTestId("v2-plan-card-team");
+    fireEvent.click(within(teamCard).getByRole("button", { name: "Upgrade to Team" }));
+
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
-        plan: "security_pack",
+        plan: "team",
         billing_interval: "monthly",
       });
     });
-    expect(mockPost).not.toHaveBeenCalledWith(
-      "/usage/v2/plan/preview/",
-      expect.objectContaining({ plan: "security_pack", billing_interval: "annual" }),
-    );
+    expect(await screen.findByText("Invalid plan transition.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Confirm upgrade" }),
+    ).toBeDisabled();
   });
 
   it("previews a Team -> Business upgrade at the annual interval when Annual billing is on", async () => {
@@ -545,12 +618,12 @@ describe("PricingPage with the Pricing V2 reply", () => {
       "audit-log export",
       "PII masking",
       "custom roles",
-      "IP allow-listing",
       "ZDR attestation",
       "SIEM/data-lake export",
     ]) {
       expect(notice).toHaveTextContent(label);
     }
+    expect(notice.textContent).not.toMatch(/IP allow-listing/);
   });
 
   it("shows what each V2 add-on contains on its card and in the add dialog", async () => {
@@ -615,6 +688,58 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(screen.queryByText("Trace Retention")).not.toBeInTheDocument();
     expect(screen.queryByText("Max Concurrency")).not.toBeInTheDocument();
     expect(matrixRow("Voice Simulation")).toBeTruthy();
+  });
+
+  it("moves the Team price on the plan card and the Compare plans header together when the catalog price changes", async () => {
+    const reply = v2Reply({ plan: "developer" });
+    // Only the catalog changes; the tiers still carry the old $29 fee.
+    reply.data.result.pricing_v2 = {
+      ...PRICING_V2,
+      plans: CATALOG_PLANS.map((p) =>
+        p.key === "team" ? { ...p, monthly_usd: 49, usage_minimum_usd: 49 } : p,
+      ),
+    };
+    await renderPage(reply);
+
+    const team = screen.getByTestId("v2-plan-card-team");
+    expect(team).toHaveTextContent("$49.00/mo minimum");
+    expect(team).not.toHaveTextContent("$29.00");
+    expect(screen.getByText("Team ($49.00/mo)")).toBeInTheDocument();
+    expect(screen.queryByText("Team ($29.00/mo)")).not.toBeInTheDocument();
+  });
+
+  it("shows which V2 plans get monitors and alerts, RBAC, SSO and audit logs", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+
+    const matrixRow = (label) =>
+      screen
+        .getAllByRole("row")
+        .find((row) => row.firstChild?.textContent === label);
+    const planCells = (label) =>
+      within(matrixRow(label)).getAllByRole("cell").slice(1);
+
+    // On every plan (billing.yaml turns them on for all plans): a check in
+    // each of the four plan columns.
+    ["Monitors & alerts", "Project RBAC", "OAuth SSO"].forEach((label) => {
+      const cells = planCells(label);
+      expect(cells).toHaveLength(4);
+      cells.forEach((cell) => {
+        expect(cell.querySelector(".component-iconify")).not.toBeNull();
+        expect(cell.textContent).toBe("");
+      });
+    });
+    // Security Pack features: an add-on on Business, included on Enterprise.
+    ["SAML SSO", "Audit Logs"].forEach((label) => {
+      const cells = planCells(label);
+      expect(cells.map((c) => c.textContent)).toEqual([
+        "",
+        "",
+        "Security Pack",
+        "",
+      ]);
+    });
+    // The legacy numeric rows keyed on monitors / alerts are not shown.
+    expect(matrixRow("Alert Rules")).toBeUndefined();
   });
 
   it("shows sub-micro usage rates in the All usage rates drawer instead of $0.00", async () => {

@@ -130,8 +130,13 @@ TOOL_GROUPS: dict[str, dict[str, Any]] = {
     "skills": {
         "name": "Skills",
         "description": "Discover, publish, promote and read versioned agent skills",
-        "access": "write",
-        "consent_disclosure": "Can publish and promote versioned agent skills.",
+        "access": "destructive",
+        "consent_disclosure": (
+            "Can publish and promote versioned agent skills and submit and revise "
+            "release requests. Revisions can remove or replace reviewers and reset "
+            "approval. Submissions can supersede your stale requests for the same "
+            "candidate and label."
+        ),
     },
     "usage": {
         "name": "Usage & Costs",
@@ -252,11 +257,15 @@ def validate_tool_group_consent(
     return errors
 
 
+# Per-tier MCP quotas. Every limit must be monotonically non-decreasing from
+# ``free`` -> ``basic`` -> ``pro`` -> ``enterprise``;
+# ``test_rate_limits_are_monotonic_across_tiers`` enforces that so a paying
+# tier can never end up throttled harder than a lower one.
 RATE_LIMITS = {
     "free": {"per_minute": 200, "per_day": 5000, "concurrent_sessions": 5},
     # Basic and Basic Yearly: same burst allowance as Free, higher daily cap.
     "basic": {"per_minute": 200, "per_day": 10_000, "concurrent_sessions": 5},
-    "pro": {"per_minute": 100, "per_day": 10_000, "concurrent_sessions": 5},
+    "pro": {"per_minute": 200, "per_day": 10_000, "concurrent_sessions": 5},
     "enterprise": {"per_minute": 500, "per_day": 100_000, "concurrent_sessions": None},
 }
 

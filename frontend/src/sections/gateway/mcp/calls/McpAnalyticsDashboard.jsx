@@ -17,14 +17,14 @@ import TableCell from "@mui/material/TableCell";
 import TableContainer from "@mui/material/TableContainer";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
-import Tabs from "@mui/material/Tabs";
+import { CustomTabs } from "src/components/tabs/tabs";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
 
 import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
 import AppLogo from "../../connectors/components/AppLogo";
+import { GatewayEmptyState, GatewayStatusChip } from "../../components/frame";
 import McpAnalyticsKpiStrip from "./McpAnalyticsKpiStrip";
 import McpAnalyticsTrendChart from "./McpAnalyticsTrendChart";
 import {
@@ -34,6 +34,7 @@ import {
   formatCompactNumber,
   useMcpAnalytics,
 } from "./mcpAnalyticsData";
+import { PageLink } from "../../components/frame";
 
 const NUM = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 
@@ -50,7 +51,6 @@ function formatTimestamp(value) {
 }
 
 function SegmentedPills({ items, value, onChange, ariaLabel, testIdPrefix }) {
-  const theme = useTheme();
   const buttonRefs = useRef([]);
   const activeIndex = Math.max(
     0,
@@ -89,7 +89,7 @@ function SegmentedPills({ items, value, onChange, ariaLabel, testIdPrefix }) {
         borderRadius: 1,
         border: "1px solid",
         borderColor: "divider",
-        bgcolor: alpha(theme.palette.text.primary, 0.03),
+        bgcolor: "background.neutral",
       }}
     >
       {items.map((item, index) => {
@@ -112,7 +112,6 @@ function SegmentedPills({ items, value, onChange, ariaLabel, testIdPrefix }) {
               py: 0.5,
               borderRadius: 0.75,
               typography: "s2",
-              fontWeight: active ? 600 : 400,
               color: active ? "text.primary" : "text.secondary",
               bgcolor: active ? "background.paper" : "transparent",
               border: "1px solid",
@@ -143,7 +142,6 @@ function ScopePill({ scope }) {
     <Chip
       size="small"
       variant="outlined"
-      color={isPersonal ? "primary" : "info"}
       data-testid={`mcp-analytics-scope-pill-${isPersonal ? "personal" : "workspace"}`}
       label={isPersonal ? "Personal" : "Workspace"}
     />
@@ -152,9 +150,12 @@ function ScopePill({ scope }) {
 
 ScopePill.propTypes = { scope: PropTypes.string };
 
-function ByConnectorTable({ apps, onViewCallLogs }) {
+function ByConnectorTable({ apps, range, scope, onViewCallLogs }) {
   return (
-    <TableContainer sx={{ overflowX: "auto" }} data-testid="mcp-analytics-top-apps">
+    <TableContainer
+      sx={{ overflowX: "auto" }}
+      data-testid="mcp-analytics-top-apps"
+    >
       <Table size="small" sx={{ minWidth: 720 }}>
         <TableHead>
           <TableRow>
@@ -165,14 +166,18 @@ function ByConnectorTable({ apps, onViewCallLogs }) {
             <TableCell align="right">p50</TableCell>
             <TableCell align="right">Guardrail blocks</TableCell>
             <TableCell align="right">Errors</TableCell>
-            <TableCell align="right">Call Logs</TableCell>
+            <TableCell align="right">Call logs</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
           {apps.length === 0 ? (
             <TableRow>
               <TableCell colSpan={8}>
-                <Typography typography="s2" color="text.secondary" sx={{ py: 2 }}>
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ py: 2 }}
+                >
                   No connector calls in this range and scope.
                 </Typography>
               </TableCell>
@@ -181,18 +186,34 @@ function ByConnectorTable({ apps, onViewCallLogs }) {
             apps.map((app) => {
               const id = app.connector_id || app.id;
               const name = app.name || app.connector_name || id;
-              const href = buildMcpCallLogsHref({ connectorId: id });
+              const target = { connectorId: id, range, scope };
+              const href = buildMcpCallLogsHref(target);
               return (
-                <TableRow key={id} hover data-testid={`mcp-analytics-app-row-${id}`}>
+                <TableRow
+                  key={id}
+                  hover
+                  data-testid={`mcp-analytics-app-row-${id}`}
+                >
                   <TableCell>
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, minWidth: 0 }}>
+                    <Box
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 1.25,
+                        minWidth: 0,
+                      }}
+                    >
                       <AppLogo app={{ id, name }} size={24} />
                       <Box sx={{ minWidth: 0 }}>
-                        <Typography typography="s2" fontWeight={600} noWrap>
+                        <Typography typography="s2" noWrap>
                           {name}
                         </Typography>
                         {app.top_tool && (
-                          <Typography typography="s3" color="text.secondary" noWrap>
+                          <Typography
+                            typography="s3"
+                            color="text.secondary"
+                            noWrap
+                          >
                             {app.top_tool}
                           </Typography>
                         )}
@@ -209,8 +230,13 @@ function ByConnectorTable({ apps, onViewCallLogs }) {
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                       <LinearProgress
                         variant="determinate"
-                        value={Math.min(100, Math.max(0, Number(app.success_rate) || 0))}
-                        color={Number(app.success_rate) >= 99 ? "success" : "warning"}
+                        value={Math.min(
+                          100,
+                          Math.max(0, Number(app.success_rate) || 0),
+                        )}
+                        color={
+                          Number(app.success_rate) >= 99 ? "success" : "warning"
+                        }
                         sx={{ flex: 1, height: 6, borderRadius: 99 }}
                       />
                       <Typography typography="s3" sx={NUM}>
@@ -228,21 +254,18 @@ function ByConnectorTable({ apps, onViewCallLogs }) {
                     {Number(app.errors || 0).toLocaleString()}
                   </TableCell>
                   <TableCell align="right">
-                    <Button
-                      size="small"
-                      variant="text"
-                      component={RouterLink}
-                      href={href}
+                    <PageLink
+                      to={href}
                       onClick={(event) => {
                         if (onViewCallLogs) {
                           event.preventDefault();
-                          onViewCallLogs({ connectorId: id });
+                          onViewCallLogs(target);
                         }
                       }}
                       data-testid={`mcp-analytics-view-logs-connector-${id}`}
                     >
-                      View Call Logs
-                    </Button>
+                      View call logs
+                    </PageLink>
                   </TableCell>
                 </TableRow>
               );
@@ -256,32 +279,48 @@ function ByConnectorTable({ apps, onViewCallLogs }) {
 
 ByConnectorTable.propTypes = {
   apps: PropTypes.arrayOf(PropTypes.object).isRequired,
+  range: PropTypes.string,
+  scope: PropTypes.string,
   onViewCallLogs: PropTypes.func,
 };
 
-function ActorAttributionTable({ rows, kind, connectorId, onViewCallLogs }) {
-  const labelHeader = kind === "user" ? "User" : "API Key";
+function ActorAttributionTable({
+  rows,
+  kind,
+  connectorId,
+  range,
+  scope,
+  onViewCallLogs,
+}) {
+  const labelHeader = kind === "user" ? "User" : "API key";
 
   return (
-    <TableContainer sx={{ overflowX: "auto" }} data-testid={`mcp-analytics-table-${kind}`}>
+    <TableContainer
+      sx={{ overflowX: "auto" }}
+      data-testid={`mcp-analytics-table-${kind}`}
+    >
       <Table size="small" sx={{ minWidth: 720 }}>
         <TableHead>
           <TableRow>
             <TableCell>{labelHeader}</TableCell>
             <TableCell align="right">Calls</TableCell>
-            <TableCell align="right">Success Rate</TableCell>
+            <TableCell align="right">Success rate</TableCell>
             <TableCell align="right">Errors</TableCell>
-            <TableCell align="right">Guardrail Blocks</TableCell>
-            <TableCell>Top Connector / Tool</TableCell>
-            <TableCell>Last Called</TableCell>
-            <TableCell align="right">Call Logs</TableCell>
+            <TableCell align="right">Guardrail blocks</TableCell>
+            <TableCell>Top connector / tool</TableCell>
+            <TableCell>Last called</TableCell>
+            <TableCell align="right">Call logs</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
           {rows.length === 0 ? (
             <TableRow>
               <TableCell colSpan={8}>
-                <Typography typography="s2" color="text.secondary" sx={{ py: 2 }}>
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ py: 2 }}
+                >
                   No attributed calls in this window.
                 </Typography>
               </TableCell>
@@ -294,8 +333,17 @@ function ActorAttributionTable({ rows, kind, connectorId, onViewCallLogs }) {
                   : row.api_key_id || row.id || String(idx);
               const primaryLabel =
                 kind === "user"
-                  ? row.display_name || row.user_label || row.email || row.user_email || row.user_id || "Unknown user"
-                  : row.key_name || row.api_key_name || row.key_label || row.api_key_id || "Unknown key";
+                  ? row.display_name ||
+                    row.user_label ||
+                    row.email ||
+                    row.user_email ||
+                    row.user_id ||
+                    "Unknown user"
+                  : row.key_name ||
+                    row.api_key_name ||
+                    row.key_label ||
+                    row.api_key_id ||
+                    "Unknown key";
               const userEmail = row.email || row.user_email;
               const secondaryLabel =
                 kind === "user"
@@ -307,7 +355,10 @@ function ActorAttributionTable({ rows, kind, connectorId, onViewCallLogs }) {
               const filterTarget = {
                 connectorId: connectorId || row.top_connector_id || undefined,
                 userId: kind === "user" ? row.user_id || row.id : undefined,
-                apiKeyId: kind === "api_key" ? row.api_key_id || row.id : undefined,
+                apiKeyId:
+                  kind === "api_key" ? row.api_key_id || row.id : undefined,
+                range,
+                scope,
               };
               const href = buildMcpCallLogsHref(filterTarget);
 
@@ -319,11 +370,15 @@ function ActorAttributionTable({ rows, kind, connectorId, onViewCallLogs }) {
                 >
                   <TableCell>
                     <Box sx={{ minWidth: 0 }}>
-                      <Typography typography="s2" fontWeight={600} noWrap>
+                      <Typography typography="s2" noWrap>
                         {primaryLabel}
                       </Typography>
                       {secondaryLabel && (
-                        <Typography typography="s3" color="text.secondary" noWrap>
+                        <Typography
+                          typography="s3"
+                          color="text.secondary"
+                          noWrap
+                        >
                           {secondaryLabel}
                         </Typography>
                       )}
@@ -336,7 +391,9 @@ function ActorAttributionTable({ rows, kind, connectorId, onViewCallLogs }) {
                     {Number(row.success_rate ?? 0).toFixed(1)}%
                   </TableCell>
                   <TableCell align="right" sx={NUM}>
-                    {Number(row.errors ?? row.error_count ?? 0).toLocaleString()}
+                    {Number(
+                      row.errors ?? row.error_count ?? 0,
+                    ).toLocaleString()}
                   </TableCell>
                   <TableCell align="right" sx={NUM}>
                     {Number(row.guardrail_blocks ?? 0).toLocaleString()}
@@ -354,11 +411,8 @@ function ActorAttributionTable({ rows, kind, connectorId, onViewCallLogs }) {
                     </Typography>
                   </TableCell>
                   <TableCell align="right">
-                    <Button
-                      size="small"
-                      variant="text"
-                      component={RouterLink}
-                      href={href}
+                    <PageLink
+                      to={href}
                       onClick={(event) => {
                         if (onViewCallLogs) {
                           event.preventDefault();
@@ -367,8 +421,8 @@ function ActorAttributionTable({ rows, kind, connectorId, onViewCallLogs }) {
                       }}
                       data-testid={`mcp-analytics-view-logs-${kind}-${id}`}
                     >
-                      View Call Logs
-                    </Button>
+                      View call logs
+                    </PageLink>
                   </TableCell>
                 </TableRow>
               );
@@ -384,29 +438,38 @@ ActorAttributionTable.propTypes = {
   rows: PropTypes.arrayOf(PropTypes.object).isRequired,
   kind: PropTypes.oneOf(["user", "api_key"]).isRequired,
   connectorId: PropTypes.string,
+  range: PropTypes.string,
+  scope: PropTypes.string,
   onViewCallLogs: PropTypes.func,
 };
 
-function RecentCallsTable({ calls, onViewCallLogs }) {
+function RecentCallsTable({ calls, range, scope, onViewCallLogs }) {
   return (
-    <TableContainer sx={{ overflowX: "auto" }} data-testid="mcp-analytics-table-recent">
+    <TableContainer
+      sx={{ overflowX: "auto" }}
+      data-testid="mcp-analytics-table-recent"
+    >
       <Table size="small" sx={{ minWidth: 720 }}>
         <TableHead>
           <TableRow>
             <TableCell>Time</TableCell>
             <TableCell>Connector</TableCell>
             <TableCell>Tool</TableCell>
-            <TableCell>User / Key</TableCell>
+            <TableCell>User / key</TableCell>
             <TableCell>Outcome</TableCell>
             <TableCell align="right">Latency</TableCell>
-            <TableCell align="right">Call Logs</TableCell>
+            <TableCell align="right">Call logs</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
           {calls.length === 0 ? (
             <TableRow>
               <TableCell colSpan={7}>
-                <Typography typography="s2" color="text.secondary" sx={{ py: 2 }}>
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ py: 2 }}
+                >
                   No recent tool calls in this window.
                 </Typography>
               </TableCell>
@@ -419,6 +482,8 @@ function RecentCallsTable({ calls, onViewCallLogs }) {
               const target = {
                 connectorId: call.connector_id || call.server_id || undefined,
                 callId: call.id || undefined,
+                range,
+                scope,
               };
               const href = buildMcpCallLogsHref(target);
               return (
@@ -429,12 +494,17 @@ function RecentCallsTable({ calls, onViewCallLogs }) {
                 >
                   <TableCell sx={NUM}>
                     <Typography typography="s3" color="text.secondary" noWrap>
-                      {formatTimestamp(call.called_at || call.created_at || call.timestamp)}
+                      {formatTimestamp(
+                        call.called_at || call.created_at || call.timestamp,
+                      )}
                     </Typography>
                   </TableCell>
                   <TableCell>
-                    <Typography typography="s2" fontWeight={600} noWrap>
-                      {call.connector_name || call.connector_id || call.server_id || "—"}
+                    <Typography typography="s2" noWrap>
+                      {call.connector_name ||
+                        call.connector_id ||
+                        call.server_id ||
+                        "—"}
                     </Typography>
                   </TableCell>
                   <TableCell>
@@ -453,22 +523,24 @@ function RecentCallsTable({ calls, onViewCallLogs }) {
                     </Typography>
                   </TableCell>
                   <TableCell>
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      color={isOk ? "success" : "error"}
-                      label={callStatus}
+                    <GatewayStatusChip
+                      tone={isOk ? "healthy" : "error"}
+                      label={
+                        isOk
+                          ? "Success"
+                          : callStatus.charAt(0).toUpperCase() +
+                            callStatus.slice(1).replace(/_/g, " ")
+                      }
                     />
                   </TableCell>
                   <TableCell align="right" sx={NUM}>
-                    {call.latency_ms != null ? `${Math.round(Number(call.latency_ms))} ms` : "—"}
+                    {call.latency_ms != null
+                      ? `${Math.round(Number(call.latency_ms))} ms`
+                      : "—"}
                   </TableCell>
                   <TableCell align="right">
-                    <Button
-                      size="small"
-                      variant="text"
-                      component={RouterLink}
-                      href={href}
+                    <PageLink
+                      to={href}
                       onClick={(event) => {
                         if (onViewCallLogs) {
                           event.preventDefault();
@@ -477,8 +549,8 @@ function RecentCallsTable({ calls, onViewCallLogs }) {
                       }}
                       data-testid={`mcp-analytics-recent-view-${id}`}
                     >
-                      View Call Logs
-                    </Button>
+                      View call logs
+                    </PageLink>
                   </TableCell>
                 </TableRow>
               );
@@ -492,6 +564,8 @@ function RecentCallsTable({ calls, onViewCallLogs }) {
 
 RecentCallsTable.propTypes = {
   calls: PropTypes.arrayOf(PropTypes.object).isRequired,
+  range: PropTypes.string,
+  scope: PropTypes.string,
   onViewCallLogs: PropTypes.func,
 };
 
@@ -502,9 +576,78 @@ export default function McpAnalyticsDashboard({
   onViewCallLogs,
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [range, setRange] = useState("7d");
-  const [scope, setScope] = useState("all");
-  const [subTab, setSubTab] = useState("connector");
+  const validRangeIds = useMemo(
+    () => new Set(MCP_ANALYTICS_RANGES.map((r) => r.id)),
+    [],
+  );
+  const validScopeIds = useMemo(
+    () => new Set(MCP_ANALYTICS_SCOPES.map((s) => s.id)),
+    [],
+  );
+  const validBreakdowns = useMemo(
+    () => new Set(["connector", "user", "api_key", "recent"]),
+    [],
+  );
+
+  const readRange = (sp) => {
+    const v = sp.get("range");
+    return v && validRangeIds.has(v) ? v : "7d";
+  };
+  const readScope = (sp) => {
+    const v = sp.get("scope");
+    return v && validScopeIds.has(v) ? v : "all";
+  };
+  const readBreakdown = (sp) => {
+    const v = sp.get("breakdown");
+    return v && validBreakdowns.has(v) ? v : "connector";
+  };
+
+  const [range, setRangeState] = useState(() => readRange(searchParams));
+  const [scope, setScopeState] = useState(() => readScope(searchParams));
+  const [subTab, setSubTabState] = useState(() => readBreakdown(searchParams));
+
+  const setRange = (nextRange) => {
+    const resolved = validRangeIds.has(nextRange) ? nextRange : "7d";
+    setRangeState(resolved);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (resolved && resolved !== "7d") next.set("range", resolved);
+        else next.delete("range");
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const setScope = (nextScope) => {
+    const resolved = validScopeIds.has(nextScope) ? nextScope : "all";
+    setScopeState(resolved);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (resolved && resolved !== "all") next.set("scope", resolved);
+        else next.delete("scope");
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const setSubTab = (nextTab) => {
+    const resolved = validBreakdowns.has(nextTab) ? nextTab : "connector";
+    setSubTabState(resolved);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (resolved && resolved !== "connector")
+          next.set("breakdown", resolved);
+        else next.delete("breakdown");
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   const connectorId =
     connectorIdProp !== undefined
@@ -569,7 +712,13 @@ export default function McpAnalyticsDashboard({
         justifyContent="space-between"
         spacing={1.25}
       >
-        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
+        >
           <SegmentedPills
             ariaLabel="Analytics time range"
             testIdPrefix="mcp-analytics-range"
@@ -596,7 +745,7 @@ export default function McpAnalyticsDashboard({
             }}
             sx={{ minWidth: 190 }}
           >
-            <MenuItem value="">All Connectors</MenuItem>
+            <MenuItem value="">All connectors</MenuItem>
             {connectorOptions.map((opt) => (
               <MenuItem key={opt.id} value={opt.id}>
                 {opt.name}
@@ -605,11 +754,17 @@ export default function McpAnalyticsDashboard({
           </TextField>
         </Stack>
 
-        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
+        >
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
             disabled={isFetching}
             onClick={() => refetch()}
             data-testid="mcp-analytics-refresh-btn"
@@ -620,17 +775,24 @@ export default function McpAnalyticsDashboard({
             size="small"
             variant="outlined"
             component={RouterLink}
-            href={buildMcpCallLogsHref({ connectorId: connectorId || undefined })}
+            href={buildMcpCallLogsHref({
+              connectorId: connectorId || undefined,
+              range,
+              scope,
+            })}
             onClick={(event) => {
               if (onViewCallLogs) {
                 event.preventDefault();
-                onViewCallLogs({ connectorId: connectorId || undefined });
+                onViewCallLogs({
+                  connectorId: connectorId || undefined,
+                  range,
+                  scope,
+                });
               }
             }}
-            endIcon={<Iconify icon="solar:arrow-right-linear" width={15} />}
             data-testid="mcp-analytics-open-call-log-btn"
           >
-            Open Call Log
+            Open call log
           </Button>
         </Stack>
       </Stack>
@@ -641,6 +803,7 @@ export default function McpAnalyticsDashboard({
           data-testid="mcp-analytics-error"
           action={
             <Button
+              variant="outlined"
               size="small"
               color="inherit"
               onClick={() => refetch()}
@@ -650,7 +813,8 @@ export default function McpAnalyticsDashboard({
             </Button>
           }
         >
-          MCP analytics could not be loaded. Check your gateway connection and try again.
+          MCP analytics could not be loaded. Check your gateway connection and
+          try again.
         </Alert>
       )}
 
@@ -671,35 +835,20 @@ export default function McpAnalyticsDashboard({
           )}
 
           {isEmpty ? (
-            <Box
-              data-testid="mcp-analytics-empty"
-              sx={{
-                p: 4,
-                textAlign: "center",
-                borderRadius: 1,
-                border: "1px dashed",
-                borderColor: "divider",
-                bgcolor: "background.paper",
-              }}
-            >
-              <Typography typography="m3" fontWeight={600} sx={{ mb: 0.5 }}>
-                No MCP tool calls in this window
-              </Typography>
-              <Typography typography="s2" color="text.secondary" sx={{ mb: 1.5 }}>
-                {connectorId
-                  ? "No tool calls have been recorded for this connector in the selected range."
-                  : "Tool calls routed through your connected apps and MCP servers will appear here with per-user and per-API-key attribution."}
-              </Typography>
-              {connectorId && (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => handleConnectorChange("")}
-                  data-testid="mcp-analytics-clear-connector-btn"
-                >
-                  Show all connectors
-                </Button>
-              )}
+            <Box data-testid="mcp-analytics-empty">
+              <GatewayEmptyState
+                icon="mcp"
+                title="No MCP tool calls in this window"
+                description={
+                  connectorId
+                    ? "No tool calls have been recorded for this connector in the selected range."
+                    : "Tool calls routed through your connected apps and MCP servers will appear here with per-user and per-API-key attribution."
+                }
+                actionLabel={connectorId ? "Show all connectors" : undefined}
+                onAction={
+                  connectorId ? () => handleConnectorChange("") : undefined
+                }
+              />
             </Box>
           ) : (
             <Box
@@ -711,38 +860,40 @@ export default function McpAnalyticsDashboard({
                 overflow: "hidden",
               }}
             >
-              <Box sx={{ borderBottom: 1, borderColor: "divider", px: 1.5 }}>
-                <Tabs
+              <Box sx={{ px: 1.5 }}>
+                <CustomTabs
                   value={subTab}
                   onChange={(_, next) => setSubTab(next)}
                   data-testid="mcp-analytics-subtabs"
                 >
                   <Tab
                     value="connector"
-                    label={`By Connector (${data.apps?.length ?? 0})`}
+                    label={`By connector (${data.apps?.length ?? 0})`}
                     data-testid="mcp-analytics-subtab-connector"
                   />
                   <Tab
                     value="user"
-                    label={`By User (${data.by_user?.length ?? 0})`}
+                    label={`By user (${data.by_user?.length ?? 0})`}
                     data-testid="mcp-analytics-subtab-user"
                   />
                   <Tab
                     value="api_key"
-                    label={`By API Key (${data.by_api_key?.length ?? 0})`}
+                    label={`By API key (${data.by_api_key?.length ?? 0})`}
                     data-testid="mcp-analytics-subtab-api_key"
                   />
                   <Tab
                     value="recent"
-                    label={`Recent Calls (${data.recent_calls?.length ?? 0})`}
+                    label={`Recent calls (${data.recent_calls?.length ?? 0})`}
                     data-testid="mcp-analytics-subtab-recent"
                   />
-                </Tabs>
+                </CustomTabs>
               </Box>
 
               {subTab === "connector" && (
                 <ByConnectorTable
                   apps={data.apps || []}
+                  range={range}
+                  scope={scope}
                   onViewCallLogs={onViewCallLogs}
                 />
               )}
@@ -751,6 +902,8 @@ export default function McpAnalyticsDashboard({
                   kind="user"
                   rows={data.by_user || []}
                   connectorId={connectorId}
+                  range={range}
+                  scope={scope}
                   onViewCallLogs={onViewCallLogs}
                 />
               )}
@@ -759,12 +912,16 @@ export default function McpAnalyticsDashboard({
                   kind="api_key"
                   rows={data.by_api_key || []}
                   connectorId={connectorId}
+                  range={range}
+                  scope={scope}
                   onViewCallLogs={onViewCallLogs}
                 />
               )}
               {subTab === "recent" && (
                 <RecentCallsTable
                   calls={data.recent_calls || []}
+                  range={range}
+                  scope={scope}
                   onViewCallLogs={onViewCallLogs}
                 />
               )}

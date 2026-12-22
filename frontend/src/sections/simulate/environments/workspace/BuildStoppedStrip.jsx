@@ -234,6 +234,9 @@ export default function BuildStoppedStrip({
     allowRetry &&
     !newerOffer &&
     !needsNewBuild;
+  const answerVariant = showRetry ? "outlined" : "contained";
+  const startOverVariant = showCodeCallout ? "contained" : "outlined";
+  const retryVariant = showCodeCallout ? "outlined" : "contained";
 
   const metaParts = [
     step && !needsNewBuild
@@ -355,7 +358,7 @@ export default function BuildStoppedStrip({
                             ? "solar:check-circle-linear"
                             : "solar:copy-linear"
                         }
-                        width={13}
+                        width={12}
                       />
                     </IconButton>
                   </Tooltip>
@@ -412,7 +415,7 @@ export default function BuildStoppedStrip({
           {showAnswer && (
             <Button
               size="small"
-              variant={showRetry ? "outlined" : "contained"}
+              variant={answerVariant}
               color="primary"
               onClick={onAnswer}
               sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
@@ -441,7 +444,7 @@ export default function BuildStoppedStrip({
               <span>
                 <Button
                   size="small"
-                  variant={showCodeCallout ? "contained" : "outlined"}
+                  variant={startOverVariant}
                   color="primary"
                   disabled={!canEdit || retry.isPending}
                   onClick={() => handleRetry({ startOver: true })}
@@ -462,12 +465,12 @@ export default function BuildStoppedStrip({
                 <span>
                   <Button
                     size="small"
-                    variant={showCodeCallout ? "outlined" : "contained"}
+                    variant={retryVariant}
                     color="primary"
                     disabled={!canEdit || retry.isPending}
                     onClick={() => handleRetry()}
                     startIcon={
-                      <Iconify icon="solar:refresh-linear" width={14} />
+                      <Iconify icon="solar:refresh-linear" width={13} />
                     }
                     sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                   >
@@ -631,6 +634,8 @@ BuildStoppedStrip.propTypes = {
       code: PropTypes.string,
       cause: PropTypes.string,
       message: PropTypes.string,
+      person_message: PropTypes.string,
+      details: PropTypes.object,
     }),
   }),
   step: PropTypes.shape({

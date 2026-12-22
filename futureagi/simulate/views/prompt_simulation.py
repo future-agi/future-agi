@@ -7,6 +7,7 @@ that use prompts as the agent source instead of SDK-based agent definitions.
 
 import structlog
 from django.db import transaction
+from django.db.models import Max
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_yasg.utils import swagger_auto_schema
@@ -40,13 +41,16 @@ from simulate.services.eval_config_edit import (
     resolve_eval_groups,
     visible_eval_template_query,
 )
+from simulate.services.harness_provider import call_usage_response
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.views.run_test import (
     _bounded_run_test_list_read,
+    _default_workspace_id,
     _run_test_read_queryset,
     _run_test_response_data,
 )
+from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.base_viewset import limit_to_readable_workspace
@@ -115,18 +119,26 @@ class PromptSimulationListCreateView(APIView):
             page = query_data["page"]
 
             # Filter run tests by prompt_template and source_type='prompt'
-            run_tests = _run_test_read_queryset(
-                limit_to_readable_workspace(
-                    RunTest.objects.filter(
-                        prompt_template=prompt_template,
-                        source_type="prompt",
+            run_tests = (
+                _run_test_read_queryset(
+                    limit_to_readable_workspace(
+                        RunTest.objects.filter(
+                            run_test_workspace_filter(request),
+                            prompt_template=prompt_template,
+                            source_type="prompt",
+                            organization=user_organization,
+                            deleted=False,
+                        ),
+                        request,
                         organization=user_organization,
-                        deleted=False,
                     ),
-                    request,
-                    organization=user_organization,
+                    default_workspace_id=_default_workspace_id(
+                        request, user_organization
+                    ),
                 )
-            ).order_by("-created_at")
+                .annotate(last_run_at=Max("executions__created_at"))
+                .order_by("-created_at")
+            )
 
             # Filter by version if specified
             if version_id:
@@ -358,6 +370,8 @@ class PromptSimulationListCreateView(APIView):
                     _run_test_response_data(run_test), status=status.HTTP_201_CREATED
                 )
 
+        except Http404:
+            return self.gm.not_found("Prompt template or related resource not found")
         except Exception as e:
             logger.exception("Error creating prompt simulation", error=str(e))
             return self.gm.internal_server_error_response("Failed to create simulation")
@@ -406,6 +420,7 @@ class PromptSimulationDetailView(APIView):
                 _run_test_read_queryset(
                     limit_to_readable_workspace(
                         RunTest.objects.filter(
+                            run_test_workspace_filter(request),
                             prompt_template=prompt_template,
                             source_type="prompt",
                             organization=user_organization,
@@ -413,7 +428,10 @@ class PromptSimulationDetailView(APIView):
                         ),
                         request,
                         organization=user_organization,
-                    )
+                    ),
+                    default_workspace_id=_default_workspace_id(
+                        request, user_organization
+                    ),
                 ),
                 id=run_test_id,
             )
@@ -456,6 +474,7 @@ class PromptSimulationDetailView(APIView):
             # Get the run test
             run_test = get_object_or_404(
                 RunTest,
+                run_test_workspace_filter(request),
                 id=run_test_id,
                 prompt_template=prompt_template,
                 source_type="prompt",
@@ -539,6 +558,7 @@ class PromptSimulationDetailView(APIView):
             # Get the run test
             run_test = get_object_or_404(
                 RunTest,
+                run_test_workspace_filter(request),
                 id=run_test_id,
                 prompt_template=prompt_template,
                 source_type="prompt",
@@ -558,6 +578,8 @@ class PromptSimulationDetailView(APIView):
 
             return self.gm.success_response("Simulation run deleted successfully")
 
+        except Http404:
+            return self.gm.not_found("Simulation not found")
         except Exception as e:
             logger.exception("Error deleting prompt simulation", error=str(e))
             return self.gm.internal_server_error_response("Failed to delete simulation")
@@ -579,6 +601,7 @@ class ExecutePromptSimulationView(APIView):
         responses={
             200: ExecutePromptSimulationResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            402: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
@@ -609,6 +632,7 @@ class ExecutePromptSimulationView(APIView):
             # Get the run test
             run_test = get_object_or_404(
                 RunTest,
+                run_test_workspace_filter(request),
                 id=run_test_id,
                 prompt_template=prompt_template,
                 source_type="prompt",
@@ -670,6 +694,9 @@ class ExecutePromptSimulationView(APIView):
             gate_response = check_scenarios_incomplete(final_scenario_ids, run_test)
             if gate_response is not None:
                 return gate_response
+            refusal = call_usage_response(run_test)
+            if refusal is not None:
+                return refusal
 
             # Use the existing TestExecutor
             test_executor = TestExecutor()
@@ -703,6 +730,8 @@ class ExecutePromptSimulationView(APIView):
             else:
                 return self.gm.bad_request(result["error"])
 
+        except Http404:
+            return self.gm.not_found("Simulation not found")
         except Exception as e:
             logger.exception("Error executing prompt simulation", error=str(e))
             return self.gm.internal_server_error_response(

@@ -12,6 +12,8 @@ import {
 } from "../../components/frame";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useGatewayContext } from "../../context/useGatewayContext";
+import { useQuery } from "@tanstack/react-query";
+import axios, { endpoints } from "src/utils/axios";
 import { reachableGatewayUrl } from "../../utils/gatewayEndpoint";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { useApiKeys } from "../../keys/hooks/useApiKeys";
@@ -39,7 +41,7 @@ const WRAP = {
   wrapText: true,
   autoHeight: true,
   cellStyle: {
-    lineHeight: "20px",
+    lineHeight: "18px",
     paddingTop: 10,
     paddingBottom: 10,
     overflowWrap: "anywhere",
@@ -72,7 +74,7 @@ StatusCell.propTypes = {
 // set of the org's servers and tools to chosen keys (org config
 // mcp.virtual_servers, composed by the gateway). Rows open the editor.
 export default function VirtualServersTab({ gatewayId }) {
-  const { canEdit, disabledReason } = useGatewayAdmin();
+  const { canEdit } = useGatewayAdmin();
   const { gateway, hosted, deploymentModeConfirmed } = useGatewayContext();
   // The address this browser calls the gateway at, not an internal default
   // (utils/gatewayEndpoint.js); the drawer builds its endpoint on it too.
@@ -109,6 +111,31 @@ export default function VirtualServersTab({ gatewayId }) {
   const cards = useCardLayout();
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState(null); // { slug } or { slug: null }
+  const workspacesEndpoint = endpoints?.workspaces?.list;
+  const { data: workspaceGroups } = useQuery({
+    queryKey: ["gateway-virtual-server-workspace-groups"],
+    queryFn: async ({ signal }) => {
+      if (!workspacesEndpoint) return [];
+      try {
+        const res = await axios.get(workspacesEndpoint, { signal });
+        const list = res?.data?.result ?? res?.data?.results ?? res?.data ?? [];
+        return Array.isArray(list) ? list : [];
+      } catch {
+        return [];
+      }
+    },
+    enabled: Boolean(editing && workspacesEndpoint),
+    staleTime: 60_000,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+  const groupOptions = useMemo(
+    () =>
+      (Array.isArray(workspaceGroups) ? workspaceGroups : [])
+        .filter((ws) => ws && ws.id)
+        .map((ws) => ({ id: String(ws.id), name: ws.name || String(ws.id) })),
+    [workspaceGroups],
+  );
 
   const mcp = config?.mcp;
   // The same verdict as the page's chip and banner, so a row never reads
@@ -247,6 +274,7 @@ export default function VirtualServersTab({ gatewayId }) {
   if (isError) {
     body = (
       <GatewayEmptyState
+        variant="error"
         icon="monitoring"
         title="Virtual servers could not be loaded"
         description="The organization's gateway config did not load. Try again."
@@ -320,9 +348,6 @@ export default function VirtualServersTab({ gatewayId }) {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-      {!canEdit && (
-        <Typography color="text.secondary">{disabledReason}</Typography>
-      )}
       {!empty && (
         <GatewayFilterBar
           search={search}
@@ -364,6 +389,7 @@ export default function VirtualServersTab({ gatewayId }) {
         tools={tools || []}
         inventory={inventory}
         keys={keys || []}
+        groups={groupOptions}
         takenSlugs={rows.map((row) => row.slug)}
       />
     </Box>

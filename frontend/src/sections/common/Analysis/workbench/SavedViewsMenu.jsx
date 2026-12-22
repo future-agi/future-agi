@@ -168,7 +168,7 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
         <Button
           size="small"
           variant="outlined"
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{
             flex: 1,
@@ -224,16 +224,15 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
               setAnchor(null);
               onApply(v.config?.display ?? {}, v.name);
             }}
-            sx={{ gap: 1 }}
           >
-            <ListItemIcon sx={{ minWidth: "24px !important" }}>
+            <ListItemIcon>
               <Iconify
                 icon={
                   v.visibility === "project"
                     ? "solar:users-group-rounded-linear"
                     : "solar:lock-linear"
                 }
-                width={16}
+                width={14}
               />
             </ListItemIcon>
             <ListItemText
@@ -248,9 +247,9 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
                 e.stopPropagation();
                 setItemMenu({ anchor: e.currentTarget, view: v });
               }}
-              sx={{ p: 0.25 }}
+              sx={{ p: 0.25, ml: 1 }}
             >
-              <Iconify icon="solar:menu-dots-linear" width={16} />
+              <Iconify icon="solar:menu-dots-linear" width={14} />
             </IconButton>
           </MenuItem>
         ))}

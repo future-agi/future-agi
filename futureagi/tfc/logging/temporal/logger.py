@@ -29,6 +29,7 @@ import structlog
 import temporalio.activity
 import temporalio.workflow
 
+from ..credential_scrub import scrub_credentials_processor
 from ..processors import (
     add_otel_context,
     add_pid_and_tid,
@@ -109,6 +110,7 @@ def configure_temporal_logging():
         scrub_ws_arguments,
         scrub_ws_event,
         drop_user_email,
+        scrub_credentials_processor,
         redact_clickhouse_query_sql,
     ]
 

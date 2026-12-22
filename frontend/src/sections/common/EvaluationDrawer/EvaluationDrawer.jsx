@@ -21,6 +21,7 @@ import React, {
 import SvgColor from "../../../components/svg-color";
 import { LoadingButton } from "@mui/lab";
 import EvaluationsSelectionGrid from "./EvaluationsSelectionGrid";
+import { buildRunConfig } from "./buildRunConfig";
 import { useEvalsList, getUserEvalListKey } from "./getEvalsList";
 import SavedEvalsList from "./SavedEvalsList";
 import ApplyEvalGroupButton from "src/sections/common/EvalHandoffs/ApplyEvalGroupDialog";
@@ -55,6 +56,7 @@ import juryBindingPayload from "src/sections/evals/jury/juryBindingPayload";
 import { EvalPickerDrawer } from "src/sections/common/EvalPicker";
 import { buildBindingSavePayload } from "src/sections/common/EvalPicker/bindingSavePayload";
 import { getDecisionRunConfigOverrides } from "src/sections/common/EvalPicker/serializeEvalConfig";
+import { readInstanceDescription } from "src/sections/develop-detail/Common/EvaluationConfigure/instanceDescription";
 import { useRunEvaluationStore } from "src/sections/develop-detail/states";
 import { useRescore } from "src/sections/common/Runs/useRescore";
 import { joinAnd } from "src/sections/common/Runs/rescoreWords";
@@ -179,6 +181,7 @@ const EvaluationDrawerChild = ({
         // The column-menu path matches via user_eval_id/userEvalId, so
         // evalItem.id may not be the user-eval id — normalize here.
         userEvalId: evalItem.user_eval_id ?? evalItem.userEvalId ?? evalItem.id,
+        instance_description: readInstanceDescription(evalItem),
         pinned_version_id:
           evalItem.pinned_version_id ?? evalItem.pinnedVersionId ?? null,
       });
@@ -460,7 +463,7 @@ const EvaluationDrawerChild = ({
                 {experimentList ? (
                   <Typography
                     component="h2"
-                    fontSize={16}
+                    fontSize={14}
                     fontWeight={600}
                     id={listTitleId}
                     sx={{ minWidth: 0, m: 0, overflowWrap: "anywhere" }}
@@ -468,7 +471,7 @@ const EvaluationDrawerChild = ({
                     All evaluations
                   </Typography>
                 ) : (
-                  <Typography fontSize={16} fontWeight={600}>
+                  <Typography fontSize={14} fontWeight={600}>
                     All evaluations
                   </Typography>
                 )}
@@ -566,11 +569,11 @@ const EvaluationDrawerChild = ({
                       : { width: "100%", height: "calc(100% - 50px)" }
                   }
                 >
-                  <Typography fontSize={16} fontWeight="600">
+                  <Typography fontSize={14} fontWeight="600">
                     No evaluations added
                   </Typography>
                   <Typography
-                    fontSize={12}
+                    fontSize={11}
                     color={theme.palette.text.disabled}
                     mb={theme.spacing(2)}
                   >
@@ -583,7 +586,7 @@ const EvaluationDrawerChild = ({
                     onClick={() => setVisibleSection("config")}
                     startIcon={
                       <SvgColor
-                        width={16}
+                        width={14}
                         src="/assets/icons/action_buttons/ic_add.svg"
                         sx={{
                           color: "inherit",
@@ -660,6 +663,89 @@ const EvaluationDrawerChild = ({
                           err?.response?.data?.result || "Failed to delete",
                           { variant: "error" },
                         );
+                      }
+                    }}
+                    onBulkDeleteEvalClick={async (evalItems) => {
+                      const evalIds = evalItems
+                        .map((item) => item?.id)
+                        .filter(Boolean);
+                      if (evalIds.length === 0) {
+                        return { deletedIds: [], failed: [] };
+                      }
+                      const nameById = new Map(
+                        evalItems.map((item) => [item.id, item.name || item.id]),
+                      );
+                      try {
+                        const response =
+                          module === "workbench"
+                            ? await axios.post(
+                                endpoints.develop.runPrompt.bulkDeleteEvalConfigs(
+                                  id,
+                                ),
+                                { eval_ids: evalIds },
+                              )
+                            : await axios.post(
+                                endpoints.develop.eval.bulkDeleteEvals(id),
+                                {
+                                  eval_ids: evalIds,
+                                  delete_column: true,
+                                  ...(module === "experiment" && experimentId
+                                    ? { experiment_id: experimentId }
+                                    : {}),
+                                },
+                              );
+                        const result = response?.data?.result || {};
+                        const deletedIds = Array.isArray(result.deleted_ids)
+                          ? result.deleted_ids
+                          : evalIds;
+                        const failed = Array.isArray(result.failed)
+                          ? result.failed
+                          : [];
+
+                        if (deletedIds.length > 0) {
+                          invalidateEvalCaches();
+                          refreshGrid?.(null, true);
+                        }
+
+                        if (failed.length === 0) {
+                          enqueueSnackbar(
+                            `${deletedIds.length} evaluation${
+                              deletedIds.length === 1 ? "" : "s"
+                            } deleted`,
+                            { variant: "success" },
+                          );
+                        } else {
+                          const failedLabels = failed.map(
+                            (f) => nameById.get(f?.id) || f?.id || "unknown",
+                          );
+                          if (deletedIds.length > 0) {
+                            enqueueSnackbar(
+                              `Deleted ${deletedIds.length} evaluation${
+                                deletedIds.length === 1 ? "" : "s"
+                              }; failed to delete: ${failedLabels.join(", ")}`,
+                              { variant: "warning" },
+                            );
+                          } else {
+                            enqueueSnackbar(
+                              `Failed to delete: ${failedLabels.join(", ")}`,
+                              { variant: "error" },
+                            );
+                          }
+                        }
+
+                        return { deletedIds, failed };
+                      } catch (err) {
+                        const msg =
+                          err?.response?.data?.result ||
+                          "Failed to delete evaluations";
+                        enqueueSnackbar(msg, { variant: "error" });
+                        return {
+                          deletedIds: [],
+                          failed: evalIds.map((eid) => ({
+                            id: eid,
+                            error: msg,
+                          })),
+                        };
                       }
                     }}
                     onRunEvalsClick={rescoreShown ? rescoreEvals : undefined}
@@ -829,44 +915,15 @@ const EvaluationDrawerChild = ({
           // should be forwarded so eval_runner can apply it at run time.
           const isComposite = evalConfig.templateType === "composite";
 
-          const runConfig = isComposite
-            ? {}
-            : getDecisionRunConfigOverrides(evalConfig);
-          if (!isComposite) {
-            // Single-eval runtime overrides. Composite children each
-            // carry their own model/mode/tools — none of this applies
-            // at the composite binding level.
-            if (evalConfig.model) runConfig.model = evalConfig.model;
-            if (evalConfig.agent_mode)
-              runConfig.agent_mode = evalConfig.agent_mode;
-            if (evalConfig.check_internet !== undefined)
-              runConfig.check_internet = !!evalConfig.check_internet;
-            if (evalConfig.summary) runConfig.summary = evalConfig.summary;
-            if (evalConfig.knowledge_base_id)
-              runConfig.knowledge_base_id = evalConfig.knowledge_base_id;
-            if (evalConfig.knowledge_bases)
-              runConfig.knowledge_bases = evalConfig.knowledge_bases;
-            if (evalConfig.tools) runConfig.tools = evalConfig.tools;
-            if (evalConfig.pass_threshold !== undefined)
-              runConfig.pass_threshold = evalConfig.pass_threshold;
-            if (
-              evalConfig.choice_scores &&
-              Object.keys(evalConfig.choice_scores).length
-            )
-              runConfig.choice_scores = evalConfig.choice_scores;
-            if (evalConfig.multi_choice !== undefined)
-              runConfig.multi_choice = !!evalConfig.multi_choice;
-          }
-          // Data injection applies to both single and composite — the
-          // backend resolves it at row-evaluation time.
-          if (evalConfig.data_injection)
-            runConfig.data_injection = evalConfig.data_injection;
-          // Error localizer toggle was previously dropped between
-          // EvalPickerConfigFull and the backend. It now flows through
-          // for both single and composite bindings.
-          if (evalConfig.error_localizer_enabled !== undefined)
-            runConfig.error_localizer_enabled =
-              !!evalConfig.error_localizer_enabled;
+          // Key whitelist extracted to buildRunConfig.js so it stays
+          // unit-tested — anything not forwarded there is silently dropped
+          // before the API call.
+          // Decision models seed their typed overrides first (empty for any
+          // other model); composites carry none at the binding level.
+          const runConfig = buildRunConfig(evalConfig, {
+            isComposite,
+            base: isComposite ? {} : getDecisionRunConfigOverrides(evalConfig),
+          });
 
           // Code-eval static params (function_params_schema values).
           // `EvalPickerConfigFull.handleSave` hands them back on
@@ -882,6 +939,109 @@ const EvaluationDrawerChild = ({
           // shape than the dataset/task/experiment endpoints.
           let payload;
           if ((module || "dataset") === "workbench") {
+            // Version creation — same as experiment wizard.
+            // The picker resolves "latest" to a concrete version id in
+            // pinned_version_id; never send the alias itself as a pin.
+            let resolvedVersionId =
+              evalConfig.pinned_version_id ||
+              (evalConfig.versionId && evalConfig.versionId !== "latest"
+                ? evalConfig.versionId
+                : null);
+            // A selected version's edits are already saved (or left out) by
+            // the picker's pinned-edit prompt; only unpinned edits create a
+            // version here.
+            if (
+              evalConfig.isDirty &&
+              evalConfig.templateId &&
+              !evalConfig.pinned_version_id
+            ) {
+              try {
+                if (isComposite) {
+                  const patchPayload = {};
+                  if (evalConfig.composite_weight_overrides) {
+                    const weights = {};
+                    for (const [childId, w] of Object.entries(
+                      evalConfig.composite_weight_overrides,
+                    )) {
+                      if (w != null) weights[childId] = w;
+                    }
+                    if (Object.keys(weights).length)
+                      patchPayload.child_weights = weights;
+                  }
+                  await axios.patch(
+                    endpoints.develop.eval.getCompositeDetail(
+                      evalConfig.templateId,
+                    ),
+                    patchPayload,
+                  );
+                  const { data: versionsData } = await axios.get(
+                    endpoints.develop.eval.getEvalVersions(
+                      evalConfig.templateId,
+                    ),
+                  );
+                  const latest = versionsData?.result?.versions?.[0];
+                  if (latest?.id) resolvedVersionId = latest.id;
+                } else {
+                  const isCodeEval = evalConfig.evalType === "code";
+                  const updatePayload = Object.fromEntries(
+                    Object.entries({
+                      instructions: isCodeEval
+                        ? undefined
+                        : evalConfig.instructions,
+                      code: isCodeEval ? evalConfig.instructions : undefined,
+                      code_language: isCodeEval
+                        ? evalConfig.codeLanguage || "python"
+                        : undefined,
+                      model: evalConfig.model,
+                      pass_threshold: evalConfig.pass_threshold,
+                      choice_scores: evalConfig.choice_scores,
+                      multi_choice: evalConfig.multi_choice,
+                      messages: evalConfig.messages,
+                      mode: evalConfig.agent_mode,
+                      check_internet: evalConfig.check_internet,
+                      summary: evalConfig.summary,
+                      tools: evalConfig.tools,
+                      knowledge_bases: evalConfig.knowledge_bases,
+                      data_injection: evalConfig.data_injection,
+                      error_localizer_enabled:
+                        evalConfig.error_localizer_enabled,
+                    }).filter(([, v]) => v !== undefined),
+                  );
+                  await axios.put(
+                    endpoints.develop.eval.updateEvalTemplate(
+                      evalConfig.templateId,
+                    ),
+                    updatePayload,
+                  );
+                  const { data: versionData } = await axios.post(
+                    endpoints.develop.eval.createEvalVersion(
+                      evalConfig.templateId,
+                    ),
+                    {},
+                  );
+                  if (versionData?.result?.id)
+                    resolvedVersionId = versionData.result.id;
+                }
+                queryClient.invalidateQueries({
+                  queryKey: ["evals", "versions", evalConfig.templateId],
+                });
+                queryClient.invalidateQueries({
+                  queryKey: ["evals", "composite", evalConfig.templateId],
+                });
+              } catch (versionError) {
+                // Don't silently pin the previously selected version: the
+                // user's edits would be dropped without notice. Surface the
+                // failure and abort so the picker stays open.
+                enqueueSnackbar(
+                  getSafeActionErrorMessage(
+                    versionError,
+                    "Failed to save a new eval version",
+                  ),
+                  { variant: "error" },
+                );
+                throw versionError;
+              }
+            }
             payload = {
               id: evalConfig.templateId,
               name: evalConfig.name,
@@ -896,6 +1056,9 @@ const EvaluationDrawerChild = ({
               error_localizer: runConfig.error_localizer_enabled || false,
               is_run: true,
               version_to_run: workbenchVersions || [],
+              ...(resolvedVersionId
+                ? { pinned_version_id: resolvedVersionId }
+                : {}),
             };
           } else {
             payload = {
@@ -916,6 +1079,12 @@ const EvaluationDrawerChild = ({
           // hook(F68): retain the selected jury version in the binding contract.
           if (effectiveModule === "workbench")
             juryBindingPayload(payload, evalConfig);
+          // An experiment's add-eval takes no version pin and refuses unknown
+          // fields: a new experiment binding runs its template's current
+          // version, as the classic picker already sends it
+          // (src/launch/experimentExecutionPin.js). Edits keep their pin.
+          if (effectiveModule === "experiment" && !evalConfig?.userEvalId)
+            delete payload.pinned_version_id;
           if (
             evalConfig?.userEvalId &&
             (effectiveModule === "dataset" ||
@@ -1055,6 +1224,11 @@ const EvaluationDrawerChild = ({
           const addedName = payload.name;
           await handleRun(payload, () => {
             requestAutoSelect(addedName);
+            if (evalConfig.templateId) {
+              queryClient.invalidateQueries({
+                queryKey: ["evals", "versions", evalConfig.templateId],
+              });
+            }
             setVisibleSection("list");
           });
         }}

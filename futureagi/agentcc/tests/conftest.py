@@ -32,6 +32,16 @@ def _allow_gateway_ee_features_in_agentcc_tests(monkeypatch):
     monkeypatch.setattr(guardrail_policy, "check_ee_feature", _check)
 
 
+@pytest.fixture(autouse=True)
+def _email_alert_worker_is_serving(monkeypatch):
+    """Listing email alerts asks Temporal whether a worker sends them; answer
+    yes so API tests do not wait on a Temporal server. The worker status tests
+    patch it themselves."""
+    monkeypatch.setattr(
+        "agentcc.views.email_alert.alert_email_worker_available", lambda: True
+    )
+
+
 @pytest.fixture
 def empty_metadata_properties():
     """Keep config-only unit tests independent of the stored metadata schema."""

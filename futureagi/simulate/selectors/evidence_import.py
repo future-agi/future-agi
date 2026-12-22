@@ -35,7 +35,7 @@ from simulate.pydantic_schemas.evidence_import import (
     StoredTurn,
 )
 from simulate.selectors.dataset_evidence import dataset_evidence, text_evidence
-from simulate.utils.transcript_parse import ParsedTranscript
+from simulate.utils.transcript_parse import ParsedTranscript, ParsedTurn
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import (
@@ -48,6 +48,7 @@ from tracer.selectors.observe_evidence import (
     traces_in_sessions,
 )
 from tracer.utils.pii_scrubber import (
+    STRADDLE_CHARS,
     PiiFinding,
     cut_clear,
     find_pii,
@@ -79,6 +80,9 @@ DRAFT_BATCH = 20
 # on each read: about 45 microseconds a character on the shared dev box
 # (8 vCPU, batched), so this keeps a read near 2.6 s.
 MAX_IMPORT_CHARS = 60_000
+# Safety margin kept past each transcript's share of MAX_IMPORT_CHARS before PII
+# analysis so values near the cut boundary stay intact while bounding scanner input.
+PRE_REDACT_MARGIN = STRADDLE_CHARS * 2
 # Findings one bundle lists; the rest are counted.
 MAX_FINDINGS = 1000
 # The longest line of the evidence document a builder reads.
@@ -210,6 +214,7 @@ class CaseBundle:
     expected_outcome: ExpectedOutcomePart
     also_from: int
     duplicate_of: DuplicateOf | None
+    simulated: bool = False
 
 
 @dataclass(frozen=True)
@@ -335,6 +340,19 @@ def is_production(evidence_import: EvidenceImport) -> bool:
     if is_declared(evidence_import):
         return evidence_import.declared_production
     return not is_simulated(evidence_import)
+
+
+def is_call_simulated(
+    evidence_import: EvidenceImport, source: SourceEvidence | None
+) -> bool:
+    """Whether a single imported source is simulated, combining import-level
+    provenance with per-call provenance for voice provider Observe projects."""
+    if is_simulated(evidence_import):
+        return True
+    sim = getattr(source, "simulated", None)
+    if sim is not None:
+        return bool(sim)
+    return False
 
 
 def environment_evidence_import(
@@ -820,28 +838,35 @@ def current_evidence(
 def stored_transcripts(
     named: list[tuple[str, ParsedTranscript]],
 ) -> tuple[list[StoredTranscript], StoredRedaction]:
-    """Named transcripts as an import stores them: every value redaction finds, in
-    the text and in the name, replaced with its token, then each cut to its equal
-    share of the import's budget. Redacted whole first, so a cut can never leave
-    part of a value (a card number split at one of its spaces) where redaction no
-    longer recognises it. Nothing unredacted is returned."""
+    """Named transcripts as an import stores them: each transcript is pre-trimmed
+    at whitespace boundaries to its share of the import's budget plus a safety
+    margin before PII analysis, every value redaction finds in the text and name
+    is replaced with its token, and each transcript is then finalized to its exact
+    equal share. Nothing unredacted is returned."""
     share = MAX_IMPORT_CHARS // max(1, len(named))
-    texts = [name for name, _ in named] + [
-        turn.text for _, parsed in named for turn in parsed.turns
+    budgeted = [(name, *_pre_cut_transcript(parsed, share)) for name, parsed in named]
+    texts = [name for name, *_ in budgeted] + [
+        turn.text for _, parsed, _, _ in budgeted for turn in parsed.turns
     ]
     found, method, reason = _analysed(texts)
     redacted = iter(
         [redact(text, hits) for text, hits in zip(texts, found, strict=True)]
     )
-    names = [next(redacted) for _ in named]
+    names = [next(redacted) for _ in budgeted]
     clean = [
-        replace(
-            parsed,
-            turns=tuple(replace(turn, text=next(redacted)) for turn in parsed.turns),
+        (
+            replace(
+                parsed,
+                turns=tuple(
+                    replace(turn, text=next(redacted)) for turn in parsed.turns
+                ),
+            ),
+            pre_truncated,
+            pre_omitted,
         )
-        for _, parsed in named
+        for _, parsed, pre_truncated, pre_omitted in budgeted
     ]
-    cut = [_cut_transcript(parsed, share) for parsed in clean]
+    cut = [_cut_transcript(parsed, share) for parsed, _, _ in clean]
     stored = [
         StoredTranscript(
             name=name,
@@ -849,14 +874,77 @@ def stored_transcripts(
                 StoredTurn(role=turn.role, text=turn.text, truncated=turn.truncated)
                 for turn in source.turns
             ],
-            turns_truncated=source.turns_truncated,
-            turns_omitted=source.turns_omitted,
+            turns_truncated=source.turns_truncated or pre_truncated,
+            turns_omitted=source.turns_omitted + pre_omitted,
             left_out=parsed.left_out,
         )
-        for name, source, parsed in zip(names, cut, clean, strict=True)
+        for name, source, (parsed, pre_truncated, pre_omitted) in zip(
+            names, cut, clean, strict=True
+        )
     ]
     total = sum(len(hits) for hits in found)
     return stored, StoredRedaction(method=method, reason=reason, total=total)
+
+
+def _trim_to_whitespace(text: str, limit: int) -> str:
+    """Cut ``text`` to at most ``limit`` characters at a whitespace boundary so
+    no token at the cut point is split before PII redaction."""
+    if len(text) <= limit:
+        return text
+    if limit <= 0:
+        return ""
+    prefix = text[:limit]
+    if text[limit].isspace():
+        return prefix.rstrip()
+    trimmed = _to_whitespace(prefix)
+    return trimmed or prefix
+
+
+def _pre_cut_transcript(
+    parsed: ParsedTranscript, share: int
+) -> tuple[ParsedTranscript, bool, int]:
+    """Trim ``parsed`` to ``share + PRE_REDACT_MARGIN`` characters at whitespace
+    boundaries (preserving head and tail turns like ``_cut_turns``) before PII
+    analysis. Small transcripts within the budget are returned unchanged."""
+    budget = share + PRE_REDACT_MARGIN
+    turns = parsed.turns
+    if sum(len(turn.text) for turn in turns) <= budget:
+        return parsed, False, 0
+    if len(turns) == 1:
+        trimmed = _trim_to_whitespace(turns[0].text, budget)
+        return replace(parsed, turns=(replace(turns[0], text=trimmed),)), True, 0
+    tail_room = budget // 2
+    tail: list[ParsedTurn] = []
+    end = len(turns)
+    while end > 0 and tail_room > 0:
+        turn = turns[end - 1]
+        if len(turn.text) > tail_room:
+            if not tail:
+                tail.append(
+                    replace(turn, text=_trim_to_whitespace(turn.text, tail_room))
+                )
+                tail_room, end = 0, end - 1
+            break
+        tail.append(turn)
+        tail_room -= len(turn.text)
+        end -= 1
+    head_room = budget - budget // 2 + tail_room
+    head: list[ParsedTurn] = []
+    start = 0
+    while start < end and head_room > 0:
+        turn = turns[start]
+        if len(turn.text) > head_room:
+            trimmed = _trim_to_whitespace(turn.text, head_room)
+            if trimmed:
+                head.append(replace(turn, text=trimmed))
+            head_room = 0
+            start += 1
+            break
+        head.append(turn)
+        head_room -= len(turn.text)
+        start += 1
+    omitted = max(0, end - start)
+    return replace(parsed, turns=tuple(head + tail[::-1])), True, omitted
 
 
 def _cut_transcript(parsed: ParsedTranscript, chars: int) -> SourceEvidence:
@@ -925,6 +1013,9 @@ def evidence_digest(evidence: SourceEvidence) -> str:
     # it was before dataset rows brought one, so its stored fingerprint still holds.
     if held["expected"] is None and not held["expected_truncated"]:
         del held["expected"], held["expected_truncated"]
+    # Provenance classification is metadata about how a call was generated, not
+    # part of the source content; excluding it keeps pre-#14598 stored digests valid.
+    held.pop("simulated", None)
     body = json.dumps(held, sort_keys=True, default=str)
     return hashlib.sha256(body.encode()).hexdigest()
 
@@ -1062,6 +1153,40 @@ def import_bundle(
             else:
                 deferred_ids.add(case.source_id)
     transcript = is_transcript(evidence_import)
+    case_bundles = tuple(
+        _case(
+            case,
+            current.get(case.source_id),
+            evidence_import.source_kind,
+            _stored(case) if transcript else None,
+            name=_row_name(evidence_import, case)
+            if is_dataset(evidence_import)
+            else "",
+            also_from=also.get(case.id, 0),
+            duplicate_of=(
+                repeated.get(case.duplicate_of_id) if case.duplicate_of_id else None
+            ),
+            deferred=case.parts is not None and case.source_id in deferred_ids,
+            simulated=is_call_simulated(evidence_import, current.get(case.source_id)),
+        )
+        for case in cases
+    )
+    if transcript:
+        redaction = _stored_redaction(evidence_import)
+    else:
+        by_slot, method, reason = _analysed_sources(cases, current)
+        redaction = _redaction_from_analysis(cases, current, by_slot, method, reason)
+        if readable is not None:
+            case_bundles = tuple(
+                _redact_case_bundle(bundle, bundle.source_id, by_slot)
+                for bundle in case_bundles
+            )
+            redaction = Redaction(
+                method=redaction.method,
+                reason=redaction.reason,
+                findings=(),
+                total=redaction.total,
+            )
     return ImportBundle(
         id=evidence_import.id,
         environment_id=evidence_import.environment_id,
@@ -1071,30 +1196,26 @@ def import_bundle(
         source_kind=evidence_import.source_kind,
         created_at=evidence_import.created_at,
         drafting=evidence_import.drafting_job_id is not None,
-        simulated=is_simulated(evidence_import),
-        production=is_production(evidence_import),
-        cases=tuple(
-            _case(
-                case,
-                current.get(case.source_id),
-                evidence_import.source_kind,
-                _stored(case) if transcript else None,
-                name=_row_name(evidence_import, case)
-                if is_dataset(evidence_import)
-                else "",
-                also_from=also.get(case.id, 0),
-                duplicate_of=(
-                    repeated.get(case.duplicate_of_id) if case.duplicate_of_id else None
-                ),
-                deferred=case.parts is not None and case.source_id in deferred_ids,
+        simulated=(
+            all(bundle.simulated for bundle in case_bundles)
+            if (
+                evidence_import.source_kind == EvidenceImport.SourceKind.CALL
+                and not is_simulated(evidence_import)
+                and case_bundles
             )
-            for case in cases
+            else is_simulated(evidence_import)
         ),
-        redaction=(
-            _stored_redaction(evidence_import)
-            if transcript
-            else _redaction(cases, current)
+        production=(
+            any(not bundle.simulated for bundle in case_bundles)
+            if (
+                evidence_import.source_kind == EvidenceImport.SourceKind.CALL
+                and not is_simulated(evidence_import)
+                and case_bundles
+            )
+            else is_production(evidence_import)
         ),
+        cases=case_bundles,
+        redaction=redaction,
     )
 
 
@@ -1679,6 +1800,7 @@ def _case(
     also_from: int = 0,
     duplicate_of: DuplicateOf | None = None,
     deferred: bool = False,
+    simulated: bool = False,
 ) -> CaseBundle:
     """One case as the review shows it; ``stored`` is a transcript case's text and
     ``name`` what any other case is called (blank for an Observe source).
@@ -1714,6 +1836,7 @@ def _case(
                 ),
                 also_from=also_from,
                 duplicate_of=duplicate_of,
+                simulated=simulated,
             )
         # A drafted, blocked or added case keeps what became of it; only one
         # still waiting reads as unavailable. Its evidence is gone either way.
@@ -1751,6 +1874,7 @@ def _case(
             expected_outcome=ExpectedOutcomePart(status="missing", reason=reason),
             also_from=also_from,
             duplicate_of=duplicate_of,
+            simulated=simulated,
         )
     digest = evidence_digest(evidence)
     tools = _tools(evidence)
@@ -1794,6 +1918,7 @@ def _case(
         expected_outcome=expected,
         also_from=also_from,
         duplicate_of=duplicate_of,
+        simulated=simulated,
     )
 
 
@@ -2018,11 +2143,14 @@ def _analysed_sources(
     return by_slot, method, reason
 
 
-def _redaction(
-    cases: list[EvidenceImportCase], evidence: dict[str, SourceEvidence | None]
+def _redaction_from_analysis(
+    cases: list[EvidenceImportCase],
+    evidence: dict[str, SourceEvidence | None],
+    by_slot: Mapping[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+    method: RedactionMethod,
+    reason: str,
 ) -> Redaction:
-    """What redaction would replace in every text the bundle carries."""
-    by_slot, method, reason = _analysed_sources(cases, evidence)
+    """Build a ``Redaction`` summary from pre-computed ``_analysed_sources`` results."""
     findings = [
         RedactionFinding(
             case_id=case.id,
@@ -2043,6 +2171,102 @@ def _redaction(
         reason=reason,
         findings=tuple(findings[:MAX_FINDINGS]),
         total=len(findings),
+    )
+
+
+def _redaction(
+    cases: list[EvidenceImportCase], evidence: dict[str, SourceEvidence | None]
+) -> Redaction:
+    """What redaction would replace in every text the bundle carries."""
+    by_slot, method, reason = _analysed_sources(cases, evidence)
+    return _redaction_from_analysis(cases, evidence, by_slot, method, reason)
+
+
+def _redact_slot(
+    by_slot: Mapping[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+    source_id: str,
+    part: str,
+    index: int,
+    field: str,
+    fallback: str,
+) -> str:
+    entry = by_slot.get((source_id, part, index, field))
+    if entry is None:
+        return fallback
+    text, hits = entry
+    return redact(text, hits) if hits else text
+
+
+def _redact_label_value(
+    value: Any,
+    by_slot: Mapping[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+    source_id: str,
+    index: int,
+) -> Any:
+    entry = by_slot.get((source_id, "labels", index, "value"))
+    if entry is None:
+        return value
+    text, hits = entry
+    if not hits:
+        return value
+    redacted = redact(text, hits)
+    if isinstance(value, str):
+        return redacted
+    try:
+        return json.loads(redacted)
+    except ValueError:
+        return redacted
+
+
+def _redact_case_bundle(
+    bundle: CaseBundle,
+    source_id: str,
+    by_slot: Mapping[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+) -> CaseBundle:
+    """Return ``bundle`` with turns, tool calls, labels, and expected outcome redacted."""
+    turns = tuple(
+        replace(
+            turn,
+            text=_redact_slot(by_slot, source_id, "transcript", i, "text", turn.text),
+        )
+        for i, turn in enumerate(bundle.transcript.turns)
+    )
+    calls = tuple(
+        replace(
+            call,
+            name=_redact_slot(by_slot, source_id, "tool_calls", i, "name", call.name),
+            input=_redact_slot(
+                by_slot, source_id, "tool_calls", i, "input", call.input
+            ),
+            output=_redact_slot(
+                by_slot, source_id, "tool_calls", i, "output", call.output
+            ),
+            error=_redact_slot(
+                by_slot, source_id, "tool_calls", i, "error", call.error
+            ),
+        )
+        for i, call in enumerate(bundle.tool_calls.calls)
+    )
+    labels = tuple(
+        replace(
+            label,
+            name=_redact_slot(by_slot, source_id, "labels", i, "name", label.name),
+            value=_redact_label_value(label.value, by_slot, source_id, i),
+            notes=_redact_slot(by_slot, source_id, "labels", i, "notes", label.notes),
+        )
+        for i, label in enumerate(bundle.labels.labels)
+    )
+    expected_text = bundle.expected_outcome.text
+    if expected_text:
+        expected_text = _redact_slot(
+            by_slot, source_id, "expected_outcome", 0, "text", expected_text
+        )
+    return replace(
+        bundle,
+        transcript=replace(bundle.transcript, turns=turns),
+        tool_calls=replace(bundle.tool_calls, calls=calls),
+        labels=replace(bundle.labels, labels=labels),
+        expected_outcome=replace(bundle.expected_outcome, text=expected_text),
     )
 
 
@@ -2075,14 +2299,39 @@ def evidence_document(
     else:
         by_slot, _method, reason = _analysed_sources(cases, evidence)
         redacted = {slot: redact(text, hits) for slot, (text, hits) in by_slot.items()}
-    lines = _document_head(evidence_import, reason)
-    for case in cases:
-        source = evidence.get(case.source_id)
-        if source is None:
-            continue
+    present_cases = [
+        (case, src)
+        for case in cases
+        if (src := evidence.get(case.source_id)) is not None
+    ]
+    sim_by_source = {
+        case.source_id: is_call_simulated(evidence_import, src)
+        for case, src in present_cases
+    }
+    has_simulated = any(sim_by_source.values())
+    has_production = any(not flag for flag in sim_by_source.values())
+    per_call_tags = (
+        evidence_import.source_kind == EvidenceImport.SourceKind.CALL
+        and not is_simulated(evidence_import)
+        and has_simulated
+    )
+    lines = _document_head(
+        evidence_import,
+        reason,
+        has_simulated=has_simulated,
+        has_production=has_production,
+    )
+    for case, source in present_cases:
         lines += [
             "",
-            _document_case(evidence_import, case, source),
+            _document_case(
+                evidence_import,
+                case,
+                source,
+                simulated=(
+                    sim_by_source.get(case.source_id) if per_call_tags else None
+                ),
+            ),
             f"-- transcript: {_transcript(source).status}",
         ]
         for i, turn in enumerate(source.turns):
@@ -2118,10 +2367,23 @@ def evidence_document(
                     "[expected outcome]",
                     redacted[(case.source_id, "expected_outcome", 0, "text")],
                 )
+        elif is_failing_case(evidence_import):
+            lines.append(f"-- failure: {_expected(source).status}")
+            if source.expected:
+                lines += _wrapped(
+                    "[failure]",
+                    redacted[(case.source_id, "expected_outcome", 0, "text")],
+                )
     return "\n".join(lines) + "\n"
 
 
-def _document_head(evidence_import: EvidenceImport, reason: str) -> list[str]:
+def _document_head(
+    evidence_import: EvidenceImport,
+    reason: str,
+    *,
+    has_simulated: bool = False,
+    has_production: bool = False,
+) -> list[str]:
     """What the evidence document says before its cases: where the evidence
     comes from, whether it is production, and what redaction did."""
     redaction = "# Personal data is replaced with tokens such as <EMAIL_ADDRESS>." + (
@@ -2184,15 +2446,39 @@ def _document_head(evidence_import: EvidenceImport, reason: str) -> list[str]:
             "# Labels are what annotators said: input evidence, not the expected answer.",
         ]
     kind = evidence_import.source_kind
+    all_simulated = is_simulated(evidence_import) or (
+        kind == EvidenceImport.SourceKind.CALL and has_simulated and not has_production
+    )
+    mixed_calls = (
+        kind == EvidenceImport.SourceKind.CALL
+        and not is_simulated(evidence_import)
+        and has_simulated
+        and has_production
+    )
+    if is_simulated(evidence_import):
+        provenance_line = (
+            f"# These {kind}s come from a Simulator project: simulated, not "
+            "production. Never write a case as something a customer did."
+        )
+    elif all_simulated:
+        provenance_line = (
+            f"# These {kind}s are simulated runs, not production. Never write "
+            "a case as something a customer did."
+        )
+    elif mixed_calls:
+        provenance_line = (
+            f"# Some of these {kind}s are simulated and some are production: "
+            "each case says which. Never write a simulated case as something "
+            "a customer did."
+        )
+    else:
+        provenance_line = (
+            f"# These are production {kind}s: each case is regression evidence."
+        )
     return [
         f"# Evidence import {evidence_import.id}: {kind}s "
         f"from Observe project {evidence_import.project_id}.",
-        (
-            f"# These {kind}s come from a Simulator project: simulated, not "
-            "production. Never write a case as something a customer did."
-            if is_simulated(evidence_import)
-            else f"# These are production {kind}s: each case is regression evidence."
-        ),
+        provenance_line,
         redaction,
         "# Observe never records the starting state: anything you assume about "
         "it is synthetic and must be labelled so.",
@@ -2201,7 +2487,11 @@ def _document_head(evidence_import: EvidenceImport, reason: str) -> list[str]:
 
 
 def _document_case(
-    evidence_import: EvidenceImport, case: EvidenceImportCase, source: SourceEvidence
+    evidence_import: EvidenceImport,
+    case: EvidenceImportCase,
+    source: SourceEvidence,
+    *,
+    simulated: bool | None = None,
 ) -> str:
     if is_failing_case(evidence_import):
         return (
@@ -2218,11 +2508,14 @@ def _document_case(
             f"traces {', '.join(source.trace_ids)}, "
             f"{source.started_at.isoformat()} to {source.ended_at.isoformat()})"
         )
+    origin_tag = ""
+    if simulated is not None:
+        origin_tag = ", simulated" if simulated else ", production"
     if source.started_at is None or source.ended_at is None:
         noun = source_noun(evidence_import.source_kind)
-        return f"== case {case.id} ({noun} {case.source_id})"
+        return f"== case {case.id} ({noun} {case.source_id}{origin_tag})"
     return (
-        f"== case {case.id} ({evidence_import.source_kind} {case.source_id}, "
+        f"== case {case.id} ({evidence_import.source_kind} {case.source_id}{origin_tag}, "
         f"traces {', '.join(source.trace_ids)}, "
         f"{source.started_at.isoformat()} to {source.ended_at.isoformat()})"
     )

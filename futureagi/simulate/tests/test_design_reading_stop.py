@@ -18,7 +18,7 @@ from simulate.tasks.harness_agent_versions import (
     _read_contract,
     read_agent_for_design_review,
 )
-from simulate.tests.test_agent_reading_jobs import _Provider
+from simulate.tests.test_agent_reading_jobs import ORG, _Provider
 from simulate.tests.test_agent_reading_jobs import (
     simulator as simulator,  # noqa: F401 - fixture
 )
@@ -113,7 +113,11 @@ class TestReadingSandbox:
 
         with pytest.raises(HostedHarnessError) as stopped:
             with _sandbox(
-                b"source", {"job_id": "job-1"}, {}, still_wanted=lambda: wanted[0]
+                b"source",
+                {"job_id": "job-1"},
+                {},
+                still_wanted=lambda: wanted[0],
+                organization_id=ORG,
             ):
                 wanted[0] = False
                 _until(lambda: provider.deleted)
@@ -132,7 +136,11 @@ class TestReadingSandbox:
 
         with pytest.raises(HostedHarnessError) as stopped:
             with _sandbox(
-                b"source", {"job_id": "job-1"}, {}, still_wanted=lambda: False
+                b"source",
+                {"job_id": "job-1"},
+                {},
+                still_wanted=lambda: False,
+                organization_id=ORG,
             ):
                 pass
 
@@ -147,7 +155,13 @@ class TestReadingSandbox:
         provider = _CountingProvider()
         monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
 
-        with _sandbox(b"source", {"job_id": "job-1"}, {}, still_wanted=lambda: True):
+        with _sandbox(
+            b"source",
+            {"job_id": "job-1"},
+            {},
+            still_wanted=lambda: True,
+            organization_id=ORG,
+        ):
             time.sleep(0.05)
 
         assert provider.deletes == 1

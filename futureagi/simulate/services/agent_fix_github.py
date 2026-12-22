@@ -55,7 +55,9 @@ from simulate.selectors.agent_fix_wording import (
 from simulate.selectors.held_back import held_back
 from simulate.services.agent_fix_engine import (
     ChangedFile,
+    _declared_agent_subfolder,
     counted_files,
+    refuse_disallowed_paths,
     verified_candidate_patch,
 )
 from simulate.services.agent_fix_runs import (
@@ -63,7 +65,8 @@ from simulate.services.agent_fix_runs import (
     record_override,
     require_shippable,
 )
-from simulate.services.harness_github import short_ref
+from simulate.services.github_app_tenancy import platform_github_app_refused
+from simulate.services.harness_github import safe_repository, short_ref
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
     GitHubAppTokenProvider,
@@ -129,6 +132,21 @@ def open_pull_request(
             fix_run.source_run,
             organization_id=fix_run.organization_id,
             workspace_id=fix_run.workspace_id,
+        )
+    if platform_github_app_refused():
+        # Nothing yet ties an installation to the organization that names it, so where
+        # the platform App serves several organizations it pushes through none: before
+        # the override is recorded. The not-connected code is the one the fix page
+        # answers with its patch download.
+        raise HostedHarnessError(
+            "fix_github_not_connected",
+            "Pull requests through the Future AGI GitHub App are not available on"
+            " Future AGI cloud. Download the patch and apply it yourself.",
+            status_code=422,
+        )
+    if not safe_repository(str(repository or "")):
+        raise HostedHarnessError(
+            "github_repository_invalid", "invalid GitHub repository", status_code=422
         )
     patch = verified_candidate_patch(candidate)
     branch = f"futureagi/fix-{str(fix_run.id)[:8]}-{candidate.attempt}"
@@ -289,11 +307,50 @@ def _causes(candidate: AgentFixCandidate) -> list[str]:
     return [str(cause).strip() for cause in causes if str(cause).strip()]
 
 
+_EPOCH_PREFIX_RE = re.compile(r"^epoch(?:\s*\([^)]*\))?:\s*", re.IGNORECASE)
+
+
+def _clean_pr_title(raw: Any, *, name: str) -> str | None:
+    """Normalize an engine-supplied PR title onto one line within _TITLE_CHARS."""
+    if not isinstance(raw, str):
+        return None
+    body = " ".join(raw.split())
+    if not body:
+        return None
+    body = _EPOCH_PREFIX_RE.sub("", body).strip()
+    if body.lower().startswith(f"{name.lower()}:"):
+        body = body[len(name) + 1 :].strip()
+    if not body:
+        return None
+    prefix = f"{name}: "
+    full = f"{prefix}{body}"
+    if len(full) <= _TITLE_CHARS:
+        return full
+    budget = _TITLE_CHARS - len(prefix)
+    if budget <= 1:
+        return None
+    clipped = body[: budget - 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    if not clipped:
+        clipped = body[: budget - 1].rstrip()
+    return f"{prefix}{clipped}…"
+
+
 def _title(candidate: AgentFixCandidate, files: list[ChangedFile], marks: str) -> str:
-    """What the pull request is for and where: the causes the diagnosis found, fixed in
-    the files the whole diff changes. Made only of counts and a file name, so it never
-    cuts a sentence; the first wording that fits is used."""
+    """What the pull request is for and where: prefers a structured PR title emitted
+    by the engine when present, and falls back to the diagnosed-cause and file counts
+    so the title always fits cleanly within _TITLE_CHARS."""
     name = f"Epoch ({marks})" if marks else "Epoch"
+    verdict = getattr(candidate, "verdict", None) or {}
+    report = getattr(candidate.fix_run, "report", None) or {}
+    structured = (
+        _clean_pr_title(verdict.get("pr_title"), name=name)
+        if isinstance(verdict, dict)
+        else None
+    )
+    if not structured and isinstance(report, dict):
+        structured = _clean_pr_title(report.get("pr_title"), name=name)
+    if structured:
+        return structured
     causes = len(_causes(candidate))
     counted = plural(len(files), "file", "files") if files else "the agent"
     places = [Path(files[0][0]).name, counted] if len(files) == 1 else [counted]
@@ -767,6 +824,8 @@ def _push(
     title: str,
     body: str,
     token: str,
+    *,
+    subfolder: str | None = None,
 ) -> None:
     """Make the patch, applied on ``commit``, the head of ``branch`` through GitHub's Git
     Data API. GitHub signs a commit the App makes that way, with no author, committer or
@@ -798,6 +857,18 @@ def _push(
 
         local("apply", "--index", "--binary", "-", data=patch)
         tree = local("write-tree").decode().strip()
+        effective_subfolder = (
+            subfolder
+            if subfolder is not None
+            else _declared_agent_subfolder(getattr(candidate, "fix_run", None))
+        )
+        diff_fields = local(
+            "diff-tree", "-r", "-z", "--no-renames", commit, tree
+        ).split(b"\0")
+        refuse_disallowed_paths(
+            [path.decode() for path in diff_fields[1::2]],
+            subfolder=effective_subfolder,
+        )
         # Before anything is uploaded, so a retry writes nothing.
         if _branch_holds(repository, branch, tree, commit, token):
             return
@@ -806,7 +877,9 @@ def _push(
             "trees",
             token,
             base_tree=local("rev-parse", f"{commit}^{{tree}}").decode().strip(),
-            tree=_tree_entries(repository, local, commit, tree, token),
+            tree=_tree_entries(
+                repository, local, commit, tree, token, subfolder=effective_subfolder
+            ),
         )
         if made["sha"] != tree:
             raise HostedHarnessError(
@@ -854,12 +927,19 @@ def _tree_entries(
     commit: str,
     tree: str,
     token: str,
+    *,
+    subfolder: str | None = None,
 ) -> list[dict[str, Any]]:
     """Each path the patch changes, as GitHub's tree takes it: its new content, uploaded,
     with its mode; none for a path it removes."""
     fields = local("diff-tree", "-r", "-z", "--no-renames", commit, tree).split(b"\0")
+    pairs = list(zip(fields[0::2], fields[1::2], strict=False))
+    refuse_disallowed_paths(
+        [path.decode() for _, path in pairs],
+        subfolder=subfolder,
+    )
     entries = []
-    for meta, path in zip(fields[0::2], fields[1::2], strict=False):
+    for meta, path in pairs:
         old_mode, new_mode, _, new_sha, status = meta.decode().lstrip(":").split(" ")
         mode = old_mode if status == "D" else new_mode
         kind = "commit" if mode == "160000" else "blob"

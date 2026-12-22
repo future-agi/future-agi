@@ -188,11 +188,21 @@ describe("AddEvaluationDrawer — Evaluations tab", () => {
     expect(picker.props.defaultContextOptions).toEqual(["call_context"]);
   });
 
-  it("offers the chat fields to a chat environment", async () => {
+  it("excludes audio-unsupported Turing models on a voice environment", async () => {
+    render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
+    await screen.findByTestId("eval-picker");
+    expect(picker.props.excludeModels).toEqual([
+      "turing_small",
+      "turing_flash",
+    ]);
+  });
+
+  it("offers the chat fields and keeps all Turing models on a chat environment", async () => {
     getHarnessEnvironment.mockResolvedValue(detail({ agentType: "chat" }));
     render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
     await screen.findByTestId("eval-picker");
     expect(picker.props.sourceColumns).toBe(chatEvalColumns);
+    expect(picker.props.excludeModels).toBeUndefined();
   });
 
   it("adds through the run test's own endpoint with the picker's payload", async () => {
@@ -488,6 +498,10 @@ describe("AddEvaluationDrawer — load states", () => {
     render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
     await waitFor(() => expect(axios.get).toHaveBeenCalled());
     expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(document.querySelector(".MuiSkeleton-root")).toBeNull();
+    const paper = document.querySelector(".MuiDrawer-paper");
+    expect(paper).not.toBeNull();
+    expect(getComputedStyle(paper).width).toBe("560px");
     expect(screen.queryByText("Not ready yet")).toBeNull();
     expect(screen.queryByTestId("eval-picker")).toBeNull();
   });
@@ -952,6 +966,7 @@ describe("AddEvaluationDrawer — editing an eval by id", () => {
     renderById();
 
     expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    expect(document.querySelector(".MuiSkeleton-root")).toBeNull();
     expect(screen.queryByText("This evaluation no longer exists.")).toBeNull();
   });
 

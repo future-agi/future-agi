@@ -51,6 +51,12 @@ from tracer.utils.filter_operators import (
     JSON_ARRAY_FILTER_MAX_STRING_UTF8_BYTES,
     JSON_ARRAY_FILTER_MAX_TOTAL_STRING_UTF8_BYTES,
 )
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    _text_names_namespace,
+    reserved_value_key,
+    stored_attribute_value,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -408,6 +414,10 @@ class InvalidAttributeKey(ValueError):
     """A requested attribute key is not safe for the public picker API."""
 
 
+class ReservedAttributeKey(InvalidAttributeKey):
+    """A requested key names skill file-read evidence, whose values are never served."""
+
+
 class InvalidAttributeSearch(ValueError):
     """A requested value-search term is not safe for the public picker API."""
 
@@ -597,6 +607,31 @@ def validate_attribute_key(value: Any) -> str:
         raise InvalidAttributeKey(str(exc)) from exc
 
 
+def validate_value_attribute_key(value: Any) -> str:
+    """The key of a value read: names of skill file-read evidence, and the
+    ``fi`` and ``fi.skill`` containers that hold it, are refused.
+
+    Key names stay discoverable; the values stored under them are not served."""
+    key = validate_attribute_key(value)
+    if reserved_value_key(key):
+        raise ReservedAttributeKey(RESERVED_KEY_MESSAGE)
+    return key
+
+
+def _refuse_promoted_attribute(key: str, *, surface: str, project_ids: Any) -> None:
+    """A value read of a promoted content key or a compaction sentinel.
+
+    On items_v1 rows the promoted key's value lives in trajectory items and
+    the sentinels are not span data, so the stored ``attributes_extra`` JSON
+    cannot answer it. While the store is readable this raises the typed 503
+    instead of returning values that miss compacted spans."""
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        refuse_promoted_attribute_sql,
+    )
+
+    refuse_promoted_attribute_sql(key, surface=surface, project_ids=project_ids)
+
+
 def validate_attribute_search(value: Any) -> str:
     """Validate a literal UTF-8 contains-search term."""
 
@@ -687,6 +722,10 @@ def _attribute_window_bounds(
 class V2AttributeQueryExecutor:
     """CH25 read executor; direct diagnostic callers stay bounded by default."""
 
+    # ``execute`` accepts ``execution_cap_ms``. The selector sends it only to
+    # executors that declare this, so injected doubles keep their signature.
+    supports_execution_cap = True
+
     def __init__(
         self,
         client: ClickHouseClient | None = None,
@@ -717,18 +756,35 @@ class V2AttributeQueryExecutor:
         timeout_ms: int,
         settings: dict[str, Any],
         retained_until: float | None = None,
+        execution_cap_ms: int | None = None,
     ) -> AttributeQueryPage:
+        """Run one read; ``execution_cap_ms`` is a speculative probe's own cap.
+
+        Application reads send no statement abort cap, except the one a
+        speculative probe asks for: that is sent as the statement's
+        ``max_execution_time`` (``timeout_overflow_mode=throw``), so a probe
+        that cannot finish in it stops and its caller recuts. A bounded read
+        already sends ``timeout_ms`` and ignores the cap.
+        """
+
         application_read = self._application_read and retained_until is None
+        if not application_read:
+            execution_cap_ms = None
         if application_read:
             timeout_ms = None
-            settings = application_read_settings(settings)
+            with application_read_context(execution_cap_ms=execution_cap_ms):
+                settings = application_read_settings(settings)
         try:
             progress_execute = getattr(
                 type(self._client), "execute_read_with_progress", None
             )
             # Explicit False also isolates diagnostics inside an application
             # request; the pooled client must never inherit a caller's mode.
-            with application_read_context(application_read):
+            # The client derives its settings again inside this scope, so the
+            # cap must be carried by the scope, not only by ``settings``.
+            with application_read_context(
+                application_read, execution_cap_ms=execution_cap_ms
+            ):
                 if callable(progress_execute):
                     (
                         rows,
@@ -1018,7 +1074,7 @@ _LATEST_TARGET_SQL = """
         tupleElement(latest_state, 12) AS legacy_present,
         tupleElement(latest_state, 13) AS legacy_value_raw,
         lower(hex(SHA256(tupleElement(latest_state, 13))))
-            AS legacy_value_fingerprint,
+            AS legacy_value_fingerprint{trajectory_select},
         has_resource_mark
     FROM
     (
@@ -1039,7 +1095,7 @@ _LATEST_TARGET_SQL = """
                     mapContains(attrs_bool, %(attribute_key)s),
                     attrs_bool[%(attribute_key)s],
                     JSONHas(attributes_extra, %(attribute_key)s),
-                    JSONExtractRaw(attributes_extra, %(attribute_key)s)
+                    JSONExtractRaw(attributes_extra, %(attribute_key)s){trajectory_tuple}
                 ),
                 _version
             ) AS latest_state,
@@ -1129,7 +1185,8 @@ _LATEST_JSON_TARGET_SQL = """
 
 # The latest-state replays that hydrate an attribute's values. A value read
 # (``read_values``, ``read_value_cursor_page``) passes the rows of each through
-# the recording gate before any count or cursor reads them.
+# the file-read evidence check and the recording gate before any count or
+# cursor reads them.
 _VALUE_TARGET_SQLS = (
     _LATEST_TARGET_SQL,
     _LATEST_TYPED_TARGET_SQL,
@@ -1140,6 +1197,51 @@ _TEXT_VALUE_LANES = (
     ("string_present", "string_value"),
     ("legacy_present", "legacy_value_raw"),
 )
+
+
+def _withhold_file_evidence_values(
+    rows: list[dict[str, Any]], attribute_key: str
+) -> None:
+    """Check, in place, each text lane of a replayed row of a value read the
+    way every other read path checks a stored value (``stored_attribute_value``
+    on the value of ``attribute_key``), before any count, cursor or search
+    reads it.
+
+    Text that names the skill file-read namespace, stored under an ordinary key
+    before writers cleaned it, is served cleaned; when it cannot be shown free
+    of evidence it reads as empty, like a withheld recording value: the row is
+    still consumed as holding the key, and no other lane is read in its place.
+    Text that does not name the namespace is left exactly as stored."""
+
+    for row in rows:
+        if int(row.get("is_deleted") or 0):
+            continue
+        if row.get("string_present"):
+            text = row.get("string_value")
+            if isinstance(text, str):
+                cleaned = stored_attribute_value(text, key=attribute_key)
+                if cleaned is not text:
+                    row["string_value"] = cleaned
+        if row.get("legacy_present"):
+            raw = row.get("legacy_value_raw")
+            # The legacy lane holds each value JSON-encoded: check the value it
+            # encodes, not the encoding. Text that does not name the namespace,
+            # with its escapes resolved, cannot hold it, so it is not decoded.
+            if not isinstance(raw, str) or not _text_names_namespace(raw):
+                continue
+            try:
+                value = json.loads(raw)
+            except (TypeError, ValueError, RecursionError):
+                value = raw
+            cleaned = stored_attribute_value(value, key=attribute_key)
+            if cleaned is value:
+                continue
+            if cleaned in ("", None) or cleaned == {} or cleaned == []:
+                row["legacy_present"] = 0
+                row["legacy_value_raw"] = ""
+            else:
+                row["legacy_value_raw"] = json.dumps(cleaned, separators=(",", ":"))
+
 
 # Certify candidate versions and tombstones without reading any Map subcolumn.
 # The candidate query already proved that its raw row had the requested key;
@@ -1182,7 +1284,7 @@ _LATEST_BROWSE_SQL = """
         tupleElement(latest_state, 6) AS string_keys,
         tupleElement(latest_state, 7) AS number_keys,
         tupleElement(latest_state, 8) AS boolean_keys,
-        tupleElement(latest_state, 9) AS attributes_extra
+        tupleElement(latest_state, 9) AS attributes_extra{trajectory_select}
     FROM
     (
         SELECT
@@ -1198,7 +1300,7 @@ _LATEST_BROWSE_SQL = """
                     attrs_string.keys,
                     attrs_number.keys,
                     attrs_bool.keys,
-                    attributes_extra
+                    attributes_extra{trajectory_tuple}
                 ),
                 _version
             ) AS latest_state
@@ -1208,6 +1310,125 @@ _LATEST_BROWSE_SQL = """
         GROUP BY project_id, trace_id, id, start_time
     )
 """
+
+# Stands in for a promoted string value whose type alone is needed.
+_PROMOTED_STRING_VALUE = "promoted"
+
+
+def _sentinel_keys() -> tuple[str, ...]:
+    from tracer.services.clickhouse.v2.trajectory_sql import SENTINEL_KEYS
+
+    return SENTINEL_KEYS
+
+
+# The tuple width before ``{trajectory_tuple}`` in each JSON-lane replay.
+_TRAJECTORY_TUPLE_BASE = {"target": 13, "browse": 9}
+
+
+def _trajectory_key_fields() -> tuple[tuple[str, str], ...]:
+    """Latest-state fields that say, for an items_v1 row, which attribute
+    each promoted-key sentinel stands for and what JSON family its value is.
+
+    ``promoted_*_head`` is the start of the side template's first literal
+    gap, read only when the JSON sentinel is set: the collector extracts a
+    side only when its payload is a JSON array or object and every slot lies
+    inside it, so that gap starts with the payload's ``[`` or ``{``.
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        ENCODING_ITEMS_V1,
+        SENTINEL_PROMOTED_INPUT_JSON,
+        SENTINEL_PROMOTED_INPUT_KEY,
+        SENTINEL_PROMOTED_OUTPUT_JSON,
+        SENTINEL_PROMOTED_OUTPUT_KEY,
+    )
+
+    items_v1 = f"payload_encoding = '{ENCODING_ITEMS_V1}'"
+    fields: list[tuple[str, str]] = [("payload_encoding", "payload_encoding")]
+    for side, key_sentinel, json_sentinel, envelope_side in (
+        ("input", SENTINEL_PROMOTED_INPUT_KEY, SENTINEL_PROMOTED_INPUT_JSON, "in"),
+        ("output", SENTINEL_PROMOTED_OUTPUT_KEY, SENTINEL_PROMOTED_OUTPUT_JSON, "out"),
+    ):
+        is_json = f"JSONExtractBool(attributes_extra, '{json_sentinel}')"
+        fields += [
+            (
+                f"if({items_v1}, "
+                f"JSONExtractString(attributes_extra, '{key_sentinel}'), '')",
+                f"promoted_{side}_key",
+            ),
+            (f"if({items_v1}, {is_json}, 0)", f"promoted_{side}_json"),
+            (
+                f"if({items_v1} AND {is_json}, leftUTF8(JSONExtractString("
+                f"payload_envelope, '{envelope_side}', 'g', 1), 64), '')",
+                f"promoted_{side}_head",
+            ),
+        ]
+    return tuple(fields)
+
+
+def _trajectory_columns_readable() -> bool:
+    """Whether the spans table has the trajectory columns (READY or KILLED;
+    key discovery needs no item, so KILLED reads like READY). An unknown
+    read state keeps the dev statement, as the voice list does, rather than
+    failing key discovery."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+        trajectory_read_state,
+    )
+
+    try:
+        return trajectory_read_state().projects_pointers
+    except TrajectoryHydrationUnavailable as exc:
+        logger.warning("attribute_key_trajectory_state_unknown", error_code=exc.code)
+        return False
+
+
+def _promoted_key_candidate_sql(exact_key: str) -> str:
+    """An exact-key candidate clause for an items_v1 row whose sentinel names
+    ``exact_key`` (the stored JSON no longer has it). Empty for a key the
+    collector never promotes, or while the trajectory columns do not exist."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        ENCODING_ITEMS_V1,
+        SENTINEL_PROMOTED_INPUT_KEY,
+        SENTINEL_PROMOTED_OUTPUT_KEY,
+    )
+    from tracer.services.clickhouse.v2.trajectory_sql import PROMOTED_KEYS
+
+    if exact_key not in PROMOTED_KEYS or not _trajectory_columns_readable():
+        return ""
+    return (
+        f"(payload_encoding = '{ENCODING_ITEMS_V1}' AND ("
+        f"JSONExtractString(attributes_extra, '{SENTINEL_PROMOTED_INPUT_KEY}') "
+        "= %(attribute_key)s OR "
+        f"JSONExtractString(attributes_extra, '{SENTINEL_PROMOTED_OUTPUT_KEY}') "
+        "= %(attribute_key)s))"
+    )
+
+
+def _trajectory_key_projection(template: str) -> dict[str, str]:
+    """Format arguments for a JSON-lane latest-state replay.
+
+    Empty (the dev statement) unless the trajectory columns exist; an
+    unknown read state also keeps the dev statement, as the voice list does,
+    rather than failing key discovery.
+    """
+    if template not in (_LATEST_TARGET_SQL, _LATEST_BROWSE_SQL):
+        return {"trajectory_tuple": "", "trajectory_select": ""}
+    if not _trajectory_columns_readable():
+        return {"trajectory_tuple": "", "trajectory_select": ""}
+    base = _TRAJECTORY_TUPLE_BASE[
+        "target" if template == _LATEST_TARGET_SQL else "browse"
+    ]
+    fields = _trajectory_key_fields()
+    return {
+        "trajectory_tuple": "".join(
+            f",\n                    {expr}" for expr, _ in fields
+        ),
+        "trajectory_select": "".join(
+            f",\n        tupleElement(latest_state, {base + index}) AS {alias}"
+            for index, (_expr, alias) in enumerate(fields, start=1)
+        ),
+    }
+
 
 _LATEST_TYPED_BROWSE_SQL = """
     SELECT
@@ -1283,6 +1504,8 @@ class AttributeReadSelector:
     report a sample. Reusing a
     selector for a second public operation starts a fresh operation budget;
     the wall governs admission between public statements, not statement aborts.
+    The one abort is a key-cursor speculative probe's own short cap, which is
+    sent to ClickHouse because its failure is recut (``_execute``).
     Standalone diagnostics and benchmarks can explicitly opt out of application
     policy; an injected executor retains its own execution policy.
 
@@ -1685,7 +1908,17 @@ class AttributeReadSelector:
         query_settings: dict[str, Any] | None = None,
         query_timeout_ms: int | None = None,
         retained_lookup_deadline: ReadDeadline | None = None,
+        speculative: bool = False,
     ) -> list[dict[str, Any]]:
+        """Run one statement of the operation inside its wall.
+
+        ``speculative`` marks ``query_timeout_ms`` as an optional probe's cap
+        whose failure the caller recuts: it then also reaches ClickHouse as
+        the statement's ``max_execution_time``, which an application read
+        otherwise never sends. Without it, an application read uses the
+        timeout only for admission.
+        """
+
         if self._deadline is None:
             self._begin_operation()
         assert self._deadline is not None
@@ -1729,20 +1962,26 @@ class AttributeReadSelector:
             self._last_query_time_ms = None
             self._last_query_read_rows = None
             self._last_query_read_bytes = None
+            statement_timeout_ms = min(timeout_cap_ms, remaining_ms)
+            execute_options: dict[str, Any] = {}
+            if retained_lookup_deadline is not None:
+                execute_options["retained_until"] = (
+                    retained_lookup_deadline.started
+                    + retained_lookup_deadline.total_ms / 1000
+                )
+            elif (
+                speculative
+                and query_timeout_ms is not None
+                and getattr(self._executor, "supports_execution_cap", False) is True
+            ):
+                # Only an executor that declares the keyword gets it; a double
+                # (or a MagicMock attribute) keeps its two-setting signature.
+                execute_options["execution_cap_ms"] = statement_timeout_ms
             page = self._executor.execute(
                 query,
                 params,
-                timeout_ms=min(timeout_cap_ms, remaining_ms),
-                **(
-                    {
-                        "retained_until": (
-                            retained_lookup_deadline.started
-                            + retained_lookup_deadline.total_ms / 1000
-                        )
-                    }
-                    if retained_lookup_deadline is not None
-                    else {}
-                ),
+                timeout_ms=statement_timeout_ms,
+                **execute_options,
                 settings={
                     **ATTRIBUTE_READ_SETTINGS,
                     **(query_settings or {}),
@@ -1914,6 +2153,7 @@ class AttributeReadSelector:
         before_identity: PhysicalSpanIdentity | None = None,
         candidate_limit: int,
         query_timeout_ms: int | None = None,
+        speculative: bool = False,
         candidate_query_settings: dict[str, Any] | None = None,
         include_versions: bool = False,
         predicate_params: dict[str, Any] | None = None,
@@ -2008,6 +2248,7 @@ class AttributeReadSelector:
             max_result_rows=candidate_limit + 1,
             query_settings=query_settings,
             query_timeout_ms=query_timeout_ms,
+            speculative=speculative,
         )
         truncated = len(rows) > candidate_limit
         identities: list[PhysicalSpanIdentity] = []
@@ -2245,6 +2486,7 @@ class AttributeReadSelector:
         candidate_ids: tuple[PhysicalSpanIdentity, ...],
         attribute_key: str | None = None,
         query_timeout_ms: int | None = None,
+        speculative: bool = False,
     ) -> list[dict[str, Any]]:
         if not candidate_ids:
             return []
@@ -2263,6 +2505,7 @@ class AttributeReadSelector:
             sql.format(
                 candidate_predicate=candidate_predicate,
                 resource_mark=recordings.recording_resource_path_sql(),
+                **_trajectory_key_projection(sql),
             ),
             project_ids,
             params,
@@ -2272,6 +2515,7 @@ class AttributeReadSelector:
             params,
             max_result_rows=len(candidate_ids),
             query_timeout_ms=query_timeout_ms,
+            speculative=speculative,
         )
         returned_ids = {self._physical_identity(row) for row in rows}
         if returned_ids != set(candidate_ids):
@@ -2283,7 +2527,13 @@ class AttributeReadSelector:
             and attribute_key is not None
             and sql in _VALUE_TARGET_SQLS
         ):
-            # After the latest-state replay, before any count or cursor.
+            # After the latest-state replay, before any count, cursor or search
+            # of a value read (both value reads set ``_gates_values`` before
+            # any replay): values stored with file-read evidence are served as
+            # every other read path serves them, then values holding a URL of
+            # a withheld trace are left out. A key read serves no value, so
+            # its rows keep each lane as stored and a key keeps its presence.
+            _withhold_file_evidence_values(rows, attribute_key)
             self._withhold_recording_values(rows, attribute_key)
         for row in rows:
             # The flag only starts the evidence read; no row serves it.
@@ -2835,6 +3085,12 @@ class AttributeReadSelector:
         raw_extra = (
             row.get("attributes_extra") if json_attribute_mode != "none" else None
         )
+        promoted = (
+            cls._items_v1_promoted(row, json_attribute_mode=json_attribute_mode)
+            if json_attribute_mode != "none"
+            else None
+        )
+        stored_keys: set[str] = set()
         if raw_extra not in (None, "", "{}"):
             try:
                 extra = (
@@ -2843,9 +3099,14 @@ class AttributeReadSelector:
             except (TypeError, ValueError, json.JSONDecodeError):
                 extra = {}
             if isinstance(extra, dict):
+                stored_keys = {str(raw_key) for raw_key in extra}
                 for raw_key, raw_value in extra.items():
                     key = str(raw_key)
                     if not key or key in keys:
+                        continue
+                    if promoted is not None and key in _sentinel_keys():
+                        # An items_v1 row's compaction sentinel is not an
+                        # attribute of the span.
                         continue
                     decoded = cls._decode_json_attribute(
                         raw_value,
@@ -2856,7 +3117,115 @@ class AttributeReadSelector:
                         keys[key] = decoded[0]
                     elif json_attribute_mode == "scalars":
                         unsupported_value_seen = True
+        for key, promoted_type, unsupported in promoted or ():
+            # The attribute an items_v1 row's sentinel stands for, typed as
+            # the hydrated span would type it.
+            if key in keys or key in stored_keys:
+                continue
+            if promoted_type is not None:
+                keys[key] = promoted_type
+            elif unsupported:
+                unsupported_value_seen = True
         return keys, unsupported_value_seen
+
+    @classmethod
+    def _items_v1_promoted(
+        cls,
+        row: dict[str, Any],
+        *,
+        json_attribute_mode: JsonAttributeMode,
+    ) -> list[tuple[str, AttributeType | None, bool]] | None:
+        """The attributes an items_v1 row's promoted-key sentinels stand for.
+
+        ``None`` for any other row, and for a row replayed without the
+        trajectory fields (the store is not readable): its keys are exactly
+        the stored ones. Otherwise one ``(key, type, unsupported)`` per named
+        attribute. ``type`` is what the JSON contract gives the hydrated
+        value (``None`` when this mode does not list it); ``unsupported`` is
+        the legacy scalar-mode degraded signal, and is also set when the
+        value's JSON family is not provable (an unreadable template).
+
+        The value itself is never needed: without the JSON sentinel it was a
+        string (the side's text); with it, the side's JSON, which the
+        collector only extracts from an array or object.
+        """
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            ENCODING_ITEMS_V1,
+        )
+
+        if row.get("payload_encoding") != ENCODING_ITEMS_V1:
+            return None
+        promoted: list[tuple[str, AttributeType | None, bool]] = []
+        for side in ("input", "output"):
+            key = row.get(f"promoted_{side}_key")
+            if not isinstance(key, str) or not key:
+                continue
+            value: Any
+            if bool(row.get(f"promoted_{side}_json")):
+                head = str(row.get(f"promoted_{side}_head") or "").lstrip()[:1]
+                if head not in ("{", "["):
+                    promoted.append((key, None, True))
+                    continue
+                value = {} if head == "{" else []
+            else:
+                value = _PROMOTED_STRING_VALUE
+            decoded = cls._decode_json_attribute(
+                value, mode=json_attribute_mode, json_encoded=False
+            )
+            promoted.append(
+                (
+                    key,
+                    None if decoded is None else decoded[0],
+                    decoded is None and json_attribute_mode == "scalars",
+                )
+            )
+        return promoted
+
+    @classmethod
+    def _decode_target_key(
+        cls,
+        row: dict[str, Any],
+        exact_key: str,
+        *,
+        json_attribute_mode: JsonAttributeMode,
+    ) -> tuple[tuple[AttributeType, Any] | None, bool]:
+        """An exact-key latest-state row's ``(decoded, unsupported)`` for key
+        discovery, where only the decoded type is used.
+
+        A row that is not items_v1 decodes exactly as ``_decode_target_value``
+        (value readers keep using that). On an items_v1 row a typed Map still
+        wins, a sentinel key is not an attribute, and a promoted key the
+        stored JSON lacks is present when a sentinel names it.
+        """
+        promoted = (
+            cls._items_v1_promoted(row, json_attribute_mode=json_attribute_mode)
+            if json_attribute_mode != "none"
+            else None
+        )
+        typed = any(
+            bool(row.get(field))
+            for field in ("string_present", "number_present", "boolean_present")
+        )
+        if (
+            promoted is None
+            or typed
+            or (bool(row.get("legacy_present")) and exact_key not in _sentinel_keys())
+        ):
+            decoded = cls._decode_target_value(
+                row, json_attribute_mode=json_attribute_mode
+            )
+            unsupported = (
+                json_attribute_mode != "none"
+                and decoded is None
+                and cls._target_value_is_unsupported(
+                    row, json_attribute_mode=json_attribute_mode
+                )
+            )
+            return decoded, unsupported
+        for key, attr_type, unsupported in promoted:
+            if key == exact_key:
+                return (None if attr_type is None else (attr_type, None)), unsupported
+        return None, False
 
     @classmethod
     def _target_value_is_unsupported(
@@ -3022,18 +3391,12 @@ class AttributeReadSelector:
                     latest_keys.pop(identity, None)
                     continue
                 if exact_key is not None:
-                    decoded = self._decode_target_value(
+                    decoded, unsupported = self._decode_target_key(
                         row,
+                        exact_key,
                         json_attribute_mode=json_mode,
                     )
-                    if (
-                        json_mode != "none"
-                        and decoded is None
-                        and self._target_value_is_unsupported(
-                            row,
-                            json_attribute_mode=json_mode,
-                        )
-                    ):
+                    if unsupported:
                         truncated = True
                     if decoded is None:
                         latest_keys.setdefault(identity, {})
@@ -3413,7 +3776,10 @@ class AttributeReadSelector:
     ) -> AttributeValueRead:
         self._begin_value_operation()
         projects = self._project_ids(project_ids)
-        key = validate_attribute_key(key)
+        key = validate_value_attribute_key(key)
+        _refuse_promoted_attribute(
+            key, surface="attribute_values", project_ids=projects
+        )
         normalized_search = validate_attribute_search(search or "")
         max_values = min(max(int(max_values), 1), ATTRIBUTE_READ_MAX_VALUES)
         explicit_window = window_start is not None
@@ -4334,8 +4700,9 @@ class AttributeReadSelector:
                     "legacy_present",
                 )
             ):
-                decoded = self._decode_target_value(
+                decoded, _unsupported = self._decode_target_key(
                     row,
+                    exact_key,
                     json_attribute_mode=self._json_attribute_mode,
                 )
                 return () if decoded is None else ((exact_key, decoded[0]),)
@@ -4459,6 +4826,15 @@ class AttributeReadSelector:
                 f"({exact_fallback_predicate}) "
                 "OR JSONHas(attributes_extra, %(attribute_key)s)"
             )
+            promoted_candidate = (
+                _promoted_key_candidate_sql(exact_key) if exact_key is not None else ""
+            )
+            if promoted_candidate:
+                # A compacted span stores no copy of its promoted key; its
+                # sentinel names it instead.
+                exact_fallback_predicate = (
+                    f"({exact_fallback_predicate}) OR {promoted_candidate}"
+                )
 
         while (
             current_segment_end > start
@@ -4604,6 +4980,12 @@ class AttributeReadSelector:
                         else generic_candidate_timeout_ms(
                             current_segment_end - current_segment_start
                         )
+                    ),
+                    # A generic continuation probe or an expanded batch has a
+                    # recut below, so its short cap must stop it in ClickHouse.
+                    speculative=(
+                        exact_key is None
+                        or candidate_limit > ATTRIBUTE_KEY_CURSOR_CANDIDATE_LIMIT
                     ),
                     candidate_query_settings={"use_skip_indexes": 0},
                 )
@@ -4780,6 +5162,9 @@ class AttributeReadSelector:
                                     len(replay_candidate_ids),
                                 )
                             ),
+                            # Each cap above has a smaller retry when it is
+                            # exceeded, so ClickHouse must stop at it.
+                            speculative=True,
                         )
                     except Exception as exc:
                         if (
@@ -5105,7 +5490,10 @@ class AttributeReadSelector:
 
         self._begin_value_operation(continue_operation=continue_operation)
         projects = self._project_ids(project_ids)
-        key = validate_attribute_key(key)
+        key = validate_value_attribute_key(key)
+        _refuse_promoted_attribute(
+            key, surface="attribute_value_cursor", project_ids=projects
+        )
         normalized_search = validate_attribute_search(search or "")
         if attribute_type is not None and attribute_type not in _TYPE_PRIORITY:
             raise ValueError("invalid filter-value attribute type")
@@ -6961,6 +7349,7 @@ __all__ = [
     "IncompleteLatestStateReplay",
     "InvalidAttributeKey",
     "InvalidAttributeSearch",
+    "ReservedAttributeKey",
     "V2AttributeQueryExecutor",
     "adaptive_attribute_windows",
     "attribute_key_cursor_digest",
@@ -6969,4 +7358,5 @@ __all__ = [
     "merge_read_metadata",
     "validate_attribute_key",
     "validate_attribute_search",
+    "validate_value_attribute_key",
 ]

@@ -48,6 +48,9 @@ vi.mock("../PaymentMethods", () => ({
 vi.mock("../BudgetManager", () => ({
   default: () => <div data-testid="mock-budget-manager" />,
 }));
+vi.mock("../SpendLimitPanel", () => ({
+  default: () => <div data-testid="mock-spend-limit" />,
+}));
 vi.mock("../DataRetentionSection", () => ({
   default: () => <div data-testid="mock-data-retention" />,
 }));

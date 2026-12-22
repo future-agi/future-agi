@@ -1,10 +1,13 @@
+import uuid
 from types import SimpleNamespace
 
-from django.db.models import Q
+from django.db.models import F, Q
 
 from model_hub.models.ai_model import AIModel
+from model_hub.models.api_key import SecretModel
 from model_hub.models.column_config import ColumnConfig
-from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.dataset_versions import DatasetVersion
+from model_hub.models.develop_dataset import Cell, Column, Dataset, KnowledgeBaseFile
 from model_hub.models.develop_optimisation import OptimizationDataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.optimize_dataset import OptimizeDataset
@@ -13,6 +16,7 @@ from tfc.middleware.workspace_context import (
     get_current_user,
     get_current_workspace,
     no_workspace_access_bound,
+    workspace_scope_is_empty,
 )
 from tfc.utils.base_viewset import workspace_read_allowed
 
@@ -235,15 +239,94 @@ def workspace_filter(workspace, field_name="workspace"):
     return Q(**{field_name: workspace})
 
 
-def scoped_dataset_queryset(request=None):
+def _active_workspace(selected, organization_id):
+    from accounts.models.workspace import Workspace
+
+    if selected is None or organization_id is None:
+        return None
+    return (
+        Workspace.no_workspace_objects.select_related("organization")
+        .filter(pk=selected.pk, organization_id=organization_id, is_active=True)
+        .first()
+    )
+
+
+def require_request_workspace(request):
+    """Require an active, authorized, writable workspace on ``request``."""
+    from rest_framework.exceptions import PermissionDenied
+
+    organization = request_organization(request)
+    selected = request_workspace(request)
+    workspace = _active_workspace(selected, getattr(organization, "pk", None))
+    user = getattr(request, "user", None)
+    can_write = getattr(user, "can_write_to_workspace", None)
+    if (
+        workspace is None
+        or not getattr(user, "is_active", False)
+        or not callable(can_write)
+        or not can_write(workspace)
+    ):
+        raise PermissionDenied("An authorized writable workspace is required")
+    return workspace
+
+
+def scoped_dataset_queryset_for_stored_workspace(workspace):
+    """Return active datasets for an already-authorized stored workspace."""
+    current = _active_workspace(workspace, getattr(workspace, "organization_id", None))
+    if current is None:
+        return Dataset.no_workspace_objects.none()
+    return Dataset.no_workspace_objects.filter(
+        workspace_filter(current),
+        organization_id=current.organization_id,
+        deleted=False,
+    )
+
+
+def legacy_dataset_filter(workspace, field_name="workspace"):
+    """Datasets visible in ``workspace``, closed when there is no workspace.
+
+    The same rule as ``workspace_filter`` (a default workspace also sees the
+    organization's datasets with no workspace), except that no workspace, or an
+    authenticated empty scope, matches nothing instead of everything. The caller
+    adds the organization filter.
+    """
+    if workspace is None or workspace_scope_is_empty():
+        return Q(pk__in=[])
+    return workspace_filter(workspace, field_name=field_name)
+
+
+def scoped_dataset_queryset(
+    request=None, *, enforce_access: bool = False, default_access_only: bool = False
+):
     _caller, organization, workspace, allowed = _resolve_scope(request)
     if not allowed or organization is None:
         return Dataset.no_workspace_objects.none()
-    return Dataset.no_workspace_objects.filter(
+    queryset = Dataset.no_workspace_objects.filter(
         workspace_filter(workspace),
         organization=organization,
         deleted=False,
     )
+    if enforce_access and request is not None:
+        from model_hub.services.dataset_permissions import visible_datasets
+
+        queryset = visible_datasets(request, queryset)
+    elif default_access_only:
+        from model_hub.services.dataset_permissions import default_access_datasets
+
+        queryset = default_access_datasets(queryset)
+    return queryset
+
+
+def scoped_dataset_version_queryset(request=None):
+    """Return dataset versions visible in the current org/workspace context."""
+
+    if request_organization(request) is None:
+        return DatasetVersion.no_workspace_objects.none()
+    queryset = DatasetVersion.no_workspace_objects.filter(
+        dataset__in=scoped_dataset_queryset(request),
+        deleted=False,
+    )
+    return queryset
 
 
 def scoped_column_queryset(request=None):
@@ -296,6 +379,18 @@ def scoped_ai_model_queryset(request=None):
     )
 
 
+def scoped_knowledge_base_queryset(request=None):
+    """Knowledge bases the caller may read: its organization and workspace only."""
+    _caller, organization, workspace, allowed = _resolve_scope(request)
+    if not allowed or organization is None:
+        return KnowledgeBaseFile.no_workspace_objects.none()
+    return KnowledgeBaseFile.no_workspace_objects.filter(
+        workspace_filter(workspace),
+        organization=organization,
+        deleted=False,
+    )
+
+
 def scoped_optimize_dataset_queryset(request=None):
     _caller, organization, workspace, allowed = _resolve_scope(request)
     if not allowed or organization is None:
@@ -311,43 +406,32 @@ def scoped_optimize_dataset_queryset(request=None):
     # Permission for no-workspace access was decided once in _resolve_scope.
     # Reuse the resolved workspace with the identity-free workspace_filter across
     # all six ownership arms so no additional role lookups occur.
-    scope = Q(organization=organization) & workspace_filter(workspace)
+    direct_scope = Q(organization=organization) & workspace_filter(workspace)
 
-    model_scope = Q(model__organization=organization, model__deleted=False)
-    model_scope &= workspace_filter(workspace, field_name="model__workspace")
-    scope |= model_scope
-
-    optimizer_model_scope = Q(
+    related_scope = Q(
+        model__organization=organization, model__deleted=False
+    ) & workspace_filter(workspace, field_name="model__workspace")
+    related_scope |= Q(
         optimizer_model__organization=organization,
         optimizer_model__deleted=False,
-    )
-    optimizer_model_scope &= workspace_filter(
-        workspace, field_name="optimizer_model__workspace"
-    )
-    scope |= optimizer_model_scope
-
-    column_scope = Q(
+    ) & workspace_filter(workspace, field_name="optimizer_model__workspace")
+    related_scope |= Q(
         column__dataset__organization=organization,
         column__dataset__deleted=False,
         column__deleted=False,
-    )
-    column_scope &= workspace_filter(workspace, field_name="column__dataset__workspace")
-    scope |= column_scope
-
-    develop_scope = Q(develop__organization=organization, develop__deleted=False)
-    develop_scope &= workspace_filter(workspace, field_name="develop__workspace")
-    scope |= develop_scope
-
-    knowledge_base_scope = Q(
+    ) & workspace_filter(workspace, field_name="column__dataset__workspace")
+    related_scope |= Q(
+        develop__organization=organization, develop__deleted=False
+    ) & workspace_filter(workspace, field_name="develop__workspace")
+    related_scope |= Q(
         knowledge_base__organization=organization,
         knowledge_base__deleted=False,
-    )
-    knowledge_base_scope &= workspace_filter(
-        workspace, field_name="knowledge_base__workspace"
-    )
-    scope |= knowledge_base_scope
+    ) & workspace_filter(workspace, field_name="knowledge_base__workspace")
 
-    return queryset.filter(scope).distinct()
+    # Related objects only determine scope for legacy rows without an explicit
+    # organization or workspace, never overriding an existing owner.
+    legacy_unowned = Q(organization__isnull=True, workspace__isnull=True)
+    return queryset.filter(direct_scope | (legacy_unowned & related_scope)).distinct()
 
 
 def scoped_column_config_for_identifier(request, table_name, identifier):
@@ -360,3 +444,90 @@ def scoped_column_config_for_identifier(request, table_name, identifier):
         organization=organization,
     ).filter(workspace_filter(workspace))
     return queryset.order_by("-updated_at").first()
+
+
+def explicit_workspace_filter(workspace, field_name="workspace"):
+    """Central workspace rule; authenticated empty scope is never a wildcard."""
+    if workspace_scope_is_empty():
+        return Q(pk__in=[])
+    return workspace_filter(workspace, field_name=field_name)
+
+
+def eval_picker_workspace_filter(request=None, field_name="workspace"):
+    """User eval templates the eval picker offers in the caller's workspace.
+
+    The picker offers the workspace's own user templates and those with no
+    workspace, in every workspace. A lookup of a template picked there uses
+    the same rule; the caller still adds the organization. An authenticated
+    empty scope matches nothing, and an authorized no-workspace caller
+    narrows nothing, as in :func:`request_workspace_filter`.
+    """
+    if workspace_scope_is_empty():
+        return Q(pk__in=[])
+    _caller, _organization, workspace, allowed = _resolve_scope(request)
+    if not allowed:
+        return Q(pk__in=[])
+    if workspace is None:
+        return Q()
+    return Q(**{field_name: workspace}) | Q(**{f"{field_name}__isnull": True})
+
+
+def scoped_cell_queryset(request):
+    """Cells inherit tenancy from their row; nullable duplicate links grant nothing."""
+    organization = request_organization(request)
+    if organization is None:
+        return Cell.objects.none()
+    datasets = scoped_dataset_queryset(request).filter(organization=organization)
+    return Cell.objects.filter(
+        Q(dataset__isnull=True) | Q(dataset_id=F("row__dataset_id")),
+        row__dataset_id__in=datasets.values("id"),
+        column__dataset_id=F("row__dataset_id"),
+        row__deleted=False,
+        column__deleted=False,
+        deleted=False,
+    )
+
+
+def knowledge_base_queryset_for(organization, workspace=None):
+    """Knowledge bases of ``organization`` visible from ``workspace``, by the
+    managers' workspace rule. No organization means none."""
+    if organization is None:
+        return KnowledgeBaseFile.no_workspace_objects.none()
+    return KnowledgeBaseFile.no_workspace_objects.filter(
+        explicit_workspace_filter(workspace), organization=organization, deleted=False
+    )
+
+
+def knowledge_base_id_for(organization, workspace, kb_id):
+    """``kb_id`` as a UUID when it names one of ``organization``'s knowledge
+    bases visible from ``workspace``, else ``None`` (also for a non-UUID)."""
+    try:
+        kb_uuid = uuid.UUID(str(kb_id))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    if knowledge_base_queryset_for(organization, workspace).filter(id=kb_uuid).exists():
+        return kb_uuid
+    return None
+
+
+def knowledge_base_in_scope(request, kb_id):
+    """Whether ``kb_id`` names a knowledge base in the caller's scope.
+
+    An id that is not a UUID fails like an id that does not exist.
+    """
+    try:
+        kb_uuid = uuid.UUID(str(kb_id))
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return scoped_knowledge_base_queryset(request).filter(id=kb_uuid).exists()
+
+
+def organization_secret_key(secret_id, organization_id):
+    """The key of ``organization_id``'s secret ``secret_id``.
+
+    Another organization's secret fails like an unknown id
+    (``SecretModel.DoesNotExist``).
+    """
+    return SecretModel.objects.get(
+        id=secret_id, organization_id=organization_id
+    ).actual_key

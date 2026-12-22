@@ -4,11 +4,9 @@ import React, { useId } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
-import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 
 import { paths } from "src/routes/paths";
-import { RouterLink } from "src/routes/components";
 import { DetailRow, GatewayStatusChip } from "../../components/frame";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { AdvancedDisclosure } from "./chips";
@@ -20,6 +18,7 @@ import {
   toolAccess,
   toolRuns,
 } from "../catalog-model";
+import { isGatewayControlHidden } from "../../shell/page-status";
 import ServedToolsPanel from "../../mcp/servers/ServedToolsPanel";
 import {
   CONNECTOR_HELD_ACCESS,
@@ -27,6 +26,7 @@ import {
   CONNECTOR_NO_VIRTUAL_SERVERS,
   connectorNoOwnVirtualServer,
 } from "../../mcp/servers/connectorKeyAccess";
+import { PageLink } from "../../components/frame";
 
 // Catalogue account facts and the tool rules stay separate from the
 // runtime-backed served inventory below. The rules (the catalog's, or the ones
@@ -183,7 +183,10 @@ function useAdvancedFacts({ gatewayId, server, canManage }) {
     : virtualServers
       ? server?.virtual_server?.slug
       : null;
-  const served = canManage && Boolean(gatewayId && server?.virtual_server);
+  const served =
+    canManage &&
+    !isGatewayControlHidden("mcpServedTools") &&
+    Boolean(gatewayId && server?.virtual_server);
   return {
     virtualServers,
     virtualServersOn: features.virtualServers === true,
@@ -462,17 +465,8 @@ function ToolFacts({
                     <Chip
                       size="small"
                       variant="outlined"
-                      color={access === "Write" ? "warning" : "default"}
                       label={access}
-                      sx={(theme) => ({
-                        typography: "s3",
-                        ...(access === "Write" && {
-                          bgcolor: theme.palette.status?.warning?.bg,
-                          color: theme.palette.status?.warning?.fg,
-                          borderColor: theme.palette.status?.warning?.border,
-                          fontWeight: 500,
-                        }),
-                      })}
+                      sx={{ typography: "s3" }}
                     />
                   )}
                   {chip && !refused && (
@@ -584,10 +578,9 @@ export default function AccessControl({
       )}
       {editableAccess && (
         <Box>
-          <Link
-            component={RouterLink}
-            href={`${paths.dashboard.gateway.mcp}?tab=virtual`}
+          <PageLink
             color="text.link"
+            to={`${paths.dashboard.gateway.mcp}?tab=virtual`}
             sx={{
               display: "inline-flex",
               alignItems: "center",
@@ -595,7 +588,7 @@ export default function AccessControl({
             }}
           >
             Manage tool access
-          </Link>
+          </PageLink>
         </Box>
       )}
       {offeredProviders?.length

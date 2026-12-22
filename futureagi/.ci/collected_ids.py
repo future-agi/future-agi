@@ -785,16 +785,23 @@ class TerminalRecorder:
         # Pytest 9 emits a call report for each unittest.subTest as well as
         # the item's own call. Only the latter completes the item's protocol.
         phases = self.phases.setdefault(report.nodeid, [])
-        phase = [report.when, report.ci_terminal_status]
-        if report.ci_terminal_status == "runtime-skip":
+        # xdist's handle_crashitem builds the crashed test's report on the
+        # controller, without the worker's ci_terminal_status; fall back to
+        # its outcome so the crashed test's name is still recorded. That test
+        # never reaches teardown, so its row is written now: a failed row the
+        # shard's retry may replace, or a named failure if it is not retried.
+        crashed = not hasattr(report, "ci_terminal_status")
+        status = getattr(report, "ci_terminal_status", report.outcome)
+        phase = [report.when, status]
+        if status == "runtime-skip":
             phase.append(report.ci_skip_reason)
         if isinstance(report, SubtestReport):
-            if report.ci_terminal_status != "passed":
+            if status != "passed":
                 phase[0] = "subtest"
                 phases.append(phase)
             return
         phases.append(phase)
-        if report.when == "teardown":
+        if report.when == "teardown" or crashed:
             with open(self.path, "a", encoding="utf-8") as out:
                 out.write(
                     json.dumps(
@@ -814,24 +821,51 @@ class FailedIds:
 
     Backend CI re-runs these tests once in a new process (backend-ci.yml, Run
     shard). The receipts cut long ids short, so they cannot name the tests to
-    re-run. A process the HangWatchdog ended never reaches the session's end and
-    writes no file, so a shard with tests that never ran is not retried.
+    re-run.
+
+    A shard with tests that never ran gets no file, so it is not retried and
+    stays red: a retry covers the failed tests only, and a green shard that
+    lost tests cannot be healed by re-running the failed jobs. A process the
+    HangWatchdog ended never reaches the session's end. When it ends a
+    pytest-xdist worker, the controller does finish the session, but the tests
+    queued on that worker never run (--max-worker-restart=0): the controller
+    compares what the workers collected with what finished.
     """
 
     def __init__(self, path):
         self.path = path
         self.failed = {}
+        # The tests that have not finished, on a pytest-xdist controller only.
+        self.unfinished = None
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_xdist_node_collection_finished(self, node, ids):
+        # Every worker collects the same ids: the first one's are the shard's.
+        if self.unfinished is None:
+            self.unfinished = dict.fromkeys(ids)
 
     def pytest_runtest_logreport(self, report):
         if report.failed:
             self.failed[report.nodeid] = None
+        # Any other phase than these two is a test's last report: its teardown,
+        # or the one xdist writes for the test a worker died in.
+        if self.unfinished and report.when not in ("setup", "call"):
+            self.unfinished.pop(report.nodeid, None)
 
     def pytest_sessionfinish(self, session, exitstatus):
         # Under pytest-xdist only the controller holds every worker's reports.
-        if hasattr(session.config, "workerinput"):
+        if hasattr(session.config, "workerinput") or self.unfinished:
             return
         with open(self.path, "w", encoding="utf-8", errors="surrogateescape") as out:
             out.writelines(f"{nodeid}\n" for nodeid in self.failed)
+
+    def pytest_terminal_summary(self, terminalreporter):
+        if self.unfinished:
+            first = next(iter(self.unfinished))[:SHOWN_ID_LENGTH]
+            terminalreporter.write_line(
+                f"{len(self.unfinished)} tests never ran, so no failed test is "
+                f"retried; first: {first!r}"
+            )
 
 
 class ImpactRecorder:

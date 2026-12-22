@@ -80,7 +80,7 @@ export default function UploadForm({ onBusyChange }) {
         >
           <Iconify
             icon="solar:cloud-upload-linear"
-            width={20}
+            width={18}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Box flex={1} minWidth={0}>
@@ -97,7 +97,7 @@ export default function UploadForm({ onBusyChange }) {
             component="label"
             variant="outlined"
             startIcon={
-              <Iconify icon="solar:upload-minimalistic-linear" width={14} />
+              <Iconify icon="solar:upload-minimalistic-linear" width={13} />
             }
             sx={OUTLINED_BTN_SX}
           >
@@ -110,7 +110,7 @@ export default function UploadForm({ onBusyChange }) {
           <Stack direction="row" alignItems="center" spacing={1.25}>
             <Iconify
               icon="solar:folder-with-files-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Typography
@@ -133,12 +133,9 @@ export default function UploadForm({ onBusyChange }) {
               id={PREFLIGHT_FIELD.upload}
               size="small"
               component="label"
+              variant="outlined"
               disabled={uploading}
-              sx={{
-                ...OUTLINED_BTN_SX,
-                border: "none",
-                bgcolor: "transparent",
-              }}
+              sx={OUTLINED_BTN_SX}
             >
               {CODE_UPLOAD_COPY.replace}
               <FolderInput onPick={onDrop} />

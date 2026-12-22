@@ -15,6 +15,12 @@ import {
 } from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
 import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
 import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/workspace/runs/runs.constants";
+import { formatTrialAttemptLabel } from "./liveRun.constants";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /** Adapt the v3 run-results contract for the trace table. */
 
@@ -143,7 +149,11 @@ function evalResultFor(row, col) {
  * @param {Array} evalColumns   The `column_order` entries of type "evaluation".
  * @returns {import("./runDetail").RunTask}
  */
-export function mapCallRow(row, evalColumns = []) {
+export function mapCallRow(
+  row,
+  evalColumns = [],
+  { liveViewEnabled = false } = {},
+) {
   const evalResults = evalColumns
     .map((col) => evalResultFor(row, col))
     .filter(Boolean);
@@ -153,11 +163,27 @@ export function mapCallRow(row, evalColumns = []) {
     outcome === "inconclusive" || outcome == null ? "unmeasured" : outcome;
 
   const trialIndex = row?.trial_index ?? null;
-  const scenarioName =
-    row?.source_scenario_key ||
-    row?.scenario ||
-    row?.customer_name ||
-    "Untitled scenario";
+  const rawAttemptNumber = row?.attempt_number;
+  const attemptNumber =
+    typeof rawAttemptNumber === "number" &&
+    Number.isInteger(rawAttemptNumber) &&
+    rawAttemptNumber >= 1
+      ? rawAttemptNumber
+      : null;
+  const scenarioName = liveViewEnabled
+    ? row?.scenario ||
+      row?.source_scenario_key ||
+      row?.customer_name ||
+      "Untitled scenario"
+    : row?.source_scenario_key ||
+      row?.scenario ||
+      row?.customer_name ||
+      "Untitled scenario";
+  const trialAttemptLabel = liveViewEnabled
+    ? formatTrialAttemptLabel(trialIndex, attemptNumber)
+    : trialIndex
+      ? `Trial ${trialIndex}`
+      : null;
   return {
     id: row?.id,
     goal: row?.goal || row?.scenario || "Untitled goal",
@@ -165,11 +191,11 @@ export function mapCallRow(row, evalColumns = []) {
     // The receipt's typed failure: which side broke (agent, grading, infrastructure, ...) and how.
     failureDomain: row?.failure_domain ?? null,
     failureCode: row?.failure_code ?? null,
-    // A scenario row (`rows=scenarios`) stands for every trial, so no trial
-    // number in its name.
+    // A scenario row (`rows=scenarios`) stands for every trial, so keep its
+    // name plain; show `Trial N` / `attempt M` only on call or trial rows.
     scenario:
-      trialIndex && !row?.scenario_result
-        ? `${scenarioName} · Trial ${trialIndex}`
+      trialAttemptLabel && !row?.scenario_result
+        ? `${scenarioName} · ${trialAttemptLabel}`
         : scenarioName,
     sourceScenario: scenarioName,
     // The key a re-run sends; null on calls the harness never tagged.
@@ -178,6 +204,7 @@ export function mapCallRow(row, evalColumns = []) {
     outcomeReason: row?.outcome_reason ?? null,
     requiredEvalsFailed: row?.required_evals_failed ?? [],
     trialIndex,
+    attemptNumber,
     // On a scenario row: the result across its trials, how many passed and
     // ran, each trial in order, and why it failed. Null on a call row.
     scenarioResult: row?.scenario_result ?? null,
@@ -223,6 +250,13 @@ export function mapCallRow(row, evalColumns = []) {
         : row?.duration != null
           ? Math.round(row.duration * 1000)
           : null,
+    // Background noise configuration used on a voice call (null on text or unset calls).
+    backgroundNoise: row?.background_noise ?? null,
+    backgroundNoiseLabel: row?.background_noise_label ?? null,
+    backgroundNoiseOn:
+      typeof row?.background_noise_on === "boolean"
+        ? row.background_noise_on
+        : null,
     // Routing hints for the call drawer.
     simulationCallType: row?.modality ?? row?.simulation_call_type ?? null,
     provider: row?.provider ?? null,
@@ -238,7 +272,7 @@ export function mapCallRow(row, evalColumns = []) {
  * @param {?Object} detail  A `GET /simulate/v3/call-executions/{id}/` payload.
  * @returns {?import("./runDetail").RunTask}
  */
-export function taskFromCallDetail(detail) {
+export function taskFromCallDetail(detail, options) {
   if (!detail) return null;
   const columns = new Map();
   (detail.evaluations ?? []).forEach((evaluation) =>
@@ -262,6 +296,7 @@ export function taskFromCallDetail(detail) {
       csat: detail.overall_score ?? null,
     },
     [...columns.values()],
+    options,
   );
 }
 
@@ -518,6 +553,8 @@ export function toScenarioRows(data) {
       ...(calls.get(firstId) ?? {}),
       ...Object.fromEntries(figures),
       id: firstId,
+      trial_index: null,
+      attempt_number: null,
       scenario_result: scenario.result,
       trials_passed: scenario.trials_passed,
       trials_run: scenario.trials_total,
@@ -603,7 +640,70 @@ export function runCallsQueryOptions(executionId, opts = {}) {
         ...(unit === "scenario" ? { rows: "scenarios" } : {}),
       }),
     staleTime: 1000 * 60,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
   };
+}
+
+/**
+ * A run waiting for sandbox capacity moves up the queue when a run ahead of it
+ * leaves, and that push carries the other run's ids, never this one's. So while
+ * a cached snapshot of this run says it is waiting, any hosted job update may
+ * have moved it, and a mount reads it again instead of showing an old position.
+ */
+export function isWaitingForCapacity(snapshot) {
+  return snapshot?.execution?.capacity_queue?.state === "waiting_for_capacity";
+}
+
+/** Whether any cached read of this run says it is waiting for capacity. */
+export function cachedRunWaitsForCapacity(queryClient, executionId) {
+  return queryClient
+    .getQueriesData({ queryKey: ["simulation-run-results-v3", executionId] })
+    .some(([, snapshot]) => isWaitingForCapacity(snapshot));
+}
+
+/** The push events that can change a run: its own, or any job's while it waits for capacity. */
+export function runUpdateMatches(event, queryClient, executionId) {
+  if (
+    event.resource !== ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+    event.resource !== ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB
+  ) {
+    return false;
+  }
+  if (event.test_execution_id === String(executionId)) return true;
+  return (
+    event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+    cachedRunWaitsForCapacity(queryClient, executionId)
+  );
+}
+
+/** Read a waiting run again on every mount: its queue position may have moved while it was off screen. */
+export const refetchWaitingRunOnMount = (q) =>
+  isWaitingForCapacity(q.state.data) ? "always" : true;
+
+export const LARGE_RUN_POLL_CALL_THRESHOLD = 200;
+export const LARGE_RUN_FALLBACK_POLL_MS = 12_000;
+
+function isActiveOrScoring(snapshot) {
+  return (
+    ACTIVE_EXECUTION_STATUSES.has(snapshot?.execution?.status) ||
+    snapshot?.summary?.scoring?.pending > 0
+  );
+}
+
+/**
+ * Larger active runs rescan more rows per poll, so back off their base polling
+ * cadence above LARGE_RUN_POLL_CALL_THRESHOLD while keeping smaller runs fast.
+ */
+export function runCallsPollBaseMs(snapshot, header) {
+  const total = Math.max(
+    Number(snapshot?.summary?.total ?? 0),
+    Number(header?.summary?.total ?? 0),
+    Number(snapshot?.count ?? 0),
+  );
+  return total >= LARGE_RUN_POLL_CALL_THRESHOLD
+    ? LARGE_RUN_FALLBACK_POLL_MS
+    : MIN_FALLBACK_POLL_MS;
 }
 
 /**
@@ -617,38 +717,47 @@ export function runCallsQueryOptions(executionId, opts = {}) {
  */
 export function useRunCalls(executionId, opts = {}) {
   // `keepPrevious` keeps the last page's facets and columns visible while the next loads.
-  const { enabled = true, keepPrevious = false, ...listOpts } = opts;
+  const {
+    enabled = true,
+    keepPrevious = false,
+    liveViewEnabled = false,
+    ...listOpts
+  } = opts;
   const queryClient = useQueryClient();
   const wholeRun = countsWholeRun(listOpts);
   const queryOptions = runCallsQueryOptions(executionId, listOpts);
+  const isEnabled = !!executionId && enabled;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) => runUpdateMatches(event, queryClient, executionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", executionId],
+      });
+    },
+  });
   const query = useQuery({
     ...queryOptions,
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
-    enabled: !!executionId && enabled,
+    enabled: isEnabled,
+    refetchOnMount: refetchWaitingRunOnMount,
     // A finished run can still have calls scoring (an eval added later, a
     // failed run's late verdicts), so keep polling until none are pending.
-    // If clearing a filter restores a cached unfiltered page that predates a
-    // newer active/scoring header snapshot, keep polling until it catches up.
+    // Clearing filters can restore a page older than the active run header.
     refetchInterval: (q) => {
-      if (
-        ACTIVE_EXECUTION_STATUSES.has(q.state.data?.execution?.status) ||
-        q.state.data?.summary?.scoring?.pending > 0
-      ) {
-        return 3000;
-      }
-      if (wholeRun) {
-        const header = queryClient.getQueryData(runSummaryKey(executionId));
-        if (
-          header?.requestedAt != null &&
-          q.state.data?.requestedAt != null &&
-          header.requestedAt > q.state.data.requestedAt &&
-          (ACTIVE_EXECUTION_STATUSES.has(header?.execution?.status) ||
-            header?.summary?.scoring?.pending > 0)
-        ) {
-          return 3000;
-        }
-      }
-      return false;
+      const page = q.state.data;
+      const header = wholeRun
+        ? queryClient.getQueryData(runSummaryKey(executionId))
+        : undefined;
+      return fallbackRefetchInterval(q, {
+        active:
+          isActiveOrScoring(page) ||
+          (header?.requestedAt != null &&
+            page?.requestedAt != null &&
+            header.requestedAt > page.requestedAt &&
+            isActiveOrScoring(header)),
+        baseMs: runCallsPollBaseMs(page, header),
+      });
     },
   });
 
@@ -669,10 +778,8 @@ export function useRunCalls(executionId, opts = {}) {
       if (
         wholeRun &&
         header.requestedAt > data.requestedAt &&
-        (ACTIVE_EXECUTION_STATUSES.has(header.execution?.status) ||
-          header.summary?.scoring?.pending > 0) &&
-        !ACTIVE_EXECUTION_STATUSES.has(data.execution?.status) &&
-        !(data.summary?.scoring?.pending > 0)
+        isActiveOrScoring(header) &&
+        !isActiveOrScoring(data)
       ) {
         queryClient.invalidateQueries({ queryKey: queryOptions.queryKey });
       }
@@ -737,7 +844,9 @@ export function useRunCalls(executionId, opts = {}) {
         };
       }
       const evalColumns = data.evaluation_columns ?? [];
-      const rows = (data.results ?? []).map((r) => mapCallRow(r, evalColumns));
+      const rows = (data.results ?? []).map((row) =>
+        mapCallRow(row, evalColumns, { liveViewEnabled }),
+      );
       const rowsById = new Map(rows.map((row) => [row.id, row]));
       // An actor group is named by the actor's key; the Actor filter's
       // facet carries its name, and "none" is a call with no actor.
@@ -763,7 +872,7 @@ export function useRunCalls(executionId, opts = {}) {
         summary: data.summary ?? null,
         totalPages: data.total_pages ?? 1,
       };
-    }, [data, listOpts.groupBy]);
+    }, [data, listOpts.groupBy, liveViewEnabled]);
   const statusCounts = useMemo(() => data?.status_counts ?? {}, [data]);
   // Scenarios by result for the chips; null while the server counts calls.
   const scenarioStatusCounts = data?.scenario_status_counts ?? null;

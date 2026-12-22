@@ -221,7 +221,10 @@ def _scrubbed_pair(key, value):
     """
     from tfc.logging.credential_scrub import scrub_value
 
-    scrubbed = scrub_value({key: value}, mask_credential_keys=True)
+    try:
+        scrubbed = scrub_value({key: value}, mask_credential_keys=True)
+    except Exception:  # noqa: BLE001 - fail closed to _SCRUB_FAILED
+        return key, _SCRUB_FAILED
     if isinstance(scrubbed, dict) and len(scrubbed) == 1:
         return next(iter(scrubbed.items()))
     # scrub_value never raises; it returns its failure marker instead.

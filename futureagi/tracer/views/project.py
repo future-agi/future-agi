@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from functools import wraps
 
@@ -9,7 +9,12 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import (
+    NotFound,
+    ParseError,
+    PermissionDenied,
+    ValidationError,
+)
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
@@ -54,6 +59,7 @@ from tracer.serializers.project import (
     ProjectListResponseSerializer,
     ProjectNameUpdateSerializer,
     ProjectSerializer,
+    ProjectTagsUpdateSerializer,
     ProjectUserGraphDataQuerySerializer,
     ProjectUserGraphDataRequestSerializer,
     ProjectUserGraphDataResponseSerializer,
@@ -101,6 +107,7 @@ from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
 )
 from tracer.services.project_deletion import soft_delete_projects
+from tracer.services.project_kind import ProjectKind, project_kinds
 from tracer.services.simulation_project import (
     RESERVED_PROJECT_NAME_MESSAGE,
     agent_id_in_simulation_project_name,
@@ -123,7 +130,16 @@ from tracer.utils.helper import (
 )
 from tracer.utils.parsers import NestingSafeJSONParser
 from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
-from tracer.utils.project_tags import TAGS_TOO_DEEP_TO_STORE, tag_validation_error
+from tracer.utils.project_tags import (
+    EXISTING_TAGS_NOT_LIST,
+    MAX_TAG_OPS_ITEMS,
+    TAGS_TOO_DEEP_TO_STORE,
+    TOO_MANY_TAG_OPS,
+    PreparedTagOps,
+    apply_project_tag_ops,
+    prepare_project_tag_ops,
+    tag_validation_error,
+)
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sdk_urls import sdk_url_lines, sdk_urls
 
@@ -442,6 +458,14 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         sort_query = get_sort_query(sort_by, sort_direction)
         return queryset.order_by(sort_query)
 
+    def update(self, request, *args, **kwargs):
+        project = self.get_object()
+        if isinstance(request.data, Mapping) and "tags" in request.data:
+            return self._gm.bad_request(
+                f"Use PATCH /tracer/project/{project.id}/tags/ to update project tags."
+            )
+        return super().update(request, *args, **kwargs)
+
     def perform_update(self, serializer):
         """Refuse a reserved name; invalidate the PII cache on a metadata change
         and the collector's project cache on a trace_type change."""
@@ -599,6 +623,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             return self._gm.bad_request(serializer.errors)
 
+        except ParseError:
+            raise
         except IntegrityError:
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_PROJECT"))
         except Exception as e:
@@ -700,7 +726,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     config_entry["is_visible"] = value
 
             project.config = config
-            project.save()
+            project.save(update_fields=["config", "updated_at"])
 
             return self._gm.success_response({"project_id": project.id})
         except Exception as e:
@@ -740,6 +766,21 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     update_fields.append("sampling_contact_attribute")
                 project.save(update_fields=update_fields)
                 self._invalidate_pii_cache(project, [old_name, new_name])
+                if old_name != new_name and project.trace_type == "experiment":
+                    project_ids = [str(project.id)]
+                    org_id = (
+                        str(project.organization_id)
+                        if project.organization_id
+                        else None
+                    )
+                    ws_id = str(project.workspace_id) if project.workspace_id else None
+                    transaction.on_commit(
+                        lambda: project_deletion.publish_project_invalidation(
+                            project_ids,
+                            organization_id=org_id,
+                            workspace_id=ws_id,
+                        )
+                    )
 
                 response_message = "Project name updated successfully"
                 response_data = {
@@ -842,7 +883,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             queryset = (
                 self.get_queryset()
                 .using(DATABASE_FOR_PROJECT_LIST)
-                .only("id", "name", "created_at", "updated_at", "tags")
+                .only("id", "name", "created_at", "updated_at", "tags", "source")
             )
 
             # Tag filtering (legacy flat param: ?tags=a,b -> exact-tag AND)
@@ -897,10 +938,19 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
             paginated_queryset = page_source[start:end]
 
-            value_fields = ["id", "name", "created_at", "updated_at", "tags"]
+            value_fields = ["id", "name", "created_at", "updated_at", "tags", "source"]
             if include_linked_agent:
                 value_fields.append("linked_agent_payload")
             projects_data = list(paginated_queryset.values(*value_fields))
+
+            # Each project's kind (chat, agent or voice) for the Insights hub:
+            # one batched Topics settings read and the cached default units, no
+            # ClickHouse. A failed read leaves every kind empty, as run_count does.
+            kind_map: dict[str, ProjectKind | None] = {}
+            try:
+                kind_map = project_kinds(projects_data, using=DATABASE_FOR_PROJECT_LIST)
+            except Exception:  # noqa: BLE001 - the list stands without kinds
+                logger.warning("project_kind_read_failed", exc_info=True)
 
             # Get 30-day volume from ClickHouse for just this page of projects
             volume_map = {}
@@ -980,7 +1030,9 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         # Publish all three activity fields atomically only
                         # after the single bounded rollup read parses cleanly.
                         pending_volume_map = dict.fromkeys(project_ids, 0)
-                        pending_daily_map_raw = {pid: {} for pid in project_ids}
+                        pending_daily_map_raw: dict[str, dict[str, int]] = {
+                            pid: {} for pid in project_ids
+                        }
                         pending_last_active_values = dict.fromkeys(project_ids)
                         activity_result = service.execute_ch_query(
                             activity_query,
@@ -1125,6 +1177,9 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "issues": alert_count_map.get(str(project["id"]), 0),
                     "tags": project.get("tags") or [],
                     "linked_agent": project.get("linked_agent_payload"),
+                    # "simulator" marks a voice project for the pickers.
+                    "source": project["source"],
+                    "kind": kind_map.get(str(project["id"])),
                     "id": project["id"],
                 }
                 for project in projects_data
@@ -1150,35 +1205,94 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
 
     @validated_request(
+        request_body=ProjectTagsUpdateSerializer,
         responses={
             400: ApiErrorResponseSerializer,
             404: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
-        }
+        },
     )
     @action(detail=True, methods=["patch"], url_path="tags")
     def update_tags(self, request, *args, **kwargs):
-        """Update tags for a project."""
+        """Update tags for a project (full replacement or atomic add/remove ops)."""
         project = self.get_object()
         if not isinstance(request.data, dict):
             return self._gm.bad_request("Request body must be an object")
-        tags = request.data.get("tags")
-        if tags is None:
-            return self._gm.bad_request("tags field is required")
-        if not isinstance(tags, list):
-            return self._gm.bad_request("tags must be a list")
-        error = tag_validation_error(tags)
-        if error:
-            return self._gm.bad_request(error)
-        project.tags = tags
+        has_tags = "tags" in request.data and request.data.get("tags") is not None
+        has_add = "add" in request.data and request.data.get("add") is not None
+        has_remove = "remove" in request.data and request.data.get("remove") is not None
+        use_ops = has_add or has_remove
+        if has_tags and use_ops:
+            return self._gm.bad_request(
+                "Provide either tags or add/remove operations, not both"
+            )
+        if not has_tags and not use_ops:
+            return self._gm.bad_request("tags or add/remove field is required")
+        replacement_tags: list[object] | None = None
+        prepared_ops: PreparedTagOps | None = None
+        if has_tags:
+            raw_tags = request.data.get("tags")
+            if not isinstance(raw_tags, list):
+                return self._gm.bad_request("tags must be a list")
+            error = tag_validation_error(raw_tags)
+            if error:
+                return self._gm.bad_request(error)
+            replacement_tags = raw_tags
+        else:
+            raw_add = request.data.get("add") if has_add else None
+            raw_remove = request.data.get("remove") if has_remove else None
+            if raw_add is not None and not isinstance(raw_add, list):
+                return self._gm.bad_request("add must be a list")
+            if raw_remove is not None and not isinstance(raw_remove, list):
+                return self._gm.bad_request("remove must be a list")
+            # Cap the request before any per-tag work, and do all of that
+            # work before the project row is locked below.
+            if len(raw_add or ()) + len(raw_remove or ()) > MAX_TAG_OPS_ITEMS:
+                return self._gm.bad_request(TOO_MANY_TAG_OPS)
+            for raw_items in (raw_add, raw_remove):
+                if raw_items is not None:
+                    error = tag_validation_error(raw_items)
+                    if error:
+                        return self._gm.bad_request(error)
+            try:
+                prepared_ops = prepare_project_tag_ops(add=raw_add, remove=raw_remove)
+            except RecursionError:
+                # Defensive, as below: keys are canonical JSON text, written
+                # by the same C codec that stores the tags.
+                return self._gm.bad_request(TAGS_TOO_DEEP_TO_STORE)
         try:
-            project.save(update_fields=["tags", "updated_at"])
+            with transaction.atomic():
+                try:
+                    locked_project = (
+                        Project.no_workspace_objects.select_for_update().get(
+                            pk=project.pk
+                        )
+                    )
+                except Project.DoesNotExist:
+                    return self._gm.not_found("Project not found")
+                if replacement_tags is not None:
+                    next_tags = replacement_tags
+                else:
+                    if locked_project.tags is not None and not isinstance(
+                        locked_project.tags, list
+                    ):
+                        return self._gm.bad_request(EXISTING_TAGS_NOT_LIST)
+                    next_tags = apply_project_tag_ops(
+                        locked_project.tags, prepared=prepared_ops
+                    )
+                    error = tag_validation_error(next_tags)
+                    if error:
+                        return self._gm.bad_request(error)
+                locked_project.tags = next_tags
+                locked_project.save(update_fields=["tags", "updated_at"])
         except RecursionError:
             # Defensive: the nesting limit keeps accepted tags far below the
             # depth where the database adapter's JSON encoder runs out of
             # stack. If it does, it fails before any query is sent.
             return self._gm.bad_request(TAGS_TOO_DEEP_TO_STORE)
-        return self._gm.success_response({"id": str(project.id), "tags": project.tags})
+        return self._gm.success_response(
+            {"id": str(locked_project.id), "tags": locked_project.tags}
+        )
 
     @validated_request(
         query_serializer=ProjectGraphDataQuerySerializer,

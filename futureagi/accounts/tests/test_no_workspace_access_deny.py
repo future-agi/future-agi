@@ -770,6 +770,8 @@ CAPABILITY_FLAG_KEYS = {
     "run_limits",
     "metrics_enabled",
     "coding_agent_attempts_enabled",
+    "voice_provider_import_enabled",
+    "experiment_run_sources",
 }
 CAPABILITY_FEATURE_KEYS = {
     "display_name",
@@ -778,6 +780,9 @@ CAPABILITY_FEATURE_KEYS = {
     "requires_network",
     "oss_baseline",
 }
+# A service-state entry (kind "service") may also carry kind and, when off,
+# the sentence a person reads (tfc/capabilities/contracts.py).
+CAPABILITY_FEATURE_OPTIONAL_KEYS = {"kind", "reason"}
 
 
 def test_capabilities_answer_a_marked_caller_with_flags_only(
@@ -803,13 +808,28 @@ def test_capabilities_answer_a_marked_caller_with_flags_only(
     body = marked.json()
     assert set(body) == CAPABILITY_FLAG_KEYS
     for feature_id, feature in body["features"].items():
-        assert set(feature) == CAPABILITY_FEATURE_KEYS, feature_id
+        assert (
+            CAPABILITY_FEATURE_KEYS
+            <= set(feature)
+            <= CAPABILITY_FEATURE_KEYS | CAPABILITY_FEATURE_OPTIONAL_KEYS
+        ), feature_id
     for value in (organization.id, workspace.id, team.id, team.name):
         assert str(value) not in marked.content.decode(), value
     # The positive control: the same deployment shows a seated staff member
     # the admin view.
     assert unmarked.status_code == status.HTTP_200_OK, unmarked.content
     assert {"license", "instance_id"} <= set(unmarked.json())
+    # The marked caller's run-source report names no workspace; the seated
+    # caller's names the workspace it sent and offers the sources this server
+    # runs.
+    assert body["experiment_run_sources"]["workspace_id"] is None
+    seated_sources = unmarked.json()["experiment_run_sources"]
+    assert seated_sources["workspace_id"] == str(team.id)
+    for kind in ("prompt", "http", "traces", "voice"):
+        assert seated_sources["sources"][kind] == {
+            "available": True,
+            "reason": None,
+        }, kind
 
 
 def _account_rows():

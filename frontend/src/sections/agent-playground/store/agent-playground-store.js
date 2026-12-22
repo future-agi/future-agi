@@ -10,9 +10,10 @@ import {
   NODE_X_OFFSET,
   PORT_KEYS,
   PORT_DIRECTION,
+  DEFAULT_CONDITIONAL_BRANCHES,
 } from "../utils/constants";
 import { parseVersionResponse } from "../utils/versionPayloadUtils";
-import { resolveResponsePortSchema } from "../AgentBuilder/NodeDrawer/nodeFormUtils";
+import { getPromptResponseDataSchema } from "../utils/promptPortUtils";
 import _ from "lodash";
 import { useWorkflowRunStore } from "./workflow-run-store";
 
@@ -74,13 +75,25 @@ export const generateOutputLabel = (nodes) => {
   return `${prefix}${maxNum + 1}`;
 };
 
+const isFinitePosition = (position) =>
+  position !== null &&
+  typeof position === "object" &&
+  !Array.isArray(position) &&
+  typeof position.x === "number" &&
+  Number.isFinite(position.x) &&
+  typeof position.y === "number" &&
+  Number.isFinite(position.y);
+
 // Helper to calculate new node position
-const calculateNodePosition = (nodes) => {
-  if (nodes.length === 0) {
+export const calculateNodePosition = (nodes) => {
+  if (!Array.isArray(nodes) || nodes.length === 0) {
     return { x: 100, y: 0 };
   }
 
   const lastNode = nodes[nodes.length - 1];
+  if (!isFinitePosition(lastNode?.position)) {
+    return { x: 100, y: 0 };
+  }
 
   return {
     x: lastNode.position.x + NODE_X_OFFSET,
@@ -178,23 +191,55 @@ export const useAgentPlaygroundStore = create(
         callback: null,
         onCancel: null,
         message: null,
+        pending: [],
       },
       openDraftConfirmDialog: (callback, message = null, onCancel = null) =>
         set(
-          {
-            draftConfirmDialog: {
-              open: true,
-              callback,
-              onCancel,
-              message,
-            },
+          (state) => {
+            const current = state.draftConfirmDialog;
+            const entry = { callback, onCancel };
+            if (current.open) {
+              const existingPending =
+                current.pending?.length > 0
+                  ? current.pending
+                  : current.callback || current.onCancel
+                    ? [
+                        {
+                          callback: current.callback,
+                          onCancel: current.onCancel,
+                        },
+                      ]
+                    : [];
+              return {
+                draftConfirmDialog: {
+                  ...current,
+                  open: true,
+                  message: current.message ?? message,
+                  pending: [...existingPending, entry],
+                },
+              };
+            }
+            return {
+              draftConfirmDialog: {
+                open: true,
+                callback,
+                onCancel,
+                message,
+                pending: [entry],
+              },
+            };
           },
           false,
           "openDraftConfirmDialog",
         ),
       closeDraftConfirmDialog: () => {
         const { draftConfirmDialog } = get();
-        draftConfirmDialog.onCancel?.();
+        const entries =
+          draftConfirmDialog.pending?.length > 0
+            ? draftConfirmDialog.pending
+            : draftConfirmDialog.onCancel
+              ? [{ onCancel: draftConfirmDialog.onCancel }]
+              : [];
         set(
           {
             draftConfirmDialog: {
@@ -202,17 +247,30 @@ export const useAgentPlaygroundStore = create(
               callback: null,
               onCancel: null,
               message: null,
+              pending: [],
             },
           },
           false,
           "closeDraftConfirmDialog",
         );
+        let firstError;
+        for (const entry of entries) {
+          try {
+            entry.onCancel?.();
+          } catch (err) {
+            if (firstError === undefined) firstError = err;
+          }
+        }
+        if (firstError !== undefined) throw firstError;
       },
       confirmDraftDialog: () => {
         const { draftConfirmDialog } = get();
-        if (draftConfirmDialog.callback) {
-          draftConfirmDialog.callback();
-        }
+        const entries =
+          draftConfirmDialog.pending?.length > 0
+            ? draftConfirmDialog.pending
+            : draftConfirmDialog.callback
+              ? [{ callback: draftConfirmDialog.callback }]
+              : [];
         set(
           {
             draftConfirmDialog: {
@@ -220,11 +278,21 @@ export const useAgentPlaygroundStore = create(
               callback: null,
               onCancel: null,
               message: null,
+              pending: [],
             },
           },
           false,
           "confirmDraftDialog",
         );
+        let firstError;
+        for (const entry of entries) {
+          try {
+            entry.callback?.();
+          } catch (err) {
+            if (firstError === undefined) firstError = err;
+          }
+        }
+        if (firstError !== undefined) throw firstError;
       },
 
       // Tracks whether the NodeDrawer form has unsaved changes.
@@ -343,30 +411,53 @@ export const useAgentPlaygroundStore = create(
                 prompt_template_id: config?.prompt_template_id ?? null,
                 prompt_version_id: null,
               }
-            : {};
+            : type === NODE_TYPES.HTTP_REQUEST
+              ? {
+                  method: config?.method ?? "GET",
+                  url: config?.url ?? "",
+                  headers: config?.headers ?? {},
+                  body: config?.body ?? null,
+                  auth: config?.auth ?? { type: "none" },
+                  timeout: config?.timeout ?? 30,
+                  retries: config?.retries ?? 0,
+                }
+              : type === NODE_TYPES.CONDITIONAL
+                ? {
+                    branches:
+                      config?.branches ??
+                      DEFAULT_CONDITIONAL_BRANCHES.map((branch) => ({
+                        ...branch,
+                        conditions: [...branch.conditions],
+                      })),
+                  }
+                : {};
 
         // Caller-provided config is transient — only for form population, not persisted
         const initialConfig =
           config && Object.keys(config).length > 0 ? config : null;
 
         const isAgent = type === NODE_TYPES.AGENT;
-        const ports = isAgent
-          ? undefined
-          : [
-              {
-                id: crypto.randomUUID(),
-                key: PORT_KEYS.RESPONSE,
-                display_name: generateOutputLabel(nodes),
-                direction: PORT_DIRECTION.OUTPUT,
-                data_schema: resolveResponsePortSchema(config?.modelConfig),
-                required: true,
-              },
-            ];
+        const isConditional = type === NODE_TYPES.CONDITIONAL;
+        const ports =
+          isAgent || isConditional
+            ? undefined
+            : [
+                {
+                  id: crypto.randomUUID(),
+                  key: PORT_KEYS.RESPONSE,
+                  display_name: generateOutputLabel(nodes),
+                  direction: PORT_DIRECTION.OUTPUT,
+                  data_schema: getPromptResponseDataSchema(config),
+                  required: true,
+                },
+              ];
 
         const newNode = {
           id: nodeId,
           type,
-          position: position || calculateNodePosition(nodes),
+          position: isFinitePosition(position)
+            ? position
+            : calculateNodePosition(nodes),
           data: {
             label,
             ...(ports && { ports }),

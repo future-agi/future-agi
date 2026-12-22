@@ -70,7 +70,7 @@ function ApproveButton({ disabled, tip, onClick }) {
           color="primary"
           disabled={disabled}
           onClick={onClick}
-          startIcon={<Iconify icon="solar:check-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:check-circle-linear" width={13} />}
         >
           {REVIEW_COPY.approve}
         </Button>
@@ -109,6 +109,8 @@ export default function DesignReviewStage({
     onSourcesBusy,
     editingRule,
     setEditingRule,
+    addingRule,
+    setAddingRule,
     editingOpen,
     continuedAt,
     onContinue,
@@ -200,17 +202,53 @@ export default function DesignReviewStage({
   const commitRemove = ({ kind, item }) =>
     addEdit.mutate({ op: "remove", kind, id: item.id }, { onError: showError });
 
-  const remove = async (kind, item) => {
-    if (kind !== "tool") {
+  const mentionsAny = (text, names) => {
+    const haystack = String(text || "");
+    return names.some((name) => {
+      const aliases = [name, name.replace(/_/g, " ")].filter(Boolean);
+      return aliases.some((alias) => {
+        const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return new RegExp(`\\b${escaped}\\b`, "i").test(haystack);
+      });
+    });
+  };
+
+  const remove = async (kind, item, { skipAgentWarning = false } = {}) => {
+    if (kind !== "tool" && kind !== "table") {
       commitRemove({ kind, item });
       return;
     }
     setChecking(true);
     try {
       const impact = await getDesignImpact(envId, kind, item.id);
-      if (impact.tools.length || impact.rules.length)
-        setConfirmRemove({ kind, item, impact });
-      else commitRemove({ kind, item });
+      const affectedNames = [
+        item.name || item.id,
+        ...(impact.tools || []).map((tool) => tool.name),
+      ].filter(Boolean);
+      const matchedUseCases = Array.isArray(impact.use_cases)
+        ? impact.use_cases
+        : useCases
+            .filter((useCase) => mentionsAny(useCase.text, affectedNames))
+            .map((useCase) => ({ id: useCase.id, text: useCase.text }));
+      const agentCalled =
+        kind === "tool" &&
+        !skipAgentWarning &&
+        AGENT_TOOL_SOURCES.has(item.source);
+      const fullImpact = {
+        ...impact,
+        use_cases: matchedUseCases,
+        agentCalled,
+      };
+      if (
+        fullImpact.tools.length ||
+        fullImpact.rules.length ||
+        fullImpact.use_cases.length ||
+        fullImpact.agentCalled
+      ) {
+        setConfirmRemove({ kind, item, impact: fullImpact });
+      } else {
+        commitRemove({ kind, item });
+      }
     } catch (error) {
       showError(error);
     } finally {
@@ -274,7 +312,14 @@ export default function DesignReviewStage({
     );
   };
 
-  const removeTool = (tool) => remove("tool", tool);
+  const addNewRule = (text) => {
+    addEdit.mutate(
+      { op: "add", kind: "rule", text },
+      { onSuccess: () => setAddingRule(false), onError: showError },
+    );
+  };
+
+  const removeTool = (tool, options) => remove("tool", tool, options);
   const onApprove = () => {
     if (approving.current) return;
     approving.current = true;
@@ -675,7 +720,9 @@ export default function DesignReviewStage({
                       size="small"
                       variant="outlined"
                       disabled={busy}
-                      onClick={() => removeTool(tool)}
+                      onClick={() =>
+                        removeTool(tool, { skipAgentWarning: true })
+                      }
                       sx={actionSx}
                     >
                       {REVIEW_COPY.leaveOut}
@@ -709,7 +756,7 @@ export default function DesignReviewStage({
           >
             <Iconify
               icon="solar:danger-triangle-linear"
-              width={16}
+              width={14}
               sx={{ color: "status.warning.fg", flexShrink: 0 }}
             />
             <Typography sx={{ typography: "m3", fontWeight: 500 }}>
@@ -742,7 +789,7 @@ export default function DesignReviewStage({
           ? recordsAndTools()
           : separateRecordsAndTools}
 
-        {allRules.length > 0 && (
+        {(allRules.length > 0 || editable) && (
           <ReviewSection
             label={REVIEW_COPY.rules}
             count={rules.length}
@@ -768,7 +815,10 @@ export default function DesignReviewStage({
                 .filter(Boolean)
                 .join(" · ") || null
             }
-            onCollapse={() => setEditingRule(null)}
+            onCollapse={() => {
+              setEditingRule(null);
+              setAddingRule(false);
+            }}
           >
             {allRules.map((rule, at) =>
               rule.removed ? (
@@ -789,7 +839,14 @@ export default function DesignReviewStage({
                   key={rule.id}
                   wrap
                   source={rule.edited ? sourceLabel("your_change") : null}
-                  onEdit={editable ? () => setEditingRule(rule.id) : undefined}
+                  onEdit={
+                    editable
+                      ? () => {
+                          setAddingRule(false);
+                          setEditingRule(rule.id);
+                        }
+                      : undefined
+                  }
                   editLabel={REVIEW_COPY.editNamed(REVIEW_COPY.ruleN(at + 1))}
                   onRemove={editable ? () => remove("rule", rule) : undefined}
                   removeLabel={REVIEW_COPY.removeNamed(
@@ -800,6 +857,36 @@ export default function DesignReviewStage({
                   {rule.text}
                 </ReviewLine>
               ),
+            )}
+            {editable && addingRule && (
+              <RuleEditor
+                key="rule-add"
+                rule={{ text: "" }}
+                isNew
+                busy={busy}
+                saveLabel={REVIEW_COPY.addRuleSave}
+                ariaLabel={REVIEW_COPY.addRuleLabel}
+                placeholder={REVIEW_COPY.addRulePlaceholder}
+                onCancel={() => setAddingRule(false)}
+                onSave={addNewRule}
+              />
+            )}
+            {editable && !addingRule && (
+              <Box sx={{ px: 1.5, pt: 0.75 }}>
+                <Button
+                  size="small"
+                  variant="text"
+                  disabled={busy}
+                  startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+                  onClick={() => {
+                    setEditingRule(null);
+                    setAddingRule(true);
+                  }}
+                  sx={{ color: "text.secondary" }}
+                >
+                  {REVIEW_COPY.addRule}
+                </Button>
+              </Box>
             )}
           </ReviewSection>
         )}

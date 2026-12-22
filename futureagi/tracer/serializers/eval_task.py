@@ -36,6 +36,7 @@ from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
+from tracer.services.user_filter_capabilities import is_native_user_id_filter
 
 EVAL_TASK_USAGE_DEFAULT_PAGE_SIZE = settings.EVAL_TASK_USAGE_DEFAULT_PAGE_SIZE
 EVAL_TASK_USAGE_MAX_PAGE_SIZE = settings.EVAL_TASK_USAGE_MAX_PAGE_SIZE
@@ -330,6 +331,7 @@ class EvalTaskDetailsResultSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
         choices=[*EvalTaskStatus.choices, ("", "")], allow_null=True, allow_blank=True
     )
+    failure_reason = serializers.CharField(allow_null=True, required=False)
     filters_applied = eval_task_filters_field(allow_null=True)
     created_at = serializers.DateTimeField()
     evals_applied = EvalTaskDetailsEvalSerializer(many=True)
@@ -346,6 +348,44 @@ class EvalTaskDetailsResultSerializer(serializers.Serializer):
 class EvalTaskDetailsResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = EvalTaskDetailsResultSerializer()
+
+
+class EvalTaskLogsErrorGroupSerializer(serializers.Serializer):
+    normalized = serializers.CharField()
+    count = serializers.IntegerField()
+    sample = serializers.CharField(allow_blank=True)
+
+
+class EvalTaskLogsWarningGroupSerializer(serializers.Serializer):
+    type = serializers.CharField()
+    empty_keys = serializers.ListField(child=serializers.CharField(allow_blank=True))
+    filled_keys = serializers.ListField(child=serializers.CharField(allow_blank=True))
+    message = serializers.CharField(allow_blank=True)
+    count = serializers.IntegerField()
+
+
+class EvalTaskLogsResultSerializer(serializers.Serializer):
+    start_time = serializers.DateTimeField(allow_null=True)
+    end_time = serializers.DateTimeField(allow_null=True)
+    status = serializers.CharField(allow_null=True, allow_blank=True)
+    failure_reason = serializers.CharField(allow_null=True, required=False)
+    run_type = serializers.CharField(allow_null=True, allow_blank=True)
+    errors_count = serializers.IntegerField()
+    success_count = serializers.IntegerField()
+    skipped_count = serializers.IntegerField()
+    warnings_count = serializers.IntegerField()
+    total_count = serializers.IntegerField()
+    target_count = serializers.IntegerField()
+    error_groups = EvalTaskLogsErrorGroupSerializer(many=True)
+    warning_groups = EvalTaskLogsWarningGroupSerializer(many=True)
+    error_groups_truncated = serializers.BooleanField()
+    warning_groups_truncated = serializers.BooleanField()
+    row_type = serializers.CharField()
+
+
+class EvalTaskLogsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = EvalTaskLogsResultSerializer()
 
 
 class PaginationQuerySerializer(PageSizeQuerySerializer):
@@ -390,6 +430,15 @@ class EvalTaskDeleteRequestSerializer(StrictInputSerializer):
 
 class EvalTaskCreateResultSerializer(serializers.Serializer):
     id = serializers.UUIDField()
+    matched_status = serializers.ChoiceField(
+        choices=EvalTaskStatus.choices,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Set only when reuse_existing handed back a matching live task "
+            "instead of saving one: that task's status."
+        ),
+    )
 
 
 class EvalTaskCreateResponseSerializer(serializers.Serializer):
@@ -419,6 +468,27 @@ class EvalTaskUpdateResponseSerializer(serializers.Serializer):
     result = EvalTaskUpdateResultSerializer()
 
 
+def _reject_empty_user_selection(filters):
+    """A User ID filter that must match a user but names none is refused: read
+    as the Sessions view reads it, it would match every row."""
+
+    if not isinstance(filters, dict):
+        return
+    for key in ("filters", "span_attributes_filters"):
+        for item in filters.get(key) or []:
+            if not isinstance(item, dict) or not is_native_user_id_filter(item):
+                continue
+            config = item.get("filter_config") or {}
+            if (config.get("filter_op") or "in") not in ("in", "equals"):
+                continue
+            values = config.get("filter_value")
+            values = values if isinstance(values, list) else [values]
+            if all(value in (None, "") for value in values):
+                raise serializers.ValidationError(
+                    "A User ID filter needs at least one user."
+                )
+
+
 class EvalTaskSerializer(serializers.ModelSerializer):
     project = serializers.PrimaryKeyRelatedField(
         queryset=Project.objects.all(), many=False
@@ -440,12 +510,18 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         required=False,
         default=RowType.SPANS,
     )
+    failure_reason = serializers.CharField(
+        source="visible_failure_reason", read_only=True, allow_null=True
+    )
     # Progress block so the UI can render an "X of Y complete" bar while a
     # historical task is draining. Not persisted — computed on read from the
     # task's entry status counts. ``None`` for continuous tasks, which run
     # indefinitely and don't have a meaningful "expected" total.
     progress = serializers.SerializerMethodField()
     filters = eval_task_filters_field(required=False, allow_null=True, default=dict)
+    # Create only, never stored: hand back a live task with the same row type,
+    # evaluators, filters and sampling instead of saving a second one.
+    reuse_existing = serializers.BooleanField(required=False, write_only=True)
 
     def get_fields(self):
         fields = super().get_fields()
@@ -473,6 +549,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     def validate_filters(self, value):
         """Never persist a client-selected principal for user-relative filters."""
 
+        _reject_empty_user_selection(value)
         request = self.context.get("request")
         try:
             return bind_request_my_annotations_principal(request, value)
@@ -493,6 +570,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "run_type",
             "row_type",
             "status",
+            "failure_reason",
             "start_time",
             "end_time",
             "created_at",
@@ -501,6 +579,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "evals",
             "failed_spans",
             "progress",
+            "reuse_existing",
         ]
         read_only_fields = ["start_time", "end_time"]
 
@@ -511,9 +590,11 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         # until a future time.
         validated_data.pop("start_time", None)
         validated_data.pop("end_time", None)
+        validated_data.pop("reuse_existing", None)
         return super().create(validated_data)
 
     def update(self, instance, validated_data):
+        validated_data.pop("reuse_existing", None)
         return update_task_configuration(instance, validated_data)
 
     def get_progress(self, obj):
@@ -669,6 +750,10 @@ class EditEvalTaskSerializer(serializers.Serializer):
             "row_type cannot be changed after task creation. "
             "Create a new evaluation task with the desired row_type instead."
         )
+
+    def validate_filters(self, value):
+        _reject_empty_user_selection(value)
+        return value
 
     def validate_evals(self, value):
         # The view checks each id in the caller's scope and against the task's

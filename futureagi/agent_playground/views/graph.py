@@ -29,6 +29,7 @@ from agent_playground.serializers.graph import (
     GraphListSerializer,
     GraphUpdateSerializer,
     ReferenceableGraphSerializer,
+    max_concurrent_nodes_error_message,
 )
 from agent_playground.serializers.graph_version import (
     GraphVersionDetailSerializer,
@@ -41,6 +42,7 @@ from agent_playground.services.dataset_bridge import (
     activate_version_locked,
     sync_dataset_columns_after_activation,
 )
+from agent_playground.services.graph_version import resolve_base_version
 from agent_playground.utils.cascade_delete import (
     cascade_soft_delete_graph,
     cascade_soft_delete_version_content,
@@ -256,14 +258,19 @@ class GraphViewSet(ModelViewSet):
             workspace = request.workspace
 
             with transaction.atomic():
-                graph = Graph.no_workspace_objects.create(
-                    name=serializer.validated_data["name"],
-                    description=serializer.validated_data.get("description"),
-                    organization=organization,
-                    workspace=workspace,
-                    created_by=user,
-                    is_template=False,  # we are not allowing user to create templates for now
-                )
+                create_kwargs = {
+                    "name": serializer.validated_data["name"],
+                    "description": serializer.validated_data.get("description"),
+                    "organization": organization,
+                    "workspace": workspace,
+                    "created_by": user,
+                    "is_template": False,  # we are not allowing user to create templates for now
+                }
+                if "max_concurrent_nodes" in serializer.validated_data:
+                    create_kwargs["max_concurrent_nodes"] = serializer.validated_data[
+                        "max_concurrent_nodes"
+                    ]
+                graph = Graph.no_workspace_objects.create(**create_kwargs)
 
                 # Create empty draft version
                 GraphVersion.no_workspace_objects.create(
@@ -312,9 +319,11 @@ class GraphViewSet(ModelViewSet):
             )
 
     def _blocking_reference_message(self, graph_ids):
-        version_ids = GraphVersion.no_workspace_objects.filter(
-            graph_id__in=graph_ids
-        ).values_list("id", flat=True)
+        version_ids = (
+            GraphVersion.no_workspace_objects.using("default")
+            .filter(graph_id__in=graph_ids)
+            .values_list("id", flat=True)
+        )
 
         node = (
             Node.no_workspace_objects.using("default")
@@ -329,9 +338,7 @@ class GraphViewSet(ModelViewSet):
             referencing_name = (
                 self.get_queryset()
                 .using("default")
-                .filter(
-                    pk=node.graph_version.graph_id, workspace=self.request.workspace
-                )
+                .filter(pk=node.graph_version.graph_id)
                 .values_list("name", flat=True)
                 .first()
             )
@@ -351,7 +358,7 @@ class GraphViewSet(ModelViewSet):
     @primary_required
     def _update_graph_metadata(self, request):
         """
-        Update graph metadata only (name, description).
+        Update graph metadata only (name, description, max_concurrent_nodes).
 
         Does NOT touch versions.
         """
@@ -360,6 +367,10 @@ class GraphViewSet(ModelViewSet):
                 instance = self.get_object(for_update=True)
                 serializer = GraphUpdateSerializer(data=request.data, partial=True)
                 if not serializer.is_valid():
+                    if serializer.errors.get("max_concurrent_nodes"):
+                        return self._gm.bad_request(
+                            max_concurrent_nodes_error_message(serializer.errors)
+                        )
                     return self._gm.bad_request(serializer.errors)
 
                 for field, value in serializer.validated_data.items():
@@ -474,8 +485,10 @@ class GraphViewSet(ModelViewSet):
         """
         try:
             graph = self.get_object()
-            versions = GraphVersion.no_workspace_objects.filter(graph=graph).order_by(
-                "-version_number"
+            versions = (
+                GraphVersion.no_workspace_objects.filter(graph=graph)
+                .select_related("base_version")
+                .order_by("-version_number")
             )
 
             search = request.query_params.get("search", "").strip()
@@ -531,6 +544,14 @@ class GraphViewSet(ModelViewSet):
                         raise Graph.DoesNotExist
                     lock_reference_graphs(owner, reference_ids)
                 graph = self.get_object(for_update=True)
+                try:
+                    base_version = resolve_base_version(
+                        graph, serializer.validated_data.get("base_version_id")
+                    )
+                except GraphVersion.DoesNotExist:
+                    return self._gm.bad_request(
+                        get_error_message("GRAPH_VERSION_NOT_FOUND_FOR_GRAPH")
+                    )
                 max_version = (
                     GraphVersion.no_workspace_objects.using("default")
                     .filter(graph=graph)
@@ -546,6 +567,7 @@ class GraphViewSet(ModelViewSet):
                     version_number=max_version + 1,
                     status=GraphVersionStatus.DRAFT,
                     commit_message=serializer.validated_data.get("commit_message"),
+                    base_version=base_version,
                 )
 
                 nodes_data = serializer.validated_data.get("nodes", [])
@@ -690,7 +712,8 @@ class GraphViewSet(ModelViewSet):
                         get_error_message("CANNOT_DELETE_ONLY_VERSION")
                     )
                 if (
-                    Node.no_workspace_objects.filter(ref_graph_version=version)
+                    Node.no_workspace_objects.using("default")
+                    .filter(ref_graph_version=version)
                     .exclude(graph_version=version)
                     .exists()
                 ):

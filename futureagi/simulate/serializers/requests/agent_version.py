@@ -81,6 +81,11 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
     livekit_max_concurrency = serializers.IntegerField(
         required=False, min_value=1, max_value=DEFAULT_ORG_LIMIT
     )
+    # Vapi public key: absent or blank carries the saved key to the new
+    # version, null removes it. Never returned.
+    vapi_public_key = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=500
+    )
 
     source_version_id = serializers.UUIDField(required=False)
 
@@ -205,6 +210,7 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(
         choices=("sync", "upload", "credentials", "manual", "skills", "move")
     )
+    source_version_id = serializers.UUIDField(required=False)
     archive_artifact_id = serializers.UUIDField(required=False)
     prompt = serializers.CharField(required=False, max_length=65_536)
     settings = HarnessAgentConfigChangeSerializer(required=False)
@@ -253,7 +259,12 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
         allowed = {
             "upload": ("archive_artifact_id",),
             "manual": ("prompt", "settings"),
-            "credentials": ("secret_values", "remove_names", "files"),
+            "credentials": (
+                "secret_values",
+                "remove_names",
+                "files",
+                "source_version_id",
+            ),
             "skills": ("attach", "detach"),
             "move": ("provider", "assistant_id", "secret_values"),
         }.get(kind, ())
@@ -274,6 +285,7 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
         extra = [
             name
             for name in (
+                "source_version_id",
                 "archive_artifact_id",
                 "prompt",
                 "settings",

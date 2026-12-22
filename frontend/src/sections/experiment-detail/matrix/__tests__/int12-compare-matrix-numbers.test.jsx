@@ -87,7 +87,8 @@ describe("compare Matrix numbers", () => {
       },
       0,
     );
-    expect(text).toContain("Answer correctness ✕");
+    expect(text).toContain("Answer correctness failed");
+    expect(text).not.toContain("✕");
     expect(text).toContain("$0.0013");
     expect(text).toContain("914 ms");
     expect(text).not.toMatch(/0\.00133/);

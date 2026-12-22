@@ -31,7 +31,7 @@ export default function CopyForCodingAgentButton({
           icon={
             copied ? "solar:check-circle-linear" : "solar:clipboard-text-linear"
           }
-          width={14}
+          width={13}
         />
       }
       {...other}

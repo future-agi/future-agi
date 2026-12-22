@@ -304,6 +304,7 @@ class LangfuseTracesResponseSerializer(serializers.Serializer):
 class LangfuseProjectItemSerializer(serializers.Serializer):
     id = serializers.CharField()
     name = serializers.CharField()
+    metadata = serializers.DictField(required=False, default=dict)
 
 
 class LangfuseProjectsResponseSerializer(serializers.Serializer):

@@ -63,7 +63,8 @@ func TestClosedStdioTransportCannotLaunch(t *testing.T) {
 
 func TestStdioEOFEndsCallAndReconnects(t *testing.T) {
 	c := catalogFixtureClient(t, "eof", filepath.Join(t.TempDir(), "unused"))
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Two child starts and a 1 s reconnect delay.
+	ctx, cancel := context.WithTimeout(context.Background(), raceSlowdown*5*time.Second)
 	defer cancel()
 	if err := c.Connect(ctx); err != nil {
 		t.Fatal(err)
@@ -106,7 +107,9 @@ func TestRejectedHandshakeDoesNotPublishCatalog(t *testing.T) {
 	c.prompts.Store(&[]Prompt{{Name: "accepted-prompt"}})
 	var notifications int
 	c.SetOnToolsChanged(func(string, []Tool) { notifications++ })
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// The fixture never answers prompts/list, so Connect always runs out this
+	// deadline; it must still cover the child's start, tools and resources.
+	ctx, cancel := context.WithTimeout(context.Background(), raceSlowdown*2*time.Second)
 	defer cancel()
 	if err := c.Connect(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected discovery deadline, got %v", err)

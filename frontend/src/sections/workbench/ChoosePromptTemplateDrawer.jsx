@@ -1,7 +1,6 @@
 import {
   Box,
   Divider,
-  Drawer,
   Grid,
   IconButton,
   Menu,
@@ -33,7 +32,7 @@ import EmptyState from "src/components/empty-state";
 import { usePromptStore } from "../workbench-v2/store/usePromptStore";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { PropertyName } from "../../utils/Mixpanel";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const TemplateCard = ({ name, description, createdBy, onClick, onDelete }) => {
   const [menuAnchor, setMenuAnchor] = useState(null);
@@ -75,7 +74,7 @@ const TemplateCard = ({ name, description, createdBy, onClick, onDelete }) => {
               color: "text.secondary",
             }}
           >
-            <Iconify icon="solar:menu-dots-vertical-linear" width={20} />
+            <Iconify icon="solar:menu-dots-vertical-linear" width={18} />
           </IconButton>
           <Menu
             anchorEl={menuAnchor}
@@ -96,7 +95,7 @@ const TemplateCard = ({ name, description, createdBy, onClick, onDelete }) => {
               }}
               sx={{ gap: 1 }}
             >
-              <Iconify icon="solar:trash-bin-trash-bold" width={16} />
+              <Iconify icon="solar:trash-bin-trash-bold" width={14} />
               Delete
             </MenuItem>
           </Menu>
@@ -120,15 +119,15 @@ const TemplateCard = ({ name, description, createdBy, onClick, onDelete }) => {
           sx={{
             border: "2.22px solid",
             bgcolor: "status.success.solid",
-            height: 16,
-            width: 16,
+            height: 14,
+            width: 14,
           }}
         />
       </Box>
       <Stack>
         <Typography
-          fontSize={12}
-          lineHeight="20px"
+          fontSize={11}
+          lineHeight="18px"
           fontWeight={"fontWeightSemiBold"}
           color={"text.primary"}
           sx={{
@@ -346,10 +345,9 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
     setCategory(newCategory);
   };
 
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       PaperProps={{
         sx: {
           height: "100vh",
@@ -357,8 +355,6 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
           overflowY: "hidden",
           overflowX: "hidden",
           zIndex: 1,
-          borderRadius: "0 !important",
-          backgroundColor: "background.paper",
           width: "90%",
         },
       }}
@@ -368,7 +364,6 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
         },
       }}
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={handleClose}
     >
       {/* select template header */}
@@ -438,7 +433,7 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
             }}
           >
             <SvgColor
-              sx={{ height: 16, width: 16, color: "primary.main" }}
+              sx={{ height: 14, width: 14, color: "primary.main" }}
               src={
                 category === "templates"
                   ? "/assets/icons/ic_open_folder.svg"
@@ -446,8 +441,8 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
               }
             />
             <Typography
-              fontSize={12}
-              lineHeight="20px"
+              fontSize={11}
+              lineHeight="18px"
               color={"text.primary"}
               fontWeight={category === "templates" ? 500 : 400}
             >
@@ -488,8 +483,8 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
                     key={cat?.name}
                   >
                     <Typography
-                      fontSize={12}
-                      lineHeight="20px"
+                      fontSize={11}
+                      lineHeight="18px"
                       fontWeight={cat?.name === category ? 500 : 400}
                       color={"text.primary"}
                     >
@@ -706,7 +701,7 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
           </Button>
         }
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

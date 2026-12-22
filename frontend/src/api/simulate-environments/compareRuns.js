@@ -1,8 +1,17 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { compareRunsKeyPrefix } from "./runEvals";
 import { buildTraceColumns, mapCallRow, mapGroupAggregates } from "./runCalls";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * Two to eight finished runs of one environment, scenario by scenario. The
@@ -155,7 +164,7 @@ export function mapCallDiff(diff) {
  * the run detail's `mapCallRow`, so a call reads the same on both pages.
  * @param {Object} data
  */
-export function mapCompareResponse(data) {
+export function mapCompareResponse(data, { liveViewEnabled = false } = {}) {
   const evalColumns = data?.evaluation_columns ?? [];
   const runs = (data?.runs ?? []).map(mapCompareRun);
   const mapCalls = (calls) =>
@@ -163,7 +172,7 @@ export function mapCompareResponse(data) {
       runs.map((run) => [
         run.id,
         (calls?.[run.id] ?? []).map((call) => ({
-          ...mapCallRow(call, evalColumns),
+          ...mapCallRow(call, evalColumns, { liveViewEnabled }),
           diff: mapCallDiff(call.diff),
         })),
       ]),
@@ -250,14 +259,17 @@ const retryServerFailures = (failureCount, error) => {
  * @param {{ page?: number, pageSize?: number, search?: string, filters?: Object, groupBy?: string, ordering?: string }} [opts]
  */
 export function compareRunsQueryOptions(envId, runIds, opts) {
+  const { liveViewEnabled = false, ...queryOpts } = opts ?? {};
   return {
-    queryKey: compareRunsKey(envId, runIds, opts),
-    queryFn: () => getRunComparison(envId, runIds, opts),
-    select: mapCompareResponse,
+    queryKey: compareRunsKey(envId, runIds, queryOpts),
+    queryFn: () => getRunComparison(envId, runIds, queryOpts),
+    select: (data) => mapCompareResponse(data, { liveViewEnabled }),
     enabled: Boolean(envId) && runIds.length >= 2,
     placeholderData: keepPreviousData,
     retry: retryServerFailures,
     staleTime: 1000 * 60 * 5,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     // A completed run can still have calls scoring (an eval added later, a
     // re-grade), so poll until none has any pending. A failed refetch stops
     // it: the last data would keep it pending.
@@ -266,12 +278,39 @@ export function compareRunsQueryOptions(envId, runIds, opts) {
       (query.state.data?.runs ?? []).some(
         (run) => run?.summary?.scoring?.pending > 0,
       )
-        ? 3000
+        ? MIN_FALLBACK_POLL_MS
         : false,
     meta: { errorHandled: true },
   };
 }
 
 export function useCompareRuns(envId, runIds, opts) {
-  return useQuery(compareRunsQueryOptions(envId, runIds, opts));
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && runIds.length >= 2;
+  const runIdSet = new Set(runIds.map(String));
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+      Boolean(event.test_execution_id) &&
+      runIdSet.has(String(event.test_execution_id)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: [...compareRunsKeyPrefix, envId],
+      });
+    },
+  });
+
+  return useQuery({
+    ...compareRunsQueryOptions(envId, runIds, opts),
+    refetchInterval: (queryState) =>
+      fallbackRefetchInterval(queryState, {
+        active:
+          queryState.state.status !== "error" &&
+          (queryState.state.data?.runs ?? []).some(
+            (run) => run?.summary?.scoring?.pending > 0,
+          ),
+        baseMs: MIN_FALLBACK_POLL_MS,
+      }),
+  });
 }

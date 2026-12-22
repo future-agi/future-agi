@@ -8,6 +8,25 @@
 SMOKE_API=${SMOKE_API:-http://127.0.0.1:8000}
 SMOKE_OTLP=${SMOKE_OTLP:-http://127.0.0.1:4318}
 
+# >>> object store migration rehearsal >>>
+# In the Standalone install job (GITHUB_JOB=standalone-install), sourcing this
+# file also runs deploy/tests/standalone_object_migration_rehearsal.sh once:
+# deploy/standalone/migrate-object-store from a MinIO-era release to the image
+# the job built, on containers, networks and volumes of its own (the install
+# the smoke test checks is left alone). Sourcing fails when the rehearsal does.
+# Every other job and caller only gets the functions below;
+# FAGI_OBJECT_MIGRATION_REHEARSAL=skip skips it.
+if [ "${GITHUB_JOB:-}" = standalone-install ] \
+    && [ "${FAGI_OBJECT_MIGRATION_REHEARSAL:-}" != skip ] \
+    && [ "${FAGI_OBJECT_MIGRATION_REHEARSAL:-}" != done ]; then
+  export FAGI_OBJECT_MIGRATION_REHEARSAL=done
+  if ! bash "$(dirname -- "${BASH_SOURCE[0]}")/../deploy/tests/standalone_object_migration_rehearsal.sh"; then
+    echo "::error::object store migration rehearsal failed (deploy/tests/standalone_object_migration_rehearsal.sh)" >&2
+    return 1 2>/dev/null || exit 1
+  fi
+fi
+# <<< object store migration rehearsal <<<
+
 # seconds, command...: rerun the command until it succeeds
 eventually() {
   local deadline=$((SECONDS + $1))
@@ -108,11 +127,11 @@ smoke_services_run_tag() {
 
 # [timeout seconds]: restarts the app container's gateway the way a crash
 # would, and returns once supervisord runs a new gateway process (default
-# timeout 60 s). `supervisorctl restart gateway` cannot do it: supervisord runs
-# as root but without CAP_KILL (docker-compose.yml drops every capability the
-# app does not need), so it may not signal the gateway, which runs as appuser
-# ("unknown problem killing gateway"). appuser sends the SIGTERM instead, and
-# the gateway's autorestart=true starts it again.
+# timeout 60 s). `supervisorctl restart gateway` cannot do it from a default
+# `docker compose exec` (which runs as user 0 without CAP_KILL), and uid 0
+# without CAP_KILL may not signal the gateway, which runs as uid 10001. Send
+# the SIGTERM as uid 10001 instead so the gateway's autorestart=true starts it
+# again.
 smoke_restart_gateway() {
   local timeout=${1:-60} old new deadline
   local -a ctl=(supervisorctl -c /etc/futureagi/supervisord.conf)
@@ -121,8 +140,8 @@ smoke_restart_gateway() {
     echo "gateway is not running (supervisorctl pid gateway: ${old:-no answer})" >&2
     return 1
   fi
-  if ! docker compose exec -T -u appuser app sh -c 'kill -TERM "$1"' sh "$old"; then
-    echo "could not send SIGTERM to the gateway (pid $old) as appuser" >&2
+  if ! docker compose exec -T -u 10001 app sh -c 'kill -TERM "$1"' sh "$old"; then
+    echo "could not send SIGTERM to the gateway (pid $old) as uid 10001" >&2
     return 1
   fi
   deadline=$((SECONDS + timeout))

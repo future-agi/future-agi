@@ -6,7 +6,6 @@ import {
   Box,
   Button,
   Chip,
-  Drawer,
   FormHelperText,
   IconButton,
   Tab,
@@ -55,7 +54,7 @@ import TaskLogsView from "../TaskLogsView";
 import { EvalPickerDrawer, serializeEvalConfig } from "../../EvalPicker";
 import { useTaskEvalAttributeInventory } from "../use_task_eval_attribute_inventory";
 import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import ContentSkeleton from "src/components/content-skeleton";
 
 // ── Configured Eval Card ──
@@ -116,7 +115,7 @@ const ConfiguredEvalCard = ({ evalItem, onRemove, isEditing }) => {
           onClick={onRemove}
           sx={{ p: 0.25, color: "text.secondary" }}
         >
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       )}
     </Box>
@@ -232,14 +231,11 @@ const EditTaskDrawerV2Content = ({
 
   // Update mutation
   const { mutate: updateEvalTask, isPending } = useMutation({
-    mutationFn: (data) =>
-      axios.patch(endpoints.project.patchEvalTask(), {
-        ...data,
-        eval_task_id: selectedRow?.id,
-      }),
-    onSuccess: (data) => {
+    mutationFn: (data) => axios.patch(endpoints.project.patchEvalTask(), data),
+    onSuccess: (data, { eval_task_id: updatedId }) => {
+      queryClient.resetQueries({ queryKey: ["eval-task-logs", updatedId] });
       queryClient.invalidateQueries({
-        queryKey: ["taskDetails", taskDetails?.id],
+        queryKey: ["taskDetails", updatedId],
       });
       enqueueSnackbar(data?.data?.result?.message || "Task updated", {
         variant: "success",
@@ -259,6 +255,7 @@ const EditTaskDrawerV2Content = ({
       );
 
       const transformedData = {
+        eval_task_id: selectedRow?.id,
         evals: data.evalsDetails?.map((item) => item.id) || [],
         filters: {
           project_id: data.project,
@@ -286,7 +283,13 @@ const EditTaskDrawerV2Content = ({
       };
       updateEvalTask(transformedData);
     },
-    [formValues, startDateField.value, endDateField.value, updateEvalTask],
+    [
+      formValues,
+      startDateField.value,
+      endDateField.value,
+      updateEvalTask,
+      selectedRow?.id,
+    ],
   );
 
   const onSubmit = useCallback(() => {
@@ -384,7 +387,7 @@ const EditTaskDrawerV2Content = ({
             variant="h6"
             fontWeight={600}
             noWrap
-            sx={{ fontSize: "16px" }}
+            sx={{ fontSize: "14px" }}
           >
             {selectedRow?.name || "Task Details"}
           </Typography>
@@ -401,7 +404,7 @@ const EditTaskDrawerV2Content = ({
                       ? "solar:check-circle-linear"
                       : "solar:pen-2-linear"
                   }
-                  width={16}
+                  width={14}
                 />
               }
               onClick={() => setIsEditing(!isEditing)}
@@ -410,7 +413,7 @@ const EditTaskDrawerV2Content = ({
             </Button>
           )}
           <IconButton onClick={onClose} size="small" sx={{ p: 0.5 }}>
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Box>
       </Box>
@@ -538,7 +541,7 @@ const EditTaskDrawerV2Content = ({
                         disabled={!project}
                         onClick={() => setEvalPickerOpen(true)}
                         startIcon={
-                          <Iconify icon="solar:add-linear" width={16} />
+                          <Iconify icon="solar:add-linear" width={14} />
                         }
                         sx={{
                           alignSelf: "flex-start",
@@ -578,7 +581,7 @@ const EditTaskDrawerV2Content = ({
                         <Typography
                           variant="body2"
                           color="text.disabled"
-                          sx={{ fontSize: "12px" }}
+                          sx={{ fontSize: "11px" }}
                         >
                           No evaluations configured
                         </Typography>
@@ -685,25 +688,20 @@ const EditTaskDrawerV2 = ({
     enabled: !!taskId && open,
   });
 
-  const covered = useDrawerCovered(open);
   if (!open) return null;
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       variant="temporary"
       onClose={onClose}
       PaperProps={{
         sx: {
-          width: { xs: "100%", sm: "100%", md: "640px" },
           height: "100vh",
           position: "fixed",
           zIndex: 10,
           boxShadow: theme.customShadows?.drawer || theme.shadows[16],
-          borderRadius: "0px !important",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -754,7 +752,7 @@ const EditTaskDrawerV2 = ({
           observeId={taskDetails?.project_id || observeId}
         />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

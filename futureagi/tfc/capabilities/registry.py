@@ -32,14 +32,16 @@ class FeatureDefinition:
     # by default and run FREE on self-hosted deployments (OSS or EE, any
     # license state). Setting oss_locked=True additionally requires a valid
     # license off-cloud — reserved for managed compute, the error feed,
-    # Instant eval, Insights, Epoch (fix_my_agent), and Enterprise security /
-    # governance / retention / privacy features.
+    # Instant eval, Insights, Topics, Epoch (fix_my_agent), and Enterprise
+    # security / governance / retention / privacy features.
     oss_locked: bool = False
     required_service: str | None = None
     metering_dimension: str | None = None
     air_gap_behavior: AirGapBehavior = AirGapBehavior.AVAILABLE
     allowed_during_grace: bool = True
     quota_key: str | None = None
+    flag_setting: str | None = None
+    org_ids_setting: str | None = None
     rollout_product: str | None = None
     readiness_part: str | None = None
 
@@ -175,7 +177,7 @@ FEATURE_ERROR_FEED = FeatureDefinition(
     execution_location=ExecutionLocation.LOCAL,
 )
 
-# Instant eval and Insights are Enterprise-only, like the error feed:
+# Instant eval, Insights and Topics are Enterprise-only, like the error feed:
 # self-hosted needs a licence that lists them, Cloud a plan that does.
 FEATURE_INSTANT_EVAL = FeatureDefinition(
     id="instant_eval",
@@ -190,6 +192,15 @@ FEATURE_INSIGHTS = FeatureDefinition(
     id="insights",
     oss_locked=True,
     display_name="Insights",
+    oss_baseline=False,
+    requires_license=True,
+    execution_location=ExecutionLocation.LOCAL,
+)
+
+FEATURE_TOPICS = FeatureDefinition(
+    id="topics",
+    oss_locked=True,
+    display_name="Topics",
     oss_baseline=False,
     requires_license=True,
     execution_location=ExecutionLocation.LOCAL,
@@ -309,6 +320,16 @@ FEATURE_REQUIRED_LABELS = FeatureDefinition(
     execution_location=ExecutionLocation.LOCAL,
 )
 
+FEATURE_SIMULATE_LIVE_VIEW = FeatureDefinition(
+    id="simulate.liveView",
+    display_name="Simulation Live View",
+    oss_baseline=True,
+    requires_license=False,
+    execution_location=ExecutionLocation.LOCAL,
+    flag_setting="SIMULATE_LIVE_VIEW_ENABLED",
+    org_ids_setting="SIMULATE_LIVE_VIEW_ORG_IDS",
+)
+
 
 def _omega_product(product: str, display_name: str) -> FeatureDefinition:
     return FeatureDefinition(
@@ -385,6 +406,7 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_ERROR_FEED,
     FEATURE_INSTANT_EVAL,
     FEATURE_INSIGHTS,
+    FEATURE_TOPICS,
     FEATURE_FIX_MY_AGENT,
     FEATURE_OPTIMIZATION,
     FEATURE_SCIM,
@@ -399,6 +421,7 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_AGREEMENT_METRICS,
     FEATURE_REQUIRED_LABELS,
     FEATURE_JEV_MODELS,
+    FEATURE_SIMULATE_LIVE_VIEW,
     FEATURE_OMEGA_CONSOLE,
     FEATURE_OMEGA_SANDBOXES,
     FEATURE_OMEGA_DEPLOYMENTS,
@@ -423,7 +446,7 @@ FEATURE_REGISTRY: dict[str, FeatureDefinition] = {f.id: f for f in _ALL_FEATURES
 
 
 OSS_BASELINE_FEATURES: frozenset[str] = frozenset(
-    f.id for f in _ALL_FEATURES if f.oss_baseline
+    f.id for f in _ALL_FEATURES if f.oss_baseline and not f.flag_setting
 )
 
 PAID_FEATURES: frozenset[str] = frozenset(
@@ -431,7 +454,7 @@ PAID_FEATURES: frozenset[str] = frozenset(
 )
 
 # Paid features that stay license-gated even off-cloud (managed compute,
-# Error Feed, Instant eval, Insights, Epoch, and Enterprise security /
+# Error Feed, Instant eval, Insights, Topics, Epoch, and Enterprise security /
 # governance / retention / privacy features). Everything else in
 # PAID_FEATURES, Jev included, is free on self-hosted.
 OSS_LOCKED_FEATURES: frozenset[str] = frozenset(

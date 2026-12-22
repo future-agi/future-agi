@@ -133,6 +133,11 @@ vi.mock("src/api/simulate-environments/readiness", () => ({
     data: enabled ? state.cases : undefined,
   })),
   useRecheck: vi.fn(() => ({ mutate: vi.fn(), reset, isPending: false })),
+  usePatchRunPlanBlocker: vi.fn(() => ({
+    mutate: vi.fn(),
+    reset: vi.fn(),
+    isPending: false,
+  })),
   useRereadWhenDefaultsMove: () => {},
 }));
 vi.mock("src/api/simulate-environments/readinessFix", () => ({
@@ -195,8 +200,8 @@ const renderDialog = (props = {}) => {
       {...props}
     />
   );
-  const { rerender } = render(dialog());
-  return { onSubmit, rerender: () => rerender(dialog()) };
+  const { rerender, unmount } = render(dialog());
+  return { onSubmit, rerender: () => rerender(dialog()), unmount };
 };
 
 const pickOption = async (user, picker, option) => {
@@ -1047,13 +1052,13 @@ describe("RunDialog", () => {
       scenarioIds: undefined,
       env: { id: "env-1" },
     });
-    // The default suite runs the server's current list, so no count is promised.
-    expect(screen.getByText("Runs all scenarios in v3.")).toBeInTheDocument();
+    // With versioning off, version pickers are hidden and no server list count is promised.
+    expect(screen.queryByRole("combobox", { name: "Scenarios" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Run" }));
     expect(onSubmit).toHaveBeenCalledWith(
       {},
       undefined,
-      DEFAULTS,
+      {},
       null,
       null,
       undefined,
@@ -2504,6 +2509,158 @@ describe("RunDialog split of a locked version", () => {
         ).toHaveTextContent("v3");
         expect(screen.queryByTestId("run-switch-environment")).toBeNull();
       });
+
+      it("renders prototype a10 Can't start and Held back summary over Run 0 scenarios when plan blockers hold the run", () => {
+        state.plans[JSON.stringify({})] = {
+          runnable: false,
+          held_back: 4,
+          conversations: 0,
+          blocked_tools: [],
+          warnings: [],
+          blockers: [
+            {
+              code: "runtime_native_command_missing",
+              field: "start_command",
+              message: "No start command configured for this agent.",
+              fix: "Add the command that starts your agent server, then save and re-check.",
+            },
+          ],
+          readiness_lines: [
+            {
+              check: "start",
+              status: "blocked",
+              detail: "No start command configured for this agent.",
+            },
+            {
+              check: "tool_routing",
+              status: "untested",
+              detail: "Waits on tool_discovery",
+            },
+          ],
+        };
+        state.report = {
+          computed_at: "2026-12-05T00:00:00Z",
+          validation: { state: "ready" },
+          pairing: { evidence: "pair_certificate" },
+          answer: { kind: "blocked" },
+          selection: { requested: 4, running: 0 },
+          areas: [
+            { id: "start_and_message", status: "blocked", rows: ["start"] },
+            {
+              id: "tool_binding",
+              status: "untested",
+              rows: ["tool_discovery", "tool_routing"],
+            },
+          ],
+          rows: [
+            {
+              id: "start",
+              area: "start_and_message",
+              status: "blocked",
+              measured: true,
+              reason: "Agent start-up check failed: Packaging",
+              affected: { count: 4 },
+              fix: { type: "preflight", action: "Fix packaging" },
+            },
+            {
+              id: "tool_discovery",
+              area: "tool_binding",
+              status: "untested",
+              measured: true,
+              reason: "Waits on start",
+              affected: { count: 4 },
+            },
+          ],
+        };
+        renderDialog({ liveViewEnabled: true });
+
+        expect(
+          screen.getByTestId("run-plan-cant-start-summary"),
+        ).toHaveTextContent("Can't start");
+        expect(
+          screen.getByTestId("run-plan-held-back-summary"),
+        ).toHaveTextContent("Held back · 4");
+        expect(
+          screen.getByRole("button", { name: "Run 0 scenarios" }),
+        ).toBeDisabled();
+        expect(screen.getByTestId("ready-to-run")).not.toHaveTextContent(
+          "Ready to run",
+        );
+        expect(screen.getAllByText("Starts and replies")).toHaveLength(1);
+        expect(
+          screen.getAllByText(/Tools wired to the test world/),
+        ).toHaveLength(1);
+      });
+
+      it("renders 202 unconfirmed and 503 not-created alerts in dedicated drawer banner with FAB right clearance", () => {
+        const { unmount } = renderDialog({
+          liveViewEnabled: true,
+          submitOutcome: {
+            code: "run_submit_unconfirmed",
+            idempotencyKey: "idem-202",
+          },
+          onFindSubmittedRun: vi.fn(),
+        });
+        const banner = screen.getByTestId("run-plan-drawer-banner");
+        const footer = screen.getByTestId("run-plan-drawer-footer");
+        expect(banner).toContainElement(
+          screen.getByTestId("run-submit-unconfirmed"),
+        );
+        expect(
+          screen.getByRole("button", { name: "Find submitted run" }),
+        ).toBeVisible();
+        expect(footer).toBeVisible();
+        unmount();
+
+        renderDialog({
+          liveViewEnabled: true,
+          error: {
+            statusCode: 503,
+            code: "run_not_created",
+            message: "The scheduler was unavailable before your run started.",
+          },
+        });
+        expect(screen.getByTestId("run-plan-drawer-banner")).toContainElement(
+          screen.getByTestId("run-submit-not-created"),
+        );
+      });
     });
+  });
+
+  it("renders trials and credit cap without version pickers when versioning is disabled", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    state.versions = undefined;
+    state.plans["{}"] = {
+      blocked_tools: [],
+      held_back: 0,
+      runnable: true,
+      cost: {
+        estimate_credits: "4.00",
+        max_allowed: "50.00",
+        default_limit: "50.00",
+      },
+    };
+
+    renderDialog({
+      env: { ...ENV, versioning: { enabled: false } },
+      trials: 3,
+      onSubmit,
+    });
+
+    expect(screen.queryByRole("combobox", { name: "Environment" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Scenarios" })).toBeNull();
+    expect(screen.getByText("Trials per scenario")).toBeInTheDocument();
+    const capInput = screen.getByLabelText(/Stop at/i);
+    await user.clear(capInput);
+    await user.type(capInput, "25");
+
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const args = onSubmit.mock.calls[0];
+    expect(args[0]).toEqual({});
+    expect(args[6]).toBeUndefined();
+    expect(args[7]).toBe(25);
   });
 });

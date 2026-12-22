@@ -39,6 +39,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/otel"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
@@ -54,6 +55,9 @@ import (
 
 // Server is the Agentcc gateway HTTP server.
 type Server struct {
+	// alertTestEgress is the guarded dialer alert channel tests send through
+	// (routes_alerting.go).
+	alertTestEgress      alertTestEgress
 	videoAudit           *audit.Logger
 	videoAuditOnce       sync.Once
 	cfg                  *config.Config
@@ -77,6 +81,9 @@ type Server struct {
 	keyHandlers          *KeyHandlers
 	orgHandlers          *OrgConfigHandlers // the per-org config admin handlers
 	metricsRegistry      *metrics.Registry
+	logFlusherDroppedFn  func() int64
+	otelDroppedFn        func() int64
+	rateLimiter          *ratelimitplugin.Plugin
 	batchProcessor       *batch.Processor
 	delegated            *auth.EnvelopeVerifier
 	clusterMgr           *cluster.Manager
@@ -115,6 +122,7 @@ type Server struct {
 	triggerBudget          triggerIngressBudget
 	keyScopes              *keyScopeState // scoped keys (key_scope.go)
 	accountPoolMgr         *accountpool.Manager
+	copilotPoolCache       *copilotPoolCache
 	accountPoolHandler     *accountpool.HTTPHandler
 	accountPoolInitErr     error
 	accountPoolTestLimiter *poolTestRateLimiter
@@ -180,6 +188,7 @@ var routeStubs = []routeStub{
 	{"connector_triggers", (*Server).registerConnectorTriggerRoutes},
 	{"capability_echo", (*Server).registerCapabilityEchoRoutes},
 	{"cap_daily", (*Server).registerCapDailyRoutes},
+	{"alerting", (*Server).registerAlertingRoutes},
 }
 
 // OrgConfigHandlers returns the per-org config admin handlers (PUT, GET and
@@ -472,9 +481,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// the chunks go past, and only if something is going to record it.
 	handlers.SetCaptureStreamContent(cfg.Logging.RequestLogging.IncludeBodies || (cfg.OTel.Enabled && cfg.OTel.IncludeBodies))
 	handlers.reserveDefaultOutputTokens = cfg.Managed.ReserveDefaultOutputTokens
+	handlers.SetRequireInternalListenerForProviderKey(cfg.Security.InternalListenAddr != "")
 	s.initAccountPools(redisClient)
 	if s.accountPoolMgr != nil {
 		handlers.SetAccountPoolManager(s.accountPoolMgr, s.resolveAccountPoolCaller)
+		handlers.copilotPoolCache = s.copilotPoolCache
 	}
 	// Configured Redis is authoritative even when unavailable: never fall back
 	// to a per-process claim store and risk duplicate managed charges.
@@ -486,6 +497,30 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handlers.mixedBillingChains = cfg.Managed.MixedBillingChains
 	handlers.videoIPACL = cfg.IPACL
 	s.handlers = handlers
+
+	if engine != nil {
+		if rl, ok := engine.Plugin("ratelimit").(*ratelimitplugin.Plugin); ok && rl != nil {
+			if tenantStore != nil {
+				rl.SetTenantStore(tenantStore)
+			}
+			if modelDBPtr != nil {
+				rl.SetModelDB(func() *modeldb.ModelDB { return modelDBPtr.Load() })
+			}
+			if metricsRegistry != nil {
+				rl.SetMetrics(metricsRegistry)
+			}
+			if cfg != nil && len(cfg.Providers) > 0 {
+				rl.SetOperatorProviderLimits(cfg.Providers)
+			}
+			handlers.rateLimiter = rl
+			s.rateLimiter = rl
+			s.OnConfigReload(func(next *config.Config) {
+				if next != nil {
+					rl.SetOperatorProviderLimits(next.Providers)
+				}
+			})
+		}
+	}
 
 	// The model shutdown calendar and the provider hosts it is looked up by.
 	if cal, err := catalogdata.Deprecations(); err != nil {
@@ -553,6 +588,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	asyncInspection := s.registerInternalInspection("internal.async", "queued executor inspection is unsupported")
 	asyncProviderFn := func(ctx context.Context, req *models.ChatCompletionRequest, metadata map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
 		rc := models.AcquireRequestContext()
+		defer func() {
+			models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
+			rc.Release()
+		}()
 		// Never restore HTTP inspection receipts or creator verdicts from job
 		// metadata. Selected blocking policies refuse this unqualified executor.
 		rc.Inspection = models.NewInspectionState(asyncInspection)
@@ -572,7 +611,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			var bound bool
 			ctx, bound = authKeyStore.BindScheduledKey(ctx, ident)
 			if !bound {
-				rc.Release()
 				return nil, nil, models.ErrUnauthorized("Invalid or missing API key")
 			}
 			delete(rc.Metadata, "authorization")
@@ -581,6 +619,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 		handlers.peekKeyOrgID(rc)
 		orgID, orgCfg := handlers.resolveOrgConfig(rc)
+		models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
 		if orgID != "" {
 			rc.Metadata["org_id"] = orgID
 		}
@@ -595,8 +634,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			// credits plugin in engine.Process below checks its balance first.
 			p, upstreamModel, err := handlers.queuedOrgProvider(ctx, rc, req.Model)
 			if err != nil {
-				models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
-				rc.Release()
 				return nil, nil, err
 			}
 			// Keep rc.Model as the requested model so policy plugins key on
@@ -611,7 +648,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			lockTarget := rc.Metadata["provider_lock_target"]
 			p, err := handlers.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
 			if err != nil {
-				rc.Release()
 				return nil, nil, err
 			}
 			rc.Provider = lockTarget
@@ -619,7 +655,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		} else {
 			p, upstreamModel, err := handlers.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, req.Model)
 			if err != nil {
-				rc.Release()
 				return nil, nil, err
 			}
 			if shouldApplyOrgProviderOverride(rc) {
@@ -646,14 +681,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 
 		err := handlers.engine.Process(ctx, rc, providerCall)
-		models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
 		meta := make(map[string]string, len(rc.Metadata))
 		for k, v := range rc.Metadata {
 			meta[k] = v
 		}
-		resp := rc.Response
-		rc.Release()
-		return resp, meta, err
+		return rc.Response, meta, err
 	}
 
 	workerCfg := asyncWorkerConfig(cfg)
@@ -900,6 +932,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if metricsRegistry != nil {
 		adminRouter.handleInspected("GET", metricsPath(cfg), "", s.metricsHandler, RouteInspection{Auth: inspectionAuthPublic})
 	}
+	adminRouter.Handle("GET", "/-/telemetry-drops", s.telemetryDropsHandler)
 
 	// A cluster node, named by its id to the other replicas.
 	if cfg.Cluster.Enabled {
@@ -929,6 +962,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if keyStore != nil {
 		s.keyHandlers = NewKeyHandlers(keyStore, cfg.Admin.Token)
 		s.keyHandlers.SetAdminAuth(s.matchAdminBearer)
+		s.keyHandlers.authoringMeterReady = cfg.Auth.Enabled && redisClient != nil && cfg.ControlPlane.URL != "" && cfg.ControlPlane.WebhookSecret != ""
 		adminRouter.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
 		adminRouter.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
 		adminRouter.Handle("POST", "/-/keys/sync", s.keyHandlers.ImportKeys)
@@ -949,11 +983,13 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 		adminRouter.Handle("PUT", "/-/orgs/{org_id}/config", orgHandlers.SetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/config", orgHandlers.GetOrgConfig)
+		adminRouter.Handle("GET", "/-/orgs/{org_id}/ratelimits/usage", s.adminOrgRateLimitUsage)
 		runGuards := newAdminRunGuardHandlers(orgHandlers, redisClient, cfg.Redis.Prefix)
 		adminRouter.handleEscapedParam("GET", "/-/orgs/{org_id}/runs/{run_id}/guard", "run_id", runGuards.handle(runGuardRead))
 		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/stop", "run_id", runGuards.handle(runGuardStop))
 		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/resume", "run_id", runGuards.handle(runGuardResume))
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/decisions/models", s.adminDecisionModels)
+		adminRouter.Handle("GET", "/-/orgs/{org_id}/models", s.orgModelsHandler)
 		adminRouter.Handle("DELETE", "/-/orgs/{org_id}/config", orgHandlers.DeleteOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/configs", orgHandlers.ListOrgConfigs)
 		adminRouter.Handle("POST", "/-/orgs/configs/bulk", orgHandlers.BulkLoadOrgConfigs)
@@ -1191,6 +1227,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	s.keyScopes = newKeyScopeState(cfg)
 	handler = s.trustedAccountPoolAdminMiddleware(handler)
 	handler = middleware.KeyAuthScoped(authKeyStore, authEnabled, keyGateIPACL(cfg, tenantStore), s.keyScopes.gate(), keyGatedRoots...)(handler)
+	// Requests the key gate refuses never reach the pipeline; the tracing
+	// plugin, when there is one, still exports a span for each.
+	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
 	// The gate counts neither the /-/ control plane nor the session streams'
 	// GETs (session_streams.go).
 	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, newSessionStreamRoutes(cfg).match)(handler)
@@ -1398,6 +1437,9 @@ func (s *Server) shutdown(ctx context.Context) error {
 	if s.accountPoolMgr != nil {
 		s.accountPoolMgr.Stop()
 	}
+	if s.copilotPoolCache != nil {
+		s.copilotPoolCache.CloseAll()
+	}
 
 	// Drain active hijacked WebSocket realtime sessions: net/http's
 	// Server.Shutdown does not close hijacked connections.
@@ -1478,8 +1520,6 @@ func (s *Server) closeSteps() []closeStep {
 		}},
 	}
 }
-
-
 
 // Health/ready handlers.
 
@@ -1600,6 +1640,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 			"control_plane":        "pre-733",
 			"admission_cap_ledger": s.admissionCapLedgerStatus(r.Context()),
 		}
+		s.addBudgetHold(body)
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
@@ -1615,7 +1656,8 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		// to no blocking budget are still served, every blocking budget
 		// already fails closed (503 budget_state_unavailable) on its own,
 		// and every replica of one control plane would drop out together.
-		// /readyz names the hold and its reason instead ("budgets").
+		// /readyz names the hold and its reason instead ("budgets_held",
+		// "budgets"; addBudgetHold).
 		body := map[string]any{
 			"status":               "ready",
 			"admission_cap_ledger": s.admissionCapLedgerStatus(r.Context()),
@@ -1623,9 +1665,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if n := admission.SaturatedEntries(); n > 0 {
 			body["saturated_provider_entries"] = n
 		}
-		if hold := s.budgetHoldSummary(); hold != "" {
-			body["budgets"] = hold
-		}
+		s.addBudgetHold(body)
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
@@ -1821,9 +1861,10 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 		// fail_open and pipeline_mode apply when set; the console shows the
 		// org's stored value, or these when it set none.
 		"guardrail_pipeline": map[string]interface{}{
-			"enabled":   cfg.Guardrails.Enabled,
-			"fail_open": cfg.Guardrails.FailOpen,
-			"mode":      "sequential",
+			"enabled":         cfg.Guardrails.Enabled,
+			"fail_open":       cfg.Guardrails.FailOpen,
+			"mode":            "sequential",
+			"operator_checks": operatorGuardrailChecks(cfg),
 		},
 		// Which delegated calls this gateway serves, so the console offers
 		// only those: the playground calls (Try it, the Guardrail test) on
@@ -1836,6 +1877,7 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"batch":      s.delegated != nil && (!cfg.Cluster.Enabled || (s.delegated.Shared() && s.batchProcessor.Shared())),
 			"cluster":    cfg.Cluster.Enabled,
 		},
+		"deployment_profile": cfg.DeploymentProfile(),
 		"mcp": map[string]interface{}{
 			"enabled":                 cfg.MCP.Enabled,
 			"virtual_servers_enabled": cfg.MCP.VirtualServersEnabled,
@@ -1844,6 +1886,9 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 		},
 		"tools": map[string]interface{}{
 			"enabled": cfg.Tools.Enabled,
+		},
+		"triggers": map[string]interface{}{
+			"enabled": cfg.ConnectorTriggersConfigured(),
 		},
 		"providers_count": s.registry.ProviderCount(),
 		"models_count":    len(cfg.ModelMap),
@@ -2246,6 +2291,20 @@ func liveSaturation() []admission.EntryState {
 	return out
 }
 
+func (s *Server) orgModelsHandler(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAdminAuth(w, r) {
+		return
+	}
+	orgID := r.URL.Query().Get("org_id")
+	if orgID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "org_id is required"})
+		return
+	}
+	writeModelList(w, s.handlers.OrgModelObjectsForOrg(r, orgID))
+}
+
 func (s *Server) orgProviderHealthHandler(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAdminAuth(w, r) {
 		return
@@ -2387,9 +2446,20 @@ type mcpKeyAuth struct {
 // AuthenticateKey returns the key's identity, which owns the MCP sessions it
 // opens, and its tool lists.
 func (a *mcpKeyAuth) AuthenticateKey(rawKey string) (mcp.KeyGrant, bool) {
-	key := a.keyStore.Snapshot(a.keyStore.Authenticate(rawKey))
+	grant, valid, _ := a.AuthenticateKeyContext(context.Background(), rawKey)
+	return grant, valid
+}
+
+// AuthenticateKeyContext is AuthenticateKey that reports a key store that
+// could not answer (auth.ErrAuthStoreUnavailable), so MCP answers 503.
+func (a *mcpKeyAuth) AuthenticateKeyContext(ctx context.Context, rawKey string) (mcp.KeyGrant, bool, error) {
+	authed, err := a.keyStore.AuthenticateContext(ctx, rawKey)
+	if err != nil {
+		return mcp.KeyGrant{}, false, err
+	}
+	key := a.keyStore.Snapshot(authed)
 	if key == nil || !key.IsActive() {
-		return mcp.KeyGrant{}, false
+		return mcp.KeyGrant{}, false, nil
 	}
 	id := a.keyStore.Identity(key)
 	// The key's MCP lists: mcp_allowed_tools / mcp_denied_tools,
@@ -2400,7 +2470,7 @@ func (a *mcpKeyAuth) AuthenticateKey(rawKey string) (mcp.KeyGrant, bool) {
 		OrgID:        id.OrgID,
 		AllowedTools: allowed,
 		DeniedTools:  denied,
-	}, true
+	}, true, nil
 }
 
 // metricsPath is where the Prometheus metrics endpoint is served:
@@ -2451,9 +2521,82 @@ func (s *Server) releaseRegistries() {
 	}
 }
 
+// SetTelemetryDropSources wires live dropped-record counters for /-/telemetry-drops
+// so drop counts remain inspectable even when Prometheus scraping is off.
+func (s *Server) SetTelemetryDropSources(logFlusherDropped func() int64) {
+	s.logFlusherDroppedFn = logFlusherDropped
+}
+
+// SetOTelDropSource wires the trace exporter's dropped-span counter into
+// /-/telemetry-drops, so spans the exporter could not deliver (collector busy,
+// queue full, retries exhausted, shutdown) are visible outside the logs.
+func (s *Server) SetOTelDropSource(otelDropped func() int64) {
+	s.otelDroppedFn = otelDropped
+}
+
+func (s *Server) telemetryDropsHandler(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAdminAuth(w, r) {
+		return
+	}
+	var logDropped, otelDropped int64
+	if s.logFlusherDroppedFn != nil {
+		logDropped = s.logFlusherDroppedFn()
+	}
+	if s.otelDroppedFn != nil {
+		otelDropped = s.otelDroppedFn()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]int64{
+		"log_flusher_dropped_records": logDropped,
+		"otel_spans_dropped":          otelDropped,
+	})
+}
+
+// operatorGuardrailChecks returns a secret-free summary of node-level
+// guardrails configured in config.yaml for GET /-/config.
+func operatorGuardrailChecks(cfg *config.Config) []map[string]interface{} {
+	checks := make([]map[string]interface{}, 0)
+	if cfg == nil {
+		return checks
+	}
+	for _, r := range cfg.Guardrails.Rules {
+		if r.Name == "" {
+			continue
+		}
+		stage := r.Stage
+		if stage == "" {
+			stage = "pre"
+		}
+		action := r.Action
+		if action == "" {
+			action = "block"
+		}
+		checks = append(checks, map[string]interface{}{
+			"name":    r.Name,
+			"stage":   stage,
+			"action":  action,
+			"enabled": cfg.Guardrails.Enabled,
+		})
+	}
+	return checks
+}
+
 func logMCPConnectError(serverID string, err error, secrets ...string) {
 	slog.Error("failed to connect to MCP server",
 		"server", serverID,
 		"error", models.RedactSecrets(err.Error(), secrets...),
 	)
+}
+
+// gateRefusalObserver is the pipeline plugin that traces key-gate refusals
+// (the otel plugin), or nil when the engine has none.
+func gateRefusalObserver(engine *pipeline.Engine) middleware.GateRefusalObserver {
+	if engine == nil {
+		return nil
+	}
+	if observer, ok := engine.Plugin("otel").(middleware.GateRefusalObserver); ok {
+		return observer
+	}
+	return nil
 }

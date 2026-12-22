@@ -103,7 +103,10 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
         return;
       }
       isCreatingDraftRef.current = true;
-      const payload = buildVersionPayload(nodes, edges);
+      const payload = {
+        ...buildVersionPayload(nodes, edges),
+        base_version_id: versionId,
+      };
       createVersionMutation(
         { graphId, payload },
         {
@@ -156,8 +159,14 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
         .getState()
         .remapNodeIds();
 
-      // Build API payload from the remapped state and fire POST
-      const payload = buildVersionPayload(remappedNodes, remappedEdges);
+      // Build API payload from the remapped state and fire POST. The draft's
+      // base is the version being edited (still `version_id` until the
+      // draft is created).
+      const payload = {
+        ...buildVersionPayload(remappedNodes, remappedEdges),
+        base_version_id:
+          useAgentPlaygroundStore.getState().currentAgent?.version_id ?? null,
+      };
 
       createVersionMutation(
         { graphId, payload },
@@ -293,6 +302,28 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
           );
         });
         if (!shouldProceed) return false;
+
+        // Another concurrent caller may have started or finished draft creation
+        // while awaiting the shared confirmation dialog.
+        if (draftCreationPromiseRef.current && debounceTimerRef.current) {
+          clearTimeout(debounceTimerRef.current);
+          const { currentAgent: latestAgent } =
+            useAgentPlaygroundStore.getState();
+          const elapsed = Date.now() - (firstCallTimeRef.current || 0);
+          const delay = elapsed >= MAX_WAIT_MS ? 0 : DEBOUNCE_MS;
+          debounceTimerRef.current = setTimeout(
+            () => executeDraftCreation(latestAgent?.id || graphId),
+            delay,
+          );
+          return draftCreationPromiseRef.current;
+        }
+        if (draftCreationPromiseRef.current) {
+          const result = await draftCreationPromiseRef.current;
+          return result === "created" ? true : result;
+        }
+        if (useAgentPlaygroundStore.getState().currentAgent?.is_draft) {
+          return true;
+        }
       }
 
       // Optimistically show Draft badge immediately and block tab navigation

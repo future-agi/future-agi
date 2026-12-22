@@ -110,6 +110,10 @@ class WorkspaceDenied(Exception):
     """The key has no usable workspace for this request."""
 
 
+class OrganizationWaitlisted(Exception):
+    """The credential's organization is on the launch waitlist."""
+
+
 @primary_required
 def _authenticate_and_set_context(
     api_key: str, secret_key: str, workspace_id: str | None = None
@@ -119,17 +123,23 @@ def _authenticate_and_set_context(
     Raises ``APIKeyExpired`` for an expired key so the caller can answer with
     the same distinct error the REST API gives instead of "Invalid credentials".
     """
+    from accounts.api_key_policy import reject_if_retired
+    from accounts.key_scopes import refuse_scoped_key_request
     from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
     from accounts.services.api_key_user import api_key_user
+    from accounts.services.org_api_key_secret import get_org_api_key_for_secret
+    from accounts.waitlist.gate import org_is_gated
     from tfc.permissions.rbac import is_workspace_bound_org_key
 
     try:
         # Use no_workspace_objects to skip BaseModelManager workspace filtering.
         # Not filtered on enabled: REST auth disables a key once it expires, and
         # that key must still read as expired here, not as a wrong key.
-        org_api_key = OrgApiKey.no_workspace_objects.select_related("organization").get(
-            api_key=api_key, secret_key=secret_key, deleted=False
+        org_api_key = get_org_api_key_for_secret(
+            OrgApiKey.no_workspace_objects.select_related("organization"),
+            api_key,
+            secret_key,
         )
     except OrgApiKey.DoesNotExist:
         logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8] if api_key else "")
@@ -138,6 +148,12 @@ def _authenticate_and_set_context(
     if org_api_key.is_expired:
         logger.warning("mcp_auth_key_expired", api_key_prefix=api_key[:8])
         raise APIKeyExpired
+    reject_if_retired(org_api_key)
+    # Before the enabled check, as on the REST API: a gated org's disabled
+    # system key reads as waitlisted, not as a wrong key.
+    if org_is_gated(org_api_key.organization):
+        logger.warning("mcp_auth_waitlisted", org=str(org_api_key.organization_id))
+        raise OrganizationWaitlisted
     if not org_api_key.enabled:
         logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8])
         return None
@@ -193,6 +209,9 @@ def _authenticate_and_set_context(
         )
         return None
 
+    # Narrow-scope keys (e.g. observe:read, evaluations:run) cannot access MCP tools.
+    refuse_scoped_key_request(None, org_api_key)
+
     # Only a workspace-bound key is fixed to its stored workspace. The system
     # key uses its stored workspace when no header is sent and that workspace
     # is usable, and otherwise chooses a workspace like an unbound key.
@@ -243,6 +262,8 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     """Authenticate via OAuth Bearer token and set per-request context."""
     from accounts.models.organization import Organization
     from accounts.models.user import User
+    from accounts.waitlist.gate import org_is_gated
+    from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
     from mcp_server.oauth_provider import (
         access_token_is_active_in_cache,
         access_token_is_revoked,
@@ -252,8 +273,14 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         connection_is_usable,
         resolve_accessible_workspace,
     )
-    from mcp_server.oauth_utils import decrypt_oauth_token, session_hash_matches
+    from mcp_server.oauth_utils import (
+        decrypt_oauth_token,
+        is_canonical_oauth_token,
+        session_hash_matches,
+    )
 
+    if not is_canonical_oauth_token(token):
+        return None
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
         return None
@@ -268,6 +295,9 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         logger.warning(
             "mcp_oauth_token_not_active_in_cache", user_id=payload.get("user_id")
         )
+        return None
+    if MCPOAuthAccessRevocation.is_revoked(token):
+        logger.warning("mcp_oauth_token_revoked_db", user_id=payload.get("user_id"))
         return None
 
     try:
@@ -301,6 +331,9 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
             org_id=str(org_id),
         )
         return None
+    if org_is_gated(organization):
+        logger.warning("mcp_oauth_waitlisted", user_id=str(user.id))
+        raise OrganizationWaitlisted
 
     claimed_workspace_id = payload.get("workspace_id")
     workspace, workspace_ok = resolve_accessible_workspace(
@@ -1086,7 +1119,11 @@ async def _mcp_streamable_with_auth(scope, receive, send):
 
     Supports: Bearer token (OAuth) or X-Api-Key + X-Secret-Key headers.
     """
+    from rest_framework.exceptions import PermissionDenied
     from starlette.responses import Response as StarletteResponse
+
+    from accounts.api_key_policy import APIKeyRetired
+    from accounts.key_scopes import REFUSED_CODE
 
     method = scope.get("method", "GET")
 
@@ -1116,11 +1153,29 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     # Authenticate every request (GET for session init, POST for tool calls, DELETE for cleanup)
     context = None
 
+    async def refuse_waitlisted():
+        response = StarletteResponse(
+            content=json.dumps(
+                {
+                    "error": "access_denied",
+                    "error_description": get_error_message("WAITLISTED"),
+                    "code": ApiErrorCode.WAITLISTED.value,
+                }
+            ),
+            status_code=403,
+            headers={"Content-Type": "application/json"},
+        )
+        await response(scope, receive, send)
+
     # Try Bearer token first (OAuth)
     auth_header = headers_str.get("authorization", "")
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
-        context = await sync_to_async(_authenticate_via_oauth)(token)
+        try:
+            context = await sync_to_async(_authenticate_via_oauth)(token)
+        except OrganizationWaitlisted:
+            await refuse_waitlisted()
+            return
         if not context:
             response = StarletteResponse(
                 content='{"error":"invalid_token","error_description":"Invalid or expired token"}',
@@ -1154,11 +1209,47 @@ async def _mcp_streamable_with_auth(scope, receive, send):
             context = await sync_to_async(_authenticate_and_set_context)(
                 api_key, secret_key, headers_str.get("x-workspace-id") or None
             )
+        except OrganizationWaitlisted:
+            await refuse_waitlisted()
+            return
         except WorkspaceDenied:
             response = StarletteResponse(
                 content='{"error":"access_denied","error_description":"Access denied to this workspace"}',
                 status_code=403,
                 headers={"Content-Type": "application/json"},
+            )
+            await response(scope, receive, send)
+            return
+        except PermissionDenied as exc:
+            logger.warning("mcp_auth_scope_refused", api_key_prefix=api_key[:8])
+            response = StarletteResponse(
+                content=json.dumps(
+                    {
+                        "error": "access_denied",
+                        "error_description": str(exc.detail),
+                        "code": str(getattr(exc.detail, "code", None) or REFUSED_CODE),
+                    }
+                ),
+                status_code=403,
+                headers={"Content-Type": "application/json"},
+            )
+            await response(scope, receive, send)
+            return
+        except APIKeyRetired as exc:
+            logger.warning("mcp_auth_key_retired", api_key_prefix=api_key[:8])
+            response = StarletteResponse(
+                content=json.dumps(
+                    {
+                        "error": "invalid_token",
+                        "error_description": str(exc.detail),
+                        "code": exc.default_code,
+                    }
+                ),
+                status_code=401,
+                headers={
+                    "Content-Type": "application/json",
+                    "WWW-Authenticate": www_auth,
+                },
             )
             await response(scope, receive, send)
             return

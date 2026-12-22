@@ -1,7 +1,6 @@
 import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
@@ -9,6 +8,7 @@ import Typography from "@mui/material/Typography";
 import { useInRouterContext } from "react-router-dom";
 import { RouterLink } from "src/routes/components";
 
+import { PageLink } from "../components/frame";
 import ConnectedAccountBadge from "./ConnectedAccountBadge";
 import useConnectedAccountModels, {
   CONNECTED_ACCOUNTS_MANAGE_PATH,
@@ -71,19 +71,17 @@ export default function ConnectedModelsPickerSection({
         </Typography>
         <ConnectedAccountBadge />
         <Box sx={{ flex: 1 }} />
-        <Button
-          size="small"
-          variant="text"
+        <PageLink
           component={linkComponent}
-          href={CONNECTED_ACCOUNTS_MANAGE_PATH}
+          to={CONNECTED_ACCOUNTS_MANAGE_PATH}
           onClick={(e) => {
             e.stopPropagation();
             onManage?.();
           }}
-          sx={{ minWidth: 0, px: 0.5, typography: "s2" }}
+          typography="s2"
         >
-          Manage →
-        </Button>
+          Manage
+        </PageLink>
       </Stack>
       {shown.slice(0, MAX_ROWS).map((m) => (
         <ButtonBase

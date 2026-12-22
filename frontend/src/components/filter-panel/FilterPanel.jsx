@@ -236,7 +236,7 @@ function EnumValuePicker({
         }}
       >
         {value.length === 0 ? (
-          <Typography sx={{ fontSize: 12, color: "text.disabled", flex: 1 }}>
+          <Typography sx={{ fontSize: 11, color: "text.disabled", flex: 1 }}>
             Select values...
           </Typography>
         ) : (
@@ -268,7 +268,7 @@ function EnumValuePicker({
         )}
         <Iconify
           icon={anchorEl ? "mdi:chevron-up" : "mdi:chevron-down"}
-          width={14}
+          width={13}
           sx={{ color: "text.disabled", ml: "auto", flexShrink: 0 }}
         />
       </Box>
@@ -299,12 +299,12 @@ function EnumValuePicker({
                 <InputAdornment position="start">
                   <Iconify
                     icon="mdi:magnify"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>
               ),
-              sx: { fontSize: 12, height: 30 },
+              sx: { fontSize: 11, height: 30 },
             }}
           />
           <Typography
@@ -355,7 +355,7 @@ function EnumValuePicker({
                 sx={{ color: "primary.main", flexShrink: 0 }}
               />
               <Typography
-                sx={{ fontSize: 12, color: "primary.main", fontWeight: 600 }}
+                sx={{ fontSize: 11, color: "primary.main", fontWeight: 600 }}
               >
                 Select all matching in list ({filtered.length})
               </Typography>
@@ -390,7 +390,7 @@ function EnumValuePicker({
                     ? "mdi:checkbox-marked"
                     : "mdi:checkbox-blank-outline"
                 }
-                width={18}
+                width={16}
                 sx={{
                   color: value.includes(search)
                     ? "primary.main"
@@ -398,7 +398,7 @@ function EnumValuePicker({
                   flexShrink: 0,
                 }}
               />
-              <Typography sx={{ fontSize: 12 }}>
+              <Typography sx={{ fontSize: 11 }}>
                 Specify: <strong>{search}</strong>
               </Typography>
             </Box>
@@ -409,7 +409,7 @@ function EnumValuePicker({
               sx={{
                 p: 1.5,
                 textAlign: "center",
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.disabled",
               }}
             >
@@ -443,7 +443,7 @@ function EnumValuePicker({
                         ? "mdi:checkbox-marked"
                         : "mdi:checkbox-blank-outline"
                   }
-                  width={18}
+                  width={16}
                   sx={{
                     color: isSelected ? "primary.main" : "text.secondary",
                     flexShrink: 0,
@@ -452,7 +452,7 @@ function EnumValuePicker({
                 <Typography
                   noWrap
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     flex: 1,
                     fontWeight: isSelected ? 600 : 400,
                   }}
@@ -474,7 +474,7 @@ function EnumValuePicker({
               borderColor: "divider",
             }}
           >
-            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 10, color: "text.secondary" }}>
               {value.length} selected
             </Typography>
             <Button
@@ -557,7 +557,7 @@ function FilterRow({
             value: newField?.type === "enum" ? [] : "",
           });
         }}
-        sx={{ minWidth: compact ? 156 : 100, fontSize: 12, height: rowHeight }}
+        sx={{ minWidth: compact ? 156 : 100, fontSize: 11, height: rowHeight }}
         MenuProps={{
           transitionDuration: 0,
           sx: { zIndex: (theme) => theme.zIndex.modal + 10 },
@@ -596,7 +596,7 @@ function FilterRow({
           size="small"
           disabled
           value="is"
-          sx={{ minWidth: 104, fontSize: 12, height: rowHeight }}
+          sx={{ minWidth: 104, fontSize: 11, height: rowHeight }}
         >
           <MenuItem value="is">equals</MenuItem>
         </Select>
@@ -609,7 +609,7 @@ function FilterRow({
           }
           sx={{
             minWidth: compact ? 104 : 110,
-            fontSize: 12,
+            fontSize: 11,
             height: rowHeight,
           }}
           MenuProps={{
@@ -684,7 +684,7 @@ function FilterRow({
           sx={{
             flex: compact ? 1 : undefined,
             minWidth: 100,
-            "& .MuiInputBase-root": { fontSize: 12, height: rowHeight },
+            "& .MuiInputBase-root": { fontSize: 11, height: rowHeight },
           }}
         />
       )}
@@ -1106,7 +1106,7 @@ const FilterPanel = ({
                     </IconButton>
                   </InputAdornment>
                 ) : null,
-              sx: { fontSize: 12, height: 32 },
+              sx: { fontSize: 11, height: 32 },
             }}
             fullWidth
           />
@@ -1114,7 +1114,7 @@ const FilterPanel = ({
         {!basicOnly && showAiFilter && aiError && (
           <Typography
             variant="caption"
-            sx={{ fontSize: 11, color: "text.secondary", px: 0.5 }}
+            sx={{ fontSize: 10, color: "text.secondary", px: 0.5 }}
           >
             AI unavailable, using local parser
           </Typography>
@@ -1152,7 +1152,7 @@ const FilterPanel = ({
                 variant="caption"
                 sx={{
                   color: "text.secondary",
-                  fontSize: 11,
+                  fontSize: 10,
                   textTransform: "uppercase",
                   letterSpacing: "0.5px",
                   px: 0.5,
@@ -1163,7 +1163,7 @@ const FilterPanel = ({
             )}
             {filterFields.length === 0 ? (
               <Typography
-                sx={{ color: "text.secondary", fontSize: 12, px: 0.5, py: 0.5 }}
+                sx={{ color: "text.secondary", fontSize: 11, px: 0.5, py: 0.5 }}
               >
                 No filters available for this view.
               </Typography>
@@ -1198,7 +1198,7 @@ const FilterPanel = ({
                 sx={
                   compact
                     ? { color: "text.secondary" }
-                    : { textTransform: "none", fontSize: 12, fontWeight: 500 }
+                    : { textTransform: "none", fontSize: 11, fontWeight: 500 }
                 }
               >
                 Add filter
@@ -1214,7 +1214,7 @@ const FilterPanel = ({
                       ? { color: "text.primary" }
                       : {
                           textTransform: "none",
-                          fontSize: 12,
+                          fontSize: 11,
                           color: "text.secondary",
                         }
                   }
@@ -1230,7 +1230,7 @@ const FilterPanel = ({
               variant="caption"
               sx={{
                 color: "text.secondary",
-                fontSize: 11,
+                fontSize: 10,
                 textTransform: "uppercase",
                 letterSpacing: "0.5px",
                 px: 0.5,

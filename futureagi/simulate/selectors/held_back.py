@@ -19,6 +19,11 @@ from uuid import UUID
 
 from accounts.authentication import is_coding_agent_key
 from accounts.models import OrgApiKey
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.models import HostedHarnessExecution, HostedHarnessJob
 from simulate.models.harness_versioning import HarnessLockedVersion
 from simulate.pydantic_schemas.agent_fix import (
@@ -37,10 +42,7 @@ from simulate.services.hosted_harness_gateway import (
     closed_failure_cause,
 )
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
-from simulate.services.run_compare import (
-    trial_verdict,
-    wilson_interval,
-)
+from simulate.services.run_compare import trial_verdict
 
 # The environment payload metadata key; never copied to a run's payload.
 HELD_BACK_METADATA_KEY = "verify_held_back"
@@ -50,6 +52,9 @@ VERIFY_LOCKED_VERSION_KEY = "held_back_locked_version_id"
 # A verify run's payload metadata key: how many of the lock's test split it left out
 # because a coding agent had read them before the lock.
 VERIFY_READ_LEFT_OUT_KEY = "held_back_read_left_out"
+# A verify run's payload metadata key: total held-back cases available before capping
+# to one run's execution cap, set only when the held-back set exceeded that cap.
+VERIFY_HELD_BACK_TOTAL_KEY = "held_back_total_cases"
 # A verify that ended in one of these may be followed by another of the same version;
 # the partial unique constraint on verify runs leaves them out too.
 VERIFY_RETRYABLE_STATES = (
@@ -76,9 +81,13 @@ class HeldBack:
 
 def held_back(environment: HostedHarnessJob) -> HeldBack | None:
     """The environment's held-back cases, or ``None`` before any were chosen."""
-    stored = ((environment.payload or {}).get("metadata") or {}).get(
-        HELD_BACK_METADATA_KEY
-    )
+    payload = environment.payload
+    if not isinstance(payload, Mapping):
+        return None
+    metadata = payload.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return None
+    stored = metadata.get(HELD_BACK_METADATA_KEY)
     if not isinstance(stored, Mapping):
         return None
     locked_version_id = stored.get("locked_version_id")
@@ -379,14 +388,28 @@ CAUSE_WORDS = {
         "noninteractive chat entrypoint. Expose an HTTP endpoint, callable, or noninteractive "
         "CLI command, then push a new agent version."
     ),
+    FailureCause.EGRESS_BLOCKED: egress_blocked_message(),
     FailureCause.VOICE_TRANSPORT_UNSUPPORTED: (
         "This agent's voice transport isn't one we can connect to yet. "
         "Changing the repo won't fix this today."
+    ),
+    FailureCause.VOICE_AGENT_NEVER_ANSWERED: (
+        "Stopped — the voice agent never answered the call. "
+        "Check that the voice endpoint is reachable and answers incoming calls, "
+        "then run it again."
+    ),
+    FailureCause.VOICE_AGENT_NEVER_SPOKE: (
+        "Stopped — the voice agent connected but never spoke. "
+        "Check that the agent greets or responds on the call, then run it again."
     ),
     FailureCause.TOOL_NOT_BOUND: (
         "We couldn't connect your agent's tools to the test world. "
         "Your agent started and answered, so this isn't a start-up problem. "
         "Change the unbindable tools to a shape the world can bind, then build again."
+    ),
+    FailureCause.CAPABILITY_LOST: (
+        "Stopped — a capability this run needed was lost during the run, "
+        "not because of an agent failure. Run it again."
     ),
     # No guest text reaches the reader, so the next step is the reader's own.
     UNKNOWN_FAILURE_CAUSE: (
@@ -408,7 +431,7 @@ def has_plain_words(failure: Mapping[str, Any]) -> bool:
     """Whether a person's failure gets product wording instead of the recorded diagnostic."""
     return (
         failure_cause(failure) is not None
-        or failure.get("code") == START_TIMEOUT_CODE
+        or failure.get("code") in (START_TIMEOUT_CODE, EGRESS_BLOCKED)
         or (
             failure.get("domain") == "infrastructure"
             and failure.get("retryable") is not False
@@ -420,9 +443,14 @@ def coding_agent_failure_message(failure: Mapping[str, Any]) -> str:
     """A failure's message as a coding agent and a call row read it: when the failure has a
     cause, what it means and what to do, with a named cause's code last; otherwise fixed text
     for its code. An unknown cause reads as words only: the machine field still says it."""
+    if failure.get("code") == EGRESS_BLOCKED:
+        return egress_blocked_message(blocked_hosts_from(failure))
     cause = failure_cause(failure)
     if cause == UNKNOWN_FAILURE_CAUSE:
         return CAUSE_WORDS[cause]
+    if cause == FailureCause.EGRESS_BLOCKED:
+        words = egress_blocked_message(blocked_hosts_from(failure))
+        return f"{words} (cause: {cause})"
     if cause is not None:
         return f"{CAUSE_WORDS[cause]} (cause: {cause})"
     code = str(failure.get("code") or "failed")
@@ -430,6 +458,47 @@ def coding_agent_failure_message(failure: Mapping[str, Any]) -> str:
 
 
 _VALIDATION_LOCATION = re.compile(r"ValidationError: ([\w.*-]+): ([a-z_]+)\b")
+_BARE_ERROR_CLASS = re.compile(
+    r"^(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*"
+    r"(?:Error|Exception|Warning|Fault):?\s*$"
+)
+_TRAILING_BARE_ERROR_CLASS = re.compile(
+    r"(?:^|[\s:;.-]+)(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*"
+    r"(?:Error|Exception|Warning|Fault):\s*$"
+)
+_STAGE_LABELS = {
+    "provisioning": "provisioning the environment",
+    "installing_dependencies": "installing dependencies",
+    "generating_environment": "building the environment",
+    "building_environment": "building the environment",
+    "generating_scenarios": "generating scenarios",
+    "validating_scenarios": "validating scenarios",
+    "validating_environment": "validating the environment",
+    "running": "running the agent",
+}
+
+
+def _clean_failure_detail(message: str) -> str:
+    """Strip bare exception class names (such as ``BundleAuthorError:``) with no detail."""
+    cleaned = message.strip()
+    if not cleaned or _BARE_ERROR_CLASS.match(cleaned):
+        return ""
+    cleaned = _TRAILING_BARE_ERROR_CLASS.sub("", cleaned).strip(" :;-")
+    if not cleaned or _BARE_ERROR_CLASS.match(cleaned):
+        return ""
+    return cleaned
+
+
+def _stage_label(failure: Mapping[str, Any]) -> str | None:
+    stage = str(failure.get("stage") or "").strip().lower()
+    return _STAGE_LABELS.get(stage)
+
+
+def _is_retryable_platform_failure(failure: Mapping[str, Any]) -> bool:
+    return (
+        failure.get("domain") == "infrastructure"
+        and failure.get("retryable") is not False
+    )
 
 
 def person_failure_message(
@@ -451,6 +520,11 @@ def person_failure_message(
 
     if attribution_enabled() and audience != "staff":
         return public_sentence_for_failure(failure)
+    if (
+        failure.get("code") == EGRESS_BLOCKED
+        or failure_cause(failure) == EGRESS_BLOCKED
+    ):
+        return egress_blocked_message(blocked_hosts_from(failure))
     if failure.get("code") in ("reading_job_invalid", "job_validation_failed"):
         match = _VALIDATION_LOCATION.search(str(failure.get("message") or ""))
         if match:
@@ -462,15 +536,33 @@ def person_failure_message(
             else:
                 remedy = f"Check the {location} field in the job"
             return f"{remedy} before building the environment ({location}: {reason})."
+    stage_name = _stage_label(failure)
     if failure_cause(failure) is None:
         if failure.get("code") == START_TIMEOUT_CODE:
             return START_TIMEOUT_LINE
         if has_plain_words(failure):
+            if stage_name:
+                return (
+                    f"Stopped while {stage_name} — a temporary platform issue "
+                    "occurred. Run it again; it doesn't count against the agent."
+                )
             return (
                 "Stopped — an issue occurred while running this. Run it again; "
                 "it doesn't count against the agent."
             )
-        return str(failure.get("message") or "")
+        cleaned = _clean_failure_detail(str(failure.get("message") or ""))
+        if not cleaned and stage_name:
+            if _is_retryable_platform_failure(failure):
+                return (
+                    f"Build failed while {stage_name} due to a temporary "
+                    "platform issue. Run it again; it doesn't count against "
+                    "the agent."
+                )
+            return (
+                f"Build failed while {stage_name}. Check your agent "
+                "configuration and logs, then try again."
+            )
+        return cleaned
     words = coding_agent_failure_message(failure)
     message = str(failure.get("message") or "")
     label = _FAILURE_LABELS.get(str(failure.get("code") or ""))
@@ -478,6 +570,14 @@ def person_failure_message(
         message = message[len(label) + 2 :]
     elif message == label:
         message = ""
+    message = _clean_failure_detail(message)
+    if not message and failure_cause(failure) == UNKNOWN_FAILURE_CAUSE and stage_name:
+        if _is_retryable_platform_failure(failure):
+            return (
+                f"Failed while {stage_name} due to a temporary platform issue. "
+                "Run it again; it doesn't count against the agent."
+            )
+        return f"Failed while {stage_name}. {words}"
     return f"{words} {message}" if message else words
 
 
@@ -493,17 +593,21 @@ def coding_agent_run(read: Mapping[str, Any]) -> dict[str, Any]:
             trimmed_status["failure_summary"] = None
         failure = trimmed_status.get("failure")
         if isinstance(failure, Mapping):
+            cause = failure_cause(failure)
+            hosts = (
+                blocked_hosts_from(failure)
+                if failure.get("code") == EGRESS_BLOCKED
+                or cause == FailureCause.EGRESS_BLOCKED
+                else []
+            )
             trimmed_status["failure"] = {
                 **{
                     name: failure[name]
                     for name in _RUN_FAILURE_FIELDS
                     if name in failure
                 },
-                **(
-                    {"cause": cause}
-                    if (cause := failure_cause(failure)) is not None
-                    else {}
-                ),
+                **({"cause": cause} if cause is not None else {}),
+                **({"details": {"blocked_hosts": hosts}} if hosts else {}),
                 "message": coding_agent_failure_message(failure),
             }
         shown["status"] = trimmed_status
@@ -554,10 +658,12 @@ def version_verify(
 def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     """How an agent version did on the held-back cases, as counts only. A trial passes
     when every sub-goal held and fails on a failed required eval; one nothing decided
-    counts as neither. The range is the 95% Wilson interval of the trial pass rate,
-    once the run has finished. It says how the cases were chosen: a verify that ran
-    before its pair was locked held back a sample, and stays one. On a lock it counts
-    the test cases it left out because a coding agent had read them, never naming one."""
+    counts as neither. The range is the 95% Wilson interval with a case as the sampling
+    unit (via ``scenario_interval``), once the run has finished and enough cases have a
+    decided trial. It says how the cases were chosen: a verify that ran before its pair
+    was locked held back a sample, and stays one. On a lock it counts the test cases it
+    left out because a coding agent had read them, never naming one."""
+    from simulate.services.run_reliability_v3 import scenario_interval
     from simulate.services.run_results_v3 import call_outcome
     from simulate.services.run_results_v3_scoring import (
         LiveEvals,
@@ -580,10 +686,12 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     specs = {eval_id: one.spec for eval_id, one in live.items()}
     judged_by_required = judged_by_required_evals(live.required_ids())
     passed = failed = total = 0
+    by_case: dict[Any, list[int]] = {}
     for execution in (
         HostedHarnessExecution.no_workspace_objects.filter(job=run)
         .select_related("call_execution")
         .only(
+            "source_scenario_id",
             "call_execution",
             "call_execution__status",
             "call_execution__eval_outputs",
@@ -606,11 +714,28 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
             else None,
             judged=judged_by_required,
         )
-        passed += verdict is True
-        failed += verdict is False
+        if verdict is True:
+            passed += 1
+            counts = by_case.setdefault(execution.source_scenario_id, [0, 0])
+            counts[0] += 1
+            counts[1] += 1
+        elif verdict is False:
+            failed += 1
+            counts = by_case.setdefault(execution.source_scenario_id, [0, 0])
+            counts[1] += 1
     rate = None
-    if run.state in FINISHED_RUN_STATES and passed + failed:
-        rate = [round(bound, 4) for bound in wilson_interval(passed, passed + failed)]
+    if run.state in FINISHED_RUN_STATES and by_case:
+        interval = scenario_interval(
+            [
+                (case_passed, case_decided)
+                for case_passed, case_decided in by_case.values()
+            ]
+        )
+        if interval is not None:
+            rate = [
+                round(interval["low"] / 100, 4),
+                round(interval["high"] / 100, 4),
+            ]
     return {
         "state": run.state,
         "passed": passed,
@@ -618,7 +743,7 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         "total": total,
         "trials": int(metadata.get("trials") or 0),
         "held_back_pass_rate": rate,
-        "limited_validation": cases < HELD_BACK_VERIFIED_MIN,
+        "limited_validation": 0 < cases < HELD_BACK_VERIFIED_MIN,
         "held_back_by": "lock" if lock is not None else "sample",
         "locked_version": (
             locked_version_ref(locked_version_id, *lock) if lock is not None else None

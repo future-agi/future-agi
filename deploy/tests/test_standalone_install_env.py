@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # Programs the libraries may start. Any other program is not on PATH, so a
 # new external call fails the run instead of going unrecorded.
 TOOLS = (
-    "awk", "base64", "cat", "cut", "grep", "head", "mktemp", "mv", "openssl",
+    "awk", "base64", "cat", "cmp", "cut", "grep", "head", "iconv", "mktemp", "mv", "openssl",
     "python3", "rm", "sed", "tail", "tr", "uname", "wc",
 )
 
@@ -32,8 +32,11 @@ TOOLS = (
 GENERATED = (
     "SECRET_KEY", "PG_PASSWORD", "MINIO_ROOT_PASSWORD", "AGENTCC_INTERNAL_API_KEY",
     "AGENTCC_ADMIN_TOKEN", "CH_PASSWORD", "INTEGRATION_ENCRYPTION_KEY",
-    "AGENTCC_WEBHOOK_SECRET", "CODE_EXECUTOR_API_TOKEN", "REDIS_PASSWORD",
+    "AGENTCC_WEBHOOK_SECRET", "CODE_EXECUTOR_API_TOKEN", "FI_COLLECTOR_ADMIN_TOKEN",
+    "REDIS_PASSWORD",
     "SQL_WORKBENCH_CH_PASSWORD",
+    "FI_API_SECRET_PEPPER",
+    "AGENTCC_MCP_STATE_KEYS",
 )
 
 FRESH_ENV = (
@@ -49,9 +52,13 @@ FRESH_ENV = (
     "INTEGRATION_ENCRYPTION_KEY=\n"
     "AGENTCC_WEBHOOK_SECRET=\n"
     "CODE_EXECUTOR_API_TOKEN=\n"
+    "FI_COLLECTOR_ADMIN_TOKEN=\n"
     "REDIS_PASSWORD=\n"
     "SQL_WORKBENCH_CH_USER=\n"
     "SQL_WORKBENCH_CH_PASSWORD=\n"
+    "FI_API_SECRET_PEPPER=\n"
+    "FI_API_SECRET_PEPPERS_RETIRED=\n"
+    "AGENTCC_MCP_STATE_KEYS=\n"
     "LITERAL_LINE=  spaced \\ value | & / $HOME #  \n"
 )
 
@@ -176,6 +183,28 @@ class InstallEnvWriterTests(unittest.TestCase):
                      "LITERAL_LINE=  spaced \\ value | & / $HOME #  \n"):
             self.assertTrue(kept in lines, kept)
         self.assert_private_and_clean()
+
+    def test_mcp_state_keys_trim_unicode_spaces_like_the_gateway(self):
+        # The gateway trims each entry with Go's strings.TrimSpace before its 32-byte check;
+        # a key that is only long enough with its surrounding no-break spaces is refused.
+        cases = (
+            ("\u00a0" + "a" * 31 + "\u2003", 1, b""),
+            ("\u00a0" + "a" * 32 + "\u3000", 0, b""),
+            ("", 0, None),
+        )
+        for value, code, output in cases:
+            with self.subTest(value=value):
+                self.write_env(f"COMPOSE_PROJECT_NAME=env-test\nAGENTCC_MCP_STATE_KEYS={value}\n")
+                result = self.run_bash(
+                    'set -uo pipefail\ncd "$1"\n'
+                    'source "$2/bin/lib/env.sh"\nsource "$2/bin/lib/secrets.sh"\n'
+                    "warn() { :; }\nprepare_mcp_state_keys\n"
+                )
+                self.assertEqual(result.returncode, code, result.stderr.decode(errors="replace"))
+                if output is None:
+                    self.assertRegex(result.stdout.decode(), r"^[0-9a-f]{64}$")
+                else:
+                    self.assertEqual(result.stdout, output)
 
     def test_special_characters_replace_every_line_with_one_that_reads_back(self):
         for index, (value, written) in enumerate(SPECIAL_VALUES):

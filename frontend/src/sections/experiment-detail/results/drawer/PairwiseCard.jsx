@@ -79,7 +79,7 @@ function ResponseColumn({ title, color, run, result, blind, mode }) {
         }}
       >
         {result?.status === "error" ? (
-          <Typography typography="s2" color="error.main">
+          <Typography typography="s2" color="status.danger.fg">
             {result.error || "This run errored on this row."}
           </Typography>
         ) : result?.status === "missing" || !result ? (
@@ -307,7 +307,7 @@ export default function PairwiseCard({
         >
           <Iconify
             icon="solar:cpu-bolt-linear"
-            width={16}
+            width={14}
             sx={{ color: "info.main", mt: "2px", flexShrink: 0 }}
           />
           <Typography typography="s2" color="text.primary">

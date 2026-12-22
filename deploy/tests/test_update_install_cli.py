@@ -37,6 +37,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from deploy.update import install  # noqa: E402
+from deploy.update.admin_tokens import admin_environment  # noqa: E402
 from deploy.update.apply import (  # noqa: E402
     Blocked, FailedBeforeRollout, FailedDuringRollout, InterruptedRun, UpdateError)
 from deploy.update import envfile as envfile_module  # noqa: E402
@@ -47,19 +48,34 @@ from deploy.update.install import (  # noqa: E402
     CommandResult, InstallError, Installation, component_for, resolve_compose_command)
 from deploy.update.manifest import (  # noqa: E402
     COMPONENT_REPOSITORIES, COMPONENT_TAG_SUFFIX, ManifestError, parse_image_ref, read_deployment_file_list)
+from deploy.update.orchestrator import fingerprints  # noqa: E402
 from deploy.update.readiness import NotReady  # noqa: E402
 from deploy.update.receipt import STATE_DIR, StateDir, StateError  # noqa: E402
 from deploy.update.settings import DEFAULT_MANIFEST_URL, SettingsError  # noqa: E402
+from deploy.update.standalone_state import fingerprint_for_env  # noqa: E402
 from deploy.update.trust import Verification, VerificationError  # noqa: E402
 
 cli = importlib.import_module("deploy.update.__main__")
 
 COMPOSE = ["docker", "compose"]
+PRODUCTION_ENV_GUARD = "python3 -I deploy/update/production_compose.py"
+PRODUCTION_COMPOSE_HINT = (
+    f"{PRODUCTION_ENV_GUARD} docker compose --env-file deploy/.env.production "
+    "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
+)
 COMPOSE_FILES = (STANDALONE_FILE, DISTRIBUTED_FILE, PRODUCTION_OVERLAY)
 DIGEST = "sha256:" + "a" * 64
 
 
 # ----------------------------------------------------------------- fakes --
+
+def copy_production_helper(checkout):
+    shutil.copytree(
+        ROOT / "deploy/update",
+        checkout / "deploy/update",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+
 
 def completed(returncode=0, stdout="", stderr=""):
     return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
@@ -1156,10 +1172,23 @@ class RunTests(TempRootTest):
     def test_production_run_uses_sanitized_env(self):
         self.production_files("FUTURE_AGI_VERSION=v1\n")
         runner = Runner()
-        inst = Installation(self.root, production=True, runner=runner, compose=COMPOSE,
-                            environ={"SECRET_KEY": "s", "FUTURE_AGI_VERSION": "v0", "PATH": "/bin"})
+        inst = Installation(
+            self.root,
+            production=True,
+            runner=runner,
+            compose=COMPOSE,
+            environ={
+                "SECRET_KEY": "s",
+                "FUTURE_AGI_VERSION": "v0",
+                "AGENTCC_ADMIN_TOKEN": "old-current-fixture",
+                "AGENTCC_ADMIN_TOKEN_PREVIOUS": "other-install-fixture",
+                "PATH": "/bin",
+            },
+        )
         inst.compose_run("config", "--quiet")
-        self.assertEqual(runner.calls[-1][1]["env"], {"PATH": "/bin"})
+        env = runner.calls[-1][1]["env"].copy()
+        self.assertFalse(Path(env.pop("FI_ADMIN_ENV_DIR")).exists())
+        self.assertTrue(env == {"PATH": "/bin"})
 
     def test_nonzero_exit_raises_with_description(self):
         runner = Runner(lambda args, kwargs: completed(17, "", "warning\nError: service \"app\" refers to bad\n\n"))
@@ -1252,6 +1281,37 @@ class ConfigTests(TempRootTest):
         inst.config()
         self.assertEqual(runner.commands()[0][-3:], ["config", "--format", "json"])
         self.assertIn("--env-file", runner.commands()[0])
+
+    def test_production_fingerprints_ignore_the_projection_directory(self):
+        # Compose v2.24.7 prints each service's resolved env_file paths, and
+        # every production Compose call projects the tokens into a new directory.
+        from deploy.update.orchestrator import fingerprints
+        self.production_files("FUTURE_AGI_VERSION=v1.0.0\n")
+        root_env = str(self.root / ".env")
+        directories = []
+
+        def handler(args, kwargs):
+            directory = kwargs["env"]["FI_ADMIN_ENV_DIR"]
+            directories.append(directory)
+            return completed(0, json.dumps({"name": "futureagi", "services": {
+                "backend": {"env_file": [{"path": root_env, "required": True},
+                                         {"path": f"{directory}/backend.env", "required": True}]},
+                "agentcc-gateway": {"env_file": [f"{directory}/gateway.env"]},
+            }}))
+
+        def installation():
+            return Installation(self.root, production=True, environ={}, runner=Runner(handler), compose=COMPOSE)
+
+        inst = installation()
+        first = fingerprints(inst)
+        self.assertEqual(fingerprints(inst), first)
+        self.assertEqual(fingerprints(installation()), first)
+        self.assertGreater(len(set(directories)), 1)
+        services = inst.config()["services"]
+        self.assertEqual(services["backend"]["env_file"], [{"path": root_env, "required": True},
+                                                           {"path": "${FI_ADMIN_ENV_DIR}/backend.env",
+                                                            "required": True}])
+        self.assertEqual(services["agentcc-gateway"]["env_file"], ["${FI_ADMIN_ENV_DIR}/gateway.env"])
 
     def test_invalid_json(self):
         inst = self.install("", runner=self.counting([completed(0, "not json")]))
@@ -1402,11 +1462,12 @@ class ContainersTests(TempRootTest):
         self.assertEqual(found, [
             {"id": app["Id"], "service": "app", "image_id": "sha256:aaa", "image": "futureagi/standalone:v1.2.3",
              "status": "running", "exit_code": 0, "restart_count": 2, "health": "healthy",
-             "started_at": "2026-10-19T00:00:00Z", "command": ["/entrypoint.sh", "serve", "--port", "8000"]},
+             "started_at": "2026-10-19T00:00:00Z", "command": ["/entrypoint.sh", "serve", "--port", "8000"],
+             "published": {}},
             {"id": bootstrap["Id"], "service": "postgres-schema-bootstrap", "image_id": "sha256:bbb",
              "image": "futureagi/future-agi:v1.2.3", "status": "exited", "exit_code": 0, "restart_count": 0,
              "health": "none", "started_at": "2026-10-19T00:00:00Z",
-             "command": ["python", "manage.py", "migrate", "--check", "--noinput"]},
+             "command": ["python", "manage.py", "migrate", "--check", "--noinput"], "published": {}},
         ])
 
     def test_sparse_records_cannot_establish_ownership(self):
@@ -1494,8 +1555,7 @@ class CheckStackTests(TempRootTest):
 
     def test_no_containers(self):
         # Round 5 (T53): the stack may only be stopped; production starts with its Compose command, not setup.sh.
-        start = {"production": "docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml -f "
-                               "deploy/docker-compose.production.yml up -d --no-build --wait"}
+        start = {"production": f"{PRODUCTION_COMPOSE_HINT} up -d --no-build --wait"}
         install = {"production": "install it as deploy/README.md describes (deploy/setup.sh)"}
         for kwargs in ({}, {"env_text": "COMPOSE_FILE=docker-compose.distributed.yml\n"}):
             with self.subTest(**kwargs):
@@ -1664,9 +1724,11 @@ def bind_mount_sources(text):
 class RepositoryConsistencyTests(unittest.TestCase):
     def test_setup_secret_names_equal_setup_sh(self):
         text = (ROOT / "deploy" / "setup.sh").read_text(encoding="utf-8")
-        match = re.search(r"^SECRET_NAMES=\(([^)]*)\)", text, re.M)
-        self.assertIsNotNone(match, "SECRET_NAMES=(...) not found in deploy/setup.sh")
-        names = match.group(1).split()
+        match = re.search(r"^INITIAL_SECRET_NAMES=\(([^)]*)\)", text, re.M)
+        self.assertIsNotNone(match, "initial secret names are declared")
+        scrub = re.search(r'^unset "\$\{INITIAL_SECRET_NAMES\[@\]\}" (.+)$', text, re.M)
+        self.assertIsNotNone(scrub, "Compose receives only installed credentials")
+        names = match.group(1).split() + scrub.group(1).split()
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(sorted(SETUP_SECRET_NAMES), sorted(names))
 
@@ -2667,6 +2729,25 @@ class BinUpdateScriptTests(unittest.TestCase):
                                  capture_output=True, text=True, timeout=60, check=True).stdout.strip()
         plant_deploy_package(Path(purelib))
         result = self.run_update("--help", env=dict(self.env, PYTHON=str(python)))
+        selected = self.checkout / "production.env"
+        selected.write_text("AGENTCC_ADMIN_TOKEN=checkout-fixture\n")
+        # The helper takes only an env file its owner alone can open.
+        selected.chmod(0o600)
+        helper = subprocess.run(
+            [
+                str(python), *PRODUCTION_ENV_GUARD.split()[1:],
+                "/bin/sh", "-c",
+                'grep -qx AGENTCC_CONTROL_PLANE_TOKEN=checkout-fixture '
+                '"$FI_ADMIN_ENV_DIR/gateway.env"',
+                "probe", "--env-file", str(selected),
+            ],
+            cwd=self.checkout,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(helper.returncode, 0, helper.stderr)
         self.assertNotIn("PLANTED", result.stdout)
         self.assertFalse(self.marker.exists(), self.marker.read_text() if self.marker.exists() else "")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -3727,16 +3808,17 @@ class InstallRound2ComposeHintTests(TempRootTest):
                 self.assertEqual(self.install(env_text).compose_hint(), "docker compose")
 
     def test_production_names_the_env_file_and_both_compose_files_relative_to_the_checkout(self):
-        self.assertEqual(self.production().compose_hint(),
-                         "docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                         "-f deploy/docker-compose.production.yml")
+        self.assertEqual(self.production().compose_hint(), PRODUCTION_COMPOSE_HINT)
 
     def test_production_custom_env_file_is_relative_and_quoted(self):
         self.production_files()
         custom = self.write("deploy/prod eu.env", "")
         hint = self.production(custom).compose_hint()
-        self.assertEqual(hint, "docker compose --env-file 'deploy/prod eu.env' -f docker-compose.distributed.yml "
-                               "-f deploy/docker-compose.production.yml")
+        self.assertEqual(
+            hint,
+            f"{PRODUCTION_ENV_GUARD} docker compose --env-file 'deploy/prod eu.env' "
+            "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml",
+        )
 
     def test_production_env_file_outside_the_checkout_is_absolute(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3744,7 +3826,13 @@ class InstallRound2ComposeHintTests(TempRootTest):
             outside.write_text("", encoding="utf-8")
             hint = self.production(outside).compose_hint()
         import shlex
-        self.assertEqual(shlex.split(hint), ["docker", "compose", "--env-file", str(outside), *PRODUCTION_HINT_FILES])
+        self.assertEqual(
+            shlex.split(hint),
+            [
+                *PRODUCTION_ENV_GUARD.split(), *COMPOSE, "--env-file", str(outside),
+                *PRODUCTION_HINT_FILES,
+            ],
+        )
 
     def test_hint_words_are_the_compose_args_this_run_uses(self):
         self.production_files()
@@ -3753,17 +3841,40 @@ class InstallRound2ComposeHintTests(TempRootTest):
         import shlex
         words = shlex.split(inst.compose_hint())
         resolved = [str(self.root / word) if (self.root / word).is_file() else word for word in words]
-        self.assertEqual(resolved, inst.compose_args())
+        self.assertEqual(
+            resolved, [*PRODUCTION_ENV_GUARD.split(), *inst.compose_args()]
+        )
 
     def test_pasted_into_a_shell_compose_gets_exactly_these_arguments(self):
+        copy_production_helper(self.root)
         bindir = self.root / "fake bin"
-        executable(bindir / "docker", "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done\n")
+        executable(
+            bindir / "docker",
+            "#!/bin/sh\n"
+            'test -z "${AGENTCC_ADMIN_TOKEN+x}" || exit 1\n'
+            'test -z "${AGENTCC_ADMIN_TOKEN_PREVIOUS+x}" || exit 1\n'
+            'test -f "$FI_ADMIN_ENV_DIR/gateway.env" || exit 1\n'
+            "printf '%s\\n' \"$@\"\n",
+        )
         self.production_files()
-        custom = self.write("deploy/prod $EU's.env", "")
-        inst = self.production(custom, environ={"PATH": str(bindir) + os.pathsep + os.defpath})
-        result = subprocess.run(["/bin/sh", "-c", inst.compose_hint() + " ps -a"], cwd=str(self.root),
-                                env={"PATH": str(bindir) + os.pathsep + os.defpath}, capture_output=True, text=True,
-                                timeout=60, check=False)
+        # The helper takes an owner-only env file that sets the admin token.
+        custom = self.write("deploy/prod $EU's.env", "AGENTCC_ADMIN_TOKEN=hint-current-fixture\n")
+        custom.chmod(0o600)
+        path = str(bindir) + os.pathsep + os.defpath
+        inst = self.production(custom, environ={"PATH": path})
+        result = subprocess.run(
+            ["/bin/sh", "-c", inst.compose_hint() + " ps -a"],
+            cwd=str(self.root),
+            env={
+                "PATH": path,
+                "AGENTCC_ADMIN_TOKEN": "old-current-fixture",
+                "AGENTCC_ADMIN_TOKEN_PREVIOUS": "other-install-fixture",
+            },
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
             "compose", "--env-file", "deploy/prod $EU's.env", *PRODUCTION_HINT_FILES, "ps", "-a"])
@@ -3773,9 +3884,10 @@ class InstallRound2ComposeHintTests(TempRootTest):
         binary = executable(bindir / "docker-compose")
         environ = {"PATH": os.pathsep.join(["/nonexistent", str(bindir)])}
         self.assertEqual(self.install("", environ=environ, compose=[str(binary)]).compose_hint(), "docker-compose")
-        self.assertEqual(self.production(environ=environ, compose=[str(binary)]).compose_hint(),
-                         "docker-compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                         "-f deploy/docker-compose.production.yml")
+        hint = self.production(environ=environ, compose=[str(binary)]).compose_hint()
+        self.assertEqual(
+            hint, PRODUCTION_COMPOSE_HINT.replace("docker compose", "docker-compose")
+        )
 
     def test_standalone_binary_found_through_a_symlink_on_path_is_named(self):
         binary = executable(self.root / "opt" / "compose-2.29" / "docker-compose")
@@ -4700,7 +4812,8 @@ class FullStackProductionTests(unittest.TestCase):
         (self.root / PRODUCTION_OVERLAY).write_text("services: {}\n")
         self.env_file = self.root / PRODUCTION_ENV
         self.env_file.write_text(f"FUTURE_AGI_VERSION={self.OLD}\nFRONTEND_VERSION={self.OLD}\n"
-                                 "PG_PASSWORD=prod-password-value\n")
+                                 "PG_PASSWORD=prod-password-value\n"
+                                 "FI_API_SECRET_PEPPER=operator-test-pepper-0123456789abcdef0123456789\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\n")
         self.backup_log = base / "backups.log"
         hook = base / "backup hook.py"
         hook.write_text(f"open({str(self.backup_log)!r}, 'a').write('backup\\n')\n")
@@ -4816,10 +4929,13 @@ class FullStackProductionTests(unittest.TestCase):
         # A plain apply is refused before anything happens, naming the two steps.
         code, out, err = self.paste("./bin/update --production apply")
         self.assertEqual(code, 3, err)
-        self.assertIn("production installs update in two steps: ./bin/update --production apply --stage (backs up, "
-                      "then pulls and verifies the release; restarts nothing), run the release's initialization jobs "
-                      "with `docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml -f "
-                      "deploy/docker-compose.production.yml run --rm ...`", err)
+        self.assertIn(
+            "production installs update in two steps: ./bin/update --production apply "
+            "--stage (backs up, then pulls and verifies the release; restarts nothing), "
+            "run the release's initialization jobs with "
+            f"`{PRODUCTION_COMPOSE_HINT} run --rm ...`",
+            err,
+        )
         # The plan it printed first names the step to run instead: it does not claim to be applying the release.
         self.assertEqual(self.printed(err, r"update available: run (.+?) \(the first of two steps"), first)
         self.assertNotIn("applying", err)
@@ -5036,7 +5152,8 @@ class FullStackProductionTests(unittest.TestCase):
         out = self.killed_mid_rollout()
         # Round 6 (H4, U7): the update stopped is of another release than update.conf's manifest, so its finish
         # step checks that release out and runs its jobs first; the apply comes last, before the way back.
-        finish = self.printed(out, r"Finish it \(check out v1\.1\.0 with `git checkout v1\.1\.0`, .*?\bthen "
+        finish = self.printed(out, r"Finish it \(check out v1\.1\.0 with `git checkout v1\.1\.0` "
+                                   r"\(your env file stays as it is\), .*?\bthen "
                                    r"(\./bin/update --production apply --manifest '[^']+')\) or roll it back")
         code, out, err = self.paste(finish)
         self.assertEqual(code, 0, err)
@@ -5889,7 +6006,11 @@ class InstallRound4ServiceModelTests(TempRootTest):
         inst.overlay_env({"FRONTEND_VERSION": "v1.2.0"})
         model = inst.service_model()
         self.assertEqual(fake.calls(), ["active", "config --services", "profiles", "probe:all,full,observability,workers"])
-        active_env, probe_env = fake.runner.calls[0][1]["env"], fake.runner.calls[3][1]["env"]
+        active_env = dict(fake.runner.calls[0][1]["env"])
+        probe_env = dict(fake.runner.calls[3][1]["env"])
+        # Each Compose call gets its own private credential directory.
+        for selected in (active_env, probe_env):
+            self.assertFalse(Path(selected.pop("FI_ADMIN_ENV_DIR")).exists())
         self.assertEqual(active_env, {"PATH": "/bin", "COMPOSE_PROFILES": "observability", "FRONTEND_VERSION": "v1.2.0"})
         self.assertEqual(probe_env, {"PATH": "/bin", "COMPOSE_PROFILES": "all,full,observability,workers", **PROBE_ENV})
         self.assertEqual(model["services"]["frontend"], self.entry("futureagi/frontend:v1.2.0", "FRONTEND_VERSION"))
@@ -6054,9 +6175,10 @@ class InstallRound4CallerCwdTests(TempRootTest):
 
     def test_another_directory_gets_the_cd_prefix(self):
         self.assertEqual(self.make(caller_cwd=self.elsewhere).compose_hint(), self.cd + "docker compose")
-        self.assertEqual(self.make(production=True, caller_cwd=self.elsewhere).compose_hint(),
-                         self.cd + "docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                                   "-f deploy/docker-compose.production.yml")
+        self.assertEqual(
+            self.make(production=True, caller_cwd=self.elsewhere).compose_hint(),
+            self.cd + PRODUCTION_COMPOSE_HINT,
+        )
         # A subdirectory of the checkout is another directory too: the paths are the checkout's.
         self.assertEqual(self.make(caller_cwd=self.checkout / "deploy").cd_prefix(), self.cd)
         self.assertEqual(self.make(caller_cwd=self.root / "gone").cd_prefix(), self.cd)
@@ -6077,7 +6199,13 @@ class InstallRound4CallerCwdTests(TempRootTest):
         bindir = self.root / "fake bin"
         executable(bindir / "docker", "#!/bin/sh\npwd\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done\n")
         path = str(bindir) + os.pathsep + os.defpath
+        copy_production_helper(self.checkout)
         inst = self.make(production=True, caller_cwd=self.elsewhere, environ={"PATH": path})
+        # The helper takes an owner-only env file that sets the admin token.
+        env_file = self.checkout / PRODUCTION_ENV
+        with env_file.open("a", encoding="utf-8") as stream:
+            stream.write("AGENTCC_ADMIN_TOKEN=caller-cwd-current-fixture\n")
+        env_file.chmod(0o600)
         result = subprocess.run(["/bin/sh", "-c", inst.compose_hint() + " ps -a"], cwd=str(self.elsewhere),
                                 env={"PATH": path}, capture_output=True, text=True, timeout=60, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -6180,6 +6308,9 @@ class InstallRound4ComposeMatrixTests(unittest.TestCase):
                 elif match and re.search(r"(SECRET|PASSWORD|TOKEN|_KEY)$", match.group(1)):
                     line += f"dummy-{match.group(1).lower()}-0123456789abcdef"
                 lines.append(line)
+            lines.append("FI_API_SECRET_PEPPER=operator-test-pepper-0123456789abcdef0123456789")
+            lines.append("AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key")
+            lines.append("CODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789")
             (root / PRODUCTION_ENV).write_text("\n".join([*lines, *env_lines]) + "\n", encoding="utf-8")
         else:
             text = (ROOT / ".env.example").read_text(encoding="utf-8")
@@ -6243,8 +6374,16 @@ class InstallRound4ComposeMatrixTests(unittest.TestCase):
         env = inst.subprocess_env()
         if profiles is not None:
             env["COMPOSE_PROFILES"] = profiles
-        result = subprocess.run(inst.compose_args("config", *args), cwd=str(inst.root), env=env,
-                                capture_output=True, text=True, timeout=120, check=False)
+        projection = (
+            admin_environment(inst.env_file, env)
+            if inst.production
+            else contextlib.nullcontext(env)
+        )
+        with projection as selected:
+            result = subprocess.run(
+                inst.compose_args("config", *args), cwd=inst.root, env=selected,
+                capture_output=True, text=True, timeout=120, check=False,
+            )
         if result.returncode != 0:
             raise AssertionError(result.stderr)
         return result.stdout
@@ -6302,8 +6441,8 @@ class InstallRound4ComposeMatrixTests(unittest.TestCase):
             services, components = self.check(inst, commands)
             self.assertEqual(sorted(components), ["app", "code-executor", "serving"])
             self.assertEqual([services[name]["active"] for name in ("app", "code-executor", "serving")],
-                             [True, False, False])
-            self.assertEqual([entry["service"] for entry in inst.futureagi_services()], ["app"])
+                             [True, True, False])
+            self.assertEqual([entry["service"] for entry in inst.futureagi_services()], ["app", "code-executor"])
         self.each_release("standalone", self.checkout("standalone"), check)
 
     def test_distributed(self):
@@ -6333,6 +6472,71 @@ class InstallRound4ComposeMatrixTests(unittest.TestCase):
             self.assertFalse(services["worker-default"]["active"])
         self.each_release("production", self.checkout("production", production=True), check, production=True)
 
+    def test_projected_receiver_tokens(self):
+        current = "AGENTCC_ADMIN_TOKEN"
+        overlap = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
+        sync = "AGENTCC_CONTROL_PLANE_TOKEN"
+        pins = {(2, 24, 7), (2, 40, 3)}
+        binaries = [binary for binary in self.binaries if self.version(binary) in pins]
+        if not binaries:
+            self.skipTest("receiver renders use Compose v2.24.7 and v2.40.3")
+        for index, literal in enumerate((r'"\$OTHER_TOKEN"', '"$$OTHER_TOKEN"')):
+            root = self.checkout(
+                f"receivers-{index}",
+                production=True,
+                env_lines=[f"{current}=installed-fixture", f"{overlap}={literal}"],
+            )
+            for binary in binaries:
+                with self.subTest(compose=binary.name, literal=literal):
+                    inst, _ = self.installation(binary, root, production=True)
+                    with admin_environment(inst.env_file, self.environ) as env:
+                        directory = Path(env["FI_ADMIN_ENV_DIR"])
+                        env.update(
+                            {
+                                current: "retired-fixture",
+                                overlap: "other-install-fixture",
+                                "OTHER_TOKEN": "exported-fixture",
+                            }
+                        )
+                        rendered = subprocess.run(
+                            inst.compose_args("config", "--format", "json"),
+                            cwd=root,
+                            env=env,
+                            capture_output=True,
+                            text=True,
+                            timeout=60,
+                        )
+                        self.assertEqual(rendered.returncode, 0)
+                        services = json.loads(rendered.stdout)["services"]
+                        for name, filename in (
+                            ("backend", "backend.env"),
+                            ("agentcc-gateway", "gateway.env"),
+                        ):
+                            service = services[name]
+                            expected = {
+                                current: "installed-fixture",
+                                overlap: "$$OTHER_TOKEN",
+                            }
+                            if name == "agentcc-gateway":
+                                expected[sync] = expected[current]
+                            values = service["environment"]
+                            if inst.compose_version == (2, 24, 7):
+                                entry = service["env_file"][-1]
+                                if isinstance(entry, dict):
+                                    entry = entry["path"]
+                                path = Path(entry)
+                                self.assertEqual(path, directory / filename)
+                                self.assertTrue(expected.keys().isdisjoint(values))
+                                expected[overlap] = literal
+                                lines = sorted(path.read_text().splitlines())
+                                wanted = sorted(f"{k}={v}" for k, v in expected.items())
+                                self.assertTrue(lines == wanted, name)
+                            else:
+                                for key, value in expected.items():
+                                    self.assertTrue(
+                                        values.get(key) == value, (name, key)
+                                    )
+
     def test_a_profile_that_cannot_be_enabled(self):
         # An override adds a profile-only service whose env_file is missing: only enabling it fails, except on
         # v2.24.7, whose `config --format json` checks no env_file, so its every-profile probe resolves `extra` too.
@@ -6354,6 +6558,40 @@ class InstallRound4ComposeMatrixTests(unittest.TestCase):
             self.assertNotIn("extra", inst.config()["services"])
             self.assertEqual(services["app"]["variable"], "FUTURE_AGI_VERSION")
         self.each_release("override", self.checkout("override", override=override), check)
+
+    def test_an_automatic_env_commit_is_predicted_exactly(self):
+        # Released compose files give the app every .env key (env_file). An unattended update predicts, before it
+        # writes .env, the model its commit leads to, and refuses the rollout when the real one differs.
+        extras = {"FI_API_SECRET_PEPPER": envfile_module.Literal("a" * 64),
+                  "FI_API_SECRET_PEPPERS_RETIRED": envfile_module.Literal("retired-fixture"),
+                  "CODE_EXECUTOR_API_TOKEN": envfile_module.Literal("b" * 64),
+                  "AN_ENV_FILE_ONLY_KEY": envfile_module.Literal("c" * 64)}
+        root = self.checkout("env-commit", override=(
+            "services:\n  app:\n    env_file:\n      - path: .env\n        required: false\n"))
+        env = root / ".env"
+        # The gateway config is the one bind an operator may move, and only `../` puts it outside the checkout.
+        env.write_text("FUTURE_AGI_VERSION=v1.0.0\nOPERATOR_KEY=kept\nAGENTCC_CONFIG_PATH=../cfg/agentcc.yaml\n",
+                       encoding="utf-8")
+        before = env.read_bytes()
+        future = envfile_module.render_changes(
+            before.decode(), {"FUTURE_AGI_VERSION": "v1.1.0", **extras}).encode()
+
+        def check(inst, commands, version):
+            try:
+                self.assertEqual(fingerprint_for_env(inst, before), fingerprints(inst)[0])
+                predicted = fingerprint_for_env(inst, future, extra_env_changes=extras)
+                self.assertEqual(env.read_bytes(), before)
+                env.write_bytes(future)
+                committed = inst.fresh()
+                self.assertEqual(predicted, fingerprints(committed)[0])
+                self.assertIn(str(self.base / "cfg/agentcc.yaml"),
+                              [mount.get("source") for mount in committed.config()["services"]["app"]["volumes"]])
+                if version != (2, 24, 7):  # its `config --format json` leaves env_file unresolved
+                    self.assertEqual(committed.config()["services"]["app"]["environment"]["AN_ENV_FILE_ONLY_KEY"],
+                                     "c" * 64)
+            finally:
+                env.write_bytes(before)
+        self.each_release("env commit", root, check)
 
 
 
@@ -7090,8 +7328,7 @@ class InstallRound5ActiveServicesTests(TempRootTest):
 class InstallRound5CheckStackTests(TempRootTest):
     """T53, T55 and T17: what check_stack and the installation's refusals tell the operator to run."""
 
-    PRODUCTION_HINT = ("docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                       "-f deploy/docker-compose.production.yml")
+    PRODUCTION_HINT = PRODUCTION_COMPOSE_HINT
     OVERLAY = [{"service": "backend", "command": []}, {"service": "frontend", "command": []},
                {"service": "postgres-schema-bootstrap", "command": ["manage.py", "migrate", "--check", "--noinput"]}]
 
@@ -7154,6 +7391,13 @@ class InstallRound5CheckStackTests(TempRootTest):
         for production in (False, True):
             with self.subTest(production=production):
                 inst = self.inst(production=production, caller_cwd=elsewhere)
+                if production:
+                    copy_production_helper(self.root)
+                    # The helper takes an owner-only env file that sets the admin token.
+                    env_file = self.root / PRODUCTION_ENV
+                    with env_file.open("a", encoding="utf-8") as stream:
+                        stream.write("AGENTCC_ADMIN_TOKEN=pasted-current-fixture\n")
+                    env_file.chmod(0o600)
                 commands = re.findall(r"`([^`]+)`", inst.check_stack([])[0])
                 ran = [self.pasted(command, elsewhere) for command in commands]
                 self.assertEqual({directory for directory, _ in ran}, {self.root})
@@ -7350,8 +7594,11 @@ class InstallRound6ShellRuleTests(TempRootTest):
 
     def test_the_rule_names_the_env_file_the_start_command_uses(self):
         problem, = self.production(env_file="deploy/prod env").check_stack([])
-        start = ("`docker compose --env-file 'deploy/prod env' -f docker-compose.distributed.yml -f "
-                 "deploy/docker-compose.production.yml up -d --no-build --wait`")
+        start = (
+            f"`{PRODUCTION_ENV_GUARD} docker compose --env-file 'deploy/prod env' "
+            "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml "
+            "up -d --no-build --wait`"
+        )
         self.assertIn(f"start it with {start}. {self.rule('deploy/prod env')} Then check again", problem)
 
     def test_from_another_directory_the_rule_still_follows_the_command(self):

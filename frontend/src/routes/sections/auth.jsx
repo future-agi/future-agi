@@ -3,7 +3,7 @@
 import React from "react";
 import { Suspense } from "react";
 import lazyWithRetry from "src/utils/lazyWithRetry";
-import { Navigate, Outlet } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 
 import {
   AuthGuard,
@@ -20,6 +20,7 @@ import { SplashScreen } from "src/components/loading-screen";
 // JWT
 const loadJwtLoginPage = () => import("src/pages/auth/jwt/login");
 const loadJwtRegisterPage = () => import("src/pages/auth/jwt/register");
+const loadSetupOrgPage = () => import("src/sections/auth/jwt/setup-org");
 const JwtLoginPage = lazyWithRetry(loadJwtLoginPage);
 const JwtRegisterPage = lazyWithRetry(loadJwtRegisterPage);
 
@@ -27,7 +28,10 @@ const JwtRegisterPage = lazyWithRetry(loadJwtRegisterPage);
 // bootstrap so cold loads do not wait serially for the route chunk after boot.
 export const preloadAuthRouteForPath = (pathname) => {
   if (pathname === "/auth/jwt/login") return loadJwtLoginPage();
-  if (pathname === "/auth/jwt/register") return loadJwtRegisterPage();
+  if (pathname === "/auth/jwt/register" || pathname === "/auth/signup")
+    return loadJwtRegisterPage();
+  if (pathname === "/auth/jwt/setup-org" || pathname === "/setup-org")
+    return loadSetupOrgPage();
   return null;
 };
 
@@ -41,7 +45,10 @@ const ResetPassword = lazyWithRetry(
   () => import("src/pages/auth/jwt/reset-password"),
 );
 const SSOLogin = lazyWithRetry(() => import("src/sections/auth/jwt/sso-login"));
-const SetupOrg = lazyWithRetry(() => import("src/sections/auth/jwt/setup-org"));
+const SetupOrg = lazyWithRetry(loadSetupOrgPage);
+const Waitlist = lazyWithRetry(
+  () => import("src/sections/auth/jwt/waitlist-view"),
+);
 const OrgRemoved = lazyWithRetry(
   () => import("src/sections/auth/jwt/org-removed"),
 );
@@ -151,6 +158,16 @@ const authJwt = {
       ),
     },
     {
+      path: "waitlist",
+      element: (
+        <AuthClassicLayout>
+          <AuthGuard>
+            <Waitlist />
+          </AuthGuard>
+        </AuthClassicLayout>
+      ),
+    },
+    {
       path: "org-removed",
       element: (
         <AuthGuard>
@@ -169,9 +186,20 @@ const authJwt = {
   ],
 };
 
+function SignupRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={`/auth/jwt/register${search}${hash}`} replace />;
+}
+
 export const authRoutes = [
   {
     path: "auth",
-    children: [authJwt],
+    children: [
+      authJwt,
+      {
+        path: "signup",
+        element: <SignupRedirect />,
+      },
+    ],
   },
 ];

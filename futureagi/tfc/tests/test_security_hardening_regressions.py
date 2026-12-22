@@ -398,6 +398,8 @@ def test_monitor_delivery_credentials_encrypt_decrypt_and_mask():
             "id": "m1",
             "slack_webhook_url": secret,
             "webhook_url": "https://example.com/hook/tok-abcdef",
+            "pagerduty_routing_key": "pd-routing-key-secret-1234",
+            "dynatrace_api_token": "dt0c01.PUB.SECRETTOKEN9876",
         },
     ):
         rep = ser.to_representation(SimpleNamespace(id="m1"))
@@ -405,6 +407,10 @@ def test_monitor_delivery_credentials_encrypt_decrypt_and_mask():
     assert "SECRETVALUE" not in rep["slack_webhook_url"]
     assert "****" in rep["webhook_url"]
     assert "tok-abcdef" not in rep["webhook_url"]
+    assert "****" in rep["pagerduty_routing_key"]
+    assert "pd-routing-key-secret" not in rep["pagerduty_routing_key"]
+    assert "****" in rep["dynatrace_api_token"]
+    assert "SECRETTOKEN" not in rep["dynatrace_api_token"]
 
 
 # ---------------------------------------------------------------------------
@@ -541,7 +547,13 @@ def test_falcon_ai_file_upload_rejects_html_and_sets_attachment_metadata():
                 return True
 
             def put_object(
-                self, bucket, key, data, length, content_type=None, metadata=None
+                self,
+                bucket_name,
+                object_name,
+                data,
+                length,
+                content_type=None,
+                metadata=None,
             ):
                 captured["metadata"] = metadata
 
@@ -608,7 +620,11 @@ def test_drf_parser_blocks_byte_transform_charsets_and_oversize_and_accept_bomb(
             )
 
     neg = BoundedContentNegotiation()
-    ok_req = SimpleNamespace(META={"HTTP_ACCEPT": "application/json"}, query_params={})
+    ok_req = SimpleNamespace(
+        META={"HTTP_ACCEPT": "application/json"},
+        headers={"Accept": "application/json"},
+        query_params={},
+    )
     renderer, _ = neg.select_renderer(ok_req, [JSONRenderer()])
     assert isinstance(renderer, JSONRenderer)
 

@@ -1,0 +1,144 @@
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import {
+  IconButton,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
+  Tooltip,
+} from "@mui/material";
+import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
+import Iconify from "src/components/iconify";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+
+// A topic row's ⋯ menu on the Topics overview. It sits beside the row's
+// link, never inside it, so opening it never opens the topic. It shows on
+// the row's hover or keyboard focus, and always where there is no hover.
+
+export const ROW_MENU_CLASS = "topic-row-menu";
+
+export default function TopicRowMenu({
+  topic,
+  busy,
+  askDenied,
+  onOpen,
+  onExplain,
+  onCheck,
+  live = false,
+  whyOn = true,
+  onToggle,
+}) {
+  const canWrite = useCanStartRuns();
+  const [anchor, setAnchor] = useState(null);
+  // Tells the row when the menu opens and closes, so it can stay marked.
+  const show = (element) => {
+    setAnchor(element);
+    onToggle?.(Boolean(element));
+  };
+  const close = () => show(null);
+  const choose = (action) => () => {
+    close();
+    action(topic);
+  };
+  // Nothing to hand over from a topic with no sessions.
+  const empty = !topic.sessions;
+  // A row that stays marked while its menu is open (it passes onToggle) gets
+  // the menu to the left of the ⋯, centred on that row, rather than dropping
+  // over the rows below. Any other row keeps the menu below the ⋯, clear of
+  // the row's own values.
+  const marked = Boolean(onToggle);
+  const placement = marked
+    ? {
+        anchorOrigin: { vertical: "center", horizontal: "left" },
+        transformOrigin: { vertical: "center", horizontal: "right" },
+      }
+    : {
+        anchorOrigin: { vertical: "bottom", horizontal: "right" },
+        transformOrigin: { vertical: "top", horizontal: "right" },
+      };
+  // What the menu opens beside. The ⋯ sits in its own cell beside the row's
+  // link, and the value column (the rate and its change) is right next to
+  // it, so a menu beside the ⋯ covers the rates of this row and the rows
+  // around it. On a marked live row with a bar, the menu opens left of the
+  // row's value cell instead, over the free end of the bar column, and every
+  // rate stays in view. Other rows keep it beside the ⋯.
+  const anchorFor = (button) => {
+    if (!marked || !live) return button;
+    const row = button.parentElement?.parentElement;
+    return row?.querySelector(".topic-bar")?.nextElementSibling ?? button;
+  };
+  // The surrounding row already opens the topic for read-only members.
+  if (!canWrite) return null;
+  return (
+    <>
+      <Tooltip title="More" arrow>
+        <IconButton
+          size="small"
+          className={ROW_MENU_CLASS}
+          aria-label={`${topic.name} actions`}
+          aria-haspopup="menu"
+          aria-expanded={Boolean(anchor)}
+          onClick={(event) => show(anchorFor(event.currentTarget))}
+          sx={{
+            opacity: 0,
+            "&:focus-visible, &[aria-expanded='true']": { opacity: 1 },
+            "@media (hover: none)": { opacity: 1 },
+          }}
+        >
+          <Iconify icon="solar:menu-dots-bold" width={16} />
+        </IconButton>
+      </Tooltip>
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={close}
+        {...placement}
+      >
+        <MenuItem onClick={choose(onOpen)}>
+          <ListItemIcon>
+            <Iconify icon="solar:arrow-right-linear" width={14} />
+          </ListItemIcon>
+          <ListItemText>Open topic</ListItemText>
+        </MenuItem>
+        {whyOn && (
+          <MenuItem disabled={busy || empty} onClick={choose(onExplain)}>
+            <ListItemIcon>
+              <Iconify icon="solar:document-text-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText>
+              {live ? "Explain change" : "Explain in Reports"}
+            </ListItemText>
+          </MenuItem>
+        )}
+        <MenuItem disabled={busy || empty} onClick={choose(onCheck)}>
+          <ListItemIcon>
+            <Iconify icon="solar:chat-round-line-linear" width={14} />
+          </ListItemIcon>
+          <ListItemText>
+            {live ? "Fix plan" : "Check every session"}
+          </ListItemText>
+          {askDenied && <EnterpriseMark compact />}
+        </MenuItem>
+      </Menu>
+    </>
+  );
+}
+
+TopicRowMenu.propTypes = {
+  live: PropTypes.bool,
+  whyOn: PropTypes.bool,
+  topic: PropTypes.shape({
+    id: PropTypes.string.isRequired,
+    name: PropTypes.string.isRequired,
+    sessions: PropTypes.number,
+  }).isRequired,
+  busy: PropTypes.bool,
+  // Instant eval is Enterprise: Check every session is marked without it.
+  askDenied: PropTypes.bool,
+  onOpen: PropTypes.func.isRequired,
+  onExplain: PropTypes.func.isRequired,
+  onCheck: PropTypes.func.isRequired,
+  // Called with true when the menu opens and false when it closes.
+  onToggle: PropTypes.func,
+};

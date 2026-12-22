@@ -38,6 +38,7 @@ class RemoveUserTool(BaseTool):
             locked_org_level,
         )
         from accounts.services.organization_access import (
+            can_manage_member,
             is_organization_admin,
         )
         from accounts.views.workspace_management import (
@@ -112,7 +113,13 @@ class RemoveUserTool(BaseTool):
                 target_level = locked_org_level(
                     target_user, org, locked.org_memberships, include_inactive=True
                 )
-                if actor_level < Level.OWNER and target_level >= actor_level:
+                if not can_manage_member(
+                    actor,
+                    target_user,
+                    org,
+                    actor_level=actor_level,
+                    target_level=target_level,
+                ):
                     if target_level >= Level.OWNER:
                         return ToolResult.error(
                             "Only Owners can remove another Owner.",
@@ -135,11 +142,26 @@ class RemoveUserTool(BaseTool):
                 if removed_membership is None and target_user.organization_id == org.id:
                     target_user.organization = None
                     target_user.save(update_fields=["organization"])
+                removed_ws_ids = list(
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=target_user,
+                        workspace__organization=org,
+                        is_active=True,
+                    ).values_list("workspace_id", flat=True)
+                )
                 ws_count = WorkspaceMembership.no_workspace_objects.filter(
                     user=target_user,
                     workspace__organization=org,
                     is_active=True,
                 ).update(is_active=False)
+                if removed_ws_ids:
+                    from accounts.signals.membership_signals import (
+                        schedule_virtual_bundle_group_resync,
+                    )
+
+                    schedule_virtual_bundle_group_resync(
+                        org.id, workspace_ids=removed_ws_ids
+                    )
                 has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, is_active=True
                 ).exists() or (

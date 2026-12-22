@@ -85,7 +85,7 @@ export default function FileViewer({
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         InputProps={{
-          sx: { "& textarea": { fontFamily: monoFont, fontSize: 12.5 } },
+          sx: { "& textarea": { fontFamily: monoFont, fontSize: 11 } },
         }}
         inputProps={{
           "aria-label": `Contents of ${path}`,
@@ -111,7 +111,7 @@ export default function FileViewer({
           maxHeight: 480,
           overflow: "auto",
           fontFamily: monoFont,
-          fontSize: 12.5,
+          fontSize: 11,
           lineHeight: 1.6,
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",

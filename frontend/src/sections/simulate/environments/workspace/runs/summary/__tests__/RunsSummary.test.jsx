@@ -21,6 +21,15 @@ const lastChart = () => chartProps.mock.calls.at(-1)[0];
 
 // Feed the summary a fixed run list with inline scores (a mock run), so
 // useRunsSummary reads scores directly and makes no kpis fetch.
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureAllowed: () => ({
+    allowed: false,
+    isLoading: false,
+    isError: false,
+  }),
+}));
+
 vi.mock("src/api/simulate-environments/runs", async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -952,7 +961,7 @@ describe("RunsSummary compare", () => {
     closeFilterPanel();
 
     expect(
-      await screen.findByText("No runs match these filters."),
+      await screen.findByText("No runs match these filters"),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => {
@@ -1085,7 +1094,7 @@ describe("RunsSummary compare", () => {
     });
     expect(screen.getByText(/^Run 12/)).toBeInTheDocument();
     expect(screen.getByText(/^Run 3/)).toBeInTheDocument();
-    expect(screen.queryByText("No runs match these filters.")).toBeNull();
+    expect(screen.queryByText("No runs match these filters")).toBeNull();
   });
 
   it("shows an inline retry error in the Filter popover when the filter index fails", async () => {

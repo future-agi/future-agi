@@ -24,11 +24,16 @@ import { NOT_AVAILABLE_IN_DEPLOYMENT } from "src/sections/omega/shell/agent-infr
 import { useMCPToolCalls } from "../hooks/useMCPToolCalls";
 import { useMCPToolCallFeatures } from "../hooks/useMCPToolCallFeatures";
 import { isMCPRuntimeOff } from "../hooks/mcpRuntimeState";
+import {
+  isGatewayRuntimeSurfaceOff,
+  isHostedClosed,
+  isHostedDeployment,
+} from "../hooks/hostedAvailability";
 import RuntimeNotice from "../runtimeNotice";
 import CopyField from "../components/CopyField";
 import SectionTitle from "../components/SectionTitle";
 import ServerMark from "../components/ServerMark";
-import StatTile from "../components/StatTile";
+import MetricStrip from "src/components/metric-strip";
 import { callOutcomeOf, toolLabel } from "../calls/toolCalls";
 import { mcpEndpoint } from "../virtual/virtualServers";
 import {
@@ -39,6 +44,7 @@ import {
   urlHost,
 } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { PageLink } from "../../components/frame";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // A count the failed status read would have given.
@@ -68,6 +74,21 @@ Panel.propTypes = { children: PropTypes.node, sx: PropTypes.object };
 
 // Configuration and call history recover independently. Retained query data
 // remains useful, but an unsuccessful refresh is never a current empty result.
+// One overview figure for the MetricStrip; a skeleton stands in while loading.
+function kpi({ label, value, hint, loading = false }) {
+  return {
+    key: label,
+    testId: `mcp-kpi-${label}`,
+    label,
+    value: loading ? (
+      <Skeleton variant="text" width={64} aria-label={`Loading ${label}`} />
+    ) : (
+      value
+    ),
+    hint: loading ? undefined : hint,
+  };
+}
+
 export default function OverviewTab({ gatewayId }) {
   const navigate = useNavigate();
   const { canEdit } = useGatewayAdmin();
@@ -91,7 +112,22 @@ export default function OverviewTab({ gatewayId }) {
   const { data: status, isLoading: statusLoading } = statusQuery;
   const statusError =
     statusQuery.isError || status?.reason === "gateway_unreachable";
-  const runtimeOff = isMCPRuntimeOff(status);
+  const hostedDeployment = isHostedDeployment({
+    status,
+    gatewayHosted: hosted,
+    deploymentModeConfirmed,
+  });
+  const hostedClosed = isHostedClosed({
+    status,
+    isError: statusQuery.isError,
+    isLoading: statusLoading,
+    gatewayHosted: hosted,
+    deploymentModeConfirmed,
+  });
+  const runtimeOff =
+    isMCPRuntimeOff(status) ||
+    isGatewayRuntimeSurfaceOff(status) ||
+    hostedClosed;
   const configQuery = useGatewayConfig(gatewayId, {
     meta: { errorHandled: true },
   });
@@ -155,7 +191,8 @@ export default function OverviewTab({ gatewayId }) {
 
   // The shell normally mounts SavedOverview instead; do not expose live
   // actions if this view retains a deployment-off status during a transition.
-  if (runtimeOff) return <RuntimeNotice />;
+  if (runtimeOff)
+    return <RuntimeNotice hosted={hostedDeployment} status={status} />;
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -164,6 +201,7 @@ export default function OverviewTab({ gatewayId }) {
           severity={config ? "warning" : "error"}
           action={
             <Button
+              variant="outlined"
               aria-label="Try loading server configuration again"
               disabled={configQuery.isFetching}
               onClick={() => configQuery.refetch()}
@@ -190,73 +228,69 @@ export default function OverviewTab({ gatewayId }) {
             actionLabel="Add server"
             onAction={canEdit ? () => goTab("servers", "&add=1") : undefined}
           />
-          {catalog && !isGatewayPageHidden("integrations") && (
-            <Box sx={{ display: "flex", justifyContent: "center" }}>
-              <Button
-                variant="outlined"
-                onClick={() => navigate(paths.dashboard.gateway.integrations)}
-              >
-                Browse connectors
-              </Button>
-            </Box>
-          )}
+          {catalog &&
+            !hostedDeployment &&
+            !isGatewayPageHidden("integrations") && (
+              <Box sx={{ display: "flex", justifyContent: "center" }}>
+                <Button
+                  variant="outlined"
+                  onClick={() => navigate(paths.dashboard.gateway.integrations)}
+                >
+                  Browse connectors
+                </Button>
+              </Box>
+            )}
         </Box>
       ) : (
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5 }}>
-          <StatTile
-            label="Servers"
-            value={serversValue}
-            note={configError || statusError ? "Refresh needed" : "healthy"}
-            loading={configLoading || statusLoading}
-          />
-          <StatTile
-            label="Tools"
-            value={statusError ? COUNT_UNKNOWN : Number(status?.tools || 0)}
-            note={
-              statusError
+        <MetricStrip
+          wrap
+          items={[
+            kpi({
+              label: "Servers",
+              value: serversValue,
+              hint: configError || statusError ? "Refresh needed" : "healthy",
+              loading: configLoading || statusLoading,
+            }),
+            kpi({
+              label: "Tools",
+              value: statusError ? COUNT_UNKNOWN : Number(status?.tools || 0),
+              hint: statusError
                 ? "Refresh needed"
-                : `${plural(status?.resources, "resource")}, ${plural(status?.prompts, "prompt")}`
-            }
-            loading={statusLoading}
-          />
-          {virtualServers && (
-            <StatTile
-              label="Virtual servers"
-              value={configUnavailable ? "Unavailable" : virtualSlugs.length}
-              note={
-                configError
+                : `${plural(status?.resources, "resource")}, ${plural(status?.prompts, "prompt")}`,
+              loading: statusLoading,
+            }),
+            virtualServers &&
+              kpi({
+                label: "Virtual servers",
+                value: configUnavailable ? "Unavailable" : virtualSlugs.length,
+                hint: configError
                   ? "Refresh needed"
                   : virtualSlugs.length
                     ? "own endpoints"
-                    : "none"
-              }
-              loading={configLoading}
-            />
-          )}
-          {virtualServersOff && !runtimeOff && (
-            <StatTile
-              label="Virtual servers"
-              value="Unavailable"
-              note={NOT_AVAILABLE_IN_DEPLOYMENT}
-            />
-          )}
-          {explorer && (
-            <StatTile
-              label="Tool calls, last 24 h"
-              value={
-                callsError && !firstPage
-                  ? "Unavailable"
-                  : `${calls.length}${more ? "+" : ""}`
-              }
-              note={
-                callsError
+                    : "none",
+                loading: configLoading,
+              }),
+            virtualServersOff &&
+              !runtimeOff &&
+              kpi({
+                label: "Virtual servers",
+                value: "Unavailable",
+                hint: NOT_AVAILABLE_IN_DEPLOYMENT,
+              }),
+            explorer &&
+              kpi({
+                label: "Tool calls, last 24 h",
+                value:
+                  callsError && !firstPage
+                    ? "Unavailable"
+                    : `${calls.length}${more ? "+" : ""}`,
+                hint: callsError
                   ? "Refresh needed"
-                  : `${failed}${more ? "+" : ""} not successful`
-              }
-              loading={callsLoading}
-            />
-          )}
-        </Box>
+                  : `${failed}${more ? "+" : ""} not successful`,
+                loading: callsLoading,
+              }),
+          ].filter(Boolean)}
+        />
       )}
       <Box
         sx={{
@@ -274,9 +308,9 @@ export default function OverviewTab({ gatewayId }) {
             <SectionTitle
               title="Server health"
               actions={
-                <Button variant="text" onClick={() => goTab("servers")}>
+                <PageLink onClick={() => goTab("servers")}>
                   All servers
-                </Button>
+                </PageLink>
               }
             />
             {configLoading && <Skeleton variant="rounded" height={96} />}
@@ -360,6 +394,7 @@ export default function OverviewTab({ gatewayId }) {
                     </Box>
                     {". "}
                     <Link
+                      color="text.link"
                       component={RouterLink}
                       underline="hover"
                       href={`${paths.dashboard.gateway.keys}${canEdit ? "?create=1" : ""}`}
@@ -390,9 +425,7 @@ export default function OverviewTab({ gatewayId }) {
               <SectionTitle
                 title="Recent tool calls"
                 actions={
-                  <Button variant="text" onClick={() => goTab("calls")}>
-                    View all
-                  </Button>
+                  <PageLink onClick={() => goTab("calls")}>View all</PageLink>
                 }
               />
               {callsError && (
@@ -400,6 +433,7 @@ export default function OverviewTab({ gatewayId }) {
                   severity={firstPage ? "warning" : "error"}
                   action={
                     <Button
+                      variant="outlined"
                       aria-label="Try loading tool calls again"
                       disabled={callsQuery.isFetching}
                       onClick={() => callsQuery.refetch()}

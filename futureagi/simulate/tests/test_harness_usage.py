@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -45,9 +46,36 @@ requires_cloud_billing = pytest.mark.skipif(
 # attempt with 200k output tokens adds $0.96.
 ONE_STAGE_USD = Decimal("0.585")
 TWO_ATTEMPTS_USD = Decimal("1.545")
+
 # The credits each is charged at the test catalog's rate (see catalog_rl_rate).
 ONE_STAGE_CREDITS = float(_credits(ONE_STAGE_USD))
 TWO_ATTEMPTS_CREDITS = float(_credits(TWO_ATTEMPTS_USD))
+
+# Usage is priced at the start of its attempt or turn, which is the real time
+# in these tests, and gemini-3.7-flash's price doubles on 1 Jan 2027. These
+# tests are about credits at the 2026 list price, so every price read is held
+# in 2026; which price is in force when is tested in
+# agentic_eval/core_evals/run_prompt/tests/test_price_schedule.py.
+PRICED_AT = datetime(2026, 6, 1, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def priced_in_2026(monkeypatch):
+    from agentic_eval.core_evals.fi_utils import token_count_helper
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    get_pricing = model_pricing.get_model_pricing
+    total_cost = token_count_helper.calculate_total_cost
+    monkeypatch.setattr(
+        model_pricing,
+        "get_model_pricing",
+        lambda model_name, at=None: get_pricing(model_name, at=PRICED_AT),
+    )
+    monkeypatch.setattr(
+        token_count_helper,
+        "calculate_total_cost",
+        lambda *args, at=None, **kwargs: total_cost(*args, at=PRICED_AT, **kwargs),
+    )
 
 
 @pytest.fixture
@@ -1326,7 +1354,7 @@ def test_source_generation_usage_total_usd_fallback_and_guards(
 @pytest.mark.django_db
 @pytest.mark.parametrize("writer_exit", [0, 1])
 def test_author_additions_captures_spend_journal_on_success_and_failure(
-    monkeypatch, writer_exit
+    monkeypatch, settings, organization, writer_exit
 ):
     from unittest.mock import Mock
 
@@ -1363,8 +1391,8 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
     sandbox.fs.download_file.side_effect = download_file
     monkeypatch.setattr(
         writer,
-        "read_archive_bytes",
-        lambda _sb, _path, **_kw: archives.pack_archive(files),
+        "read_archive_to_spool",
+        lambda _sb, _path, **_kw: io.BytesIO(archives.pack_archive(files)),
     )
     monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
@@ -1375,8 +1403,12 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
         lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash"},
     )
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
+    # The writer's model calls go through the platform's endpoint on a run token.
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     owner = SimpleNamespace(
-        pk="writer-test", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+        pk="writer-test",
+        organization_id=organization.id,
+        payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     spend_out: dict[str, object] = {}
 
@@ -1402,7 +1434,9 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
 
 
 @pytest.mark.django_db
-def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch):
+def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(
+    monkeypatch, settings, organization
+):
     from unittest.mock import Mock
 
     from simulate.services import harness_source_writer as writer
@@ -1433,8 +1467,11 @@ def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch
         lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash"},
     )
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     owner = SimpleNamespace(
-        pk="writer-pre-exec", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+        pk="writer-pre-exec",
+        organization_id=organization.id,
+        payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     pre_exec_spend: dict[str, object] = {}
 
@@ -1465,3 +1502,106 @@ def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch
     sandbox.fs.download_file.assert_called_once_with(
         writer.WRITER_SPEND_PATH, writer._WRITER_SPEND_TIMEOUT_SECONDS
     )
+
+
+def _native_run(organization, workspace, agent_type):
+    from simulate.models import AgentDefinition, RunTest
+
+    agent = None
+    if agent_type is not None:
+        agent = AgentDefinition.objects.create(
+            agent_name="Synthetic native agent",
+            agent_type=agent_type,
+            contact_number="",
+            inbound=True,
+            description="Synthetic native agent",
+            organization=organization,
+            workspace=workspace,
+            languages=["en"],
+        )
+    return RunTest.objects.create(
+        name="Synthetic native run",
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("agent_type", "expected"),
+    [("voice", "voice_call"), ("text", "text_call"), (None, "text_call")],
+)
+def test_native_call_usage_checks_the_agent_s_rail(
+    organization, workspace, required_actions, agent_type, expected
+):
+    run_test = _native_run(organization, workspace, agent_type)
+
+    harness_usage.require_native_call_usage(run_test)
+
+    assert required_actions == [expected]
+
+
+@pytest.mark.django_db
+def test_native_call_usage_takes_the_rail_from_a_repository_job(
+    organization, workspace, required_actions, monkeypatch
+):
+    run_test = _native_run(organization, workspace, "text")
+    job = SimpleNamespace(organization_id=organization.id)
+    delegated = []
+    monkeypatch.setattr(harness_usage, "require_harness_call_usage", delegated.append)
+
+    harness_usage.require_native_call_usage(run_test, job=job)
+
+    assert delegated == [job]
+    assert required_actions == []
+
+
+@pytest.mark.django_db
+def test_native_call_usage_honours_an_explicit_rail(
+    organization, workspace, required_actions
+):
+    run_test = _native_run(organization, workspace, "voice")
+
+    harness_usage.require_native_call_usage(run_test, action="text_call")
+
+    assert required_actions == ["text_call"]
+
+
+@pytest.mark.django_db
+def test_native_call_usage_allows_on_oss(organization, workspace, monkeypatch):
+    run_test = _native_run(organization, workspace, "voice")
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: True)
+
+    harness_usage.require_native_call_usage(run_test)
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_native_call_usage_refuses_a_paused_paid_org(
+    organization, workspace, monkeypatch
+):
+    from ee.usage.exceptions import UsageLimitExceeded
+    from ee.usage.schemas.events import CheckResult
+    from ee.usage.services import metering
+
+    run_test = _native_run(organization, workspace, "voice")
+    checked = []
+
+    def paused(org_id, event_type, *args, **kwargs):
+        checked.append((org_id, event_type))
+        return CheckResult(
+            allowed=False,
+            error_code="BUDGET_PAUSED",
+            dimension="voice_sim_minutes",
+            reason="Paused",
+        )
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(metering, "check_usage", paused)
+
+    with pytest.raises(UsageLimitExceeded) as raised:
+        harness_usage.require_native_call_usage(run_test)
+
+    assert raised.value.check_result.error_code == "BUDGET_PAUSED"
+    assert checked == [(str(organization.id), "voice_call")]

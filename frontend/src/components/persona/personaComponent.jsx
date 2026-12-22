@@ -20,8 +20,8 @@ const PersonaChip = ({ label, icon }) => {
       <SvgColor
         src={icon}
         sx={{
-          width: "16px",
-          height: "16px",
+          width: "14px",
+          height: "14px",
           color: "status.info.fg",
           flexShrink: 0,
           mt: "2px",

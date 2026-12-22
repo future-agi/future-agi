@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import {
-  Drawer,
   Button,
   Box,
   List,
@@ -8,7 +7,7 @@ import {
   Typography,
   IconButton,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import Iconify from "../iconify";
 import CreateEditLabel from "src/sections/develop-detail/Annotations/CreateEditLabel/CreateEditLabel";
@@ -91,7 +90,7 @@ const AddAnnotationsDrawerChild = ({
         </Typography>
         <Box>
           <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Box>
       </Box>
@@ -155,7 +154,7 @@ const AddAnnotationsDrawerChild = ({
                   <IconButton size="small" onClick={() => setEditLabel(item)}>
                     <SvgColor
                       src="/assets/icons/ic_edit.svg"
-                      sx={{ width: 20, height: 20 }}
+                      sx={{ width: 18, height: 18 }}
                     />
                   </IconButton>
                   <IconButton
@@ -164,7 +163,7 @@ const AddAnnotationsDrawerChild = ({
                   >
                     <SvgColor
                       src="/assets/icons/ic_delete.svg"
-                      sx={{ width: 20, height: 20 }}
+                      sx={{ width: 18, height: 18 }}
                     />
                   </IconButton>
                 </ListItem>
@@ -237,13 +236,12 @@ const AddAnnotationsDrawer = ({
   projectId,
   onAnnotationChanges,
 }) => {
-  const covered = useDrawerCovered(open, { overlay: true });
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
+      overlay
       open={open}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
       BackdropProps={{ invisible: true }}
       PaperProps={{
         sx: {
@@ -258,7 +256,7 @@ const AddAnnotationsDrawer = ({
         projectId={projectId}
         onAnnotationChanges={onAnnotationChanges}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -44,7 +44,7 @@ export default function ActorFormFooter({
           severity="error"
           sx={{ mx: 2.5, mb: 1.5, flexShrink: 0 }}
           action={
-            <Button size="small" color="inherit" onClick={check.retry}>
+            <Button variant="outlined" size="small" color="inherit" onClick={check.retry}>
               {F.retryCheck}
             </Button>
           }

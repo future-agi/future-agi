@@ -1,4 +1,3 @@
-import ast
 import json
 import re
 import traceback
@@ -27,6 +26,10 @@ from agentic_eval.core.embeddings.serving_client import (
     serving_available,
 )
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.custom_code_pause import (
+    PAUSED_MESSAGE,
+    custom_code_paused,
+)
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
@@ -61,6 +64,8 @@ from model_hub.serializers.develop_dataset_contracts import (
     DynamicColumnMessageResponseSerializer,
     PreviewDatasetOperationResponseSerializer,
 )
+from model_hub.services import column_code
+from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
 from model_hub.utils.api_column_errors import (
     UNEXPECTED_API_CALL_ERROR,
     ApiColumnCellError,
@@ -87,11 +92,19 @@ from model_hub.utils.api_column_request import (
 )
 from model_hub.utils.column_concurrency import bounded_concurrency
 from model_hub.utils.json_path_resolver import parse_json_safely, resolve_json_path
+from model_hub.utils.prompt_config import resolve_prompt_template_format
 from model_hub.utils.utils import (
     contains_sql,
     remove_empty_text_from_messages,
 )
 from model_hub.views.run_prompt import TemplateRenderError, populate_placeholders
+from model_hub.views.utils.disabled_code import (
+    code_execution_disabled_message,
+    code_refusal_applies,
+    conditional_config_uses_code,
+    custom_code_columns_enabled,
+    operation_uses_code,
+)
 
 # Define a Celery task for running the evaluation
 # Define a Celery task for running the evaluation
@@ -720,34 +733,11 @@ class ExtractJsonColumnView(APIView):
 
         Raises exceptions on error to let the async task handle error status.
         """
+        from model_hub.services.extract_json_cell import extract_json_value
+
         try:
             close_old_connections()
-            if not cell.value:
-                return None
-
-            # Parse the string as a Python literal
-            try:
-                python_obj = ast.literal_eval(cell.value)
-            except (ValueError, SyntaxError) as e:
-                raise ValueError(
-                    f"Invalid data format - cannot parse as JSON: {e}"
-                ) from e
-
-            # Convert Python object to JSON
-            json_data = json.dumps(python_obj)
-            json_data = json.loads(json_data)
-
-            # Handle nested keys using dot notation (e.g., "key1.key2")
-            value = json_data
-            for key in json_key.split("."):
-                if not isinstance(value, dict):
-                    raise ValueError(
-                        f"Cannot extract key '{key}' - parent value is not a valid JSON object"
-                    )
-                value = value.get(key, None)
-                if value is None:
-                    raise KeyError(f"Key '{key}' not found in JSON")
-            return str(value) if value is not None else None
+            return extract_json_value(cell.value, json_key)
         finally:
             close_old_connections()
 
@@ -1111,7 +1101,7 @@ Remember, accuracy and adherence to the specified format are crucial. Your task 
             data = request.validated_data
             column_id = data.get("column_id")
             instruction = data.get("instruction")
-            model = data.get("language_model_id", "gpt-4")
+            model = data.get("language_model_id", "gpt-4o")
             concurrency = data.get("concurrency", 5)
             new_column_name = data.get("new_column_name")
 
@@ -1197,6 +1187,7 @@ class AddApiColumnView(APIView):
     @staticmethod
     def _resolve_cell_value(variable_id, row):
         """Resolve a column reference (UUID, optionally followed by a JSON path) to its value."""
+        variable_id = variable_id.strip()
         base_col_id = variable_id
         json_path = None
         if len(variable_id) > 36 and variable_id[36] in (".", "["):
@@ -1473,7 +1464,9 @@ class AddApiColumnView(APIView):
             )
 
 
-class ExecutePythonCodeView(APIView):
+class ExecutePythonCodeView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
+    always_runs_code = True
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -1484,6 +1477,10 @@ class ExecutePythonCodeView(APIView):
         for trusted users. Consider implementing proper sandboxing.
         """
         try:
+            if not custom_code_columns_enabled():
+                return None, {"reason": code_execution_disabled_message()}
+            if custom_code_paused():
+                return None, {"reason": PAUSED_MESSAGE}
             if contains_sql(code):
                 return "Raw SQL queries are not allowed in Python code.", {
                     "reason": "Raw SQL queries are not allowed in Python code."
@@ -1521,45 +1518,30 @@ class ExecutePythonCodeView(APIView):
             # Create kwargs from cell data
             kwargs = {cell.column.name: cell.value for cell in cells}
 
-            # Restricted globals - only safe builtins
-            safe_builtins = {
-                "abs": abs,
-                "all": all,
-                "any": any,
-                "bool": bool,
-                "dict": dict,
-                "enumerate": enumerate,
-                "filter": filter,
-                "float": float,
-                "int": int,
-                "len": len,
-                "list": list,
-                "map": map,
-                "max": max,
-                "min": min,
-                "range": range,
-                "round": round,
-                "set": set,
-                "sorted": sorted,
-                "str": str,
-                "sum": sum,
-                "tuple": tuple,
-                "zip": zip,
-            }
-            _global_namespace = {"__builtins__": safe_builtins}
-            local_namespace = {}
+            # Run user code in the sandbox; main(**kwargs) receives row values.
+            from agentic_eval.core_evals.fi_utils.sandbox import (
+                execute_sandboxed_python,
+            )
 
-            # Execute the provided code with restricted globals
-            # WARNING: This still has security implications and should be properly sandboxed
-            # exec(
-            #     code, global_namespace, local_namespace
-            # )  # nosec B102 - sandboxed execution
+            sandbox_result = execute_sandboxed_python(
+                code=code,
+                input_data=kwargs,
+                timeout=30,
+                raw_result=True,
+            )
 
-            # Validate presence of `main()` function
-            if "main" not in local_namespace or not callable(local_namespace["main"]):
-                raise ValueError("Code must define a callable 'main' function.")
+            if (
+                not isinstance(sandbox_result, dict)
+                or sandbox_result.get("status") != "success"
+            ):
+                reason = (
+                    sandbox_result.get("data")
+                    if isinstance(sandbox_result, dict)
+                    else "Sandboxed execution failed."
+                )
+                return str(reason), {"reason": str(reason)}
 
-            result = local_namespace["main"](**kwargs)
+            result = sandbox_result.get("data")
 
             return str(result), None
 
@@ -1589,6 +1571,11 @@ class ExecutePythonCodeView(APIView):
             dataset = _request_dataset(request, dataset_id)
             if not dataset:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            if code_refusal_applies("execute_code"):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
 
             if Column.objects.filter(
                 name=new_column_name, dataset=dataset, deleted=False
@@ -1702,7 +1689,9 @@ def _resolve_branch_tools(tools, dataset):
     ]
 
 
-class ConditionalColumnView(APIView):
+class ConditionalColumnView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
+    conditional_code_check = True
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -1714,19 +1703,12 @@ class ConditionalColumnView(APIView):
                 matches = re.findall(r"\{{(.*?)\}}", condition)
                 for match in matches:
                     try:
-                        cell = Cell.objects.get(column__id=match, row=row)
-                        value = cell.value
-                        if value:
-                            try:
-                                json_data = json.loads(value)
-                                value = json.dumps(
-                                    json_data
-                                )  # Keep JSON data as string for evaluation
-                            except json.JSONDecodeError:
-                                value = str(value).strip().lower()
+                        resolved_value = AddApiColumnView._resolve_cell_value(
+                            match, row
+                        )
                         condition = condition.replace(
                             f"{{{{{match}}}}}",
-                            str(cell.value) if cell.value is not None else "",
+                            str(resolved_value) if resolved_value is not None else "",
                         )
                     except Exception as e:
                         logger.error(f"Error replacing variable in condition: {str(e)}")
@@ -1877,9 +1859,7 @@ class ConditionalColumnView(APIView):
                     row_id=row.id,
                     col_id=column_id,
                     model_name=config.get("model"),
-                    template_format=config.get("configuration", {}).get(
-                        "template_format"
-                    ),
+                    template_format=resolve_prompt_template_format(config),
                 )
                 messages = remove_empty_text_from_messages(messages)
                 try:
@@ -2014,6 +1994,11 @@ class ConditionalColumnView(APIView):
             if not dataset:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
+            if code_refusal_applies("conditional", config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if operation_uses_code("conditional", config) and custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
+
             config_error = conditional_api_config_error(config, dataset)
             if config_error:
                 return self._gm.bad_request(config_error)
@@ -2122,7 +2107,8 @@ class GetOperationConfigView(APIView):
             )
 
 
-class RerunOperationView(APIView):
+class RerunOperationView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
     valid_operation_types = {
@@ -2146,6 +2132,7 @@ class RerunOperationView(APIView):
             data = request.validated_data
             operation_type = data.get("operation_type")
             metadata = data.get("config")
+            scope = data.get("scope") or "all"
             if metadata is None:
                 metadata = {}
             elif not isinstance(metadata, dict):
@@ -2201,7 +2188,7 @@ class RerunOperationView(APIView):
                             ),
                             "language_model_id": metadata.get(
                                 "language_model_id",
-                                effective_metadata.get("language_model_id", "gpt-4"),
+                                effective_metadata.get("language_model_id", "gpt-4o"),
                             ),
                             "column_id": metadata.get(
                                 "column_id", effective_metadata.get("column_id")
@@ -2379,14 +2366,59 @@ class RerunOperationView(APIView):
             ):
                 return self._gm.bad_request(HUB_MODEL_ID_MESSAGE)
 
+            conditional_config = (
+                effective_metadata.get("config")
+                if operation_type == "conditional"
+                else None
+            )
+            if code_refusal_applies(operation_type, conditional_config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if (
+                operation_uses_code(operation_type, conditional_config)
+                and custom_code_paused()
+            ):
+                return self._gm.bad_request(PAUSED_MESSAGE)
+
             if metadata:
                 column.metadata = effective_metadata
                 column.save(update_fields=["metadata"])
 
-            # Clear existing cell values but keep the cells
-            Cell.objects.filter(column_id=column.id, deleted=False).update(
-                value=None, value_infos=json.dumps({}), status=CellStatus.RUNNING.value
-            )
+            row_ids = None
+            if scope in ("failed", "failed_only"):
+                failed_row_ids = list(
+                    Cell.objects.filter(
+                        column_id=column.id,
+                        deleted=False,
+                        status=CellStatus.ERROR.value,
+                    ).values_list("row_id", flat=True)
+                )
+                if not failed_row_ids:
+                    column.status = StatusType.COMPLETED.value
+                    column.save(update_fields=["status"])
+                    return self._gm.success_response(
+                        {
+                            "message": "No failed cells to rerun",
+                            "column_id": str(column.id),
+                            "status": "completed",
+                        }
+                    )
+                row_ids = [str(rid) for rid in failed_row_ids]
+                Cell.objects.filter(
+                    column_id=column.id,
+                    row_id__in=failed_row_ids,
+                    deleted=False,
+                ).update(
+                    value=None,
+                    value_infos=json.dumps({}),
+                    status=CellStatus.RUNNING.value,
+                )
+            else:
+                # Clear existing cell values but keep the cells
+                Cell.objects.filter(column_id=column.id, deleted=False).update(
+                    value=None,
+                    value_infos=json.dumps({}),
+                    status=CellStatus.RUNNING.value,
+                )
 
             # Reset column status
             column.status = StatusType.RUNNING.value
@@ -2394,31 +2426,31 @@ class RerunOperationView(APIView):
 
             if operation_type == "classify":
                 return self._rerun_classification(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
             elif operation_type == "extract_entities":
                 return self._rerun_entity_extraction(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
             elif operation_type == "extract_json":
                 return self._rerun_json_extraction(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
             elif operation_type == "execute_code":
                 return self._rerun_python_code(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
             elif operation_type == "conditional":
                 return self._rerun_conditional(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
             elif operation_type == "vector_db":
                 return self._rerun_vector_db(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
             elif operation_type == "api_call":
                 return self._rerun_api_call(
-                    column, effective_metadata, column.dataset.id
+                    column, effective_metadata, column.dataset.id, row_ids=row_ids
                 )
 
         except Exception as e:
@@ -2468,7 +2500,7 @@ class RerunOperationView(APIView):
             "body": metadata.get("body", {}),
         }
 
-    def _rerun_classification(self, column, metadata, dataset_id):
+    def _rerun_classification(self, column, metadata, dataset_id, row_ids=None):
         """Rerun classification operation"""
         try:
             # Extract configuration from metadata
@@ -2483,6 +2515,7 @@ class RerunOperationView(APIView):
                 )
 
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             classify_column_async.delay(
                 source_column_id,
                 labels,
@@ -2491,6 +2524,7 @@ class RerunOperationView(APIView):
                 dataset_id,
                 str(column.id),
                 True,
+                **task_kwargs,
             )
 
             return self._gm.success_response(
@@ -2507,13 +2541,13 @@ class RerunOperationView(APIView):
                 get_error_message("FAILED_TO_RERUN_CLASSIFICATION")
             )
 
-    def _rerun_entity_extraction(self, column, metadata, dataset_id):
+    def _rerun_entity_extraction(self, column, metadata, dataset_id, row_ids=None):
         """Rerun entity extraction operation"""
         try:
             # Extract configuration from metadata
             source_column_id = metadata.get("column_id")
             instruction = metadata.get("instruction")
-            model = metadata.get("language_model_id", "gpt-4")
+            model = metadata.get("language_model_id", "gpt-4o")
             concurrency = metadata.get("concurrency", 5)
             if not all([source_column_id, instruction]):
                 return self._gm.bad_request(
@@ -2521,6 +2555,7 @@ class RerunOperationView(APIView):
                 )
 
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             extract_async.delay(
                 source_column_id,
                 instruction,
@@ -2529,6 +2564,7 @@ class RerunOperationView(APIView):
                 dataset_id,
                 str(column.id),
                 True,
+                **task_kwargs,
             )
 
             return self._gm.success_response(
@@ -2545,7 +2581,7 @@ class RerunOperationView(APIView):
                 get_error_message("FAILED_TO_RERUN_ENTITY_EXTRACTION")
             )
 
-    def _rerun_json_extraction(self, column, metadata, dataset_id):
+    def _rerun_json_extraction(self, column, metadata, dataset_id, row_ids=None):
         """Rerun JSON extraction operation"""
         try:
             # Extract configuration from metadata
@@ -2559,6 +2595,7 @@ class RerunOperationView(APIView):
                 )
 
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             extract_json_async.delay(
                 source_column_id,
                 json_key,
@@ -2566,6 +2603,7 @@ class RerunOperationView(APIView):
                 dataset_id,
                 str(column.id),
                 True,
+                **task_kwargs,
             )
 
             return self._gm.success_response(
@@ -2582,9 +2620,13 @@ class RerunOperationView(APIView):
                 get_error_message("FAILED_TO_RERUN_JSON_EXTRACTION")
             )
 
-    def _rerun_python_code(self, column, metadata, dataset_id):
+    def _rerun_python_code(self, column, metadata, dataset_id, row_ids=None):
         """Rerun Python code execution operation"""
         try:
+            if code_refusal_applies("execute_code"):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
             # Extract configuration from metadata
             code = metadata.get("code")
             concurrency = metadata.get("concurrency", 5)
@@ -2595,8 +2637,9 @@ class RerunOperationView(APIView):
                 )
 
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             execute_python_code_async.delay(
-                code, dataset_id, concurrency, str(column.id), True
+                code, dataset_id, concurrency, str(column.id), True, **task_kwargs
             )
 
             return self._gm.success_response(
@@ -2613,7 +2656,7 @@ class RerunOperationView(APIView):
                 get_error_message("FAILED_TO_RERUN_PYTHON_CODE")
             )
 
-    def _rerun_conditional(self, column, metadata, dataset_id):
+    def _rerun_conditional(self, column, metadata, dataset_id, row_ids=None):
         """Rerun conditional operation"""
         try:
             # Extract configuration from metadata
@@ -2625,9 +2668,23 @@ class RerunOperationView(APIView):
                     get_error_message("INVALID_CONDITIONAL_CONFIGURATION")
                 )
 
+            if code_refusal_applies("conditional", conditional_config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if (
+                operation_uses_code("conditional", conditional_config)
+                and custom_code_paused()
+            ):
+                return self._gm.bad_request(PAUSED_MESSAGE)
+
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             conditional_column_async.delay(
-                conditional_config, dataset_id, concurrency, str(column.id), True
+                conditional_config,
+                dataset_id,
+                concurrency,
+                str(column.id),
+                True,
+                **task_kwargs,
             )
 
             return self._gm.success_response(
@@ -2644,7 +2701,7 @@ class RerunOperationView(APIView):
                 get_error_message("FAILED_TO_RERUN_CONDITIONAL")
             )
 
-    def _rerun_vector_db(self, column, metadata, dataset_id):
+    def _rerun_vector_db(self, column, metadata, dataset_id, row_ids=None):
         """Rerun vector database operation"""
         try:
             # Extract configuration from metadata
@@ -2659,6 +2716,7 @@ class RerunOperationView(APIView):
                 )
 
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             add_vector_db_column_async.delay(
                 vector_db_config,
                 dataset_id,
@@ -2670,6 +2728,7 @@ class RerunOperationView(APIView):
                 if column.dataset.workspace_id
                 else None,
                 True,
+                **task_kwargs,
             )
 
             return self._gm.success_response(
@@ -2686,7 +2745,7 @@ class RerunOperationView(APIView):
                 get_error_message("FAILED_TO_RERUN_VECTOR_DB")
             )
 
-    def _rerun_api_call(self, column, metadata, dataset_id):
+    def _rerun_api_call(self, column, metadata, dataset_id, row_ids=None):
         """Rerun API call operation"""
         try:
             # Extract configuration from metadata
@@ -2705,8 +2764,9 @@ class RerunOperationView(APIView):
                 )
 
             # Trigger the async task
+            task_kwargs = {"row_ids": row_ids} if row_ids is not None else {}
             add_api_column_async.delay(
-                api_config, dataset_id, concurrency, str(column.id), True
+                api_config, dataset_id, concurrency, str(column.id), True, **task_kwargs
             )
 
             return self._gm.success_response(
@@ -2726,21 +2786,29 @@ class RerunOperationView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def classify_column_async(
-    column_id, labels, model, concurrency, dataset_id, new_column_id, is_rerun=False
+    column_id,
+    labels,
+    model,
+    concurrency,
+    dataset_id,
+    new_column_id,
+    is_rerun=False,
+    row_ids=None,
 ):
     concurrency = bounded_concurrency(concurrency)
     view = ClassifyColumnView()
     # Process cells concurrently with select_related for optimization
-    source_cells = list(
-        Cell.objects.filter(
-            column_id=column_id,
-            column__dataset_id=dataset_id,
-            column__deleted=False,
-            dataset_id=dataset_id,
-            row__dataset_id=dataset_id,
-            deleted=False,
-        ).select_related("row", "column")
-    )
+    source_cells_qs = Cell.objects.filter(
+        column_id=column_id,
+        column__dataset_id=dataset_id,
+        column__deleted=False,
+        dataset_id=dataset_id,
+        row__dataset_id=dataset_id,
+        deleted=False,
+    ).select_related("row", "column")
+    if row_ids is not None:
+        source_cells_qs = source_cells_qs.filter(row_id__in=row_ids)
+    source_cells = list(source_cells_qs)
     total_processed = 0
     failed_cells = 0
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -2873,19 +2941,21 @@ def extract_async(
     dataset_id,
     new_column_id,
     is_rerun=False,
+    row_ids=None,
 ):
     concurrency = bounded_concurrency(concurrency)
     # Process cells concurrently with select_related (optimization)
-    source_cells = list(
-        Cell.objects.filter(
-            column_id=source_column_id,
-            column__dataset_id=dataset_id,
-            column__deleted=False,
-            dataset_id=dataset_id,
-            row__dataset_id=dataset_id,
-            deleted=False,
-        ).select_related("row", "column")
-    )
+    source_cells_qs = Cell.objects.filter(
+        column_id=source_column_id,
+        column__dataset_id=dataset_id,
+        column__deleted=False,
+        dataset_id=dataset_id,
+        row__dataset_id=dataset_id,
+        deleted=False,
+    ).select_related("row", "column")
+    if row_ids is not None:
+        source_cells_qs = source_cells_qs.filter(row_id__in=row_ids)
+    source_cells = list(source_cells_qs)
     total_processed = 0
     failed_cells = 0
     view = ExtractEntitiesView()
@@ -3018,7 +3088,13 @@ def extract_async(
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def extract_json_async(
-    column_id, json_key, concurrency, dataset_id, new_column_id, is_rerun=False
+    column_id,
+    json_key,
+    concurrency,
+    dataset_id,
+    new_column_id,
+    is_rerun=False,
+    row_ids=None,
 ):
     concurrency = bounded_concurrency(concurrency)
     view = ExtractJsonColumnView()
@@ -3032,6 +3108,8 @@ def extract_json_async(
         row__dataset_id=dataset_id,
         deleted=False,
     )
+    if row_ids is not None:
+        source_cells = source_cells.filter(row_id__in=row_ids)
     total_processed = 0
     failed_cells = 0
 
@@ -3143,12 +3221,15 @@ def extract_json_async(
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def execute_python_code_async(
-    code, dataset_id, concurrency, new_column_id, is_rerun=False
+    code, dataset_id, concurrency, new_column_id, is_rerun=False, row_ids=None
 ):
+    column_code.preflight_column_code()
     concurrency = bounded_concurrency(concurrency)
     view = ExecutePythonCodeView()
     # Process rows concurrently
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
+    if row_ids is not None:
+        rows = rows.filter(id__in=row_ids)
     total_processed = 0
     failed_cells = 0
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -3280,12 +3361,16 @@ def execute_python_code_async(
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def conditional_column_async(
-    config, dataset_id, concurrency, new_column_id, is_rerun=False
+    config, dataset_id, concurrency, new_column_id, is_rerun=False, row_ids=None
 ):
+    if conditional_config_uses_code(config):
+        column_code.preflight_column_code()
     concurrency = bounded_concurrency(concurrency)
     view = ConditionalColumnView()
     # Process rows
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
+    if row_ids is not None:
+        rows = rows.filter(id__in=row_ids)
     organization_id = Dataset.objects.get(id=dataset_id).organization.id
     total_processed = 0
     failed_cells = 0
@@ -3414,6 +3499,7 @@ def add_vector_db_column_async(
     new_column_id,
     workspace_id=None,
     is_rerun=False,
+    row_ids=None,
 ):
     concurrency = bounded_concurrency(concurrency)
     # Ensure config is properly deserialized if needed
@@ -3423,7 +3509,10 @@ def add_vector_db_column_async(
     input_column = Column.objects.filter(
         id=input_column_id, dataset_id=dataset_id, deleted=False
     ).first()
-    rows = list(Row.objects.filter(dataset_id=dataset_id, deleted=False))
+    rows_qs = Row.objects.filter(dataset_id=dataset_id, deleted=False)
+    if row_ids is not None:
+        rows_qs = rows_qs.filter(id__in=row_ids)
+    rows = list(rows_qs)
     total_processed = 0
     failed_cells = 0
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -3515,7 +3604,7 @@ def add_vector_db_column_async(
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def add_api_column_async(
-    config, dataset_id, concurrency, new_column_id, is_rerun=False
+    config, dataset_id, concurrency, new_column_id, is_rerun=False, row_ids=None
 ):
     concurrency = bounded_concurrency(concurrency)
     view = AddApiColumnView()
@@ -3525,9 +3614,10 @@ def add_api_column_async(
     # A refused address or a missing secret raises, so the cell is an error.
     make_api_call = partial(view._make_api_call, raise_errors=True)
     # Process all rows ordered by row order
-    rows = list(
-        Row.objects.filter(dataset_id=dataset_id, deleted=False).order_by("order")
-    )
+    rows_qs = Row.objects.filter(dataset_id=dataset_id, deleted=False).order_by("order")
+    if row_ids is not None:
+        rows_qs = rows_qs.filter(id__in=row_ids)
+    rows = list(rows_qs)
     total_processed = 0
     failed_cells = 0
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -3752,7 +3842,8 @@ def add_api_column_async(
     Column.objects.filter(id=new_column_id).update(status=column_status.value)
 
 
-class PreviewDatasetOperationView(APIView):
+class PreviewDatasetOperationView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -3805,6 +3896,17 @@ class PreviewDatasetOperationView(APIView):
                 api_error = vector_db_config_error(data.get("config", data))
             if api_error:
                 return self._gm.bad_request(api_error)
+
+            conditional_config = (
+                data.get("config") if operation_type == "conditional" else None
+            )
+            if code_refusal_applies(operation_type, conditional_config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if (
+                operation_uses_code(operation_type, conditional_config)
+                and custom_code_paused()
+            ):
+                return self._gm.bad_request(PAUSED_MESSAGE)
 
             # Execute preview
             preview_results = handler(
@@ -3860,7 +3962,7 @@ class PreviewDatasetOperationView(APIView):
             value, value_infos = classifier._classify_cell(
                 cell=cell,
                 labels=config["labels"],
-                model=config.get("language_model_id", "gpt-4"),
+                model=config.get("language_model_id", "gpt-4o"),
             )
             results.append(
                 {
@@ -3888,7 +3990,7 @@ class PreviewDatasetOperationView(APIView):
             value, value_infos = extractor._extract_entities(
                 cell=cell,
                 instruction=config["instruction"],
-                model=config.get("language_model_id", "gpt-4"),
+                model=config.get("language_model_id", "gpt-4o"),
             )
             results.append(
                 {

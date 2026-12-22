@@ -12,7 +12,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   Box,
   Button,
-  IconButton,
   InputAdornment,
   InputBase,
   Stack,
@@ -119,6 +118,7 @@ const capsOf = (shortcut) => {
 };
 
 /** Open Falcon with an optional prefilled message. */
+// eslint-disable-next-line react-refresh/only-export-components -- shared hook for palette actions.
 export function useAskFalcon() {
   const navigate = useNavigate();
   const { allowed } = useFeatureAllowed("falcon_ai");
@@ -178,7 +178,7 @@ function Row({ cmd, active, onHover, onRun, id, touch, shortLabel }) {
     >
       <Iconify
         icon={cmd.icon ?? "solar:alt-arrow-right-linear"}
-        width={18}
+        width={16}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Box sx={{ minWidth: 0, flex: 1 }}>
@@ -293,9 +293,9 @@ export default function CommandPalette({ host = "app" }) {
   const inputRef = useRef(null);
   const listRef = useRef(null);
 
-  // Palette shortcuts: Cmd/Ctrl+Shift+P (matchesAction "palette") and
-  // Cmd/Ctrl+Shift+K. Plain Cmd/Ctrl+K belongs to FalconAIFab so both never
-  // double-fire. Capture phase, for every focused element.
+  // Palette shortcuts: Cmd/Ctrl+Shift+P and Cmd/Ctrl+Shift+K. Plain
+  // Cmd/Ctrl+K is reserved for Falcon AI when that feature is available.
+  // Capture phase, for every focused element.
   useEffect(() => {
     const onKey = (e) => {
       if (activePaletteHost() !== hostId) return;
@@ -621,24 +621,15 @@ export default function CommandPalette({ host = "app" }) {
           }}
           startAdornment={
             <InputAdornment position="start" sx={{ ml: 2 }}>
-              <Iconify icon="solar:magnifer-linear" width={20} />
+              <Iconify icon="solar:magnifer-linear" width={18} />
             </InputAdornment>
           }
           endAdornment={
-            touch ? (
-              <IconButton
-                size="large"
-                aria-label="Close command palette"
-                onClick={close}
-                sx={{ mr: 1 }}
-              >
-                <Iconify icon="solar:close-linear" width={20} />
-              </IconButton>
-            ) : (
-              <KeyCap sx={{ mr: 2, typography: "s3", height: 20 }}>Esc</KeyCap>
+            touch ? null : (
+              <KeyCap sx={{ mr: 1, typography: "s3", height: 20 }}>Esc</KeyCap>
             )
           }
-          sx={{ height: 52, typography: "m3" }}
+          sx={{ height: 52, typography: "m3", pr: 6 }}
         />
       </Box>
       {runMessage && (

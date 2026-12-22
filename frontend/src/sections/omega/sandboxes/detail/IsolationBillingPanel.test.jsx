@@ -63,4 +63,41 @@ describe("IsolationBillingPanel honesty", () => {
       "$0.420",
     );
   });
+
+  it("shows the no-disk-limit notice when metrics report diskEnforced is false", async () => {
+    const api = fakeApi({
+      metrics: vi.fn().mockResolvedValue({
+        cpu: { usedPercent: 12.5, limitCpus: 2 },
+        memory: { usedBytes: 512 * 1024 * 1024, limitBytes: 2048 * 1024 * 1024 },
+        disk: null,
+        diskEnforced: false,
+      }),
+    });
+    const sandbox = sandboxView({ state: "active" });
+    renderSandboxes(<IsolationBillingPanel sandbox={sandbox} />, { api });
+
+    expect(
+      await screen.findByTestId("metrics-disk-not-enforced"),
+    ).toHaveTextContent("No disk limit on this server; shares host disk");
+    expect(screen.queryByTestId("metrics-disk")).toBeNull();
+  });
+
+  it("renders the workspace disk bar when diskEnforced is true and disk bounds are reported", async () => {
+    const api = fakeApi({
+      metrics: vi.fn().mockResolvedValue({
+        cpu: { usedPercent: 8.0, limitCpus: 2 },
+        memory: { usedBytes: 256 * 1024 * 1024, limitBytes: 2048 * 1024 * 1024 },
+        disk: { usedBytes: 1024 * 1024 * 1024, limitBytes: 10 * 1024 * 1024 * 1024 },
+        diskEnforced: true,
+      }),
+    });
+    const sandbox = sandboxView({ state: "active" });
+    renderSandboxes(<IsolationBillingPanel sandbox={sandbox} />, { api });
+
+    expect(await screen.findByTestId("metrics-disk")).toBeInTheDocument();
+    expect(screen.queryByTestId("metrics-disk-not-enforced")).toBeNull();
+    expect(
+      screen.queryByText("No disk limit on this server; shares host disk"),
+    ).toBeNull();
+  });
 });

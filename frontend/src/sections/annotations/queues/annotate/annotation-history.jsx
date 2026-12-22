@@ -87,7 +87,7 @@ SourceDot.propTypes = { source: PropTypes.string };
 
 function EmptyValue() {
   return (
-    <Typography variant="body2" color="text.disabled" sx={{ fontSize: 12 }}>
+    <Typography variant="body2" color="text.disabled" sx={{ fontSize: 11 }}>
       —
     </Typography>
   );
@@ -148,7 +148,7 @@ function ScoreValue({ value, labelType, labelSettings, onShowRaw }) {
           component="span"
           sx={{
             color: "warning.main",
-            fontSize: 12,
+            fontSize: 11,
             letterSpacing: -0.5,
             lineHeight: 1,
           }}
@@ -171,13 +171,13 @@ function ScoreValue({ value, labelType, labelSettings, onShowRaw }) {
       <Stack direction="row" spacing={0.5} alignItems="center">
         <Iconify
           icon={positive ? "solar:like-linear" : "solar:dislike-linear"}
-          width={14}
+          width={13}
           sx={{
             color: positive ? "success.main" : "error.main",
             flexShrink: 0,
           }}
         />
-        <Typography variant="body2" fontWeight={600} sx={{ fontSize: 12 }}>
+        <Typography variant="body2" fontWeight={600} sx={{ fontSize: 11 }}>
           {positive ? "Yes" : "No"}
         </Typography>
       </Stack>
@@ -193,7 +193,7 @@ function ScoreValue({ value, labelType, labelSettings, onShowRaw }) {
         sx={{
           fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
           fontWeight: 600,
-          fontSize: 12,
+          fontSize: 11,
         }}
       >
         {String(num)}
@@ -216,7 +216,7 @@ function ScoreValue({ value, labelType, labelSettings, onShowRaw }) {
             whiteSpace: "nowrap",
             fontStyle: "italic",
             color: "text.secondary",
-            fontSize: 12,
+            fontSize: 11,
           }}
         >
           “{str}”
@@ -227,7 +227,7 @@ function ScoreValue({ value, labelType, labelSettings, onShowRaw }) {
 
   if (typeof value !== "object") {
     return (
-      <Typography variant="body2" fontWeight={600} sx={{ fontSize: 12 }}>
+      <Typography variant="body2" fontWeight={600} sx={{ fontSize: 11 }}>
         {String(value)}
       </Typography>
     );
@@ -281,7 +281,7 @@ function ValueHistory({ ann, onShowRaw }) {
           <Typography
             variant="caption"
             color="text.disabled"
-            sx={{ minWidth: 90, flexShrink: 0, fontSize: 12 }}
+            sx={{ minWidth: 90, flexShrink: 0, fontSize: 11 }}
           >
             Previous {index + 1}
           </Typography>
@@ -298,7 +298,7 @@ function ValueHistory({ ann, onShowRaw }) {
               <Typography
                 variant="caption"
                 color="text.disabled"
-                sx={{ fontSize: 12, flexShrink: 0 }}
+                sx={{ fontSize: 11, flexShrink: 0 }}
               >
                 {fToNowStrict(entry.at)}
               </Typography>
@@ -360,7 +360,7 @@ export default function AnnotationHistory({ queueId, itemId }) {
             icon={
               open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
             }
-            width={16}
+            width={14}
           />
         </IconButton>
       </Stack>
@@ -383,12 +383,12 @@ export default function AnnotationHistory({ queueId, itemId }) {
                     sx={{
                       width: 18,
                       height: 18,
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: 600,
                     }}
                   >
                     {group.source === "automated" ? (
-                      <Iconify icon="solar:bot-linear" width={12} />
+                      <Iconify icon="solar:bot-linear" width={11} />
                     ) : (
                       annotatorInitial(group.name)
                     )}
@@ -396,7 +396,7 @@ export default function AnnotationHistory({ queueId, itemId }) {
                   <Typography
                     variant="caption"
                     fontWeight={600}
-                    sx={{ fontSize: 12 }}
+                    sx={{ fontSize: 11 }}
                   >
                     {group.name}
                   </Typography>
@@ -431,7 +431,7 @@ export default function AnnotationHistory({ queueId, itemId }) {
                           overflow: "hidden",
                           textOverflow: "ellipsis",
                           whiteSpace: "nowrap",
-                          fontSize: 12,
+                          fontSize: 11,
                         }}
                       >
                         {ann.label_name}
@@ -461,7 +461,7 @@ export default function AnnotationHistory({ queueId, itemId }) {
                             component="span"
                             variant="caption"
                             sx={{
-                              fontSize: 12,
+                              fontSize: 11,
                               fontStyle: "italic",
                               color: "text.disabled",
                               lineHeight: 1,
@@ -477,7 +477,7 @@ export default function AnnotationHistory({ queueId, itemId }) {
                           <Box sx={{ display: "flex", alignItems: "center" }}>
                             <Iconify
                               icon="solar:chat-round-line-linear"
-                              width={12}
+                              width={11}
                               sx={{ color: "text.disabled" }}
                             />
                           </Box>
@@ -523,7 +523,7 @@ export default function AnnotationHistory({ queueId, itemId }) {
           sx={{
             m: 0,
             fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-            fontSize: 12,
+            fontSize: 11,
             whiteSpace: "pre-wrap",
             wordBreak: "break-word",
             color: "text.primary",

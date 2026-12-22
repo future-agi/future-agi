@@ -23,6 +23,7 @@ import (
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/catalog/sources"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
@@ -90,6 +91,7 @@ func checkConditionalRoutes(cfg *config.Config) error {
 }
 
 func main() {
+	applyAutoGOMEMLIMIT()
 	configPath := flag.String("config", "", "Path to config file (YAML/JSON)")
 	checkConfig := flag.Bool("check-config", false, "Validate effective local configuration without resolving secrets or contacting services")
 	requireDurableStateStore := flag.Bool("require-durable-state-store", false, "Fail startup unless the shared Redis state store has maxmemory-policy noeviction and AOF persistence enabled")
@@ -448,7 +450,10 @@ func main() {
 	} else {
 		rateLimiter = localLimiter
 	}
-	plugins = append(plugins, ratelimitplugin.New(cfg.RateLimiting, keyStore, rateLimiter))
+	rlPlugin := ratelimitplugin.New(cfg.RateLimiting, keyStore, rateLimiter)
+	rlPlugin.SetTenantStore(tenantStore)
+	rlPlugin.SetOperatorProviderLimits(cfg.Providers)
+	plugins = append(plugins, rlPlugin)
 
 	// Create model metadata database (shared between plugins and server).
 	var sharedModelDB atomic.Pointer[modeldb.ModelDB]
@@ -460,6 +465,8 @@ func main() {
 	}
 	slog.Info("model database initialized", "source", modeldb.SourceBundled, "models", sharedModelDB.Load().Count())
 	modelDBGetter := func() *modeldb.ModelDB { return sharedModelDB.Load() }
+	rlPlugin.SetModelDB(modelDBGetter)
+	rlPlugin.LogStartup()
 
 	// Create model validation plugin (priority 150: after auth, before cache).
 	if cfg.ModelDatabase.IsValidationEnabled() {
@@ -499,6 +506,7 @@ func main() {
 		redis:          redisClient,
 		stateRedis:     stateRedis,
 		keyStore:       keyStore,
+		tenantStore:    tenantStore,
 		catalogStore:   catalogStore,
 		catalogSources: catalogSources,
 		creditStore:    redisCreditStore,
@@ -508,6 +516,11 @@ func main() {
 	if err := runWiring(wiring, wiringOrder); err != nil {
 		_ = earlyHTTP.Close()
 		slog.Error("failed to wire the gateway", "error", err)
+		os.Exit(1)
+	}
+	if err := configureConnectorTriggerControlPlane(wiring); err != nil {
+		_ = earlyHTTP.Close()
+		slog.Error("failed to configure connector trigger control plane", "error", err)
 		os.Exit(1)
 	}
 	plugins = wiring.plugins
@@ -535,7 +548,7 @@ func main() {
 	if cfg.ControlPlane.URL != "" && cfg.Logging.RequestLogging.Enabled {
 		flushInterval := 5 * time.Second
 		maxBuffered := 5000
-		webhookURL := loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.URL)
+		webhookURL := loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.LogsWebhookBase())
 		logFlusher := loggingplugin.NewLogFlusher(webhookURL, cfg.ControlPlane.WebhookSecret, flushInterval, maxBuffered)
 		logFlusher.SetSpool(logSpool, logSpoolKey)
 		spoolingFlusher = logFlusher
@@ -608,9 +621,26 @@ func main() {
 	var metricsRegistry *metrics.Registry
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
+		rlPlugin.SetMetrics(metricsRegistry)
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
-		if spoolingFlusher != nil && spoolingFlusher.Spool() != nil {
-			metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
+		// Days until each loaded price card goes stale, set on every card load.
+		metricsRegistry.SetCollector("price_card_expiry", sources.PriceCardExpiryFamilies)
+		if spoolingFlusher != nil {
+			// The telemetry_drops collector set below already reports the
+			// flusher's dropped-records counter; skip it here so it renders once.
+			metricsRegistry.SetCollector("logflusher", func() []metrics.Family {
+				families := spoolingFlusher.FlusherMetrics()
+				kept := make([]metrics.Family, 0, len(families))
+				for _, family := range families {
+					if family.Name != "agentcc_log_flusher_dropped_records_total" {
+						kept = append(kept, family)
+					}
+				}
+				return kept
+			})
+			if spoolingFlusher.Spool() != nil {
+				metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
+			}
 		}
 		if redisDurability != nil {
 			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)
@@ -638,9 +668,41 @@ func main() {
 	// remembered until the normal shutdown path owns the connected clients.
 	lifetime, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
+	if redisClient != nil && cfg.ControlPlane.URL != "" && cfg.ControlPlane.WebhookSecret != "" {
+		authoring := loggingplugin.NewAuthoringOutbox(redisClient.Redis(), redisPrefix,
+			loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.URL), cfg.ControlPlane.WebhookSecret)
+		loggingPlugin.SetAuthoringOutbox(authoring)
+		if metricsRegistry != nil {
+			metricsRegistry.SetCollector("authoring_outbox", authoring.Metrics)
+		}
+		go authoring.Run(lifetime)
+	}
+
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
+	srv.SetTelemetryDropSources(func() int64 { return loggingPlugin.Dropped() })
+	// otelPlugin is nil when OTel is off; (*Plugin).Dropped is nil-safe and
+	// reports 0, so the endpoint and metric always carry the field.
+	otelDropped := func() int64 { return otelPlugin.Dropped() }
+	srv.SetOTelDropSource(otelDropped)
+	if metricsRegistry != nil {
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_log_flusher_dropped_records_total",
+			"Total request log records dropped by the webhook log flusher",
+			func() int64 { return loggingPlugin.Dropped() },
+		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_otel_spans_dropped_total",
+			"Total OTel trace spans dropped by the gateway exporter",
+			otelDropped,
+		)
+	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
+	// Channel tests send through the alerting plugin's own egress dialer, so
+	// a test is refused or delivered exactly as a real alert would be.
+	if alertingPlugin != nil {
+		srv.SetAlertEgress(alertingPlugin.Dialer())
+	}
 	if redisDurability != nil {
 		srv.SetStateStoreDurability(redisDurability)
 	}
@@ -699,6 +761,7 @@ func main() {
 	})
 
 	// The wiring that needs the running server, in wiringOrder.
+	wiring.metrics = metricsRegistry
 	wiring.engine, wiring.server, wiring.handlers, wiring.ctx = engine, srv, srv.Handlers(), syncCtxBg
 	if err := wiring.startServerWiring(); err != nil {
 		_ = earlyHTTP.Close()
@@ -769,25 +832,36 @@ func main() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer cancel()
 
-		// When requests outlast shutdown_timeout, still deliver what is
-		// buffered below, then exit 1.
-		shutdownErr := srv.Shutdown(shutdownCtx)
-		if shutdownErr != nil {
-			slog.Error("shutdown error", "error", shutdownErr)
-		}
+		drainTimeout := resolveShutdownDrainTimeout(cfg)
 
-		// Drain buffered trace records and deliver the buffered request logs.
-		loggingPlugin.Close()
+		targets := shutdownDrainTargets{
+			stopServer:      srv.Shutdown,
+			drainMCPCredits: wiring.mcpCreditsDrain,
+			closeLogging:    loggingPlugin.CloseContext,
+			droppedLogs:     loggingPlugin.Dropped,
+		}
+		if wiring.creditsPlugin != nil {
+			targets.drainCredits = wiring.creditsPlugin.Drain
+		}
 		if auditPlugin != nil {
-			auditPlugin.Close()
+			targets.closeAudit = auditPlugin.Close
 		}
 		if otelPlugin != nil {
-			otelPlugin.Close()
+			targets.closeOTel = otelPlugin.Close
 		}
 		if redisClient != nil {
-			redisClient.Close()
+			targets.closeRedis = func() {
+				if err := redisClient.Close(); err != nil {
+					slog.Warn("shutdown: failed to close redis client", "error", err)
+				}
+			}
 		}
-		if shutdownErr != nil {
+
+		// When requests outlast shutdown_timeout, still flush buffered state
+		// within a fresh post-shutdown drainTimeout window before closing Redis,
+		// then exit 1.
+		summary := executeGracefulShutdown(shutdownCtx, drainTimeout, targets)
+		if summary.ServerErr != nil {
 			os.Exit(1)
 		}
 	}()

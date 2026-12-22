@@ -384,6 +384,7 @@ func (w *Worker) processSharedJob(jobID string) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), w.jobTimeout(snap.Metadata["timeout_ms"]))
 	ctx = withSubmitter(ctx, snap.SubmitterKeyID, snap.SubmitterOrgID, snap.SubmitterHash)
+	ctx = models.WithLogSecretBag(ctx)
 	w.store.registerLocalCancel(jobID, cancel)
 	defer func() {
 		w.store.unregisterLocalCancel(jobID)

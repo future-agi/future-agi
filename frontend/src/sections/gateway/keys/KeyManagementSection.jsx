@@ -10,6 +10,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import {
   Box,
   Button,
@@ -46,6 +47,7 @@ import {
 } from "../components/frame";
 import ConfirmDialog from "../components/ConfirmDialog";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
+import { GATEWAY_VIEWER_KEY_REASON as VIEWER_KEY_REASON } from "../constants/gatewayAdmin";
 import StackedRowCards from "../components/StackedRowCards";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import { useGatewayContext } from "../context/useGatewayContext";
@@ -59,6 +61,12 @@ import CreateKeyDialog from "./CreateKeyDialog";
 import EditKeyDialog from "./EditKeyDialog";
 import KeyDetailDrawer from "./KeyDetailDrawer";
 import OneTimeKeyReveal from "./OneTimeKeyReveal";
+import RotateSecretDialog from "./RotateSecretDialog";
+import {
+  CONFIG_KEY_ROTATE_REASON,
+  canRotateSecret,
+  isConfigKey,
+} from "./secretRotation";
 import { useKeyRevocation } from "./useKeyRevocation";
 import {
   canRotate,
@@ -78,6 +86,7 @@ import {
   KEY_TIME_COLUMN_MIN_WIDTH,
   accessCount,
   accessLabel,
+  effectiveKeyStatus,
   keyCountSummary,
   keyDisplayName,
   keyPrefixLabel,
@@ -102,7 +111,7 @@ const MONO_CELL = {
 const ROW_ICON_BUTTON_SX = { width: 32, height: 32, borderRadius: "6px" };
 
 // A name or owner longer than its column wraps onto a second line inside the
-// 40px row; past two lines it ends in an ellipsis, and the whole value is on
+// two-line row (ROW_HEIGHT.twoLine); past two lines it ends in an ellipsis, and the whole value is on
 // hover.
 const TWO_LINE_SX = {
   display: "-webkit-box",
@@ -162,13 +171,17 @@ NameCell.propTypes = {
 };
 
 function StatusCell({ data }) {
-  const status = KEY_STATUS[data.status];
+  const effectiveStatus = effectiveKeyStatus(data);
+  const status = KEY_STATUS[effectiveStatus];
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       {status ? (
         <GatewayStatusChip tone={status.tone} label={status.label} />
-      ) : data.status ? (
-        <GatewayStatusChip tone="neutral" label={sentenceCase(data.status)} />
+      ) : effectiveStatus && effectiveStatus !== "unknown" ? (
+        <GatewayStatusChip
+          tone="neutral"
+          label={sentenceCase(effectiveStatus)}
+        />
       ) : null}
     </Box>
   );
@@ -224,7 +237,12 @@ function GuardrailPoliciesCell({ value }) {
     );
   }
   return (
-    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ height: "100%" }}>
+    <Stack
+      direction="row"
+      spacing={0.5}
+      alignItems="center"
+      sx={{ height: "100%" }}
+    >
       {list.slice(0, 2).map((policy) => (
         <Chip
           key={policy.id}
@@ -240,9 +258,7 @@ function GuardrailPoliciesCell({ value }) {
               ? `${policy.name} · not running`
               : policy.name
           }
-          title={
-            isDormantPolicy(policy) ? DORMANT_POLICY_LABEL : policy.name
-          }
+          title={isDormantPolicy(policy) ? DORMANT_POLICY_LABEL : policy.name}
         />
       ))}
       {list.length > 2 && (
@@ -307,7 +323,8 @@ DetailsOnlyActions.propTypes = {
 // Edit remains administrative; Rotate additionally requires personal ownership.
 function ActionsCell({ data, context }) {
   const [anchor, setAnchor] = useState(null);
-  if (!["active", "pending", "failed"].includes(data.status)) {
+  const effectiveStatus = effectiveKeyStatus(data);
+  if (!["active", "pending", "failed"].includes(effectiveStatus)) {
     return <DetailsOnlyActions data={data} context={context} />;
   }
   const canRevoke = context.canRevoke(data);
@@ -349,7 +366,7 @@ function ActionsCell({ data, context }) {
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        {data.status === "active" && (
+        {effectiveStatus === "active" && (
           <MenuItem
             disabled={!context.canWrite}
             onClick={run(context.canWrite, context.onEdit)}
@@ -363,6 +380,18 @@ function ActionsCell({ data, context }) {
             onClick={run(context.canWrite, context.onRotate)}
           >
             Rotate
+          </MenuItem>
+        )}
+        {effectiveStatus === "active" && canRevoke && (
+          <MenuItem
+            disabled={!canRotateSecret(data, context.canRevoke)}
+            title={isConfigKey(data) ? CONFIG_KEY_ROTATE_REASON : undefined}
+            onClick={run(
+              canRotateSecret(data, context.canRevoke),
+              context.onRotateSecret,
+            )}
+          >
+            Rotate secret
           </MenuItem>
         )}
         <MenuItem
@@ -440,22 +469,26 @@ function rotationFeedback(result) {
   return { rotationStatus, notes };
 }
 
+// The server refuses a gateway key write below the organization Member level
+// (CanManageGatewayAPIKeys, agentcc/permissions.py), so a Viewer's Create key
+// is disabled and the page says why, with a key list or without one.
+const KEY_CREATE_LEVEL = 3;
+
 // Providers & keys > Gateway keys: the keys apps use to call the gateway, on the
-// gateway page frame. Personal creation belongs to every active org member,
-// including Viewers. Configuration controls retain their admin gate;
-// the server checks live membership and authenticated session provenance.
+// gateway page frame. Personal creation belongs to every active org Member or
+// above; Viewers are read-only. Configuration controls retain their admin
+// gate; the server checks live membership and authenticated session provenance.
 export default function KeyManagementSection() {
   const { canEdit: canWrite } = useGatewayAdmin();
   const { canRevoke, userId, organizationId } = useKeyRevocation();
   const { orgLevel, currentOrganizationId, isReady } = useOrganization();
   const parsedOrgLevel =
     orgLevel != null && orgLevel !== "" ? Number(orgLevel) : NaN;
-  const canCreate = Boolean(
-    isReady &&
-      currentOrganizationId &&
-      Number.isFinite(parsedOrgLevel) &&
-      parsedOrgLevel >= 1,
+  const membershipLoaded = Boolean(
+    isReady && currentOrganizationId && Number.isFinite(parsedOrgLevel),
   );
+  const canCreate = membershipLoaded && parsedOrgLevel >= KEY_CREATE_LEVEL;
+  const viewerOnly = membershipLoaded && parsedOrgLevel < KEY_CREATE_LEVEL;
   const {
     gatewayId,
     gateway,
@@ -477,6 +510,7 @@ export default function KeyManagementSection() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
   const [rotateTarget, setRotateTarget] = useState(null);
+  const [rotateSecretTarget, setRotateSecretTarget] = useState(null);
   const [revokeTarget, setRevokeTarget] = useState(null);
   const [revokeWarning, setRevokeWarning] = useState(null);
   const detailRef = useRef(null);
@@ -563,7 +597,7 @@ export default function KeyManagementSection() {
     return liveKeysFirst(
       keys.filter(
         (key) =>
-          (!statusFilter || key.status === statusFilter) &&
+          (!statusFilter || effectiveKeyStatus(key) === statusFilter) &&
           matchesKeySearch(key, search),
       ),
     );
@@ -738,6 +772,14 @@ export default function KeyManagementSection() {
     });
   };
 
+  // Rotate secret takes the same permission as Revoke (TH-14033).
+  const requestRotateSecret = useCallback(
+    (key) => {
+      if (canRotateSecret(key, canRevoke)) setRotateSecretTarget(key);
+    },
+    [canRevoke],
+  );
+
   const gridContext = useMemo(
     () => ({
       canWrite,
@@ -746,9 +788,17 @@ export default function KeyManagementSection() {
       onOpen: (key) => setOpenId(key.id),
       onEdit: (key) => setEditTarget(key),
       onRotate: requestRotate,
+      onRotateSecret: requestRotateSecret,
       onRevoke: requestRevoke,
     }),
-    [canWrite, canRevoke, userId, requestRotate, requestRevoke],
+    [
+      canWrite,
+      canRevoke,
+      userId,
+      requestRotate,
+      requestRotateSecret,
+      requestRevoke,
+    ],
   );
 
   const columnDefs = useMemo(
@@ -874,6 +924,7 @@ export default function KeyManagementSection() {
   if (failed) {
     body = (
       <GatewayEmptyState
+        variant="error"
         icon="keys"
         title="Gateway keys could not be loaded"
         description={`The key list did not load${
@@ -891,7 +942,7 @@ export default function KeyManagementSection() {
         description={
           canCreate
             ? "Create a key for each app or service that calls the gateway, so its requests, spend and limits are tracked on their own."
-            : "No gateway keys have been created for this organization yet. Ask an organization Owner or Admin to create a key."
+            : "No gateway keys have been created for this organization yet."
         }
         // The header's Create key is hidden while the list is empty, so this
         // is the one Create key action.
@@ -975,6 +1026,8 @@ export default function KeyManagementSection() {
             context={gridContext}
             stateKey="gateway-api-keys"
             getRowId={(p) => p.data.id}
+            // Names wrap to two lines, and the row menu is a 32px control.
+            rowHeight={ROW_HEIGHT.twoLine}
             onRowClicked={(event) => {
               // A click on the row menu is not a click on the row.
               if (fromControl(event)) return;
@@ -995,6 +1048,19 @@ export default function KeyManagementSection() {
     );
   }
 
+  const createKeyButton = (
+    <Button
+      ref={createButtonRef}
+      variant="contained"
+      color="primary"
+      startIcon={<FaIcon name="add" />}
+      onClick={() => canCreate && setCreateOpen(true)}
+      disabled={!canCreate}
+    >
+      Create key
+    </Button>
+  );
+
   return (
     <GatewayPageFrame
       title="Gateway keys"
@@ -1010,29 +1076,26 @@ export default function KeyManagementSection() {
               startIcon={<FaIcon name="reload" />}
               onClick={handleSync}
               disabled={!canWrite || !gatewayId || syncMutation.isPending}
-              sx={{
-                color: "text.primary",
-                borderColor: "border.control",
-              }}
             >
               {syncMutation.isPending ? "Syncing..." : "Sync from gateway"}
             </Button>
           </GatewayAdminOnly>
-          {!noKeys && (
-            <Button
-              ref={createButtonRef}
-              variant="contained"
-              color="primary"
-              startIcon={<FaIcon name="add" />}
-              onClick={() => canCreate && setCreateOpen(true)}
-              disabled={!canCreate}
-            >
-              Create key
-            </Button>
-          )}
+          {/* A Viewer's reason shows once, as the line under the header. */}
+          {!noKeys && createKeyButton}
         </>
       }
     >
+      {viewerOnly && (
+        <Typography
+          component="p"
+          typography="s2"
+          color="text.secondary"
+          data-testid="gateway-keys-viewer-reason"
+          sx={{ mb: 1.5 }}
+        >
+          {VIEWER_KEY_REASON}
+        </Typography>
+      )}
       {body}
 
       <KeyDetailDrawer
@@ -1049,8 +1112,22 @@ export default function KeyManagementSection() {
         }
         onEdit={(key) => setEditTarget(key)}
         onRotate={requestRotate}
+        onRotateSecret={requestRotateSecret}
         onRevoke={requestRevoke}
       />
+
+      {rotateSecretTarget && (
+        <RotateSecretDialog
+          open
+          keyData={rotateSecretTarget}
+          onClose={(rotated) => {
+            const target = rotateSecretTarget;
+            setRotateSecretTarget(null);
+            // Show the key's page, where the switch to the new secret is followed.
+            if (rotated && target) setOpenId(target.id);
+          }}
+        />
+      )}
 
       <CreateKeyDialog
         open={createShown}
@@ -1083,7 +1160,6 @@ export default function KeyManagementSection() {
         }
         message={ROTATE_DIALOG_MESSAGE}
         confirmLabel="Rotate key"
-        confirmColor="error"
         isLoading={rotateMutation.isPending}
         onConfirm={confirmRotate}
         showClose

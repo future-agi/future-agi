@@ -93,6 +93,7 @@ UPDATE_CI_NAMES = {
     "frontend",
     "futureagi",
     "futureagi/code-executor",
+    "load",
     "services",
 }
 # Glob literals that are workflow text a test pins, not files it reads.
@@ -1565,6 +1566,7 @@ class CandidateScope(unittest.TestCase):
             (".github/scripts/ci_scope.py",),
             (".github/actions/backend-test-packages/database/action.yml",),
             (".github/actions/checkout-ee/action.yml",),
+            (".github/actions/release-pointer/action.yml",),
         ):
             with self.subTest(paths=paths):
                 result = self.pull_request(*paths)
@@ -2008,8 +2010,10 @@ class CandidateScope(unittest.TestCase):
         for job in (
             "plan",
             "test",
+            "attachment-schema-isolated",
             "collection",
             "terminal-parity",
+            "owned-session",
             "saml-multiworker",
             "migrated-database",
             "agentic-eval",
@@ -2148,8 +2152,10 @@ class CandidateScope(unittest.TestCase):
             "test",
             "gce-result",
             "gce-rerun",
+            "attachment-schema-isolated",
             "collection",
             "terminal-parity",
+            "owned-session",
             "saml-multiworker",
             "migrated-database",
             "agentic-eval",
@@ -2209,9 +2215,12 @@ class CandidateScope(unittest.TestCase):
             "gce-result": {"result": "skipped"},
             "gce-rerun": {"result": "skipped"},
         }
-        for job in ("plan", "test", "collection", "terminal-parity", "saml-multiworker",
-                    "migrated-database", "agentic-eval", "slim-smoke"):
+        for job in ("plan", "test", "collection", "terminal-parity", "owned-session",
+                    "saml-multiworker", "migrated-database", "agentic-eval", "slim-smoke"):
             needs[job] = {"result": "success"}
+        # The isolated attachment schema leg runs with the backend suite,
+        # Metrics or not, so the aggregate requires it too.
+        needs["attachment-schema-isolated"] = {"result": "success"}
 
         def accepts(case):
             return subprocess.run(
@@ -2221,16 +2230,18 @@ class CandidateScope(unittest.TestCase):
 
         self.assertTrue(accepts(needs))
         # Any leg or job that ran and failed is still red.
-        for job in ("test", "collection", "terminal-parity", "agentic-eval"):
+        for job in ("test", "collection", "terminal-parity", "owned-session", "agentic-eval"):
             with self.subTest(failed=job):
                 self.assertFalse(accepts({**needs, job: {"result": "failure"}}))
+        self.assertFalse(accepts({**needs, "attachment-schema-isolated": {"result": "failure"}}))
         # Metrics without the backend suite is no plan Backend CI makes.
         outputs = {**needs["changes"]["outputs"], "backend": "false", "metrics": "true",
                    "shards": json.dumps({"include": []})}
         skipped = {**needs, "changes": {**needs["changes"], "outputs": outputs}}
-        for job in ("plan", "test", "collection", "terminal-parity", "saml-multiworker",
-                    "migrated-database", "agentic-eval", "slim-smoke"):
+        for job in ("plan", "test", "collection", "terminal-parity", "owned-session",
+                    "saml-multiworker", "migrated-database", "agentic-eval", "slim-smoke"):
             skipped[job] = {"result": "skipped"}
+        skipped["attachment-schema-isolated"] = {"result": "skipped"}
         self.assertFalse(accepts(skipped))
         # The Metrics flag and the planned matrix must agree, both ways.
         full = main + [{"suite": "metrics", "name": "metrics", "group": 1}]
@@ -2263,7 +2274,10 @@ class CandidateScope(unittest.TestCase):
                          "AGENTIC_EVAL": backend, "GITHUB_OUTPUT": str(out)},
                     check=True, capture_output=True,
                 )
-                legs = json.loads(out.read_text().split("=", 1)[1])["include"]
+                outputs = dict(
+                    line.split("=", 1) for line in out.read_text().splitlines()
+                )
+                legs = json.loads(outputs["matrix"])["include"]
                 found = {}
                 for leg in legs:
                     found[leg["suite"]] = found.get(leg["suite"], 0) + 1
@@ -3525,8 +3539,19 @@ class FullLabelRerun(unittest.TestCase):
             return calls, summary + result.stdout
 
     def runs(self, status="completed", **extra):
-        old = {"id": 1, "head_sha": "b" * 40, "created_at": "2026-12-07T09:00:00Z"}
-        new = {"id": 2, "head_sha": self.HEAD, "created_at": "2026-12-07T08:00:00Z"}
+        own = {"full_name": "o/r"}
+        old = {
+            "id": 1,
+            "head_sha": "b" * 40,
+            "created_at": "2026-12-07T09:00:00Z",
+            "head_repository": own,
+        }
+        new = {
+            "id": 2,
+            "head_sha": self.HEAD,
+            "created_at": "2026-12-07T08:00:00Z",
+            "head_repository": own,
+        }
         return [
             {**old, "status": status},
             {**new, "status": status, "run_attempt": 1, **extra},
@@ -3574,6 +3599,26 @@ class FullLabelRerun(unittest.TestCase):
         self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
         self.assertIn("Re-ran Backend CI run 2", summary)
 
+    def test_a_fork_run_on_the_same_head_is_never_re_run(self):
+        fork = {
+            "id": 3,
+            "head_sha": self.HEAD,
+            "created_at": "2026-12-07T10:00:00Z",
+            "status": "completed",
+            "run_attempt": 1,
+            "head_repository": {"full_name": "fork/r"},
+        }
+        calls, summary = self.label_script(
+            {
+                "head": self.HEAD,
+                "runs": [*self.runs(), fork],
+                "plan": ["completed/skipped"],
+            }
+        )
+        # The fork's run is newer, but only this repository's run is re-run.
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
+        self.assertIn("Re-ran Backend CI run 2", summary)
+
     def test_a_run_that_selected_the_suite_is_left_alone(self):
         # Full means its Metrics legs: a "metrics shard N" job exists.
         for status in ("in_progress", "completed"):
@@ -3594,9 +3639,11 @@ class FullLabelRerun(unittest.TestCase):
         # as the batch train reads them (devflow_train.metrics_gap).
         runs = [
             {"id": 2, "head_sha": self.HEAD, "created_at": "2026-12-07T09:00:00Z",
-             "run_started_at": "2026-12-07T09:00:00Z", "status": "completed", "run_attempt": 1},
+             "run_started_at": "2026-12-07T09:00:00Z", "status": "completed", "run_attempt": 1,
+             "head_repository": {"full_name": "o/r"}},
             {"id": 3, "head_sha": self.HEAD, "created_at": "2026-12-07T08:00:00Z",
-             "run_started_at": "2026-12-07T10:00:00Z", "status": "completed", "run_attempt": 2},
+             "run_started_at": "2026-12-07T10:00:00Z", "status": "completed", "run_attempt": 2,
+             "head_repository": {"full_name": "o/r"}},
         ]
         calls, _ = self.label_script(
             {"head": self.HEAD, "runs": runs, "plan": ["completed/skipped"]}

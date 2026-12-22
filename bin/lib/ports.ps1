@@ -19,7 +19,6 @@ function Get-StackPorts {
       'REDIS_PORT'           = 6379
       'MINIO_API_PORT'       = 9005
       'MINIO_CONSOLE_PORT'   = 9006
-      'TEMPORAL_PORT'        = 7233
       'PROPERTY_CATALOG_KAFKA_PORT' = 29092
       'FI_COLLECTOR_OTLP_PORT'      = 4317
       'FI_COLLECTOR_OTLP_HTTP_PORT' = 4318
@@ -86,5 +85,40 @@ function Test-HostPorts {
     Warn "Port conflicts detected. Set the affected vars in .env to free ports, or stop the conflicting processes."
     foreach ($c in $conflicts) { Say "    . $c" }
     Die "Re-run after resolving the conflicts above."
+  }
+}
+
+# Releases up to v1.68.0 published the UI and the LLM gateway on every
+# interface; FI_UI_BIND and FI_GATEWAY_BIND now default to 127.0.0.1, so an
+# upgrade alone would cut off browsers and SDK clients on other machines. When
+# this project's container publishes one of them on every interface today and
+# its variable is unset (or empty) in .env and not set in the environment,
+# write 0.0.0.0 for it. A fresh install, one already on 127.0.0.1 and any value
+# set by hand keep what they have. As keep_wide_binds in bin/lib/ports.sh.
+function Set-UpgradeWideBinds {
+  param([string]$ProjectName)
+  # VAR:service:container port, for Standalone (app) and Distributed (whose
+  # frontend listened on 80 up to v1.68.0 and on 8080 now).
+  $entries = @('FI_UI_BIND:app:3000', 'FI_UI_BIND:frontend:80', 'FI_UI_BIND:frontend:8080',
+    'FI_GATEWAY_BIND:app:8080', 'FI_GATEWAY_BIND:agentcc-gateway:8080')
+  foreach ($entry in $entries) {
+    $var, $service, $port = $entry.Split(':')
+    if ($null -ne [Environment]::GetEnvironmentVariable($var)) { continue }
+    if ((Get-EnvValue $var).Trim()) { continue }
+    $ids = @(Invoke-Probe { docker ps -aq --filter "label=com.docker.compose.project=$ProjectName" --filter "label=com.docker.compose.service=$service" })
+    foreach ($id in $ids) {
+      if (-not $id) { continue }
+      $json = "$(Invoke-Probe { docker inspect --format '{{json .HostConfig.PortBindings}}' $id })"
+      try { $bindings = $json | ConvertFrom-Json } catch { continue }
+      if ($null -eq $bindings) { continue }
+      $rows = $bindings.PSObject.Properties["$port/tcp"]
+      if ($null -eq $rows) { continue }
+      $wide = @($rows.Value | Where-Object { @('', '0.0.0.0', '::') -contains "$($_.HostIp)" })
+      if ($wide.Count -gt 0) {
+        Set-EnvValue $var '0.0.0.0'
+        Warn "$var=0.0.0.0 written to .env: this install published it on every interface before, and the release defaults it to 127.0.0.1. Set $var=127.0.0.1 in .env to keep it to this machine."
+        break
+      }
+    }
   }
 }

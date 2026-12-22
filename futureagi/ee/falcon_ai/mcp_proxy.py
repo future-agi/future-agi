@@ -1,7 +1,11 @@
 import asyncio
+import concurrent.futures
 import hashlib
+import inspect
 import json
+import threading
 import time
+from contextlib import contextmanager, nullcontext
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -9,6 +13,7 @@ import httpx
 import structlog
 from django.conf import settings
 from django.utils import timezone
+from opentelemetry.trace import Status, StatusCode
 
 from agentcc.services.credential_manager import decrypt_token  # noqa: F401
 from ee.falcon_ai import outbound
@@ -26,6 +31,8 @@ from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged
 from ee.falcon_ai.oauth_registration import save_connector
 from ee.falcon_ai.url_fetcher import _names_a_public_host
 from tfc.ee_loader import is_cloud_env
+from tfc.telemetry import get_tracer, get_tracer_provider
+from tfc.telemetry.llm_spans import create_tool_span
 
 _DEFAULT_DECRYPT_TOKEN = decrypt_token
 logger = structlog.get_logger(__name__)
@@ -69,6 +76,40 @@ def _safe_endpoint_error(exc: Exception) -> Exception:
         if isinstance(exc, error_type):
             return error_type(message)
     return RuntimeError(message)
+
+
+@contextmanager
+def _safe_telemetry_context(context, default=None):
+    """Prevent telemetry context failures from breaking MCP tool calls."""
+    try:
+        value = context.__enter__()
+    except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
+        logger.debug(
+            "mcp_telemetry_context_enter_failed",
+            error_type=type(error).__name__,
+        )
+        yield default
+        return
+
+    try:
+        yield value
+    except BaseException as error:
+        try:
+            context.__exit__(type(error), error, error.__traceback__)
+        except Exception as telemetry_error:  # noqa: BLE001 - telemetry must not break tool calls
+            logger.debug(
+                "mcp_telemetry_context_exit_failed",
+                error_type=type(telemetry_error).__name__,
+            )
+        raise
+    else:
+        try:
+            context.__exit__(None, None, None)
+        except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
+            logger.debug(
+                "mcp_telemetry_context_exit_failed",
+                error_type=type(error).__name__,
+            )
 
 
 def _mcp_request_error_message(error: BaseException) -> str:
@@ -283,6 +324,34 @@ class MCPConnectorProxy:
     def _background_timeout(self, timeout):
         guard = getattr(self, "background_analysis", None)
         return min(timeout, max(0.001, guard.remaining)) if guard else timeout
+
+    def _get_telemetry_tracer(self):
+        """Return the telemetry tracer when OpenTelemetry is available."""
+        try:
+            if get_tracer_provider() is None:
+                return None
+            return get_tracer(__name__)
+        except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
+            logger.debug(
+                "mcp_telemetry_unavailable",
+                error_type=type(error).__name__,
+            )
+            return None
+
+    def _get_attempt_span_id(self, span):
+        """Return the current span ID in hexadecimal format."""
+        if span is None:
+            return None
+        try:
+            span_context = span.get_span_context()
+            if span_context.is_valid:
+                return format(span_context.span_id, "016x")
+        except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
+            logger.debug(
+                "mcp_telemetry_span_id_unavailable",
+                error_type=type(error).__name__,
+            )
+        return None
 
     def _next_id(self):
         MCPConnectorProxy._request_id += 1
@@ -810,7 +879,11 @@ class MCPConnectorProxy:
                 outside_the_protocol = last_error
         if self._legacy_sse_applies(connector, last_error):
             try:
-                data = self._legacy_sse_exchange(connector, payload, headers, timeout)
+                data = self._legacy_sse_exchange(
+                    connector, payload, headers, timeout, before_send=before_send
+                )
+            except AttemptRefused:
+                raise
             except Exception as e:  # noqa: BLE001
                 raise _safe_endpoint_error(e) from None
             return connector.server_url, data
@@ -846,34 +919,143 @@ class MCPConnectorProxy:
             elif line.startswith("data:"):
                 data.append(line[5:].removeprefix(" "))
 
-    def _legacy_sse_exchange(self, connector, payload, headers, timeout=None):
+    MAX_SSE_LINE_BYTES = outbound.MAX_RESPONSE_BYTES  # align with Streamable HTTP cap
+
+    @staticmethod
+    def _normalized_origin(url: str) -> tuple[str, str, int | None]:
+        parsed = urlparse(url)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        default_port = {"http": 80, "https": 443}.get(scheme)
+        port = parsed.port if parsed.port is not None else default_port
+        return (scheme, host, port)
+
+    def _iter_bounded_sse_lines(self, stream, deadline, cancelled=None):
+        """Yield SSE lines up to response byte and per-line caps."""
+        outbound.check_body_headers(stream)
+        limit = outbound.MAX_RESPONSE_BYTES
+        line_limit = min(self.MAX_SSE_LINE_BYTES, limit)
+        total_bytes = 0
+        buf = bytearray()
+        scan_from = 0
+        for chunk in stream.iter_bytes():
+            if cancelled is not None and cancelled.is_set():
+                raise AttemptRefused("MCP request cancelled")
+            if time.monotonic() > deadline:
+                raise httpx.ReadTimeout("event stream deadline passed")
+            self._check_background()
+            total_bytes += len(chunk)
+            if total_bytes > limit:
+                raise outbound.ResponseTooLarge()
+            if not chunk:
+                continue
+            buf.extend(chunk)
+            while True:
+                lf = buf.find(b"\n", scan_from)
+                cr = (
+                    buf.find(b"\r", scan_from, lf)
+                    if lf != -1
+                    else buf.find(b"\r", scan_from)
+                )
+                if cr != -1:
+                    if cr + 1 == len(buf):
+                        if cr > line_limit:
+                            raise outbound.ResponseTooLarge()
+                        scan_from = cr
+                        break
+                    step = 2 if buf[cr + 1 : cr + 2] == b"\n" else 1
+                    line = bytes(buf[:cr])
+                    del buf[: cr + step]
+                    scan_from = 0
+                elif lf != -1:
+                    line = bytes(buf[:lf])
+                    del buf[: lf + 1]
+                    scan_from = 0
+                else:
+                    if len(buf) > line_limit:
+                        raise outbound.ResponseTooLarge()
+                    scan_from = len(buf)
+                    break
+                if len(line) > line_limit:
+                    raise outbound.ResponseTooLarge()
+                yield line.decode("utf-8", errors="replace")
+        if buf:
+            if buf.endswith(b"\r"):
+                buf = buf[:-1]
+            if len(buf) > line_limit:
+                raise outbound.ResponseTooLarge()
+            yield bytes(buf).decode("utf-8", errors="replace")
+
+    def _legacy_sse_exchange(
+        self,
+        connector,
+        payload,
+        headers,
+        timeout=None,
+        before_send=None,
+        cancelled=None,
+        deadline=None,
+    ):
         """Send ``payload`` over the legacy HTTP+SSE transport and return the
         reply: open the GET event stream at the configured URL, post the
         initialize handshake and ``payload`` to the message endpoint the
         stream advertises (same origin only), and read each reply, matched by
         request id, from the stream."""
         timeout = timeout or self.TIMEOUT
-        self._check_background()
-        deadline = time.monotonic() + self._background_timeout(timeout)
+        if deadline is None:
+            deadline = time.monotonic() + self._background_timeout(timeout)
         url = connector.server_url
+
+        def check_send():
+            if cancelled is not None and cancelled.is_set():
+                raise AttemptRefused("MCP request cancelled")
+            if time.monotonic() > deadline:
+                raise httpx.ReadTimeout("event stream deadline passed")
+            self._check_background()
+            if before_send:
+                before_send()
+
+        check_send()
         check_connector_call_address(url)
-        stream_headers = {**headers, "Accept": "text/event-stream"}
-        stream_headers.pop("Content-Type", None)
+        stream_headers = {
+            **{
+                k: v
+                for k, v in (headers or {}).items()
+                if k.lower() not in ("content-type", "accept-encoding")
+            },
+            "Accept": "text/event-stream",
+            "Accept-Encoding": "identity",
+        }
+        post_headers = {
+            **{
+                k: v
+                for k, v in (headers or {}).items()
+                if k.lower() != "accept-encoding"
+            },
+            "Accept-Encoding": "identity",
+        }
         with outbound.client(self._background_timeout(timeout)) as client:
             with client.stream("GET", url, headers=stream_headers) as stream:
                 stream.raise_for_status()
-                events = self._sse_events(stream.iter_lines(), deadline)
+                lines = self._iter_bounded_sse_lines(
+                    stream, deadline, cancelled=cancelled
+                )
+                events = self._sse_events(lines, deadline)
                 endpoint = next((d for n, d in events if n == "endpoint"), None)
                 if not endpoint:
                     raise ValueError("No message endpoint in the event stream")
                 endpoint = urljoin(url, endpoint.strip())
-                if urlparse(endpoint)[:2] != urlparse(url)[:2]:
+                if self._normalized_origin(endpoint) != self._normalized_origin(url):
                     raise ValueError("Message endpoint is on another origin")
                 check_connector_call_address(endpoint)
 
                 def send(message):
-                    response = client.post(endpoint, json=message, headers=headers)
-                    response.raise_for_status()
+                    check_send()
+                    with client.stream(
+                        "POST", endpoint, json=message, headers=post_headers
+                    ) as response:
+                        response.raise_for_status()
+                        outbound.read_body(response)
 
                 def reply(request_id):
                     for name, data in events:
@@ -1057,19 +1239,69 @@ class MCPConnectorProxy:
             if isinstance(last_error, NotAConnectorAnswer):
                 outside_the_protocol = last_error
         if self._legacy_sse_applies(connector, last_error):
+            loop = asyncio.get_running_loop()
+            cancelled = threading.Event()
+            exchange_deadline = time.monotonic() + self._background_timeout(
+                timeout or self.TIMEOUT
+            )
+
+            def legacy_before_send() -> None:
+                if cancelled.is_set() or loop.is_closed():
+                    raise AttemptRefused("MCP request cancelled")
+
+                async def _invoke() -> None:
+                    if before_send is None:
+                        return
+                    result = before_send()
+                    if inspect.isawaitable(result):
+                        await result
+
+                try:
+                    future = asyncio.run_coroutine_threadsafe(_invoke(), loop)
+                except RuntimeError as err:
+                    if cancelled.is_set() or loop.is_closed():
+                        raise AttemptRefused("MCP request cancelled") from err
+                    raise
+                while True:
+                    if cancelled.is_set():
+                        future.cancel()
+                        raise AttemptRefused("MCP request cancelled")
+                    remaining = exchange_deadline - time.monotonic()
+                    if remaining <= 0:
+                        future.cancel()
+                        raise httpx.ReadTimeout("event stream deadline passed")
+                    try:
+                        future.result(timeout=min(0.05, remaining))
+                        return
+                    except concurrent.futures.TimeoutError:
+                        continue
+
             # The legacy exchange is blocking; run it off the event loop.
             try:
                 data = await asyncio.to_thread(
-                    self._legacy_sse_exchange, connector, payload, headers, timeout
+                    self._legacy_sse_exchange,
+                    connector,
+                    payload,
+                    headers,
+                    timeout,
+                    before_send=legacy_before_send if before_send is not None else None,
+                    cancelled=cancelled,
+                    deadline=exchange_deadline,
                 )
+            except AttemptRefused:
+                raise
             except Exception as e:  # noqa: BLE001
                 raise _safe_endpoint_error(e) from None
+            finally:
+                cancelled.set()
             return connector.server_url, data
         # A server that answered outside the connector protocol at one of the
         # addresses is told as such when no address answered as a connector.
         raise outside_the_protocol or last_error
 
     MAX_TOOL_PAGES = 100
+    MAX_PAGED_ITEMS = 1000
+    PAGED_DISCOVERY_DEADLINE = 60.0  # seconds across all discovery pages
 
     def _paged_list_payload(self, method: str, cursor=None):
         """Build a paginated JSON-RPC list request for ``method``."""
@@ -1108,17 +1340,35 @@ class MCPConnectorProxy:
         """
         return self._extract_list_page(data, "tools", cursors)
 
+    def _check_paged_items_count(self, items: list[Any], *, label: str) -> None:
+        if len(items) > self.MAX_PAGED_ITEMS:
+            raise ValueError(
+                f"MCP {label} list exceeds maximum item count "
+                f"({len(items)} > {self.MAX_PAGED_ITEMS})"
+            )
+
     def _paged_list_sync(self, connector, headers, *, method: str, result_key: str):
         items: list[dict[str, Any]] = []
         cursor: str | None = None
         cursors: set[str] = set()
+        deadline = time.monotonic() + self._background_timeout(
+            self.PAGED_DISCOVERY_DEADLINE
+        )
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise httpx.ReadTimeout(f"MCP {result_key} discovery deadline passed")
             payload = self._paged_list_payload(method, cursor)
             _url, data = self._post_with_fallback(
-                connector, payload, headers, needs=result_key
+                connector,
+                payload,
+                headers,
+                timeout=min(self.TIMEOUT, remaining),
+                needs=result_key,
             )
             page, cursor = self._extract_list_page(data, result_key, cursors)
             items.extend(page)
+            self._check_paged_items_count(items, label=result_key)
             self._validate_payload_items_size(items, label=result_key)
             if cursor is None:
                 return items
@@ -1129,13 +1379,24 @@ class MCPConnectorProxy:
         items: list[dict[str, Any]] = []
         cursor: str | None = None
         cursors: set[str] = set()
+        deadline = time.monotonic() + self._background_timeout(
+            self.PAGED_DISCOVERY_DEADLINE
+        )
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise httpx.ReadTimeout(f"MCP {result_key} discovery deadline passed")
             payload = self._paged_list_payload(method, cursor)
             _url, data = await self._async_post_with_fallback(
-                connector, payload, headers, needs=result_key
+                connector,
+                payload,
+                headers,
+                timeout=min(self.TIMEOUT, remaining),
+                needs=result_key,
             )
             page, cursor = self._extract_list_page(data, result_key, cursors)
             items.extend(page)
+            self._check_paged_items_count(items, label=result_key)
             self._validate_payload_items_size(items, label=result_key)
             if cursor is None:
                 return items
@@ -1270,95 +1531,190 @@ class MCPConnectorProxy:
         Returns a ToolResult-like dict with content and is_error.
         Tries streamable HTTP first, falls back to SSE endpoint.
         """
+        tracer = self._get_telemetry_tracer()
         try:
-            post_before_send = before_send
-            if before_send is not None:
-                refreshed = await before_send()
-                if refreshed is not None:
-                    connector = refreshed
-                first_post_checked = True
-
-                async def _post_before_send():
-                    nonlocal first_post_checked
-                    if first_post_checked:
-                        first_post_checked = False
-                        return None
-                    return await before_send()
-
-                post_before_send = _post_before_send
-            # OAuth refresh is synchronous. Keep it off the loop so Django
-            # allows the save and the background deadline can cancel promptly.
-            headers = await self._async_build_headers(
-                connector, before_save=self._check_background
+            parent_context = (
+                tracer.start_as_current_span(
+                    "mcp.tool.call",
+                    record_exception=False,
+                    set_status_on_exception=False,
+                )
+                if tracer is not None
+                else nullcontext()
             )
-            payload = {
-                "jsonrpc": "2.0",
-                "id": self._next_id(),
-                "method": "tools/call",
-                "params": {
-                    "name": tool_name,
-                    "arguments": params or {},
-                },
-            }
+        except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
+            logger.debug(
+                "mcp_telemetry_parent_creation_failed",
+                error_type=type(error).__name__,
+            )
+            parent_context = nullcontext()
 
-            safe_to_retry = _is_safe_to_retry_tool(connector, tool_name)
-            for attempt in range(3):
-                try:
-                    url, data = await self._async_post_with_fallback_attempt(
-                        connector,
-                        payload,
-                        headers,
-                        needs="content",
-                        before_send=post_before_send,
-                        allow_fallback_on_ambiguous=safe_to_retry,
+        try:
+            with _safe_telemetry_context(parent_context):
+                post_before_send = before_send
+                if before_send is not None:
+                    refreshed = await before_send()
+                    if refreshed is not None:
+                        connector = refreshed
+                    first_post_checked = True
+
+                    async def _post_before_send():
+                        nonlocal first_post_checked
+                        if first_post_checked:
+                            first_post_checked = False
+                            return None
+                        return await before_send()
+
+                    post_before_send = _post_before_send
+
+                # OAuth refresh is synchronous. Keep it off the loop so Django
+                # allows the save and the background deadline can cancel promptly.
+                headers = await self._async_build_headers(
+                    connector, before_save=self._check_background
+                )
+                payload = {
+                    "jsonrpc": "2.0",
+                    "id": self._next_id(),
+                    "method": "tools/call",
+                    "params": {
+                        "name": tool_name,
+                        "arguments": params or {},
+                    },
+                }
+
+                safe_to_retry = _is_safe_to_retry_tool(connector, tool_name)
+                previous_span_id = None
+
+                for attempt in range(3):
+                    failed_span_id = None
+                    retry_attributes: dict[str, str] = (
+                        {"fi.tool.retry_of": previous_span_id}
+                        if previous_span_id
+                        else {}
                     )
-                    self._raise_on_rpc_error(data)
 
-                    result = _result_carrying(data, "content")
-                    # MCP returns content as array of {type, text} blocks
-                    content_blocks = result.get("content", [])
-                    text_content = "\n".join(
-                        block.get("text", "")
-                        for block in content_blocks
-                        if block.get("type") == "text"
-                    )
-                    is_error = result.get("isError", False)
+                    try:
+                        attempt_context = (
+                            create_tool_span(
+                                tracer,
+                                "mcp.tool.attempt",
+                                tool_name=tool_name,
+                                record_exception=False,
+                                set_status_on_exception=False,
+                                **retry_attributes,
+                            )
+                            if tracer is not None
+                            else nullcontext(None)
+                        )
+                    except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
+                        logger.debug(
+                            "mcp_telemetry_attempt_creation_failed",
+                            error_type=type(error).__name__,
+                        )
+                        attempt_context = nullcontext(None)
 
-                    return {
-                        "content": text_content or json.dumps(result),
-                        "is_error": is_error,
-                    }
-                except (
-                    httpx.ConnectError,
-                    httpx.TimeoutException,
-                    httpx.HTTPStatusError,
-                ) as e:
-                    if attempt == 2:
-                        raise
-                    if not safe_to_retry:
-                        if not isinstance(
-                            e,
-                            (
+                    try:
+                        with _safe_telemetry_context(attempt_context) as span:
+                            try:
+                                (
+                                    url,
+                                    data,
+                                ) = await self._async_post_with_fallback_attempt(
+                                    connector,
+                                    payload,
+                                    headers,
+                                    needs="content",
+                                    before_send=post_before_send,
+                                    allow_fallback_on_ambiguous=safe_to_retry,
+                                )
+                                self._raise_on_rpc_error(data)
+                            except (
                                 httpx.ConnectError,
-                                httpx.ConnectTimeout,
-                                httpx.PoolTimeout,
-                            ),
+                                httpx.TimeoutException,
+                                httpx.HTTPStatusError,
+                            ):
+                                failed_span_id = self._get_attempt_span_id(span)
+                                if span is not None:
+                                    try:
+                                        span.set_status(
+                                            Status(
+                                                StatusCode.ERROR, "MCP tool call failed"
+                                            )
+                                        )
+                                    except Exception as telemetry_error:  # noqa: BLE001 - telemetry must not break tool calls
+                                        logger.debug(
+                                            "mcp_telemetry_status_failed",
+                                            error_type=type(telemetry_error).__name__,
+                                        )
+                                raise
+
+                            result = _result_carrying(data, "content")
+                            # MCP returns content as array of {type, text} blocks
+                            content_blocks = result.get("content", [])
+                            text_content = "\n".join(
+                                block.get("text", "")
+                                for block in content_blocks
+                                if block.get("type") == "text"
+                            )
+                            is_error = result.get("isError", False)
+
+                            if span is not None:
+                                try:
+                                    span.set_status(
+                                        Status(
+                                            StatusCode.ERROR
+                                            if is_error
+                                            else StatusCode.OK,
+                                            "MCP tool returned an error"
+                                            if is_error
+                                            else None,
+                                        )
+                                    )
+                                except Exception as telemetry_error:  # noqa: BLE001 - telemetry must not break tool calls
+                                    logger.debug(
+                                        "mcp_telemetry_status_failed",
+                                        error_type=type(telemetry_error).__name__,
+                                    )
+
+                            return {
+                                "content": text_content or json.dumps(result),
+                                "is_error": is_error,
+                            }
+
+                    except (
+                        httpx.ConnectError,
+                        httpx.TimeoutException,
+                        httpx.HTTPStatusError,
+                    ) as error:
+                        if attempt == 2:
+                            raise
+                        if not safe_to_retry:
+                            if not isinstance(
+                                error,
+                                (
+                                    httpx.ConnectError,
+                                    httpx.ConnectTimeout,
+                                    httpx.PoolTimeout,
+                                ),
+                            ):
+                                raise
+                        elif (
+                            isinstance(error, httpx.HTTPStatusError)
+                            and error.response.status_code < 500
                         ):
                             raise
-                    elif (
-                        isinstance(e, httpx.HTTPStatusError)
-                        and e.response.status_code < 500
-                    ):
-                        raise
-                    logger.warning(
-                        "mcp_tool_retry",
-                        connector_id=self._connector_log_id(connector),
-                        tool=tool_name,
-                        attempt=attempt + 1,
-                        error_type=type(e).__name__,
-                    )
-                    await self._check_background_async()
-                    await asyncio.sleep(self._background_timeout(1))
+
+                        previous_span_id = failed_span_id
+                        logger.warning(
+                            "mcp_tool_retry",
+                            connector_id=self._connector_log_id(connector),
+                            tool=tool_name,
+                            attempt=attempt + 1,
+                            error_type=type(error).__name__,
+                        )
+                        await self._check_background_async()
+                        await asyncio.sleep(self._background_timeout(1))
+
         except TokenRefreshTimeout:
             # A background job past its own deadline reports that instead.
             await self._check_background_async()
@@ -1399,96 +1755,187 @@ class MCPConnectorProxy:
 
     def execute_tool_sync(self, connector, tool_name, params, before_send=None):
         """Synchronous version of execute_tool for use in threaded contexts."""
+        tracer = self._get_telemetry_tracer()
         try:
-            post_before_send = before_send
-            if before_send is not None:
-                refreshed = before_send()
-                if refreshed is not None:
-                    connector = refreshed
-                first_post_checked = True
+            parent_context = (
+                tracer.start_as_current_span(
+                    "mcp.tool.call",
+                    record_exception=False,
+                    set_status_on_exception=False,
+                )
+                if tracer is not None
+                else nullcontext()
+            )
+        except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
+            logger.debug(
+                "mcp_telemetry_parent_creation_failed",
+                error_type=type(error).__name__,
+            )
+            parent_context = nullcontext()
 
-                def _post_before_send():
-                    nonlocal first_post_checked
-                    if first_post_checked:
-                        first_post_checked = False
-                        return None
-                    return before_send()
-
-                post_before_send = _post_before_send
-
-            def _before_save():
-                self._check_background()
+        try:
+            with _safe_telemetry_context(parent_context):
+                post_before_send = before_send
                 if before_send is not None:
-                    before_send()
+                    refreshed = before_send()
+                    if refreshed is not None:
+                        connector = refreshed
+                    first_post_checked = True
 
-            headers = self._build_headers(connector, before_save=_before_save)
-            payload = {
-                "jsonrpc": "2.0",
-                "id": self._next_id(),
-                "method": "tools/call",
-                "params": {
-                    "name": tool_name,
-                    "arguments": params or {},
-                },
-            }
+                    def _post_before_send():
+                        nonlocal first_post_checked
+                        if first_post_checked:
+                            first_post_checked = False
+                            return None
+                        return before_send()
 
-            safe_to_retry = _is_safe_to_retry_tool(connector, tool_name)
-            for attempt in range(3):
-                try:
-                    url, data = self._post_with_fallback_attempt(
-                        connector,
-                        payload,
-                        headers,
-                        needs="content",
-                        before_send=post_before_send,
-                        allow_fallback_on_ambiguous=safe_to_retry,
+                    post_before_send = _post_before_send
+
+                def _before_save():
+                    self._check_background()
+                    if before_send is not None:
+                        before_send()
+
+                headers = self._build_headers(connector, before_save=_before_save)
+                payload = {
+                    "jsonrpc": "2.0",
+                    "id": self._next_id(),
+                    "method": "tools/call",
+                    "params": {
+                        "name": tool_name,
+                        "arguments": params or {},
+                    },
+                }
+
+                safe_to_retry = _is_safe_to_retry_tool(connector, tool_name)
+                previous_span_id = None
+
+                for attempt in range(3):
+                    failed_span_id = None
+                    retry_attributes: dict[str, str] = (
+                        {"fi.tool.retry_of": previous_span_id}
+                        if previous_span_id
+                        else {}
                     )
-                    self._raise_on_rpc_error(data)
 
-                    result = _result_carrying(data, "content")
-                    content_blocks = result.get("content", [])
-                    text_content = "\n".join(
-                        block.get("text", "")
-                        for block in content_blocks
-                        if block.get("type") == "text"
-                    )
-                    is_error = result.get("isError", False)
+                    try:
+                        attempt_context = (
+                            create_tool_span(
+                                tracer,
+                                "mcp.tool.attempt",
+                                tool_name=tool_name,
+                                record_exception=False,
+                                set_status_on_exception=False,
+                                **retry_attributes,
+                            )
+                            if tracer is not None
+                            else nullcontext(None)
+                        )
+                    except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
+                        logger.debug(
+                            "mcp_telemetry_attempt_creation_failed",
+                            error_type=type(error).__name__,
+                        )
+                        attempt_context = nullcontext(None)
 
-                    return {
-                        "content": text_content or json.dumps(result),
-                        "is_error": is_error,
-                    }
-                except (
-                    httpx.ConnectError,
-                    httpx.TimeoutException,
-                    httpx.HTTPStatusError,
-                ) as e:
-                    if attempt == 2:
-                        raise
-                    if not safe_to_retry:
-                        if not isinstance(
-                            e,
-                            (
+                    try:
+                        with _safe_telemetry_context(attempt_context) as span:
+                            try:
+                                url, data = self._post_with_fallback_attempt(
+                                    connector,
+                                    payload,
+                                    headers,
+                                    needs="content",
+                                    before_send=post_before_send,
+                                    allow_fallback_on_ambiguous=safe_to_retry,
+                                )
+                                self._raise_on_rpc_error(data)
+                            except (
                                 httpx.ConnectError,
-                                httpx.ConnectTimeout,
-                                httpx.PoolTimeout,
-                            ),
+                                httpx.TimeoutException,
+                                httpx.HTTPStatusError,
+                            ):
+                                failed_span_id = self._get_attempt_span_id(span)
+                                if span is not None:
+                                    try:
+                                        span.set_status(
+                                            Status(
+                                                StatusCode.ERROR, "MCP tool call failed"
+                                            )
+                                        )
+                                    except Exception as telemetry_error:  # noqa: BLE001 - telemetry must not break tool calls
+                                        logger.debug(
+                                            "mcp_telemetry_status_failed",
+                                            error_type=type(telemetry_error).__name__,
+                                        )
+                                raise
+
+                            result = _result_carrying(data, "content")
+                            content_blocks = result.get("content", [])
+                            text_content = "\n".join(
+                                block.get("text", "")
+                                for block in content_blocks
+                                if block.get("type") == "text"
+                            )
+                            is_error = result.get("isError", False)
+
+                            if span is not None:
+                                try:
+                                    span.set_status(
+                                        Status(
+                                            StatusCode.ERROR
+                                            if is_error
+                                            else StatusCode.OK,
+                                            "MCP tool returned an error"
+                                            if is_error
+                                            else None,
+                                        )
+                                    )
+                                except Exception as telemetry_error:  # noqa: BLE001 - telemetry must not break tool calls
+                                    logger.debug(
+                                        "mcp_telemetry_status_failed",
+                                        error_type=type(telemetry_error).__name__,
+                                    )
+
+                            return {
+                                "content": text_content or json.dumps(result),
+                                "is_error": is_error,
+                            }
+
+                    except (
+                        httpx.ConnectError,
+                        httpx.TimeoutException,
+                        httpx.HTTPStatusError,
+                    ) as error:
+                        if attempt == 2:
+                            raise
+                        if not safe_to_retry:
+                            if not isinstance(
+                                error,
+                                (
+                                    httpx.ConnectError,
+                                    httpx.ConnectTimeout,
+                                    httpx.PoolTimeout,
+                                ),
+                            ):
+                                raise
+                        elif (
+                            isinstance(error, httpx.HTTPStatusError)
+                            and error.response.status_code < 500
                         ):
                             raise
-                    elif (
-                        isinstance(e, httpx.HTTPStatusError)
-                        and e.response.status_code < 500
-                    ):
-                        raise
-                    logger.warning(
-                        "mcp_tool_retry",
-                        connector_id=self._connector_log_id(connector),
-                        tool=tool_name,
-                        attempt=attempt + 1,
-                        error_type=type(e).__name__,
-                    )
-                    self._check_background()
-                    time.sleep(self._background_timeout(1))
+
+                        previous_span_id = failed_span_id
+                        logger.warning(
+                            "mcp_tool_retry",
+                            connector_id=self._connector_log_id(connector),
+                            tool=tool_name,
+                            attempt=attempt + 1,
+                            error_type=type(error).__name__,
+                        )
+                        self._check_background()
+                        time.sleep(self._background_timeout(1))
+
         except ConnectorChanged:
             self._check_background()
             return self._connector_changed_tool_result(connector, tool_name)
@@ -2006,7 +2453,7 @@ class MCPConnectorProxy:
     def _save_discovery(self, connector, tools):
         """Save discovered tools to the connector model."""
         tools = self._validate_discovered_tools_catalog(tools)
-        save_connector(
+        return save_connector(
             connector,
             {
                 "discovered_tools": tools,

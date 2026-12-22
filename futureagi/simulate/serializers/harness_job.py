@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+import uuid
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any, get_args
@@ -33,6 +34,7 @@ from simulate.credential_validation import (
     has_encrypted_prefix,
     is_runner_reserved_environment,
     is_sensitive_environment_name,
+    is_valid_stored_credential_alias,
     usable_env_choices,
 )
 from simulate.models.harness_versioning import TaskSplit
@@ -165,6 +167,27 @@ class SecretReferenceSerializer(serializers.Serializer):
             "target_site_login",
         )
     )
+
+
+class HarnessAgentSecretReferenceSerializer(SecretReferenceSerializer):
+    manager = serializers.ChoiceField(
+        choices=("platform-vault", "platform-config", "harness_environment_file")
+    )
+
+    def validate(self, attrs):
+        if attrs.get("manager") == "harness_environment_file":
+            try:
+                uuid.UUID(str(attrs["key"]))
+            except (TypeError, ValueError):
+                raise serializers.ValidationError(
+                    {
+                        "key": (
+                            "uploaded credential file reference key must be a valid"
+                            " UUID"
+                        )
+                    }
+                ) from None
+        return attrs
 
 
 class WebsiteSourceSerializer(StrictInputSerializer):
@@ -604,7 +627,7 @@ class HarnessAgentSerializer(serializers.Serializer):
     # still requires an object and rejects secrets.
     config = serializers.JSONField(default=dict)
     secret_refs = serializers.DictField(
-        child=SecretReferenceSerializer(), required=False, default=dict
+        child=HarnessAgentSecretReferenceSerializer(), required=False, default=dict
     )
 
     def validate_config(self, value):
@@ -655,13 +678,25 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     "SIMULATOR_ aliases are reserved for platform-managed credentials"
                 )
-            if is_runner_reserved_environment(alias):
+            allow_legacy = bool(
+                self.context.get("adaptation") or self.context.get("composition")
+            )
+            reserved_alias = (
+                not is_valid_stored_credential_alias(alias)
+                if allow_legacy
+                else is_runner_reserved_environment(alias)
+            )
+            if reserved_alias:
                 raise serializers.ValidationError(
                     f"runner-reserved environment-variable alias: {alias!r}"
                 )
-            if reference["manager"] != "platform-vault":
+            if reference["manager"] not in (
+                "platform-vault",
+                "harness_environment_file",
+            ):
                 raise serializers.ValidationError(
-                    "agent secret_refs only accept manager platform-vault"
+                    "agent secret_refs only accept manager platform-vault or "
+                    "harness_environment_file"
                 )
             if reference["purpose"] not in (
                 "target_provider",
@@ -1076,7 +1111,12 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             data.get("credential_values"), Mapping
         ):
             secret_values = data["credential_values"]
-            problems = check_credential_values(secret_values)
+            allow_legacy = bool(
+                self.context.get("adaptation") or self.context.get("composition")
+            )
+            problems = check_credential_values(
+                secret_values, allow_legacy_stored=allow_legacy
+            )
             if problems:
                 raise serializers.ValidationError({"credential_values": problems})
             agent = data.get("agent")
@@ -1201,12 +1241,24 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                     )
                 }
             )
-        provider_target_mode = agent["connector"] == HOSTED_AGENT or agent.get(
-            "mode"
-        ) in (
-            {"connect_only", "provider_import"} if release_context else {"connect_only"}
+        provider_target_mode = (
+            agent["connector"] == HOSTED_AGENT
+            or (
+                agent["connector"] in {"http", "chat_endpoint"}
+                and agent.get("mode") in (None, "connect_only")
+            )
+            or agent.get("mode")
+            in (
+                {"connect_only", "provider_import"}
+                if release_context
+                else {"connect_only"}
+            )
         )
-        no_source = PROVIDER_TARGET_CONNECTORS | {HOSTED_AGENT}
+        no_source = PROVIDER_TARGET_CONNECTORS | {
+            "http",
+            "chat_endpoint",
+            HOSTED_AGENT,
+        }
         if source is None:
             if agent["connector"] not in no_source or not provider_target_mode:
                 raise serializers.ValidationError(
@@ -1387,7 +1439,12 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             for alias, value in existing_credentials.items():
                 if value or alias not in merged_credentials:
                     merged_credentials[alias] = value
-            problems = check_credential_values(merged_credentials)
+            allow_legacy = bool(
+                self.context.get("adaptation") or self.context.get("composition")
+            )
+            problems = check_credential_values(
+                merged_credentials, allow_legacy_stored=allow_legacy
+            )
             if problems:
                 raise serializers.ValidationError({"credential_values": problems})
             attrs["credential_values"] = merged_credentials
@@ -1562,7 +1619,7 @@ def missing_provider_credentials(agent, detected_connectors=()):
     # its version's own, whatever its code reads. Kept out of
     # ``CONNECTOR_ALIASES`` so an empty family cannot satisfy ``complete_provider_families`` for
     # every other connector.
-    if connector in ("phone", "http", HOSTED_AGENT, MCP_CLIENT):
+    if connector in ("phone", "http", "chat_endpoint", HOSTED_AGENT, MCP_CLIENT):
         return []
     if connector != "auto":
         return [alias for alias in CONNECTOR_ALIASES[connector] if alias not in present]
@@ -1629,8 +1686,10 @@ class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
 
 
 class HarnessJobActionSerializer(serializers.Serializer):
+    # Only ``user_canceled`` is accepted on the public cancel endpoint;
+    # ``ttl_exceeded`` is reserved for internal deadline enforcement.
     reason = serializers.ChoiceField(
-        choices=("user_canceled", "ttl_exceeded"), default="user_canceled"
+        choices=("user_canceled",), default="user_canceled"
     )
 
 
@@ -2588,7 +2647,7 @@ class HarnessStageOutputSerializer(serializers.Serializer):
     title = serializers.CharField()
     summary = serializers.CharField(allow_blank=True)
     kind = serializers.CharField()
-    data = serializers.JSONField()
+    data = JsonValueField()  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class HarnessScenarioSerializer(serializers.Serializer):
@@ -2751,11 +2810,21 @@ class RunStopSerializer(serializers.Serializer):
         help_text="How a stop can be confirmed: our sandbox, the provider's calls, or"
         " never for an agent at its own URL.",
     )
-    provider = serializers.CharField(allow_null=True)
-    requested_at = serializers.DateTimeField()
-    confirmed_at = serializers.DateTimeField(allow_null=True)
+    provider = serializers.CharField(
+        allow_null=True,
+        help_text="Provider display name when kind is provider or LiveKit; null otherwise.",
+    )
+    requested_at = serializers.DateTimeField(
+        help_text="Timestamp when the stop was requested.",
+    )
+    confirmed_at = serializers.DateTimeField(
+        allow_null=True,
+        help_text="Timestamp when stop confirmation completed, or null while pending.",
+    )
     confirmed_by = serializers.ChoiceField(
-        choices=HostedHarnessJob.CancelConfirmation.choices, allow_null=True
+        choices=HostedHarnessJob.CancelConfirmation.choices,
+        allow_null=True,
+        help_text="Mechanism or outcome that settled the stop confirmation, or null while pending.",
     )
     reason = serializers.ChoiceField(
         choices=("no_key", "key_rejected", "no_target", "no_calls", "too_many_calls"),

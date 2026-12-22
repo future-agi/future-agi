@@ -2,6 +2,8 @@ import React, {
   useState,
   useCallback,
   useDeferredValue,
+  useSyncExternalStore,
+  useId,
   useEffect,
   useMemo,
   useRef,
@@ -43,6 +45,12 @@ import { enqueueSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import {
+  mediaContextGeneration,
+  subscribeMediaContext,
+  captureMediaContext,
+} from "../attachments/mediaSession";
+import { uuid } from "../attachments/contract";
 import ContextTraceCaptureAction from 'src/sections/skills/contexts/ContextTraceCaptureAction';
 import {
   contextHintFrom,
@@ -69,6 +77,12 @@ import {
   skillVersionHref,
 } from "src/sections/projects/LLMTracing/skillFilters";
 import SmartPreview from "./SmartPreview";
+import SpanAttachments, {
+  SpanAttachmentsProvider,
+  ClipControl,
+} from "src/components/attachments/SpanAttachments";
+import { useSpanClips } from "../attachments/spanAttachmentsContext";
+import { reservedClipValue } from "../attachments/clipPlacement";
 import { isOpenAIMessages } from "./ChatMessageView";
 import useSearchHighlight from "./useSearchHighlight";
 import ScoresListSection from "src/components/ScoresListSection/ScoresListSection";
@@ -87,6 +101,8 @@ import {
 } from "src/components/multimodal/extractMediaSrc";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import SingleImageViewerProvider from "src/sections/develop-detail/Common/SingleImageViewer/SingleImageViewerProvider";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import { resolveSpanUsageMetrics } from "./traceUsageTotals";
 
 /* ── helpers ──────────────────────────────────────────── */
@@ -227,7 +243,7 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
         <Typography
           variant="body2"
           sx={{
-            fontSize: 13,
+            fontSize: 12,
             fontWeight: 500,
             fontFamily: "'IBM Plex Sans', sans-serif",
             flex: 1,
@@ -245,7 +261,7 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
                 setLocalViewMode(mode);
               }}
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 px: 0.75,
                 py: 0.15,
                 cursor: "pointer",
@@ -266,7 +282,7 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
             copyText(displayText);
           }}
         >
-          <Iconify icon="solar:copy-linear" width={14} color="text.disabled" />
+          <Iconify icon="solar:copy-linear" width={13} color="text.disabled" />
         </IconButton>
         <Iconify
           icon={
@@ -274,7 +290,7 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
               ? "solar:alt-arrow-up-linear"
               : "solar:alt-arrow-down-linear"
           }
-          width={16}
+          width={14}
           sx={{ color: "text.disabled", ml: 0.25 }}
         />
       </Stack>
@@ -290,14 +306,14 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
             border: "1px solid",
             borderColor: "divider",
             borderRadius: "4px",
-            fontSize: 12,
+            fontSize: 11,
             fontFamily: "'Inter', sans-serif",
             color: "text.primary",
             maxHeight: 300,
             overflow: "auto",
             whiteSpace: "pre-wrap",
             wordBreak: "break-word",
-            lineHeight: "18px",
+            lineHeight: "16px",
           }}
         >
           {effectiveViewMode === "json" ||
@@ -309,8 +325,8 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
                 margin: 0,
                 padding: 0,
                 background: "transparent",
-                fontSize: "12px",
-                lineHeight: "18px",
+                fontSize: "11px",
+                lineHeight: "16px",
                 fontFamily: "'IBM Plex Mono', 'Fira Code', monospace",
               }}
               wrapLongLines
@@ -460,7 +476,7 @@ const JsonPreviewBlock = ({
           <>
             <Iconify
               icon="solar:magnifier-linear"
-              width={14}
+              width={13}
               color="text.disabled"
             />
             <Box
@@ -472,7 +488,7 @@ const JsonPreviewBlock = ({
                 border: "none",
                 outline: "none",
                 flex: 1,
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.primary",
                 bgcolor: "transparent",
                 py: 0.15,
@@ -482,7 +498,7 @@ const JsonPreviewBlock = ({
             {activeSearch && (
               <Typography
                 variant="caption"
-                sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}
+                sx={{ fontSize: 11, color: "text.disabled", flexShrink: 0 }}
               >
                 {matchCount} match{matchCount !== 1 ? "es" : ""}
               </Typography>
@@ -495,7 +511,7 @@ const JsonPreviewBlock = ({
             copyText(jsonString);
           }}
         >
-          <Iconify icon="solar:copy-linear" width={14} color="text.disabled" />
+          <Iconify icon="solar:copy-linear" width={13} color="text.disabled" />
         </IconButton>
       </Stack>
 
@@ -506,7 +522,7 @@ const JsonPreviewBlock = ({
           // inside the Preview pane and traps the wheel there.
           overflowX: "auto",
           p: 1,
-          fontSize: 12,
+          fontSize: 11,
           "& > div": {
             fontFamily: "monospace !important",
             backgroundColor: "transparent !important",
@@ -662,7 +678,7 @@ const LogViewRow = ({
         {/* Expand chevron */}
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={14}
+          width={13}
           sx={{
             color: "text.disabled",
             mr: 0.5,
@@ -699,7 +715,7 @@ const LogViewRow = ({
           >
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: cfg.color,
                 textTransform: "none",
@@ -713,7 +729,7 @@ const LogViewRow = ({
           <Typography
             noWrap
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 500,
               color: hasError ? "error.main" : "text.primary",
               lineHeight: 1.2,
@@ -723,9 +739,10 @@ const LogViewRow = ({
           >
             {name}
           </Typography>
+          <ContentUnavailableChip sides={span?.content_unavailable} compact />
           {childCount > 0 && (
             <Typography
-              sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}
+              sx={{ fontSize: 11, color: "text.disabled", flexShrink: 0 }}
             >
               {childCount} {childCount === 1 ? "item" : "items"}
             </Typography>
@@ -735,7 +752,7 @@ const LogViewRow = ({
         {/* Depth */}
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.disabled",
             width: 40,
             textAlign: "right",
@@ -748,7 +765,7 @@ const LogViewRow = ({
         {/* Start */}
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.disabled",
             fontFamily: "monospace",
             width: 56,
@@ -763,7 +780,7 @@ const LogViewRow = ({
         {/* Duration */}
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             fontWeight: 500,
             width: 56,
@@ -778,7 +795,7 @@ const LogViewRow = ({
         {/* Evals */}
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: evalCount > 0 ? "text.primary" : "text.disabled",
             width: 36,
             textAlign: "right",
@@ -792,7 +809,7 @@ const LogViewRow = ({
         {/* Annotations */}
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: annotationCount > 0 ? "text.primary" : "text.disabled",
             width: 36,
             textAlign: "right",
@@ -858,7 +875,7 @@ const LogViewRow = ({
           ) : (
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.disabled",
                 py: 1,
                 textAlign: "center",
@@ -935,6 +952,8 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
   const handleCopyAll = useCallback(() => {
     const data = filtered.map((item) => {
       const s = item.span;
+      // Mark copied previews so they are never mistaken for full content.
+      const isMarked = knownUnavailableSides(s.content_unavailable).length > 0;
       return {
         name: s.name,
         type: s.observation_type,
@@ -943,6 +962,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         cost: s.cost,
         input: s.input,
         output: s.output,
+        ...(isMarked && { content_unavailable: s.content_unavailable }),
       };
     });
     navigator.clipboard.writeText(JSON.stringify(data, null, 2)).then(() => {
@@ -986,7 +1006,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         >
           <Iconify
             icon="solar:magnifier-linear"
-            width={14}
+            width={13}
             color="text.disabled"
           />
           <Box
@@ -998,7 +1018,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
               border: "none",
               outline: "none",
               flex: 1,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               bgcolor: "transparent",
               py: 0.15,
@@ -1025,7 +1045,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
               sx={{
                 px: 1,
                 py: 0.25,
-                fontSize: 12,
+                fontSize: 11,
                 cursor: "pointer",
                 fontWeight: logViewMode === mode ? 500 : 400,
                 bgcolor:
@@ -1053,7 +1073,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
           >
             <Iconify
               icon="solar:notes-linear"
-              width={14}
+              width={13}
               color="text.primary"
             />
           </IconButton>
@@ -1081,7 +1101,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
                   ? "solar:chevrons-down-up-linear"
                   : "solar:chevrons-up-down-linear"
               }
-              width={14}
+              width={13}
               color="text.primary"
             />
           </IconButton>
@@ -1098,7 +1118,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
               borderColor: "divider",
             }}
           >
-            <Iconify icon="solar:copy-linear" width={14} color="text.primary" />
+            <Iconify icon="solar:copy-linear" width={13} color="text.primary" />
           </IconButton>
         </CustomTooltip>
       </Stack>
@@ -1119,7 +1139,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         <Typography
           sx={{
             flex: 1,
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.disabled",
             textTransform: "none",
@@ -1130,7 +1150,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.disabled",
             textTransform: "none",
@@ -1143,7 +1163,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.disabled",
             textTransform: "none",
@@ -1157,7 +1177,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.disabled",
             textTransform: "none",
@@ -1171,7 +1191,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.disabled",
             textTransform: "none",
@@ -1185,7 +1205,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.disabled",
             textTransform: "none",
@@ -1203,7 +1223,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
       <Box sx={{ flex: 1, overflow: "auto" }}>
         {filtered.length === 0 ? (
           <Box sx={{ p: 3, textAlign: "center" }}>
-            <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+            <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
               {q ? `No observations match "${q}"` : "No observations"}
             </Typography>
           </Box>
@@ -1274,7 +1294,7 @@ const InlineTagsRow = ({
     >
       <Iconify
         icon="solar:tag-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.disabled" }}
       />
 
@@ -1325,7 +1345,7 @@ const InlineTagsRow = ({
           <Button
             size="small"
             variant="text"
-            startIcon={<Iconify icon="solar:add-linear" width={12} />}
+            startIcon={<Iconify icon="solar:add-linear" width={11} />}
             onClick={() => setIsAdding(true)}
           >
             tag
@@ -1396,18 +1416,18 @@ const EvalCard = ({ ev, spanLabel }) => {
             icon={
               isPassing ? "solar:check-circle-bold" : "solar:close-circle-bold"
             }
-            width={14}
+            width={13}
             sx={{
               color: isPassing ? "success.dark" : "error.main",
               flexShrink: 0,
             }}
           />
           <Box sx={{ minWidth: 0 }}>
-            <Typography noWrap sx={{ fontSize: 12, fontWeight: 500 }}>
+            <Typography noWrap sx={{ fontSize: 11, fontWeight: 500 }}>
               {evalName}
             </Typography>
             {spanLabel && (
-              <Typography noWrap sx={{ fontSize: 12, color: "text.disabled" }}>
+              <Typography noWrap sx={{ fontSize: 11, color: "text.disabled" }}>
                 on {spanLabel}
               </Typography>
             )}
@@ -1423,7 +1443,7 @@ const EvalCard = ({ ev, spanLabel }) => {
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: isPassing ? "success.dark" : "error.main",
             }}
@@ -1437,7 +1457,7 @@ const EvalCard = ({ ev, spanLabel }) => {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={14}
+              width={13}
               color="text.disabled"
             />
           )}
@@ -1457,7 +1477,7 @@ const EvalCard = ({ ev, spanLabel }) => {
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
               lineHeight: 1.5,
               whiteSpace: "pre-wrap",
@@ -1491,7 +1511,7 @@ const AnnotationsTabContent = ({ spanId, traceId, projectId, onAction }) => (
             <Button
               size="small"
               variant="outlined"
-              startIcon={<Iconify icon="solar:add-linear" width={14} />}
+              startIcon={<Iconify icon="solar:add-linear" width={13} />}
               onClick={(e) => onAction("annotate", e.currentTarget)}
               sx={{
                 borderColor: "divider",
@@ -1576,17 +1596,17 @@ const EventCard = ({ event }) => {
         >
           <Iconify
             icon="solar:danger-circle-linear"
-            width={20}
+            width={18}
             sx={{ color: "error.main" }}
           />
           <Typography
-            sx={{ fontSize: 13, fontWeight: 600, color: "error.main", flex: 1 }}
+            sx={{ fontSize: 12, fontWeight: 600, color: "error.main", flex: 1 }}
           >
             {exType || "Exception"}
           </Typography>
           {formattedTime && (
             <Typography
-              sx={{ fontSize: 12, color: "error.main", opacity: 0.7 }}
+              sx={{ fontSize: 11, color: "error.main", opacity: 0.7 }}
             >
               {formattedTime}
             </Typography>
@@ -1604,7 +1624,7 @@ const EventCard = ({ event }) => {
             }}
           >
             <Typography
-              sx={{ fontSize: 13, color: "text.primary", lineHeight: 1.5 }}
+              sx={{ fontSize: 12, color: "text.primary", lineHeight: 1.5 }}
             >
               {exMessage}
             </Typography>
@@ -1634,11 +1654,11 @@ const EventCard = ({ event }) => {
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={16}
+                width={14}
                 sx={{ color: "error.main" }}
               />
               <Typography
-                sx={{ fontSize: 12, fontWeight: 500, color: "error.main" }}
+                sx={{ fontSize: 11, fontWeight: 500, color: "error.main" }}
               >
                 Stack Trace
               </Typography>
@@ -1659,7 +1679,7 @@ const EventCard = ({ event }) => {
                         ? theme.palette.text.primary
                         : theme.palette.grey[300],
                     borderRadius: "6px",
-                    fontSize: 12,
+                    fontSize: 11,
                     fontFamily: "'IBM Plex Mono', monospace",
                     lineHeight: 1.6,
                     whiteSpace: "pre-wrap",
@@ -1701,16 +1721,16 @@ const EventCard = ({ event }) => {
       >
         <Iconify
           icon="solar:bell-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.disabled" }}
         />
         <Typography
-          sx={{ fontSize: 13, fontWeight: 600, color: "text.primary", flex: 1 }}
+          sx={{ fontSize: 12, fontWeight: 600, color: "text.primary", flex: 1 }}
         >
           {event?.name || "Event"}
         </Typography>
         {formattedTime && (
-          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+          <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
             {formattedTime}
           </Typography>
         )}
@@ -1721,7 +1741,7 @@ const EventCard = ({ event }) => {
             <Box key={k} sx={{ display: "flex", gap: 1, py: 0.25 }}>
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 500,
                   color: "text.secondary",
                   minWidth: 120,
@@ -1732,7 +1752,7 @@ const EventCard = ({ event }) => {
               </Typography>
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.primary",
                   wordBreak: "break-word",
                 }}
@@ -1868,7 +1888,7 @@ export function SkillSpanSection({ span, projectId, beforeFirstLoad }) {
                   aria-label={SKILL_CARD.copyDigest}
                   onClick={copyDigest}
                 >
-                  <Iconify icon="solar:copy-linear" width={12} />
+                  <Iconify icon="solar:copy-linear" width={11} />
                 </IconButton>
               </Stack>
             </SkillCardRow>
@@ -2001,6 +2021,8 @@ SkillSpanSection.propTypes = {
 
 const SpanDetailPane = ({
   entry,
+  conversationTree,
+  callRecording = false,
   allSpans,
   traceStartTime,
   isRootSpan,
@@ -2118,6 +2140,27 @@ const SpanDetailPane = ({
     return all.filter(Boolean);
   }, [span, resolvedUsage]);
 
+  // Ties each tab to the panel it controls, unique per mounted pane.
+  const tabId = useId();
+  // Bumps whenever the media context changes, so the attachments below are
+  // read afresh rather than reused across contexts.
+  const mediaGeneration = useSyncExternalStore(
+    subscribeMediaContext,
+    mediaContextGeneration,
+  );
+  // Inline trace media (span clips) only in an open, writable trace drawer
+  // that passed its span tree, for a project UUID, outside a shared link,
+  // and with a media context captured.
+  const traceMedia = Boolean(
+    conversationTree &&
+      drawerOpen &&
+      !readOnly &&
+      uuid.safeParse(projectId).success &&
+      !window.location.pathname.startsWith("/shared/") &&
+      captureMediaContext(),
+  );
+  // A new key for each span and media context resets the provider's state.
+  const selectionKey = `${mediaGeneration}/${projectId}/${span.trace}/${span.id}`;
   const hasLogView = allSpans?.length > 0;
   const TAB_CONFIG = useMemo(() => {
     const tabs = [
@@ -2182,7 +2225,7 @@ const SpanDetailPane = ({
                 noWrap
                 title={span.name || "unnamed"}
                 sx={{
-                  fontSize: 13,
+                  fontSize: 12,
                   fontWeight: 500,
                   fontFamily: "'IBM Plex Sans', sans-serif",
                   minWidth: 0,
@@ -2198,7 +2241,7 @@ const SpanDetailPane = ({
               >
                 <Iconify
                   icon="solar:copy-linear"
-                  width={12}
+                  width={11}
                   color="text.disabled"
                 />
               </IconButton>
@@ -2216,7 +2259,7 @@ const SpanDetailPane = ({
                 sx={{
                   fontFamily: "monospace",
                   color: "text.secondary",
-                  fontSize: 12,
+                  fontSize: 11,
                   minWidth: 0,
                 }}
               >
@@ -2230,7 +2273,7 @@ const SpanDetailPane = ({
               >
                 <Iconify
                   icon="solar:copy-linear"
-                  width={12}
+                  width={11}
                   color="text.disabled"
                 />
               </IconButton>
@@ -2263,7 +2306,7 @@ const SpanDetailPane = ({
                   size="small"
                   variant="outlined"
                   endIcon={
-                    <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                    <Iconify icon="solar:alt-arrow-down-linear" width={13} />
                   }
                   onClick={(e) => onAction("_open", e.currentTarget)}
                   sx={{
@@ -2285,6 +2328,7 @@ const SpanDetailPane = ({
           {chips.map((c) => (
             <MetricChip key={c.label} label={c.label} value={c.value} />
           ))}
+          <ContentUnavailableChip sides={span?.content_unavailable} />
         </Stack>
 
         {/* Tags — span-level, inline add/remove */}
@@ -2324,8 +2368,10 @@ const SpanDetailPane = ({
         {TAB_CONFIG.map((t) => (
           <Tab
             key={t.key}
+            id={`${tabId}-${t.key}`}
+            aria-controls={`${tabId}-panel`}
             value={t.key}
-            icon={<Iconify icon={t.icon} width={14} />}
+            icon={<Iconify icon={t.icon} width={13} />}
             iconPosition="start"
             label={t.label}
           />
@@ -2334,6 +2380,9 @@ const SpanDetailPane = ({
 
       {/* ── Tab Content ────────────────────────────── */}
       <Box
+        role="tabpanel"
+        id={`${tabId}-panel`}
+        aria-labelledby={`${tabId}-${activeTab}`}
         sx={{
           flex: 1,
           overflow: "auto",
@@ -2385,7 +2434,7 @@ const SpanDetailPane = ({
               >
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={14}
+                  width={13}
                   color="text.disabled"
                 />
                 <Box
@@ -2404,7 +2453,7 @@ const SpanDetailPane = ({
                     border: "none",
                     outline: "none",
                     flex: 1,
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.primary",
                     bgcolor: "transparent",
                     "&::placeholder": { color: "text.disabled" },
@@ -2420,7 +2469,7 @@ const SpanDetailPane = ({
                     <Typography
                       variant="caption"
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         color: matchCount ? "text.secondary" : "text.disabled",
                         minWidth: 42,
                         textAlign: "right",
@@ -2437,7 +2486,7 @@ const SpanDetailPane = ({
                       onClick={prev}
                       aria-label="Previous match"
                     >
-                      <Iconify icon="solar:alt-arrow-up-linear" width={14} />
+                      <Iconify icon="solar:alt-arrow-up-linear" width={13} />
                     </IconButton>
                     <IconButton
                       size="small"
@@ -2445,7 +2494,7 @@ const SpanDetailPane = ({
                       onClick={next}
                       aria-label="Next match"
                     >
-                      <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                      <Iconify icon="solar:alt-arrow-down-linear" width={13} />
                     </IconButton>
                   </Stack>
                 )}
@@ -2470,21 +2519,46 @@ const SpanDetailPane = ({
                   : null
               }
             />
-            <Box ref={previewContentRef}>
-              <SmartPreview
-                span={span}
-                input={input}
-                output={output}
-                attributes={attributes}
-                viewMode={viewMode}
-                searchQuery={deferredSearchQuery}
-                ContentCard={ContentCard}
-                AttributesCard={AttributesCard}
-                JsonPreviewBlock={JsonPreviewBlock}
-                drawerOpen={drawerOpen}
-                displayUsage={resolvedUsage}
-              />
-            </Box>
+            {/* Reads only the authorized attachment projection, which is
+                absent while the feature is off, so existing traces render
+                as before. Chat messages show their own images; whatever is
+                left is listed after the preview. */}
+            <SpanAttachmentsProvider
+              projectId={projectId}
+              span={span}
+              key={selectionKey}
+              traceMedia={traceMedia}
+              callRecording={callRecording}
+              enabled={
+                !readOnly && drawerOpen && (!conversationTree || traceMedia)
+              }
+            >
+              <Box ref={previewContentRef}>
+                <SmartPreview
+                  span={span}
+                  input={input}
+                  output={output}
+                  attributes={attributes}
+                  viewMode={viewMode}
+                  searchQuery={deferredSearchQuery}
+                  ContentCard={ContentCard}
+                  AttributesCard={AttributesCard}
+                  JsonPreviewBlock={JsonPreviewBlock}
+                  drawerOpen={drawerOpen}
+                  displayUsage={resolvedUsage}
+                />
+                {!readOnly && (
+                  <SpanAttachments
+                    projectId={projectId}
+                    span={span}
+                    allSpans={allSpans}
+                    isRootSpan={isRootSpan}
+                    traceStartTime={traceStartTime}
+                    onSelectSpan={onSelectSpan}
+                  />
+                )}
+              </Box>
+            </SpanAttachmentsProvider>
           </Box>
         )}
 
@@ -2582,10 +2656,10 @@ const SpanDetailPane = ({
               <Box sx={{ textAlign: "center", py: 4, color: "text.secondary" }}>
                 <Iconify
                   icon="solar:bolt-linear"
-                  width={32}
+                  width={29}
                   sx={{ mb: 1, opacity: 0.4 }}
                 />
-                <Typography variant="body2" fontSize={12}>
+                <Typography variant="body2" fontSize={11}>
                   No events recorded
                 </Typography>
               </Box>
@@ -2621,13 +2695,55 @@ const AttrValueCell = ({
   onToggle,
   searchQuery: _sq,
   path,
+  // The full attribute path from the top-level key down to this value.
+  parts = [path],
   spanId,
   traceId,
   audioCache,
 }) => {
+  const clips = useSpanClips();
+  const matches = clips?.paths.get(JSON.stringify(parts));
+  const carrier = parts.length === 1 && parts[0] === "fi.attachment.refs";
+  // The reference carrier as stored text: show the text, then its decoded
+  // references as a list whose entries can hold their placed clips.
+  if (carrier && clips?.refs && typeof value === "string")
+    return (
+      <>
+        <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>
+          {value}
+        </Typography>
+        <AttrValueCell
+          value={clips.refs}
+          expanded={expanded}
+          onToggle={onToggle}
+          path={path}
+          parts={parts}
+        />
+      </>
+    );
+  // A value that names an attachment is plain text, never a media element;
+  // clips placed at this path play beside it.
+  if (
+    matches ||
+    (reservedClipValue(parts, value) && !(carrier && Array.isArray(value)))
+  )
+    return (
+      <Box sx={{ overflowWrap: "anywhere" }}>
+        <Typography variant="caption">
+          {typeof value === "string" ? value : JSON.stringify(value)}
+        </Typography>
+        {matches?.map((item) => (
+          <ClipControl
+            key={item.reference.occurrence_id}
+            label={parts.join(".")}
+            item={item}
+          />
+        ))}
+      </Box>
+    );
   if (value === null || value === undefined) {
     return (
-      <Typography variant="caption" color="text.disabled" sx={{ fontSize: 12 }}>
+      <Typography variant="caption" color="text.disabled" sx={{ fontSize: 11 }}>
         null
       </Typography>
     );
@@ -2661,7 +2777,7 @@ const AttrValueCell = ({
         <Typography
           variant="caption"
           color="text.disabled"
-          sx={{ fontSize: 12 }}
+          sx={{ fontSize: 11 }}
         >
           empty {isArr ? "array" : "object"}
         </Typography>
@@ -2670,11 +2786,21 @@ const AttrValueCell = ({
     return (
       <Box>
         <Box
-          onClick={onToggle}
+          component="button"
+          type="button"
+          aria-expanded={!!expanded}
+          onClick={(e) => {
+            // The row around it toggles too; handle the click once.
+            e.stopPropagation();
+            onToggle();
+          }}
           sx={{
             display: "flex",
             alignItems: "center",
             gap: 0.5,
+            bgcolor: "transparent",
+            border: 0,
+            p: 0,
             cursor: "pointer",
             "&:hover": { opacity: 0.7 },
           }}
@@ -2685,13 +2811,13 @@ const AttrValueCell = ({
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={12}
+            width={11}
             sx={{ color: "text.disabled" }}
           />
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ fontSize: 12 }}
+            sx={{ fontSize: 11 }}
           >
             {count} items
           </Typography>
@@ -2713,6 +2839,7 @@ const AttrValueCell = ({
               <AttrNestedRow
                 key={k}
                 path={k}
+                parts={[...parts, k]}
                 value={v}
                 spanId={spanId}
                 traceId={traceId}
@@ -2734,7 +2861,7 @@ const AttrValueCell = ({
     <Typography
       variant="caption"
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         color: typeof value === "string" ? "syntax.string" : "text.primary",
         wordBreak: "break-all",
       }}
@@ -2745,6 +2872,7 @@ const AttrValueCell = ({
 };
 
 AttrValueCell.propTypes = {
+  parts: PropTypes.array,
   value: PropTypes.any,
   expanded: PropTypes.bool,
   onToggle: PropTypes.func,
@@ -2757,7 +2885,7 @@ AttrValueCell.propTypes = {
 
 /* ── AttrNestedRow — recursive nested row ── */
 
-const AttrNestedRow = ({ path, value, spanId, traceId, audioCache }) => {
+const AttrNestedRow = ({ path, parts, value, spanId, traceId, audioCache }) => {
   const [open, setOpen] = useState(false);
   const isComplex = value !== null && typeof value === "object";
 
@@ -2785,7 +2913,7 @@ const AttrNestedRow = ({ path, value, spanId, traceId, audioCache }) => {
           variant="caption"
           fontWeight={500}
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             minWidth: 60,
             flexShrink: 0,
             color: "text.secondary",
@@ -2799,6 +2927,7 @@ const AttrNestedRow = ({ path, value, spanId, traceId, audioCache }) => {
             expanded={open}
             onToggle={() => setOpen(!open)}
             path={path}
+            parts={parts}
             spanId={spanId}
             traceId={traceId}
             audioCache={audioCache}
@@ -2810,6 +2939,7 @@ const AttrNestedRow = ({ path, value, spanId, traceId, audioCache }) => {
 };
 
 AttrNestedRow.propTypes = {
+  parts: PropTypes.array,
   path: PropTypes.string,
   value: PropTypes.any,
   spanId: PropTypes.string,
@@ -2869,6 +2999,8 @@ const AttributesCard = ({
     return attributes;
   }, [attributes]);
 
+  // Span clips placed by the attachments provider, when one is above.
+  const clips = useSpanClips();
   const allEntries = Object.entries(parsed);
 
   // Filter by search. When inline search is hidden the parent owns the
@@ -2912,7 +3044,7 @@ const AttributesCard = ({
             <Typography
               variant="body2"
               sx={{
-                fontSize: 13,
+                fontSize: 12,
                 fontWeight: 500,
                 fontFamily: "'IBM Plex Sans', sans-serif",
                 flex: 1,
@@ -2929,22 +3061,33 @@ const AttributesCard = ({
             >
               <Iconify
                 icon="solar:copy-linear"
-                width={14}
+                width={13}
                 color="text.disabled"
               />
             </IconButton>
-            <Iconify
-              icon={
-                expanded
-                  ? "solar:alt-arrow-up-linear"
-                  : "solar:alt-arrow-down-linear"
-              }
-              width={16}
-              sx={{ color: "text.disabled", ml: 0.25 }}
-            />
+            <IconButton
+              size="small"
+              aria-label="Toggle attributes"
+              aria-expanded={expanded}
+              onClick={(e) => {
+                // The header row toggles too; handle the click once.
+                e.stopPropagation();
+                setExpanded((x) => !x);
+              }}
+            >
+              <Iconify
+                icon={
+                  expanded
+                    ? "solar:alt-arrow-up-linear"
+                    : "solar:alt-arrow-down-linear"
+                }
+                width={14}
+              />
+            </IconButton>
           </Stack>
 
-          <Collapse in={expanded}>
+          {/* Collapsing unmounts the rows at once, inline players included. */}
+          <Collapse in={expanded} unmountOnExit timeout={0}>
             {/* Search within attributes — hidden when parent owns the query */}
             {!hideInlineSearch && (
               <Box sx={{ px: 1.5, pb: 0.75 }}>
@@ -2963,7 +3106,7 @@ const AttributesCard = ({
                 >
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={12}
+                    width={11}
                     color="text.disabled"
                   />
                   <Box
@@ -2975,7 +3118,7 @@ const AttributesCard = ({
                       border: "none",
                       outline: "none",
                       flex: 1,
-                      fontSize: 12,
+                      fontSize: 11,
                       color: "text.primary",
                       bgcolor: "transparent",
                       py: 0.15,
@@ -3012,7 +3155,7 @@ const AttributesCard = ({
                   variant="caption"
                   sx={{
                     fontWeight: 600,
-                    fontSize: 12,
+                    fontSize: 11,
                     width: "40%",
                     flexShrink: 0,
                   }}
@@ -3021,7 +3164,7 @@ const AttributesCard = ({
                 </Typography>
                 <Typography
                   variant="caption"
-                  sx={{ fontWeight: 600, fontSize: 12, flex: 1 }}
+                  sx={{ fontWeight: 600, fontSize: 11, flex: 1 }}
                 >
                   Value
                 </Typography>
@@ -3029,7 +3172,25 @@ const AttributesCard = ({
 
               {/* Rows */}
               <Box sx={{ maxHeight: 350, overflowY: "auto" }}>
-                {filteredEntries.length === 0 ? (
+                {/* Turn recordings no attribute names: one row each. */}
+                {(!query || "turn audio".includes(query)) &&
+                  clips?.fallback.map((item, i) => (
+                    <Stack
+                      key={item.reference.occurrence_id}
+                      direction="row"
+                      sx={{ px: 1.5, py: 0.5 }}
+                    >
+                      <Typography variant="caption" sx={{ width: "40%" }}>
+                        Turn audio
+                      </Typography>
+                      <ClipControl item={item} label={`Turn audio ${i + 1}`} />
+                    </Stack>
+                  ))}
+                {filteredEntries.length === 0 &&
+                !(
+                  clips?.fallback.length &&
+                  (!query || "turn audio".includes(query))
+                ) ? (
                   <Typography
                     variant="caption"
                     color="text.disabled"
@@ -3074,7 +3235,7 @@ const AttributesCard = ({
                             width: "40%",
                             flexShrink: 0,
                             pt: 0.15,
-                            fontSize: 12,
+                            fontSize: 11,
                             color: "text.secondary",
                           }}
                         >
@@ -3089,7 +3250,7 @@ const AttributesCard = ({
                             <Typography
                               variant="caption"
                               color="text.disabled"
-                              sx={{ fontSize: 12 }}
+                              sx={{ fontSize: 11 }}
                             >
                               {isObj || isArr
                                 ? `empty ${isArr ? "array" : "object"}`
@@ -3131,6 +3292,11 @@ AttributesCard.propTypes = {
 };
 
 SpanDetailPane.propTypes = {
+  // The trace's whole span tree; set only by the trace drawer.
+  conversationTree: PropTypes.array,
+  // The trace is a call recorded as an attachment, which the Conversation
+  // view plays; the span's own attachment list leaves it out.
+  callRecording: PropTypes.bool,
   entry: PropTypes.shape({
     observation_span: PropTypes.object,
     observationSpan: PropTypes.object,

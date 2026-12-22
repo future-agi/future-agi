@@ -1,44 +1,32 @@
 """
-Production-grade sandboxed code execution.
+Fail-closed client for the dedicated `code-executor` service.
 
-Multi-layer defense for executing untrusted user code:
-
-Layer 1: RestrictedPython v8+ (AST-level restrictions for Python)
-Layer 2: Subprocess isolation — code runs in a forked child process
-Layer 3: OS-level limits — rlimits for CPU, memory, file size, processes
-Layer 4: Minimal environment — no env vars, restricted PATH, no network indicators
-Layer 5: Timeout enforcement — hard kill after deadline
-
-For JavaScript: subprocess with Node.js --experimental-permission flag
-(blocks fs, network, child_process at V8 engine level)
-
-Architecture:
-  Parent (API server) → fork subprocess → apply rlimits → exec sandbox → return JSON result
-
-The sandboxed process communicates results via stdout JSON.
-If it crashes, times out, or produces invalid output, the parent returns an error.
+Python and JavaScript evaluation code is sent over HTTP (with bearer auth
+`CODE_EXECUTOR_API_TOKEN`) to `CODE_EXECUTOR_URL`, where each run executes in its
+own non-privileged nsjail jail. When `code-executor` is unreachable, refuses
+authentication, or cannot start a jail, execution fails closed with an explicit
+setup error and never falls back to running untrusted code inside backend or
+worker processes.
 """
 
 import errno
-import functools
 import http.client
 import json
 import os
+import re
 import signal
 import socket
-import subprocess
-import sys
-import tempfile
 import textwrap
-import time
+import urllib.error
+import urllib.request
 from typing import Any
 
 import structlog
-import urllib.error
-import urllib.request
-from django.conf import settings
 
-from tfc.ee_loader import is_cloud_env
+from agentic_eval.core_evals.fi_utils.custom_code_pause import (
+    PAUSED_MESSAGE,
+)
+from agentic_eval.core_evals.fi_utils.exceptions import validated_network_failure
 
 logger = structlog.get_logger(__name__)
 
@@ -46,6 +34,8 @@ logger = structlog.get_logger(__name__)
 CODE_EXECUTOR_URL = os.environ.get("CODE_EXECUTOR_URL", "http://code-executor:8060")
 # The executor runs nothing without this bearer token (code-executor/server.py).
 CODE_EXECUTOR_TOKEN_ENV = "CODE_EXECUTOR_API_TOKEN"
+CODE_EXECUTOR_API_TOKEN_ENV = CODE_EXECUTOR_TOKEN_ENV
+
 
 # Connection errors that mean the executor was never reached.
 _UNREACHABLE_ERRNOS = frozenset(
@@ -53,18 +43,59 @@ _UNREACHABLE_ERRNOS = frozenset(
 )
 
 # Setup errors: this install cannot run the eval at all, and the message says
-# so. They are returned with "setup_error": True, but custom_code_eval shows
-# only these exact texts to users: the executor returns an eval script's own
-# result as is, so the script could set that flag on any text.
+# so. Most are returned with "setup_error": True, but custom_code_eval goes by
+# these exact texts only: the executor returns an eval script's own result as
+# is, so the script could set that flag on any text.
 EXECUTOR_UNAVAILABLE_MESSAGE = (
     "Code executor unavailable: the code-executor service could not be reached"
 )
 # code-executor/server.py's NO_NODE_MESSAGE, word for word
 # (tests/test_default_install_packaging.py compares the two).
 EXECUTOR_NO_NODE_MESSAGE = (
-    "JavaScript evals need Node.js, which this sandbox does not have. In "
-    "Standalone, set COMPOSE_PROFILES=sandbox in .env and run "
-    "docker compose up -d: the nsjail sandbox it adds runs them."
+    "JavaScript evals need Node.js, which this sandbox does not have. The "
+    "code-executor service runs JavaScript as well as Python: point "
+    "CODE_EXECUTOR_URL at it (in Standalone, remove CODE_EXECUTOR_URL from "
+    ".env so the app uses code-executor, then run docker compose up -d)."
+)
+# code-executor/server.py's SANDBOX_UNAVAILABLE_MESSAGE, word for word
+# (model_hub/tests/test_code_eval_setup_error.py compares the two): nsjail
+# cannot build a run's jail on this host, so no code eval runs there.
+EXECUTOR_SANDBOX_UNAVAILABLE_MESSAGE = (
+    "The code sandbox could not start a run on this host: nsjail could not "
+    "create the run's isolated environment (its Linux namespaces). See "
+    "INSTALLATION.md, Code evals and the sandbox."
+)
+# code-executor/server.py's REMAP_CAUSE and RESTRICT_CAUSE, word for word (the
+# same test compares them): the host setting that stops the jail, when the
+# executor can see it. Docker's userns-remap, or the restriction of
+# unprivileged user namespaces without the fa-code-executor AppArmor profile.
+EXECUTOR_SANDBOX_REMAP_CAUSE = (
+    "Docker on this host runs with userns-remap, which puts every container "
+    "inside a remapped user namespace, and code evaluations do not run there."
+)
+EXECUTOR_SANDBOX_RESTRICT_CAUSE = (
+    "This host restricts unprivileged user namespaces "
+    "(kernel.apparmor_restrict_unprivileged_userns=1, the default on Ubuntu "
+    "23.10 and later): load the fa-code-executor AppArmor profile on the Docker "
+    "host and set CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor."
+)
+
+
+def _executor_sandbox_sentence(cause: str) -> str:
+    """The sentence as code-executor/server.py's _sandbox_unavailable() builds
+    it with the host cause it can see."""
+    return (
+        "The code sandbox could not start a run on this host: nsjail could not "
+        f"create the run's isolated environment (its Linux namespaces). {cause} "
+        "See INSTALLATION.md, Code evals and the sandbox."
+    )
+
+
+EXECUTOR_SANDBOX_REMAP_MESSAGE = _executor_sandbox_sentence(
+    EXECUTOR_SANDBOX_REMAP_CAUSE
+)
+EXECUTOR_SANDBOX_RESTRICT_MESSAGE = _executor_sandbox_sentence(
+    EXECUTOR_SANDBOX_RESTRICT_CAUSE
 )
 # The local JavaScript runner's (CODE_EXECUTOR_LOCAL_FALLBACK) without Node.js.
 LOCAL_NO_NODE_MESSAGE = "Node.js is not available for JavaScript execution"
@@ -81,15 +112,110 @@ EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE = (
     "backend, the workers and code-executor (./bin/install writes one), then "
     "restart them."
 )
+
+# Shared constants expected by code_sandbox_cause.py
+EXECUTOR_TOKEN_UNSET_CODE = "API_TOKEN_UNSET"
+EXECUTOR_TOKEN_UNSET_MESSAGE = EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE
+EXECUTOR_TOKEN_REFUSED = EXECUTOR_TOKEN_INVALID_MESSAGE
+EXECUTOR_TOKEN_SHORT_MESSAGE = (
+    "This app's CODE_EXECUTOR_API_TOKEN is under 32 characters, so code evals are "
+    "not sent to the code executor. Set the code-executor service's token, at least "
+    "32 characters, on every backend service. See INSTALLATION.md, Code evals and "
+    "the sandbox."
+)
+
 SETUP_ERROR_MESSAGES = frozenset(
     {
         EXECUTOR_UNAVAILABLE_MESSAGE,
         EXECUTOR_NO_NODE_MESSAGE,
+        EXECUTOR_SANDBOX_UNAVAILABLE_MESSAGE,
+        EXECUTOR_SANDBOX_REMAP_MESSAGE,
+        EXECUTOR_SANDBOX_RESTRICT_MESSAGE,
         LOCAL_NO_NODE_MESSAGE,
+        PAUSED_MESSAGE,
         EXECUTOR_TOKEN_INVALID_MESSAGE,
         EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE,
+        EXECUTOR_TOKEN_SHORT_MESSAGE,
     }
 )
+
+# ---------------------------------------------------------------------------
+# Sandbox policy refusals
+# ---------------------------------------------------------------------------
+SANDBOX_POLICY_FILE_WRITE = "file_write"
+SANDBOX_POLICY_FILE_ACCESS = "file_access"
+SANDBOX_POLICY_NETWORK = "network"
+_CODE_ERROR_PREFIXES = ("Runtime error: ", "Compilation error: ")
+_POLICY_DETAIL_CHARS = 2000
+_NETWORK_REFUSAL = re.compile(
+    r"Temporary failure in name resolution"
+    r"|Name or service not known"
+    r"|Non-recoverable failure in name resolution"
+    r"|Network is unreachable"
+    r"|\[Errno \d+\] (?:Connection refused|No route to host|Connect call failed)"
+    r"|Tunnel connection failed: \d{3}"
+    r"|Unable to connect to proxy"
+    r"|(?:urlopen error|Failed to establish a new connection)[^\n]*?"
+    r"(?:Operation not permitted|Permission denied)"
+    r"|\bgetaddrinfo (?:EAI_AGAIN|EAI_FAIL|EAI_NONAME|ENOTFOUND)\b"
+    r"|\bconnect (?:ENETUNREACH|ECONNREFUSED|EHOSTUNREACH|EACCES|EPERM)\b"
+)
+_FILE_WRITE_REFUSAL = re.compile(r"Read-only file system|\bEROFS\b")
+_FILE_ACCESS_REFUSAL = re.compile(
+    r"(?:Permission denied|Operation not permitted): '"
+    r"|\bE(?:ACCES|PERM): [^,\n]*, \w+ '"
+)
+
+SANDBOX_POLICY_KEY = "sandbox_policy"
+NETWORK_FAILURE_KEY = "network_failure"
+_SANDBOX_POLICY_KINDS = frozenset(
+    {SANDBOX_POLICY_FILE_WRITE, SANDBOX_POLICY_FILE_ACCESS, SANDBOX_POLICY_NETWORK}
+)
+
+
+def _typed_policy_refusal(result: dict) -> dict:
+    """``result``, an executor answer, with SANDBOX_POLICY_KEY set by this client."""
+    result.pop(SANDBOX_POLICY_KEY, None)
+    claimed = result.pop(NETWORK_FAILURE_KEY, None)
+    if result.get("status") == "error":
+        result[SANDBOX_POLICY_KEY] = _policy_refusal_in_error(result)
+        if result[SANDBOX_POLICY_KEY] == SANDBOX_POLICY_NETWORK:
+            failure = validated_network_failure(claimed)
+            if failure is not None:
+                result[NETWORK_FAILURE_KEY] = failure
+    return result
+
+
+def sandbox_network_failure(result: object) -> dict | None:
+    """The runner's classification of a network failure on an executor answer, or None."""
+    if not isinstance(result, dict):
+        return None
+    return validated_network_failure(result.get(NETWORK_FAILURE_KEY))
+
+
+def sandbox_policy_refusal(result: object) -> str | None:
+    """What the code sandbox refused, from an executor result."""
+    if not isinstance(result, dict) or result.get("status") != "error":
+        return None
+    if SANDBOX_POLICY_KEY in result:
+        kind = result[SANDBOX_POLICY_KEY]
+        return kind if kind in _SANDBOX_POLICY_KINDS else None
+    return _policy_refusal_in_error(result)
+
+
+def _policy_refusal_in_error(result: dict) -> str | None:
+    data = result.get("data")
+    if not isinstance(data, str) or not data.startswith(_CODE_ERROR_PREFIXES):
+        return None
+    detail = data[:_POLICY_DETAIL_CHARS]
+    if _NETWORK_REFUSAL.search(detail):
+        return SANDBOX_POLICY_NETWORK
+    if _FILE_WRITE_REFUSAL.search(detail):
+        return SANDBOX_POLICY_FILE_WRITE
+    if _FILE_ACCESS_REFUSAL.search(detail):
+        return SANDBOX_POLICY_FILE_ACCESS
+    return None
+
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -105,6 +231,14 @@ MAX_EXECUTOR_RESPONSE_BYTES = 2 * MAX_OUTPUT_BYTES  # result plus JSON envelope
 # Supervisor-owned fault category contract (mirrored in code-executor/server.py).
 FAULT_CATEGORY_HEADER = "X-Code-Executor-Fault-Category"
 FAULT_LANGUAGE_HEADER = "X-Code-Executor-Language"
+# The executor sets this header itself (never from child output) when a Python
+# run returned the user function's own value; see execute_sandboxed_python.
+RESULT_MODE_HEADER = "X-Code-Executor-Result-Mode"
+RESULT_MODE_RAW = "raw"
+EXECUTOR_NO_RAW_RESULT_MESSAGE = (
+    "Code executor does not support raw results. Deploy the code-executor "
+    "service from the same release as the backend."
+)
 FAULT_CATEGORY_NONE = "none"
 FAULT_CATEGORY_SCRIPT = "script"
 FAULT_CATEGORY_WRAPPER = "wrapper"
@@ -1902,7 +2036,12 @@ def _token_refusal(language: str, error: urllib.error.HTTPError) -> dict | None:
 
 
 def _call_executor_service(
-    code: str, input_data: dict, language: str, timeout: int
+    code: str,
+    input_data: dict,
+    language: str,
+    timeout: int,
+    *,
+    raw_result: bool = False,
 ) -> dict | None:
     """Call the nsjail code-executor service via HTTP.
 
@@ -1911,6 +2050,10 @@ def _call_executor_service(
     CODE_EXECUTOR_URL). Any answer from it, including an HTTP error, a timeout
     or an unusable body, is returned as a result. Sends CODE_EXECUTOR_API_TOKEN
     as a bearer token; a refusal over it comes back as a setup error.
+
+    With raw_result, asks for the user function's own value and accepts a
+    success only when the executor confirms that mode in its response header;
+    an executor that does not would return an eval score instead.
     """
     if not CODE_EXECUTOR_URL.strip():
         # Not deployed (the Helm chart with codeExecutor.enabled=false): the
@@ -1922,21 +2065,22 @@ def _call_executor_service(
         )
         return None
     header_category: str | None = None
+    result_mode: str | None = None
     actual_language = language
     try:
         # default=str so non-JSON-native types coming through trace/span column
         # mapping (Decimal from clickhouse-driver, datetime, UUID) serialize
         # cleanly. The eval body still gets a string for those keys, which
         # matches what `str(kwargs.get(...))` already expects in every system eval.
-        payload = json.dumps(
-            {
-                "code": code,
-                "input_data": input_data,
-                "language": language,
-                "timeout": timeout,
-            },
-            default=str,
-        ).encode()
+        request_body = {
+            "code": code,
+            "input_data": input_data,
+            "language": language,
+            "timeout": timeout,
+        }
+        if raw_result:
+            request_body["raw_result"] = True
+        payload = json.dumps(request_body, default=str).encode()
 
         headers = {"Content-Type": "application/json"}
         token = _executor_token()
@@ -1956,6 +2100,7 @@ def _call_executor_service(
             raw_lang = _header_value(resp, FAULT_LANGUAGE_HEADER)
             if raw_lang in ("python", "javascript"):
                 actual_language = raw_lang
+            result_mode = _header_value(resp, RESULT_MODE_HEADER)
     except urllib.error.HTTPError as e:
         refused = _token_refusal(language, e)
         if refused is not None:
@@ -2039,6 +2184,21 @@ def _call_executor_service(
                 "contradictory fault category on success",
                 fault_category=FAULT_CATEGORY_MALFORMED,
             )
+        if raw_result and result_mode != RESULT_MODE_RAW:
+            # An older executor ignores raw_result and returns an eval score;
+            # never store that score as the user's value.
+            logger.warning(
+                "code_executor_raw_result_unsupported", language=actual_language
+            )
+            return SandboxResponse(
+                {
+                    "status": "error",
+                    "data": EXECUTOR_NO_RAW_RESULT_MESSAGE,
+                    "setup_error": True,
+                },
+                fault_category=FAULT_CATEGORY_SETUP,
+                actual_language=actual_language,
+            )
     elif status in ("error", "skip"):
         if header_category == FAULT_CATEGORY_NONE:
             header_category = FAULT_CATEGORY_MALFORMED
@@ -2056,232 +2216,77 @@ def _call_executor_service(
         status=status,
     )
     return SandboxResponse(
-        result, fault_category=header_category, actual_language=actual_language
+        _typed_policy_refusal(result),
+        fault_category=header_category,
+        actual_language=actual_language,
     )
 
 
-def _local_fallback_allowed(language: str) -> bool:
-    """Whether eval code may run in this worker because the executor is unreachable.
-
-    Only self-hosted installs that set CODE_EXECUTOR_LOCAL_FALLBACK get the
-    local runner. Future AGI Cloud always runs the code executor, so it
-    refuses it whatever CODE_EXECUTOR_LOCAL_FALLBACK says.
-    """
-    if not getattr(settings, "CODE_EXECUTOR_LOCAL_FALLBACK", False):
-        return False
-    deployment = str(getattr(settings, "CLOUD_DEPLOYMENT", "") or "")
-    if is_cloud_env(deployment):
-        logger.warning(
-            "code_executor_local_fallback_refused",
-            language=language,
-            cloud_deployment=deployment,
-        )
-        return False
-    logger.warning("code_executor_local_fallback", language=language)
-    return True
-
-
 def execute_sandboxed_python(
-    code: str, input_data: dict, timeout: int = DEFAULT_TIMEOUT_SECONDS
+    code: str,
+    input_data: dict,
+    timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    *,
+    raw_result: bool = False,
 ) -> dict:
-    """
-    Execute Python code in a production-grade sandbox.
+    """Execute Python code on the dedicated nsjail code-executor service.
 
-    Runs on the nsjail code-executor service (Tier 1: full namespace isolation).
-    Uses the RestrictedPython subprocess sandbox (Tier 2) only when the executor
-    is unreachable and the local fallback is enabled.
+    In-worker fallback execution is permanently removed: when the executor
+    service is unavailable, execution fails closed with
+    ``EGRESS_POLICY_UNAVAILABLE``.
+
+    raw_result returns ``main(**kwargs)``'s own value as ``data`` (dataset
+    Python-code columns) instead of the eval ``{result, reason}`` score.
     """
-    result = _call_executor_service(code, input_data, "python", timeout)
+    if raw_result:
+        result = _call_executor_service(
+            code, input_data, "python", timeout, raw_result=True
+        )
+    else:
+        result = _call_executor_service(code, input_data, "python", timeout)
     if result is not None:
         return result
-    if not _local_fallback_allowed("python"):
-        return SandboxResponse(
-            {
-                "status": "error",
-                "data": EXECUTOR_UNAVAILABLE_MESSAGE,
-                "setup_error": True,
-            },
-            fault_category=FAULT_CATEGORY_SETUP,
-            actual_language="python",
-        )
-
-    status_r, status_w = os.pipe()
-    status_w_open = True
-    script_path = None
-
-    try:
-        script = _build_python_sandbox_script(code, input_data, status_fd=status_w)
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".py", delete=False, prefix="sandbox_"
-        ) as f:
-            f.write(script)
-            script_path = f.name
-
-        try:
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    "-I",
-                    script_path,
-                ],  # -I: isolated mode (no user site, no PYTHONPATH)
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                preexec_fn=functools.partial(_set_resource_limits, keep_fd=status_w),
-                pass_fds=(status_w,),
-                # Numeric libraries may otherwise start one thread per host CPU and
-                # exhaust the sandbox's RLIMIT_NPROC before user code can execute.
-                env={
-                    "PYTHONDONTWRITEBYTECODE": "1",
-                    "OPENBLAS_NUM_THREADS": "1",
-                    "OMP_NUM_THREADS": "1",
-                    "MKL_NUM_THREADS": "1",
-                    "NUMEXPR_NUM_THREADS": "1",
-                },
-                cwd="/tmp",
-            )
-        finally:
-            os.close(status_w)
-            status_w_open = False
-
-        status_raw = _read_status_fd(status_r)
-        return _finalize_local_subprocess_result(
-            proc.returncode,
-            proc.stdout.strip(),
-            proc.stderr.strip()[:500],
-            status_raw,
-            timeout,
-            "python",
-        )
-
-    except subprocess.TimeoutExpired:
-        return SandboxResponse(
-            {"status": "error", "data": f"Execution timed out ({timeout}s)"},
-            fault_category=FAULT_CATEGORY_TIMEOUT,
-            actual_language="python",
-        )
-    except Exception as e:
-        logger.error("sandbox_execution_failed", error_type=type(e).__name__)
-        return SandboxResponse(
-            {"status": "error", "data": f"Sandbox error: {e}"},
-            fault_category=FAULT_CATEGORY_WRAPPER,
-            actual_language="python",
-        )
-    finally:
-        if status_w_open:
-            os.close(status_w)
-        os.close(status_r)
-        if script_path:
-            try:
-                os.remove(script_path)
-            except OSError:
-                pass
+    logger.warning(
+        "code_executor_local_fallback_refused",
+        language="python",
+        error_code="EGRESS_POLICY_UNAVAILABLE",
+    )
+    return SandboxResponse(
+        {
+            "status": "error",
+            "data": EXECUTOR_UNAVAILABLE_MESSAGE,
+            "setup_error": True,
+            "error_code": "EGRESS_POLICY_UNAVAILABLE",
+        },
+        fault_category=FAULT_CATEGORY_SETUP,
+        actual_language="python",
+    )
 
 
 def execute_sandboxed_javascript(
     code: str, input_data: dict, timeout: int = DEFAULT_TIMEOUT_SECONDS
 ) -> dict:
-    """
-    Execute JavaScript code in a sandboxed subprocess.
+    """Execute JavaScript code on the dedicated nsjail code-executor service.
 
-    Runs on the nsjail code-executor service (Tier 1). Uses the local
-    Function() sandbox (Tier 2) only when the executor is unreachable and the
-    local fallback is enabled.
+    In-worker fallback execution is permanently removed: when the executor
+    service is unavailable, execution fails closed with
+    ``EGRESS_POLICY_UNAVAILABLE``.
     """
     result = _call_executor_service(code, input_data, "javascript", timeout)
     if result is not None:
         return result
-    if not _local_fallback_allowed("javascript"):
-        return SandboxResponse(
-            {
-                "status": "error",
-                "data": EXECUTOR_UNAVAILABLE_MESSAGE,
-                "setup_error": True,
-            },
-            fault_category=FAULT_CATEGORY_SETUP,
-            actual_language="javascript",
-        )
-
-    # Check if Node.js is available
-    node_path = None
-    for candidate in ["/usr/local/bin/node", "/usr/bin/node"]:
-        if os.path.isfile(candidate):
-            node_path = candidate
-            break
-
-    if not node_path:
-        return SandboxResponse(
-            {"status": "error", "data": LOCAL_NO_NODE_MESSAGE, "setup_error": True},
-            fault_category=FAULT_CATEGORY_SETUP,
-            actual_language="javascript",
-        )
-
-    status_r, status_w = os.pipe()
-    status_w_open = True
-    script_path = None
-
-    try:
-        script = _build_js_sandbox_single_file(code, input_data, status_fd=status_w)
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".js", delete=False, prefix="sandbox_"
-        ) as f:
-            f.write(script)
-            script_path = f.name
-
-        cmd = [
-            node_path,
-            "--no-warnings",
-            "--max-old-space-size=64",
-            "--stack-size=1024",
-            script_path,
-        ]
-
-        try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                pass_fds=(status_w,),
-                env={"PATH": os.path.dirname(node_path)},  # Minimal env — no secrets
-                cwd="/tmp",
-            )
-        finally:
-            os.close(status_w)
-            status_w_open = False
-
-        status_raw = _read_status_fd(status_r)
-        return _finalize_local_subprocess_result(
-            proc.returncode,
-            proc.stdout.strip(),
-            proc.stderr.strip()[:500],
-            status_raw,
-            timeout,
-            "javascript",
-        )
-
-    except subprocess.TimeoutExpired:
-        return SandboxResponse(
-            {
-                "status": "error",
-                "data": f"JavaScript execution timed out ({timeout}s)",
-            },
-            fault_category=FAULT_CATEGORY_TIMEOUT,
-            actual_language="javascript",
-        )
-    except Exception as e:
-        logger.error("js_sandbox_failed", error_type=type(e).__name__)
-        return SandboxResponse(
-            {"status": "error", "data": f"JavaScript sandbox error: {e}"},
-            fault_category=FAULT_CATEGORY_WRAPPER,
-            actual_language="javascript",
-        )
-    finally:
-        if status_w_open:
-            os.close(status_w)
-        os.close(status_r)
-        if script_path:
-            try:
-                os.remove(script_path)
-            except OSError:
-                pass
+    logger.warning(
+        "code_executor_local_fallback_refused",
+        language="javascript",
+        error_code="EGRESS_POLICY_UNAVAILABLE",
+    )
+    return SandboxResponse(
+        {
+            "status": "error",
+            "data": EXECUTOR_UNAVAILABLE_MESSAGE,
+            "setup_error": True,
+            "error_code": "EGRESS_POLICY_UNAVAILABLE",
+        },
+        fault_category=FAULT_CATEGORY_SETUP,
+        actual_language="javascript",
+    )

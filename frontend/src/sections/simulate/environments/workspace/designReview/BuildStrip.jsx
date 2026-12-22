@@ -12,7 +12,10 @@ import {
 import Iconify from "src/components/iconify";
 import BuildPhaseTable from "../BuildPhaseTable";
 import { phaseOfStep, phaseRows, stepTotal } from "../buildSteps";
-import { waitingCapacityLabel } from "../runs/runs.constants";
+import {
+  waitingCapacityLabel,
+  waitingCapacityTail,
+} from "../runs/runs.constants";
 import { BUILD_COPY, elapsedWords } from "./designReview.constants";
 
 export function Spinner() {
@@ -58,9 +61,7 @@ export default function BuildStrip({
     const waitExceeded = capacityQueue?.wait_exceeded === true;
     const tail = waitExceeded
       ? "Waiting longer than expected — still in line, or stop to cancel"
-      : capacityQueue?.reason === "org_capacity"
-        ? "Starts automatically when a slot frees up"
-        : "Starts automatically when a sandbox frees up";
+      : waitingCapacityTail(capacityQueue?.reason);
     return (
       <Box sx={{ px: 2, pt: 1.5, flexShrink: 0 }}>
         <Box
@@ -103,7 +104,7 @@ export default function BuildStrip({
               {tail}
             </Typography>
             {onOpenLogs && (
-              <Button
+              <Button variant="outlined"
                 size="small"
                 onClick={onOpenLogs}
                 sx={{ color: "text.primary", flexShrink: 0 }}
@@ -189,7 +190,7 @@ export default function BuildStrip({
                     : BUILD_COPY.after(elapsedWords(now - started))}
           </Typography>
           {onOpenLogs && (
-            <Button
+            <Button variant="outlined"
               size="small"
               onClick={onOpenLogs}
               sx={{ color: "text.primary", flexShrink: 0 }}
@@ -254,7 +255,7 @@ function Brief({ text }) {
           {opened ? BUILD_COPY.briefLess : BUILD_COPY.briefMore}
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={12}
+            width={11}
             sx={{
               transform: opened ? "rotate(180deg)" : "none",
               transition: (t) => t.transitions.create("transform"),

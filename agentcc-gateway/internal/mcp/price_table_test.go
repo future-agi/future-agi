@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 type stubCreditHold struct {
@@ -55,6 +57,17 @@ func (h *stubCreditHolder) Hold(_ *CallContext, micros int64) (BudgetHold, *Deni
 	h.holds = append(h.holds, hold)
 	return hold, nil
 }
+
+type stubPriceMetaTenancy struct {
+	orgCfg *tenant.OrgConfig
+	pool   TenantPool
+}
+
+func (t *stubPriceMetaTenancy) Resolve(string) (*tenant.OrgConfig, TenantPool, error) {
+	return t.orgCfg, t.pool, nil
+}
+func (t *stubPriceMetaTenancy) Known(string) bool             { return true }
+func (t *stubPriceMetaTenancy) ReloadStatic(config.MCPConfig) {}
 
 func TestManagedToolPriceTableDefaultsAndRefresh(t *testing.T) {
 	tbl := DefaultManagedToolPriceTable()
@@ -134,6 +147,20 @@ func TestPriceMetaExposesPricingOnToolsList(t *testing.T) {
 		t.Fatalf("connect: %v", err)
 	}
 	s.RegisterClient(client)
+	s.SetTenancy(&stubPriceMetaTenancy{
+		pool: &stubManagedTenantPool{
+			orgID: "org-price",
+			servers: map[string]PoolServer{
+				"exa": {
+					ID:      "exa",
+					Source:  "managed",
+					Managed: true,
+					Healthy: true,
+					Tools:   []Tool{{Name: "search", Description: "Exa search"}},
+				},
+			},
+		},
+	})
 	session := initializeSession(t, s)
 
 	w := postMCP(t, s, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodToolsList},
@@ -318,6 +345,20 @@ func TestPriceMetaUsesCatalogRefForAliasedServer(t *testing.T) {
 		t.Fatalf("connect: %v", err)
 	}
 	s.RegisterClient(client)
+	s.SetTenancy(&stubPriceMetaTenancy{
+		pool: &stubManagedTenantPool{
+			orgID: "org-price-alias",
+			servers: map[string]PoolServer{
+				"acme_search_alias": {
+					ID:      "acme_search_alias",
+					Source:  "managed",
+					Managed: true,
+					Healthy: true,
+					Tools:   []Tool{{Name: "search", Description: "Aliased search"}},
+				},
+			},
+		},
+	})
 	session := initializeSession(t, s)
 
 	w := postMCP(t, s, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodToolsList},
@@ -344,5 +385,94 @@ func TestPriceMetaUsesCatalogRefForAliasedServer(t *testing.T) {
 	}
 	if pricing["app_id"] != "exa" || pricing["billed_micros_per_unit"] != float64(4000) || pricing["markup_bps"] != float64(0) || pricing["cost_source"] != "price_card" {
 		t.Fatalf("unexpected aliased _meta.pricing: %+v", pricing)
+	}
+}
+
+func TestPriceMetaSkipsBYOWhenPoolNil(t *testing.T) {
+	up := startMockUpstream(t)
+	s := NewServer(ServerConfig{MaxAgentDepth: 5, ToolCallTimeout: 5 * time.Second, SessionTTL: time.Minute, Separator: "_"})
+	t.Cleanup(s.Close)
+
+	deps := *s.Deps()
+	deps.ToolPrices = DefaultManagedToolPriceTable()
+	s.SetDeps(deps)
+
+	// No tenancy -> TenantPoolOf(cc) == nil; static/BYO server "exa" must NOT advertise managed pricing.
+	client := NewClient(ClientConfig{ServerID: "exa", URL: up.URL, TransportType: "http"})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := client.Connect(ctx); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	s.RegisterClient(client)
+	session := initializeSession(t, s)
+
+	w := postMCP(t, s, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodToolsList},
+		map[string]string{"MCP-Session-Id": session})
+	resp := decodeResponse(t, w)
+	if resp.Error != nil {
+		t.Fatalf("tools/list error: %v", resp.Error)
+	}
+	var out struct {
+		Tools []struct {
+			Name string                 `json:"name"`
+			Meta map[string]interface{} `json:"_meta"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(resp.Result, &out); err != nil {
+		t.Fatalf("unmarshal tools/list: %v", err)
+	}
+	if len(out.Tools) == 0 {
+		t.Fatalf("expected at least 1 tool")
+	}
+	for _, tool := range out.Tools {
+		if tool.Meta != nil {
+			if _, hasPricing := tool.Meta["pricing"]; hasPricing {
+				t.Fatalf("BYO static server with pool==nil leaked _meta.pricing: %+v", tool.Meta)
+			}
+			if _, hasGW := tool.Meta[gatewayPricingMetaKey]; hasGW {
+				t.Fatalf("BYO static server with pool==nil leaked %s: %+v", gatewayPricingMetaKey, tool.Meta)
+			}
+		}
+	}
+
+	// Direct priceMeta check with pool == nil and OrgConfig: BYO skipped, ManagedByPlatform advertised.
+	managedTrue := true
+	managedFalse := false
+	cc := &CallContext{
+		ctx: context.Background(),
+		OrgConfig: &tenant.OrgConfig{
+			MCP: &tenant.MCPOrgConfig{
+				Enabled: true,
+				Servers: map[string]*tenant.MCPServerOrgConfig{
+					"exa": {
+						URL:               up.URL,
+						BillingMode:       "byo",
+						ManagedByPlatform: &managedFalse,
+					},
+					"my-exa": {
+						URL:               "https://connectors.futureagi.com/exa",
+						CatalogRef:        "exa/exa@1.0.0",
+						ManagedByPlatform: &managedTrue,
+					},
+				},
+			},
+		},
+		ToolList: []Tool{
+			{Name: "exa_search"},
+			{Name: "my-exa_search"},
+		},
+	}
+	if TenantPoolOf(cc) != nil {
+		t.Fatalf("expected TenantPoolOf(cc) == nil")
+	}
+	if d := priceMeta(s, cc); d != nil {
+		t.Fatalf("priceMeta unexpected denial: %+v", d)
+	}
+	if cc.ToolList[0].Meta != nil || len(cc.ToolList[0].GatewayMeta) > 0 {
+		t.Fatalf("BYO org server with pool==nil should not advertise pricing, got meta=%s gw=%v", cc.ToolList[0].Meta, cc.ToolList[0].GatewayMeta)
+	}
+	if cc.ToolList[1].GatewayMeta[gatewayPricingMetaKey] == nil || len(cc.ToolList[1].Meta) == 0 {
+		t.Fatalf("managed_by_platform org server with pool==nil should advertise pricing, got meta=%s gw=%v", cc.ToolList[1].Meta, cc.ToolList[1].GatewayMeta)
 	}
 }

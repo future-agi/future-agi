@@ -2,13 +2,13 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   InputAdornment,
   TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
@@ -33,8 +33,6 @@ import { useImprovePromptStore, useRunPromptStoreShallow } from "../../states";
 import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import { useParams } from "react-router";
 import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/usePromptStreamUrl";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const ImprovePrompt = () => {
   const { improvePrompt: data, setImprovePrompt } = useImprovePromptStore();
   const { dataset } = useParams();
@@ -43,20 +41,19 @@ const ImprovePrompt = () => {
   };
   const setOpenRunPrompt = useRunPromptStoreShallow((s) => s.setOpenRunPrompt);
   const allColumns = useDatasetColumnConfig(dataset);
-  const covered = useDrawerCovered(Boolean(data));
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="sm"
       open={Boolean(data)}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
         sx: {
+          // Side-by-side panes are wider than the DS size; let them set the width.
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -71,7 +68,7 @@ const ImprovePrompt = () => {
         allColumns={allColumns}
         setConfigureRunPrompt={setOpenRunPrompt}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 
@@ -181,9 +178,11 @@ const LeftSection = ({
         } catch (err) {
           setIsGenerateVisible(false);
           setStreamedText("");
-          enqueueSnackbar("Failed to connect. Please try again.", {
-            variant: "error",
-          });
+          if (err?.name !== "AbortError") {
+            enqueueSnackbar("Failed to connect. Please try again.", {
+              variant: "error",
+            });
+          }
           throw err;
         }
         if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
@@ -195,6 +194,10 @@ const LeftSection = ({
           });
           throw err;
         }
+        const resetImprovementState = () => {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+        };
 
         return new Promise((resolve, reject) => {
           // Add settled flag to track promise resolution
@@ -202,10 +205,6 @@ const LeftSection = ({
           const isSettled = () => settled;
           const markSettled = () => {
             settled = true;
-          };
-          const resetImprovementState = () => {
-            setIsGenerateVisible(false);
-            setStreamedText("");
           };
 
           // Close any existing WebSocket connection
@@ -458,7 +457,7 @@ const LeftSection = ({
       >
         <Typography
           fontWeight={600}
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
           color="text.primary"
         >
           Improve AI
@@ -480,7 +479,7 @@ const LeftSection = ({
         >
           <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
             {/* <Iconify icon="solar:info-circle-bold" color="text.secondary" /> */}
-            <Typography fontSize="12px" color="text.secondary">
+            <Typography fontSize="11px" color="text.secondary">
               You can generate a structured prompt by sharing basic details
               about your task
             </Typography>
@@ -524,7 +523,7 @@ const LeftSection = ({
                     name={"improvement_requirements"}
                   />
                 ) : (
-                  <Typography sx={{ fontSize: "12px" }}>
+                  <Typography sx={{ fontSize: "11px" }}>
                     {promptData}
                   </Typography>
                 )}
@@ -575,7 +574,7 @@ const LeftSection = ({
             paddingBottom: "10px",
           }}
         >
-          <Typography sx={{ fontSize: "12px" }}>
+          <Typography sx={{ fontSize: "11px" }}>
             To run the Improvement, It has to be run prompt only.
           </Typography>
         </Box>
@@ -614,8 +613,8 @@ const LeftSection = ({
                           icon="codex:loader"
                           sx={{
                             color: "primary.main",
-                            width: "40px",
-                            height: "40px",
+                            width: "36px",
+                            height: "36px",
                           }}
                         />
                       </InputAdornment>
@@ -702,7 +701,7 @@ const RightSection = ({
       >
         <Typography
           fontWeight={600}
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
           color="text.secondary"
         >
           Prompt Improvement
@@ -753,8 +752,8 @@ const RightSection = ({
           padding: "10px",
           paddingTop: isGenerateVisible && "0px",
           overflow: "auto",
-          lineHeight: "24px",
-          fontSize: "12px",
+          lineHeight: "22px",
+          fontSize: "11px",
           // paddingBottom: "10px",
           borderRadius: "8px",
           backgroundColor: "background.neutral",
@@ -780,7 +779,7 @@ const AllInputField = ({ label, ...rest }) => {
       {label && (
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: "600",
             lineHeight: "18.2px",
             letterSpacing: "0.02em",

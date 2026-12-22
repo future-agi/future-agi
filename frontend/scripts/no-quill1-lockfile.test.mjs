@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const yarnLockPath = path.resolve(scriptsDir, "../yarn.lock");
+const npmLockPath = path.resolve(scriptsDir, "../package-lock.json");
 
 // yarn v1 entries: an unindented header of comma-separated specs ending in
 // ":", then an indented `version "x.y.z"` line. Headers can list several

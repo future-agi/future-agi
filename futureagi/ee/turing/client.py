@@ -14,6 +14,7 @@ import structlog
 
 from agentic_eval.core.llm.completion_result import is_blank
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 
 logger = structlog.get_logger(__name__)
 
@@ -42,7 +43,11 @@ class TuringClient:
         # A judge refuses a blank reply, so that reply records no usage.
         self.is_judge = is_judge
         self._usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-        self._cost = {"prompt_cost": 0.0, "completion_cost": 0.0, "total_cost": 0.0}
+        self._cost: dict[str, Any] = {
+            "prompt_cost": 0.0,
+            "completion_cost": 0.0,
+            "total_cost": 0.0,
+        }
 
     def _call_managed_gateway(self, payload: dict[str, Any]) -> dict[str, Any]:
         from ee.licensing.managed_ai import chat_completion
@@ -113,7 +118,7 @@ class TuringClient:
         return self._usage
 
     @property
-    def cost(self) -> dict[str, float]:
+    def cost(self) -> dict[str, Any]:
         """Get accumulated cost across all calls."""
         return self._cost
 
@@ -150,6 +155,17 @@ class TuringClient:
             "total_tokens": self._usage["total_tokens"] + usage.get("total_tokens", 0),
         }
         cost = llm.cost or {}
+        if cost_is_unknown(self._cost) or cost_is_unknown(cost):
+            # A call with no known price makes the whole cost unknown, in any
+            # order of calls, so a reader bills it as unknown and not as the
+            # priced part.
+            self._cost = {
+                "prompt_cost": None,
+                "completion_cost": None,
+                "total_cost": None,
+                "pricing_source": "unknown",
+            }
+            return
         self._cost = {
             "prompt_cost": (self._cost.get("prompt_cost") or 0.0)
             + (cost.get("prompt_cost") or 0.0),

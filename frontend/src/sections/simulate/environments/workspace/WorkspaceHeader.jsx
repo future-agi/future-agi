@@ -20,6 +20,7 @@ import {
 } from "../benchmarks/benchmarkCopy";
 import { paths } from "src/routes/paths";
 import { useDeleteEnvironment } from "src/api/simulate-environments/environments";
+import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
 import { ENTRY_TAB } from "../environmentOptions";
 import {
   DELETE_DIALOG_COPY,
@@ -62,6 +63,8 @@ export default function WorkspaceHeader({
   scenarioCount: serverScenarioCount,
   trialsInPlan = false,
   rlTraining = false,
+  rlBlockedReason = null,
+  onReviewChanges,
 }) {
   const { setTab } = useWorkspaceTab();
   const navigate = useNavigate();
@@ -102,6 +105,15 @@ export default function WorkspaceHeader({
   // Delete (§2) is live today, but only a real backend-backed env has a row to
   // remove — a forked/template env has none, so it is offered only when backed.
   const canDelete = backed && !locked && !benchmarkLocked;
+  const { data: versionsData } = useEnvironmentVersions(env?.id, {
+    enabled: Boolean(canDelete && env?.versioning?.enabled && env?.id),
+  });
+  const hasActiveLock = Boolean(
+    versionsData?.lockedVersions?.some((lv) => !lv.unlockedAt),
+  );
+  const deleteDisabledReason = hasActiveLock
+    ? "Unlock all locked versions before deleting this environment."
+    : undefined;
   const onDelete = () =>
     deleteEnv.mutate(env.id, {
       onSuccess: () =>
@@ -138,7 +150,7 @@ export default function WorkspaceHeader({
           }
           sx={{ color: "text.subtitle" }}
         >
-          <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+          <Iconify icon="solar:alt-arrow-left-linear" width={14} />
         </IconButton>
       </CustomTooltip>
 
@@ -163,7 +175,7 @@ export default function WorkspaceHeader({
                   variant="badge"
                   size="sm"
                   dot={false}
-                  icon={<Iconify icon="solar:lock-keyhole-linear" width={12} />}
+                  icon={<Iconify icon="solar:lock-keyhole-linear" width={11} />}
                 />
               </span>
             </CustomTooltip>
@@ -186,7 +198,7 @@ export default function WorkspaceHeader({
                   onClick={() => setRenameOpen(true)}
                   sx={{ color: "text.subtitle" }}
                 >
-                  <Iconify icon="solar:pen-linear" width={15} />
+                  <Iconify icon="solar:pen-linear" width={14} />
                 </IconButton>
               </span>
             </CustomTooltip>
@@ -195,6 +207,7 @@ export default function WorkspaceHeader({
           <EnvVersionPin
             env={env}
             onHistory={() => setTab("versions", { kind: "environment" })}
+            onReview={onReviewChanges}
           />
         </Stack>
         <Typography noWrap sx={{ typography: "s1", color: "text.subtitle" }}>
@@ -224,7 +237,7 @@ export default function WorkspaceHeader({
                     size="small"
                     variant="outlined"
                     icon={
-                      <Iconify icon="solar:lock-keyhole-linear" width={12} />
+                      <Iconify icon="solar:lock-keyhole-linear" width={11} />
                     }
                     label={`${lockedRepeats} repeat${lockedRepeats === 1 ? "" : "s"}`}
                   />
@@ -240,7 +253,9 @@ export default function WorkspaceHeader({
                 />
               )
             ))}
-          {rlTraining && <RlTrainingButton envId={env.id} />}
+          {rlTraining && (
+            <RlTrainingButton envId={env.id} disabledReason={rlBlockedReason} />
+          )}
           <RunSimulationMenu
             env={env}
             canRun={effectiveCanRun}
@@ -265,6 +280,7 @@ export default function WorkspaceHeader({
         <ForkMenu
           onFork={locked ? undefined : onFork}
           onDelete={canDelete ? () => setConfirmDelete(true) : undefined}
+          deleteDisabledReason={deleteDisabledReason}
           onOpenBuildLog={backed ? onOpenBuildLog : undefined}
           buildLogMeta={buildLogMeta}
         />
@@ -313,6 +329,7 @@ export default function WorkspaceHeader({
 }
 
 WorkspaceHeader.propTypes = {
+  onReviewChanges: PropTypes.func,
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
@@ -360,4 +377,5 @@ WorkspaceHeader.propTypes = {
   scenarioCount: PropTypes.number,
   // Shows wherever rl-access exists (backed, not a template, versioning on); rl-access says what can run.
   rlTraining: PropTypes.bool,
+  rlBlockedReason: PropTypes.string,
 };

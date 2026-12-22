@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 import { useNavigate } from "react-router-dom";
@@ -15,12 +16,15 @@ import {
 } from "../../components/frame";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
+import { useMCPStatus } from "../hooks/useMCPConfig";
+import {
+  isHostedClosed,
+  isGatewayRuntimeSurfaceOff,
+  useOptionalGatewayContext,
+} from "../hooks/hostedAvailability";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import EventTime from "../../components/EventTime";
-import {
-  EVENT_TIME_CELL_STYLE,
-  formatEventTime,
-} from "../../utils/eventTime";
+import { EVENT_TIME_CELL_STYLE, formatEventTime } from "../../utils/eventTime";
 import { apiErrorMessage } from "../api";
 import {
   useMCPCredentials,
@@ -76,32 +80,39 @@ TimeCell.propTypes = { value: PropTypes.string };
 function ActionsCell({ data, context }) {
   if (data.kind === "oauth") {
     const personal = data.scope === "user";
-    // The pinned column is narrow: the button reads "Manage", its name says
+    const blocked = !personal && !context.canEdit;
+    // The pinned column is narrow: the link reads "Manage", its name says
     // whose account.
     return (
-      <Button
-        component="a"
-        size="small"
+      <Link
+        color="text.link"
+        underline="always"
+        typography="s1"
         aria-label={personal ? "Manage your account" : "Manage shared account"}
-        href={personal
-          ? `${paths.dashboard.gateway.integrations}?connect=${encodeURIComponent(data.server_id)}`
-          : paths.dashboard.gateway.integrations}
-        disabled={!personal && !context.canEdit}
+        href={
+          personal
+            ? `${paths.dashboard.gateway.integrations}?connect=${encodeURIComponent(data.server_id)}`
+            : paths.dashboard.gateway.integrations
+        }
+        aria-disabled={blocked || undefined}
         onClick={(event) => event.stopPropagation()}
+        sx={
+          blocked
+            ? { pointerEvents: "none", color: "text.disabled" }
+            : undefined
+        }
       >
         Manage
-      </Button>
+      </Link>
     );
   }
   if (data.status !== "active") return null;
   return (
-    <Box
-      sx={{ display: "flex", gap: 0.5, height: "100%", alignItems: "center" }}
-    >
+    <Box sx={{ display: "flex", gap: 1, height: "100%", alignItems: "center" }}>
       {["bearer", "api_key"].includes(data.kind) && (
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           disabled={!context.canEdit || context.writeHeld}
           onClick={(event) => {
             event.stopPropagation();
@@ -113,9 +124,8 @@ function ActionsCell({ data, context }) {
       )}
       <Button
         size="small"
-        variant="text"
+        variant="outlined"
         disabled={!context.canEdit || context.writeHeld}
-        color="error"
         onClick={(event) => {
           event.stopPropagation();
           context.onRevoke(data);
@@ -140,11 +150,29 @@ export default function CredentialsTab({ gatewayId }) {
     return (
       <NotAvailableState reason="The credential vault is switched off for this deployment, so credentials cannot be stored or changed here." />
     );
-  return <EnabledCredentialsTab gatewayId={gatewayId} />;
+  return (
+    <EnabledCredentialsTab
+      gatewayId={gatewayId}
+      catalogEnabled={features.catalog}
+    />
+  );
 }
 
-function EnabledCredentialsTab({ gatewayId }) {
-  const { canEdit, disabledReason } = useGatewayAdmin();
+function EnabledCredentialsTab({ gatewayId, catalogEnabled }) {
+  const { canEdit } = useGatewayAdmin();
+  const gwCtx = useOptionalGatewayContext();
+  const statusRead = useMCPStatus(gatewayId);
+  const hostedClosed = isHostedClosed({
+    status: statusRead.data,
+    isError: statusRead.isError,
+    isLoading: statusRead.isLoading,
+    gatewayHosted: gwCtx?.hosted,
+    deploymentModeConfirmed: gwCtx?.deploymentModeConfirmed,
+  });
+  const connectorsAvailable =
+    catalogEnabled !== false &&
+    !hostedClosed &&
+    !isGatewayRuntimeSurfaceOff(statusRead.data);
   const navigate = useNavigate();
   const { data: config, isLoading: configLoading } =
     useGatewayConfig(gatewayId);
@@ -273,10 +301,11 @@ function EnabledCredentialsTab({ gatewayId }) {
     () => ({
       canEdit,
       writeHeld: hold.held,
+      connectorsAvailable,
       onRotate: setRotating,
       onRevoke: setRevoking,
     }),
-    [canEdit, hold.held],
+    [canEdit, connectorsAvailable, hold.held],
   );
 
   const confirmRevoke = async () => {
@@ -315,6 +344,7 @@ function EnabledCredentialsTab({ gatewayId }) {
   if (isError) {
     body = (
       <GatewayEmptyState
+        variant="error"
         icon="monitoring"
         title="Credentials could not be loaded"
         description="The credential vault did not answer. Try again."
@@ -334,7 +364,11 @@ function EnabledCredentialsTab({ gatewayId }) {
         }
         // With no server yet, the one action goes to where a server is added.
         actionLabel={
-          canAdd ? "Add credential" : canEdit && serverIds.length === 0 ? "Add server" : undefined
+          canAdd
+            ? "Add credential"
+            : !hostedClosed && canEdit && serverIds.length === 0
+              ? "Add server"
+              : undefined
         }
         onAction={
           canAdd
@@ -386,9 +420,6 @@ function EnabledCredentialsTab({ gatewayId }) {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-      {!canEdit && (
-        <Typography color="text.secondary">{disabledReason}</Typography>
-      )}
       {!empty && (
         <GatewayFilterBar
           search={search}
@@ -453,6 +484,7 @@ function EnabledCredentialsTab({ gatewayId }) {
         }
         showClose
         confirmLabel="Revoke credential"
+        confirmColor="error"
         isLoading={revoke.isPending}
       />
     </Box>
@@ -461,6 +493,7 @@ function EnabledCredentialsTab({ gatewayId }) {
 
 EnabledCredentialsTab.propTypes = {
   gatewayId: PropTypes.string,
+  catalogEnabled: PropTypes.bool,
 };
 
 CredentialsTab.propTypes = {

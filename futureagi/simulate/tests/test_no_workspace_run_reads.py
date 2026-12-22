@@ -21,7 +21,11 @@ from simulate.views.run_test import (
     RunTestScenariosView,
     TestExecutionStatusView,
 )
-from simulate.views.scenarios import ScenarioDetailView, ScenariosListView
+from simulate.views.scenarios import (
+    ScenarioDetailView,
+    ScenarioMultiDatasetColumnsView,
+    ScenariosListView,
+)
 from simulate.views.scoping import run_test_workspace_filter
 from simulate.views.session_comparison_chat_sim import SessionComparisonChatSimView
 from tfc.tests.no_workspace_layout import dispatch_get, request_for
@@ -347,13 +351,12 @@ def test_scenario_reads_scoped_when_no_workspace(no_workspace_layout):
     }
 
     member_multi = dispatch_get(
-        ScenariosListView.as_view(),
-        "/simulate/scenarios/multi-dataset/",
+        ScenarioMultiDatasetColumnsView.as_view(),
+        "/simulate/scenarios/get-columns/",
         user=no_workspace_layout.member_a,
         organization=no_workspace_layout.org_a,
         workspace=None,
         query={"scenarios": json.dumps([str(rows["scenario_w1"].id)])},
-        action="multi-dataset",
     )
     assert member_multi.status_code == 200
     assert member_multi.data["column_configs"] == []

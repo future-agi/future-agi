@@ -71,7 +71,7 @@ export function FinalAnswers({ lanes }) {
               sx={{
                 border: "1px solid",
                 borderColor: "divider",
-                borderTop: "3px solid",
+                borderTop: "2px solid",
                 borderTopColor: l.color?.solid,
                 borderRadius: 1,
                 p: 1,
@@ -275,7 +275,7 @@ export function ChecksMatrix({ rowChecks, lanes, onGoToStep }) {
                     >
                       <Iconify
                         icon={g.icon}
-                        width={14}
+                        width={13}
                         sx={{ color: g.color, flexShrink: 0 }}
                       />
                       {Number.isFinite(c.score) ? (
@@ -445,7 +445,7 @@ export function NotesPanel({
                       aria-label="Delete note"
                       sx={{ p: 0.25 }}
                     >
-                      <Iconify icon="solar:trash-bin-trash-linear" width={15} />
+                      <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                     </IconButton>
                   </CustomTooltip>
                 ) : null}

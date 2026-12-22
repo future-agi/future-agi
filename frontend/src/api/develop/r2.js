@@ -15,6 +15,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
 import { absentError, absentTemplateOf } from "src/launch/absentPathGuard";
 import { isLaunchBuild } from "src/launch/launchSwitch";
 import {
@@ -534,6 +535,44 @@ export function useImportCommit(options = {}) {
         result?.dataset_id ?? vars?.target?.dataset_id,
       );
       queryClient.invalidateQueries({ queryKey: ["develop"] });
+      options.onSuccess?.(result, vars, ctx);
+    },
+  });
+}
+
+/**
+ * POST /tracer/dataset/preview_sources/ -> `{items, limited, matching?}`
+ * for previewing Observe sessions/traces when creating a new dataset.
+ */
+export function useObserveSourcePreview(options = {}) {
+  return useMutation({
+    mutationFn: (body) =>
+      axios
+        .post(apiPath("/tracer/dataset/preview_sources/"), body)
+        .then((res) => res.data?.result),
+    ...options,
+  });
+}
+
+/**
+ * POST /tracer/dataset/add_to_new_dataset/ (bulk_sync) -> `{dataset_id,
+ * dataset_name, status, added, skipped, rows_created}`.
+ */
+export function useCreateDatasetFromObserve(options = {}) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body) =>
+      axios
+        .post(apiPath("/tracer/dataset/add_to_new_dataset/"), body)
+        .then((res) => res.data?.result),
+    ...options,
+    onSuccess: (result, vars, ctx) => {
+      queryClient.invalidateQueries({ queryKey: ["develop"] });
+      if (result?.dataset_id) {
+        queryClient.invalidateQueries({
+          queryKey: ["dataset-detail", result.dataset_id],
+        });
+      }
       options.onSuccess?.(result, vars, ctx);
     },
   });

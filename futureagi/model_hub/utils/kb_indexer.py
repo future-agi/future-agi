@@ -4,8 +4,10 @@ import concurrent.futures
 import os
 import re
 import tempfile
+import threading
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import structlog
 from django.db import close_old_connections
@@ -20,8 +22,8 @@ from model_hub.services.document_text import (
     extract_document_text,
     extract_pdf_reader_text,
 )
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.telemetry import wrap_for_thread
+from tfc.utils.private_storage import fget_private_object, resolve_private_bucket
 from tfc.utils.storage_client import get_storage_client
 
 logger = structlog.get_logger(__name__)
@@ -29,6 +31,9 @@ logger = structlog.get_logger(__name__)
 KB_TABLE_NAME = "syn"
 KB_INDEX_COL_TYPE = "text"
 KB_INDEX_COL_NAME = "chunk_text"
+# Cap process-wide concurrent KB indexing fan-out into ClickHouse.
+_KB_CH_FANOUT_LIMIT = 8
+_KB_CH_FANOUT_SEMAPHORE = threading.BoundedSemaphore(_KB_CH_FANOUT_LIMIT)
 
 # Shown to the user as the file's / knowledge base's error.
 KB_EMBEDDINGS_UNAVAILABLE_ERROR = (
@@ -65,7 +70,7 @@ class KBIndexer:
         self.embedding_manager = EmbeddingManager()
         self.chunks: list[Chunk] = []
 
-        self.bucket_name = UPLOAD_BUCKET_NAME
+        self.bucket_name = resolve_private_bucket()
 
         self.minio_client = get_storage_client()
 
@@ -162,8 +167,20 @@ class KBIndexer:
 
     @log_performance
     def process_content(
-        self, text: str, file_id: str, kb_id: str, organization_id: str
+        self,
+        text: str,
+        file_id: str,
+        kb_id: str,
+        organization_id: str,
+        executor: concurrent.futures.ThreadPoolExecutor | None = None,
     ):
+        """Chunk, embed and upsert one document's text.
+
+        By default spins up its own worker pool for this call. Pass an
+        existing ``executor`` (e.g. one shared across a batch of documents)
+        to submit onto that instead. This call never shuts down an executor
+        it didn't create itself.
+        """
         # Embedding failures are logged per chunk and skipped further down, so
         # without serving every chunk would be dropped and the file still
         # reported as indexed. Fail up front with a reason the user can act on.
@@ -220,14 +237,15 @@ class KBIndexer:
                     for chunk in new_chunks
                 ]
 
-                # Process batch in parallel
+                # Process batch in parallel, throttled by the client-side CH semaphore
                 try:
-                    inserted_ids = self.embedding_manager.parallel_process_metadata(
-                        eval_id=kb_id,
-                        metadatas=metadatas,
-                        inputs_formater=[KB_INDEX_COL_NAME],
-                        table_name=KB_TABLE_NAME,
-                    )
+                    with _KB_CH_FANOUT_SEMAPHORE:
+                        inserted_ids = self.embedding_manager.parallel_process_metadata(
+                            eval_id=kb_id,
+                            metadatas=metadatas,
+                            inputs_formater=[KB_INDEX_COL_NAME],
+                            table_name=KB_TABLE_NAME,
+                        )
                     logger.info(
                         f"Processed batch {batch_idx + 1} of {(len(documents) + batch_size - 1) // batch_size}"
                     )
@@ -252,10 +270,12 @@ class KBIndexer:
         # Wrap function with OTel context propagation for thread safety
         wrapped_process_batch = wrap_for_thread(process_batch)
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=20) as executor:
+        owns_pool = executor is None
+        pool = executor or concurrent.futures.ThreadPoolExecutor(max_workers=20)
+        try:
             # Submit all batch processing tasks
             future_to_batch = {
-                executor.submit(wrapped_process_batch, i): i
+                pool.submit(wrapped_process_batch, i): i
                 for i in range((len(documents) + batch_size - 1) // batch_size)
             }
 
@@ -270,6 +290,9 @@ class KBIndexer:
                     error_msg = f"Error in batch {batch_idx}: {str(e)}"
                     logger.exception(error_msg)
                     errors.append(error_msg)
+        finally:
+            if owns_pool:
+                pool.shutdown(wait=True)
 
         # After all batches are processed, check for errors
         if errors:
@@ -370,7 +393,7 @@ class KBIndexer:
             local_path = os.path.join(temp_dir, file_name)
 
             # Download the file
-            self.minio_client.fget_object(self.bucket_name, object_key, local_path)
+            fget_private_object(object_key, local_path, client=self.minio_client)
 
             logger.info(f"Successfully downloaded {file_name} to {temp_dir}")
             return local_path
@@ -431,7 +454,7 @@ class KBIndexer:
                 kb_id,
                 file_id,
                 tempdir,
-                filepath.split(".")[-1],
+                urlsplit(filepath).path.split(".")[-1],
             )
 
             # Process the file
@@ -450,22 +473,34 @@ class KBIndexer:
 
     def remove_chunks_from_kb(
         self, file_id: str, kb_id: str, organization_id: str
-    ) -> None:
+    ) -> dict:
         """
-        Remove chunks from the knowledge base.
+        Remove a file's chunks from the knowledge base.
+
+        Soft delete only: chunks are tombstoned (``deleted = 1``), never
+        physically deleted. Retrieval filters on ``deleted = 0``.
 
         Args:
-            eval_id (str): The evaluation ID associated with the chunks
-            source (str): The source identifier of the chunks to delete
+            file_id (str): The file whose chunks are removed
+            kb_id (str): The knowledge base ID associated with the chunks
+            organization_id (str): The organization that owns the chunks
+
+        Returns:
+            ``{"file_id", "kb_id"}`` on success, plus ``"error"`` on failure.
         """
         try:
-            self.embedding_manager.delete_chunks(
+            self.embedding_manager.soft_delete_file_chunks(
                 file_id, kb_id, KB_TABLE_NAME, organization_id
             )
             return {"file_id": file_id, "kb_id": kb_id}
         except Exception as e:
             logger.exception(f"Error deleting chunks from knowledge base: {str(e)}")
             return {"file_id": file_id, "kb_id": kb_id, "error": str(e)}
+
+    def remove_all_chunks_from_kb(self, kb_id: str, organization_id: str) -> None:
+        """Remove every chunk of a knowledge base, including ones ingested
+        from dataset rows, which have no ``Files`` record to delete by."""
+        self.embedding_manager.delete_kb_chunks(kb_id, KB_TABLE_NAME, organization_id)
 
 
 def main():

@@ -14,6 +14,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import { useInRouterContext } from "react-router-dom";
 import { RouterLink } from "src/routes/components";
 
+import { PageLink } from "../components/frame";
 import ConnectedAccountBadge from "./ConnectedAccountBadge";
 import ConnectedAccountTestResult from "./ConnectedAccountTestResult";
 import {
@@ -138,7 +139,7 @@ export default function ConnectedAccountTestDialog({
               {groups.flatMap((g) => [
                 <ListSubheader
                   key={`h-${g.provider}`}
-                  sx={{ typography: "s3", lineHeight: "28px" }}
+                  sx={{ typography: "s3", lineHeight: "25px" }}
                 >
                   {g.providerLabel}
                 </ListSubheader>,
@@ -170,27 +171,27 @@ export default function ConnectedAccountTestDialog({
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 1.5, justifyContent: "space-between" }}>
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" alignItems="center" spacing={2}>
           {selected && (
-            <Button
-              size="small"
+            <PageLink
               component={linkComponent}
-              href={connectedPlaygroundUrl(selected, { prompt })}
+              to={connectedPlaygroundUrl(selected, { prompt })}
               onClick={() => handleClose()}
+              typography="s2"
               data-testid="connected-test-open-playground"
             >
-              Open in Playground →
-            </Button>
+              Open in Playground
+            </PageLink>
           )}
           {showManageLink && (
-            <Button
-              size="small"
+            <PageLink
               component={linkComponent}
-              href={CONNECTED_ACCOUNTS_MANAGE_PATH}
+              to={CONNECTED_ACCOUNTS_MANAGE_PATH}
               onClick={() => handleClose()}
+              typography="s2"
             >
-              Manage →
-            </Button>
+              Manage
+            </PageLink>
           )}
         </Stack>
         <Button

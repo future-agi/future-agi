@@ -33,7 +33,7 @@ function Group({ title, hint, items, mono }) {
           <Typography
             sx={{
               ...(mono
-                ? { fontFamily: MONO, fontSize: 12, lineHeight: "18px" }
+                ? { fontFamily: MONO, fontSize: 11, lineHeight: "16px" }
                 : { typography: "m3" }),
               fontWeight: "fontWeightRegular",
               color: "text.primary",

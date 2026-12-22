@@ -88,7 +88,17 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 				}
 				activeProvider = nextProv
 				servingProvider = nextProv
+				hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider, true)
+				if rlErr != nil {
+					err = rlErr
+					break
+				}
 				resp, err = h.callChat(ctx, rc, activeProvider, rc.Provider, models.AttemptFailover, err)
+				if err != nil {
+					hold.Rollback()
+				} else {
+					hold.Attach(rc)
+				}
 			}
 		}
 		if err == nil {
@@ -104,6 +114,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 			return rejected
 		}
 		if len(modelChain) == 0 || !shouldTryModelFallback(effectiveFailover, rc, orgCfg, err) {
+			h.recordProviderRateLimitRejection(rc, err)
 			return err
 		}
 		// Record the pooled account's own failure (e.g. 401/500/502) before model
@@ -166,14 +177,16 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 				if isGatewayToolRequestError(fbCallErr) {
 					return fbCallErr
 				}
-				if !routing.IsCircuitOpen(fbCallErr) {
+				if !routing.IsCircuitOpen(fbCallErr) && !h.isProviderRateLimitErr(fbCallErr) {
 					break
 				}
 				excluded[fbProviderID] = true
 			}
 		}
 
-		return chainError(rc, skipsBefore, err, lastErr)
+		finalErr := chainError(rc, skipsBefore, err, lastErr)
+		h.recordProviderRateLimitRejection(rc, finalErr)
+		return finalErr
 	}
 
 	prepareTextInspection(ctx, rc, chatOperationFor(rc))
@@ -411,7 +424,13 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 			if of != nil {
 				started = time.Now()
 			}
-			resp, err := h.callChat(ctx, rc, p, providerID, kind, hops.lastErr)
+			// The model's own timeout (model_timeouts) bounds each attempt,
+			// as on the plain path: an attempt it cuts is a 504 the failover
+			// and the model fallbacks move on from.
+			attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, model)
+			defer attemptCancel()
+			resp, err := h.callChat(attemptCtx, rc, p, providerID, kind, hops.lastErr)
+			err = wrapAttemptTimeout(ctx, attemptCtx, err)
 			hops.lastErr = err
 			if of != nil {
 				of.record(ctx, targetID, started, err)
@@ -437,7 +456,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 		if of != nil {
 			// A customer key over its org's own providers: target ids map to
 			// the org's instances, whose breakers are the org failover's.
-			foResult, err = fo.Execute(ctx, key, func(ctx context.Context, targetID string, modelOverride string) error {
+			foResult, err = h.executeOrgFailover(ctx, rc, fo, of, key, func(ctx context.Context, targetID string, modelOverride string) error {
 				model := modelFor(modelOverride)
 				p, providerID, err := of.target(h, targetID, model)
 				if err != nil {
@@ -455,6 +474,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 		}
 
 		if err != nil && of != nil && !shouldTryModelFallback(effective, rc, orgCfg, err) {
+			h.recordProviderRateLimitRejection(rc, err)
 			return err
 		}
 		if err != nil {
@@ -462,6 +482,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 				return err
 			}
 			if trigger, decided := requestFallbackDecision(rc, orgCfg, err); decided && !trigger {
+				h.recordProviderRateLimitRejection(rc, err)
 				return err
 			}
 			// Provider failover exhausted — try the model fallback plan. It is
@@ -528,14 +549,16 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 					if isGatewayToolRequestError(fbCallErr) {
 						return fbCallErr
 					}
-					if !routing.IsCircuitOpen(fbCallErr) {
+					if !routing.IsCircuitOpen(fbCallErr) && !h.isProviderRateLimitErr(fbCallErr) {
 						break
 					}
 					excluded[fbProviderID] = true
 				}
 			}
 
-			return chainError(rc, skipsBefore, err, lastErr)
+			finalErr := chainError(rc, skipsBefore, err, lastErr)
+			h.recordProviderRateLimitRejection(rc, finalErr)
+			return finalErr
 		}
 
 		// Record failover metadata.

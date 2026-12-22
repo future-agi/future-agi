@@ -3,23 +3,32 @@ import { useMemo, useState } from "react";
 import {
   Alert,
   Box,
-  Button,
   IconButton,
+  Link,
   Stack,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../components/SideDrawer";
-import { BTN_SX, T12, T13, T14 } from "../buildDrawer/drawerStyles";
+import { T12, T13, T14 } from "../buildDrawer/drawerStyles";
 import { readyEnvironmentFrom } from "../buildDrawer/readyEnvironments";
 import ReadyEnvironmentPanel from "../buildDrawer/starts/ReadyEnvironmentPanel";
 import { StartCard } from "../buildDrawer/starts/startBits";
 import { worldItem } from "../buildDrawer/starts/startItems";
 import InterestAction from "./InterestAction";
+import LicenseBadge, { formatBackedTaskCount } from "./LicenseBadge";
+import ReleasePublishingPanel from "./ReleasePublishingPanel";
 import SupportTag from "./SupportTag";
 import { formatCardMetaLine, formatSplitLabel } from "./catalogueParams";
 
 const ENTRY_DRAWER_WIDTH = { xs: "100vw", md: 760 };
+
+const LINK_OUT_SX = {
+  ...T13,
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 0.5,
+};
 
 const HEADER_SX = {
   px: 2.5,
@@ -59,7 +68,13 @@ DetailRow.propTypes = {
 
 const formatTasksAndSplits = (entry) => {
   const parts = [];
-  if (typeof entry.tasks_count === "number") {
+  const backedSummary = formatBackedTaskCount(
+    entry.backed_task_count,
+    entry.upstream_total_tasks,
+  );
+  if (backedSummary) {
+    parts.push(backedSummary);
+  } else if (typeof entry.tasks_count === "number") {
     parts.push(
       `${entry.tasks_count} ${entry.tasks_count === 1 ? "task" : "tasks"}`,
     );
@@ -93,16 +108,33 @@ export default function CatalogueEntryDrawer({
   onRequestInterest,
   requestingKey = null,
   canEdit = true,
+  canPublish = false,
 }) {
   const [busy, setBusy] = useState(false);
+  const [installChoice, setInstallChoice] = useState({
+    entryKey: null,
+    install: null,
+  });
 
-  const world = useMemo(
-    () =>
-      entry?.can_run && entry?.release
-        ? readyEnvironmentFrom(entry.release)
-        : null,
-    [entry],
-  );
+  const selectedInstall =
+    installChoice.entryKey === entry?.entry_key ? installChoice.install : null;
+  const activeRelease = selectedInstall?.release || entry?.release || null;
+  const world = useMemo(() => {
+    if (!activeRelease) return null;
+    const runnable = selectedInstall
+      ? selectedInstall.can_run !== false
+      : Boolean(entry?.can_run);
+    if (!runnable) return null;
+    return readyEnvironmentFrom(activeRelease, {
+      versionNumber: selectedInstall?.version ?? null,
+    });
+  }, [activeRelease, entry?.can_run, selectedInstall]);
+  const panelTab =
+    selectedInstall != null
+      ? "start"
+      : initialTab === "use"
+        ? "start"
+        : initialTab || "world";
 
   const handleClose = () => {
     if (busy) return;
@@ -161,6 +193,13 @@ export default function CatalogueEntryDrawer({
                   status={entry.support_status}
                   label={entry.support_label}
                 />
+                {entry.license_spdx && (
+                  <LicenseBadge
+                    spdx={entry.license_spdx}
+                    commercialUse={Boolean(entry.commercial_use)}
+                    attribution={entry.attribution}
+                  />
+                )}
               </Stack>
               {subtitle && (
                 <Typography
@@ -183,15 +222,35 @@ export default function CatalogueEntryDrawer({
               onClick={handleClose}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             >
-              <Iconify icon="solar:close-linear" width={18} />
+              <Iconify icon="solar:close-linear" width={16} />
             </IconButton>
           </Stack>
 
           <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2.5, py: 2 }}>
+            {entry.release && !entry.release.system && (
+              <Box
+                sx={{
+                  mb: 2,
+                  pb: 2,
+                  borderBottom: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                <ReleasePublishingPanel
+                  release={entry.release}
+                  activeReleaseId={world?.id || null}
+                  onUseInstall={(install) =>
+                    setInstallChoice({ entryKey: entry.entry_key, install })
+                  }
+                  canEdit={canEdit}
+                  canPublish={canPublish}
+                />
+              </Box>
+            )}
             {world ? (
               <ReadyEnvironmentPanel
-                key={`${entry.entry_key}:${initialTab}`}
-                item={worldItem(world, initialTab)}
+                key={`${entry.entry_key}:${world.id}:${panelTab}`}
+                item={worldItem(world, panelTab)}
                 onBusyChange={setBusy}
                 onOtherWorld={handleClose}
               />
@@ -225,27 +284,29 @@ export default function CatalogueEntryDrawer({
                           .join(" · ")}
                       </span>
                       {entry.source_url && (
-                        <Button
-                          component="a"
+                        <Link
                           href={entry.source_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          size="small"
-                          color="inherit"
-                          endIcon={
-                            <Iconify
-                              icon="solar:arrow-right-up-linear"
-                              width={13}
-                            />
-                          }
-                          sx={{ ...BTN_SX, px: 0.75 }}
+                          underline="always"
+                          sx={LINK_OUT_SX}
                         >
                           View on source
-                        </Button>
+                          <Iconify icon="solar:arrow-right-up-linear" width={12} />
+                        </Link>
                       )}
                     </Stack>
                   </DetailRow>
                   <DetailRow label="Support">{entry.support_label}</DetailRow>
+                  {entry.license_spdx && (
+                    <DetailRow label="License">
+                      <LicenseBadge
+                        spdx={entry.license_spdx}
+                        commercialUse={Boolean(entry.commercial_use)}
+                        attribution={entry.attribution}
+                      />
+                    </DetailRow>
+                  )}
                   {entry.rl_access_label && (
                     <DetailRow label="RL access">
                       {entry.rl_access_label}
@@ -286,6 +347,7 @@ export default function CatalogueEntryDrawer({
                   )}
                 </StartCard>
 
+
                 <Stack
                   direction="row"
                   spacing={1}
@@ -295,24 +357,16 @@ export default function CatalogueEntryDrawer({
                   useFlexGap
                 >
                   {entry.source_url && (
-                    <Button
-                      component="a"
+                    <Link
                       href={entry.source_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      size="small"
-                      variant="outlined"
-                      color="inherit"
-                      endIcon={
-                        <Iconify
-                          icon="solar:arrow-right-up-linear"
-                          width={13}
-                        />
-                      }
-                      sx={{ ...BTN_SX, borderColor: "divider" }}
+                      underline="always"
+                      sx={LINK_OUT_SX}
                     >
                       View on source
-                    </Button>
+                      <Iconify icon="solar:arrow-right-up-linear" width={12} />
+                    </Link>
                   )}
                   <InterestAction
                     entryKey={entry.entry_key}
@@ -341,4 +395,5 @@ CatalogueEntryDrawer.propTypes = {
   onRequestInterest: PropTypes.func.isRequired,
   requestingKey: PropTypes.string,
   canEdit: PropTypes.bool,
+  canPublish: PropTypes.bool,
 };

@@ -19,11 +19,22 @@ celery_app = Celery("tfc")
 # This ensures request_id, user_id, etc. flow from HTTP request to Celery task
 celery_app.steps["worker"].add(DjangoStructLogInitStep)
 
-# Ensure Celery uses Django's logging config. Skip under test settings: Django
-# already applies it, and a mid-session re-apply wipes pytest's caplog handler.
-# (`settings` here is the base module, which has no TESTING; use the active one.)
-if not getattr(django_settings, "TESTING", False):
-    dictConfig(settings.LOGGING)
+
+def _apply_django_logging() -> None:
+    """Ensure Celery uses Django's logging config.
+
+    Apply the active settings module's LOGGING, not the base module's: this
+    module is also imported lazily inside running web and Temporal processes,
+    and re-applying the base LOGGING there drops every handler the active
+    settings module added. Skip under test settings: Django already applies it,
+    and a mid-session re-apply wipes pytest's caplog handler. (`settings` here
+    is the base module, which has no TESTING; use the active one.)
+    """
+    if not getattr(django_settings, "TESTING", False):
+        dictConfig(django_settings.LOGGING)
+
+
+_apply_django_logging()
 
 # Import django-structlog Celery receivers for automatic task logging
 # This logs task_started, task_succeeded, task_failed, etc. with context
@@ -144,6 +155,13 @@ celery_app.conf.beat_schedule = {
     "refill_monthly_scoped_credits": {
         "task": "ee.usage.tasks.scoped_credits.refill_monthly_scoped_credits_task",
         "schedule": 3600,
+    },
+    # ==========================================================================
+    # AGENTCC RETENTION - OSS-safe Celery Beat fallback (also scheduled in Temporal)
+    # ==========================================================================
+    "agentcc_purge_expired_request_logs": {
+        "task": "agentcc.purge_expired_request_logs",
+        "schedule": 86400,
     },
     # ==========================================================================
     # SDK SCHEDULES - Migrated to Temporal (on-demand execution)

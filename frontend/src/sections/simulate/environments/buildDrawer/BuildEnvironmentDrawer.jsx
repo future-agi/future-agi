@@ -26,6 +26,10 @@ import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import SideDrawer from "../components/SideDrawer";
 import { UploadLockContext, useUploadLock } from "../components/uploadLock";
 import DrawerCatalog from "./DrawerCatalog";
+import {
+  trackBuildDrawerOpened,
+  trackBuildPathSelected,
+} from "./buildTelemetry";
 import ConnectSection from "./ConnectSection";
 import DrawerUploadZone from "./forms/DrawerUploadZone";
 import {
@@ -68,6 +72,7 @@ import {
   worldWayOf,
 } from "./starts/startItems";
 import EnvironmentCatalogueView from "../catalogue/EnvironmentCatalogueView";
+import { RL_ENVIRONMENT_COST_NOTE } from "./starts/fromCode";
 
 const activeStartItems = () =>
   resolveContainerImageWorldsEnabled()
@@ -92,7 +97,7 @@ const CloseButton = forwardRef(function CloseButton(
       size="small"
       sx={{ color: "text.secondary", flexShrink: 0 }}
     >
-      <Iconify icon={icon} width={18} />
+      <Iconify icon={icon} width={16} />
     </IconButton>
   );
 });
@@ -217,8 +222,22 @@ export default function BuildEnvironmentDrawer({
     const at = nextAt.current;
     setLayers((ls) => [...ls, { ...layer, at }]);
   }, []);
+  const wasDrawerOpen = useRef(false);
+  useEffect(() => {
+    const isOpen = Boolean(open && !showingCatalogue);
+    if (isOpen && !wasDrawerOpen.current) {
+      trackBuildDrawerOpened({ way, resumed: Boolean(way) });
+    }
+    wasDrawerOpen.current = isOpen;
+  }, [open, showingCatalogue, way]);
+
   const pick = (it) => {
     clearBuildDrafts(it.id, ["flow"]);
+    trackBuildPathSelected({
+      way: it.id,
+      panel: it.setup?.panel,
+      resumed: false,
+    });
     push({ kind: "setup", item: it });
   };
   const requestConnect = useCallback(
@@ -408,16 +427,29 @@ export default function BuildEnvironmentDrawer({
     setResumeFrom(way ?? "");
     if (worldWay) {
       const world = worlds.find((w) => w.id === worldWay.worldId);
-      if (world && !picked)
-        push({
-          kind: "setup",
-          item: worldItem(world, worldWay.tab),
+      if (world && !picked) {
+        const resumedWorldItem = worldItem(world, worldWay.tab);
+        trackBuildPathSelected({
+          way: resumedWorldItem.id,
+          panel: resumedWorldItem.setup?.panel,
           resumed: true,
         });
+        push({
+          kind: "setup",
+          item: resumedWorldItem,
+          resumed: true,
+        });
+      }
       return;
     }
-    if (!picked && (startItems.includes(item) || availableItems.includes(item)))
+    if (!picked && (startItems.includes(item) || availableItems.includes(item))) {
+      trackBuildPathSelected({
+        way: item.id,
+        panel: item.setup?.panel,
+        resumed: true,
+      });
       push({ kind: "setup", item, resumed: true });
+    }
   }, [
     open,
     showingCatalogue,
@@ -507,7 +539,7 @@ export default function BuildEnvironmentDrawer({
           )}
         </Box>
         {isTop && item && hasChanges(item.id) && (
-          <Button
+          <Button variant="outlined"
             size="small"
             color="inherit"
             disabled={busy}
@@ -571,13 +603,19 @@ export default function BuildEnvironmentDrawer({
           <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
             Connect an agent or design an environment from scratch.
           </Typography>
+          <Typography
+            data-testid="rl-drawer-cost-note"
+            sx={{ ...T12, color: "text.secondary", mt: 0.25 }}
+          >
+            {RL_ENVIRONMENT_COST_NOTE}
+          </Typography>
         </Box>
         <Button
           size="small"
           variant="contained"
           color="primary"
           onClick={() => pick(SCRATCH_ITEM)}
-          startIcon={<Iconify icon="solar:document-add-linear" width={14} />}
+          startIcon={<Iconify icon="solar:document-add-linear" width={13} />}
           sx={{ ...BTN_SX, flexShrink: 0 }}
         >
           Build from scratch

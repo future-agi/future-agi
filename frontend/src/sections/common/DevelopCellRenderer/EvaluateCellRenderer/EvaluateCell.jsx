@@ -83,14 +83,14 @@ const EvaluateCell = ({
         display: "inline-flex",
         alignItems: "center",
         gap: 0.5,
-        fontSize: "12px",
+        fontSize: "11px",
         fontWeight: 500,
         color: "text.tertiary",
         cursor: "pointer",
         "&:hover": { color: "text.primary" },
       }}
     >
-      <Iconify icon="solar:graph-linear" width={12} />
+      <Iconify icon="solar:graph-linear" width={11} />
       {`${parsedValueInfos?.children?.length ?? 0} children`}
     </Typography>
   ) : null;
@@ -128,11 +128,15 @@ const EvaluateCell = ({
     }
   }
   if (dataType === "boolean") {
-    const bgColor = value
-      ? value === "Failed"
-        ? interpolateColorBasedOnScore(0, 1)
-        : interpolateColorBasedOnScore(1, 1)
-      : "";
+    const isSkipped =
+      typeof value === "string" && value.trim().toUpperCase() === "N/A";
+    const bgColor =
+      value && !isSkipped
+        ? value === "Failed"
+          ? interpolateColorBasedOnScore(0, 1)
+          : interpolateColorBasedOnScore(1, 1)
+        : "";
+    const displayValue = isSkipped ? "N/A" : _.capitalize(value);
     return (
       <Box
         sx={{
@@ -144,7 +148,7 @@ const EvaluateCell = ({
           alignItems: "center",
         }}
       >
-        {_.capitalize(value)}
+        {displayValue}
         {compositeBadge}
         <RenderMeta
           originType={originType}

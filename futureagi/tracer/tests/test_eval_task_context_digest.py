@@ -791,9 +791,15 @@ ORIGINAL_TRACE_CONTEXT_KEYS = {
     "error_count",
     "total_tokens",
     "total_latency_ms",
+    "total_cost",
+    "cost_coverage",
+    "cost_note",
     "has_error",
     "spans",
 }
+# Tool-call retry evidence is part of every trace_context, flag on or off:
+# the deterministic tool-call recovery evaluator reads it.
+TRACE_TOOL_EVIDENCE_KEYS = {"span_evidence_available", "spans_truncated"}
 ORIGINAL_SESSION_CONTEXT_KEYS = {
     "id",
     "name",
@@ -942,7 +948,9 @@ def test_trace_level_flag_off_keeps_the_original_contexts(reader, digest_off):
 
     assert set(contexts) == {"trace_context", "span_context"}
     trace_ctx = contexts["trace_context"]
-    assert set(trace_ctx) == ORIGINAL_TRACE_CONTEXT_KEYS
+    assert set(trace_ctx) == ORIGINAL_TRACE_CONTEXT_KEYS | TRACE_TOOL_EVIDENCE_KEYS
+    assert trace_ctx["span_evidence_available"] is True
+    assert trace_ctx["spans_truncated"] is False
     assert trace_ctx["id"] == TRACES[0]
     assert trace_ctx["name"] == "t"
     assert trace_ctx["created_at"] is None
@@ -950,7 +958,9 @@ def test_trace_level_flag_off_keeps_the_original_contexts(reader, digest_off):
     assert trace_ctx["error_count"] == 0
     assert trace_ctx["total_latency_ms"] == 2000
     assert trace_ctx["has_error"] is False
-    assert trace_ctx["spans"] == _listed_spans(0)
+    assert trace_ctx["spans"] == [
+        {**span, "tool_call_evidence": {}} for span in _listed_spans(0)
+    ]
     assert set(contexts["span_context"]) == ORIGINAL_SPAN_CONTEXT_KEYS
     assert contexts["span_context"] == {
         "id": anchor.id,
@@ -1034,7 +1044,12 @@ def test_run_eval_hands_the_setting_to_the_evaluator(monkeypatch, evidence):
         lambda _name, params: params,
     )
     monkeypatch.setattr(runner, "extract_raw_result", lambda _raw, _template: {})
-    monkeypatch.setattr(runner, "format_eval_value", lambda _resp, _template: None)
+    seen_format_kwargs: dict = {}
+    monkeypatch.setattr(
+        runner,
+        "format_eval_value",
+        lambda _resp, _template, **kwargs: (seen_format_kwargs.update(kwargs), None)[1],
+    )
     template = SimpleNamespace(name="synthetic", config=dict(AGENT))
 
     runner.run_eval(
@@ -1044,6 +1059,8 @@ def test_run_eval_hands_the_setting_to_the_evaluator(monkeypatch, evidence):
     )
 
     assert evaluator.seen is evidence
+    assert "multi_choice" in seen_format_kwargs
+    assert seen_format_kwargs["multi_choice"] is False
     # The class default is untouched: the setting lives on this instance only.
     assert _Evaluator.context_evidence is True
 

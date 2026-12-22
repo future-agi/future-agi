@@ -19,6 +19,7 @@ delegate to it.
 """
 
 from django.db.models import Model, Q
+from rest_framework import serializers
 
 from tfc.middleware.workspace_context import (
     get_current_organization,
@@ -339,3 +340,54 @@ def set_related_queryset(field, queryset):
     if child is not None:
         child.queryset = queryset
     field.queryset = queryset
+
+
+def _same_id(left, right) -> bool:
+    return left is not None and right is not None and str(left) == str(right)
+
+
+class TenantScopedPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
+    """A primary-key field that resolves ids only inside the caller's scope.
+
+    ``queryset=`` is the unscoped base, and may be written in the class body;
+    every lookup narrows it with :func:`scope_to_caller` for the request in
+    the serializer's context. An id of another organization or workspace is
+    rejected as "does not exist". Works with ``many=True``.
+    """
+
+    def __init__(
+        self,
+        *,
+        organization_field="organization",
+        workspace_field="workspace",
+        **kwargs,
+    ):
+        self.organization_field = organization_field
+        self.workspace_field = workspace_field
+        super().__init__(**kwargs)
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        return scope_to_caller(
+            queryset,
+            self.context.get("request"),
+            organization_field=self.organization_field,
+            workspace_field=self.workspace_field,
+        )
+
+
+__all__ = [
+    "TenantScopedPrimaryKeyRelatedField",
+    "account_belongs_to_organization",
+    "acts_in_organization",
+    "align_legacy_organization",
+    "caller_organization",
+    "caller_workspace",
+    "counts_as_member",
+    "has_membership_rows",
+    "scope_to_accessible_workspace",
+    "scope_to_caller",
+    "set_related_queryset",
+    "user_organization",
+    "workspace_scope_q",
+]

@@ -10,6 +10,7 @@ import Typography from "@mui/material/Typography";
 import { OmegaError } from "src/sections/omega/shared";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
+import { INCOMPLETE_RUN_MESSAGE } from "../api/sandboxesApi";
 import Section from "../components/Section";
 import {
   gatewayRefusalCopy,
@@ -28,7 +29,11 @@ function buildExecCommand(language, code) {
   if (language === "javascript") {
     return `node -e ${shellSingleQuote(code)}`;
   }
-  return code;
+  // Run Bash cells under bash explicitly. Passing the raw snippet lets the
+  // exec route fall back to /bin/sh when the image has no bash, which would
+  // silently run a "Bash" cell under a different shell. With `bash -c` a
+  // missing bash surfaces as the server's real non-zero exit (127).
+  return `bash -c ${shellSingleQuote(code)}`;
 }
 
 function eventPayload(event) {
@@ -85,15 +90,22 @@ function runViaExecStream(api, sandboxId, command) {
           reject(new Error(streamError));
           return;
         }
+        // No `exit` frame: the stream was cut before the sandbox reported a
+        // status. Never present that as a successful `exit 0`.
+        const incomplete = exitInfo === null;
         resolve({
           stdout,
           stderr: stderr || (streamError ?? ""),
           exitCode:
             typeof exitInfo?.exitCode === "number"
               ? exitInfo.exitCode
-              : streamError || exitInfo?.timedOut || exitInfo?.cancelled
-                ? 1
-                : 0,
+              : incomplete
+                ? null
+                : streamError || exitInfo?.timedOut || exitInfo?.cancelled
+                  ? 1
+                  : 0,
+          incomplete,
+          ...(incomplete ? { failure: INCOMPLETE_RUN_MESSAGE } : {}),
           durationMs:
             typeof exitInfo?.durationMs === "number"
               ? exitInfo.durationMs
@@ -163,6 +175,7 @@ function normalizeCodeResponse(res, fallbackDurationMs) {
   const cancelled = Boolean(res?.cancelled);
   const interrupted = Boolean(res?.interrupted);
   const truncated = Boolean(res?.truncated);
+  const incomplete = Boolean(res?.incomplete);
   const executionCount =
     typeof res?.executionCount === "number" ? res.executionCount : null;
 
@@ -172,7 +185,7 @@ function normalizeCodeResponse(res, fallbackDurationMs) {
       : typeof res?.exit_code === "number"
         ? res.exit_code
         : null;
-  if (exitCode === null) {
+  if (exitCode === null && !incomplete) {
     exitCode =
       errorText || failure || timedOut || cancelled || interrupted ? 1 : 0;
   }
@@ -190,6 +203,7 @@ function normalizeCodeResponse(res, fallbackDurationMs) {
     cancelled,
     interrupted,
     truncated,
+    incomplete,
   };
 }
 
@@ -258,7 +272,9 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
       } else if (canRunCode) {
         res = await api.runCode(sandbox.id, { language, code: trimmed });
       } else {
-        throw new Error("Code execution API is not available for this sandbox.");
+        throw new Error(
+          "Code execution API is not available for this sandbox.",
+        );
       }
 
       const parsed = normalizeCodeResponse(
@@ -352,8 +368,9 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
           value={snippet}
           onChange={(e) => setSnippet(e.target.value)}
           InputProps={{
-            sx: { fontFamily: "monospace", fontSize: 12, px: 1.5, py: 1 },
+            sx: { fontFamily: "monospace", fontSize: 11 },
           }}
+          sx={{ "& .MuiInputBase-input": { px: 1.5, py: 1 } }}
           inputProps={{ "aria-label": "Code interpreter cell" }}
         />
 
@@ -378,14 +395,17 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
               cell.errorText ||
               cell.failure,
           );
-          const statusLabel = cell.timedOut
-            ? "timed out"
-            : cell.cancelled
-              ? "cancelled"
-              : cell.failure
-                ? "kernel stopped"
-                : `exit ${cell.exitCode}`;
+          const statusLabel = cell.incomplete
+            ? "no exit status"
+            : cell.timedOut
+              ? "timed out"
+              : cell.cancelled
+                ? "cancelled"
+                : cell.failure
+                  ? "kernel stopped"
+                  : `exit ${cell.exitCode}`;
           const succeeded =
+            !cell.incomplete &&
             !cell.timedOut &&
             !cell.cancelled &&
             !cell.failure &&
@@ -435,7 +455,7 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
                   sx={{
                     m: 0,
                     fontFamily: "monospace",
-                    fontSize: 12,
+                    fontSize: 11,
                     whiteSpace: "pre-wrap",
                   }}
                 >
@@ -450,7 +470,7 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
                   sx={{
                     m: 0,
                     fontFamily: "monospace",
-                    fontSize: 12,
+                    fontSize: 11,
                     whiteSpace: "pre-wrap",
                     color: "text.primary",
                   }}
@@ -465,7 +485,7 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
                   sx={{
                     m: 0,
                     fontFamily: "monospace",
-                    fontSize: 12,
+                    fontSize: 11,
                     whiteSpace: "pre-wrap",
                     color: "error.main",
                   }}
@@ -480,7 +500,7 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
                   sx={{
                     m: 0,
                     fontFamily: "monospace",
-                    fontSize: 12,
+                    fontSize: 11,
                     whiteSpace: "pre-wrap",
                     color: "error.main",
                   }}

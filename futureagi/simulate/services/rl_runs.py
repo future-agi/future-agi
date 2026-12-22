@@ -40,25 +40,30 @@ from simulate.models import (
 )
 from simulate.models.chat_message import ChatMessageModel
 from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
-from simulate.services import rl_sessions
+from simulate.services import rl_harness, rl_sessions
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
 from simulate.services.hosted_harness_gateway import contract_modality
 from simulate.services.hosted_harness_ingress import public_base_url
+from simulate.services.rl_reward_definitions import (
+    KNOWN_REWARD_DEFINITIONS as KNOWN_REWARD_DEFINITIONS,
+)
+from simulate.services.rl_reward_definitions import (
+    KNOWN_WEIGHTED_REWARDS as KNOWN_WEIGHTED_REWARDS,
+)
+from simulate.services.rl_reward_definitions import (
+    REWARD_DEFINITION as REWARD_DEFINITION,
+)
+from simulate.services.rl_reward_definitions import (
+    WEIGHTED_REWARD_V1 as WEIGHTED_REWARD_V1,
+)
 
 logger = structlog.get_logger(__name__)
 
 # The alias the trainer's key has in ``secrets.json``; ALK reads it by its purpose.
 POLICY_SECRET_ALIAS = "FI_POLICY_API_KEY"
 POLICY_SECRET_PURPOSE = "policy_endpoint"
-# As agent-learning-kit ``fi/alk/harness/terminal_verdict.py`` defines them (the web backend does
-# not ship that package): ``reward_for`` gives 1 to passed, 0 to failed and None to anything else,
-# and every reward names the definition that scored it.
-REWARD_DEFINITION = "futureagi.reward.v2"
-# The definitions whose verdicts this mapping turns into rewards. v2 (TH-12811) changed only which
-# off-script trials are graded, not what a verdict earns, so a receipt ALK stamped v1 keeps its reward.
-KNOWN_REWARD_DEFINITIONS = frozenset({"futureagi.reward.v1", REWARD_DEFINITION})
 REWARDS = {"passed": 1.0, "failed": 0.0}
 POLICY_NOT_CALLED = "policy_not_called"
 POLICY_NOT_ROUTED = "policy_not_routed"
@@ -75,6 +80,8 @@ TRAINER_POLICY_UNREACHABLE_MESSAGE = (
 )
 # A receipt scored under another definition than ours: its verdict is not our reward.
 REWARD_DEFINITION_MISMATCH = "reward_definition_mismatch"
+# A harness run whose receipt did not record a CLI harness execution (e.g. older ALK ran own agent).
+HARNESS_NOT_RUN = "harness_not_run"
 _POLICY_SECRET_PREFIX = "rl-policy:"
 # Source kinds whose code we run in the sandbox. ``remote`` is an HTTP endpoint and ``provider``
 # a provider-hosted agent, whose model we cannot reach.
@@ -161,6 +168,57 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
         + ", so it cannot be run as one.",
         422,
     )
+
+
+def _require_harness_eligible(environment: HostedHarnessJob) -> None:
+    """Refuse a CLI-harness Path B run when the flag is off, egress enforcement is disabled,
+    or the environment is not an eligible coding benchmark (container_shell, repo_patch_swe,
+    or harbor_bundle; never CTF)."""
+    if not getattr(settings, "RL_CLI_HARNESS", False):
+        raise _refuse(
+            "cli_harness_unavailable",
+            "Multi-harness Path B runs are not enabled for this deployment.",
+            422,
+        )
+    if bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)):
+        raise _refuse(
+            "cli_harness_unrestricted_egress_refused",
+            "CLI harness runs require sandbox egress enforcement; disable "
+            "ALK_HOSTED_EGRESS_UNRESTRICTED.",
+            400,
+        )
+    from simulate.services.public_benchmarks import benchmark_release_metadata
+
+    meta = benchmark_release_metadata(environment)
+    if meta is None:
+        raise _refuse(
+            "harness_environment_ineligible",
+            "CLI harness runs require a locked coding benchmark environment "
+            "(container_shell, repo_patch_swe, or harbor_bundle).",
+            422,
+        )
+    benchmark_id = str(meta.get("benchmark_id") or "").strip().lower()
+    category = str(meta.get("category") or "").strip().lower()
+    runner_kind = str(meta.get("runner_kind") or "").strip().lower()
+    world_runtime = str(meta.get("world_runtime") or "").strip().lower()
+    if (
+        benchmark_id in rl_harness.EXCLUDED_BENCHMARK_IDS
+        or "ctf" in benchmark_id
+        or category == "ctf"
+        or "ctf" in world_runtime
+    ):
+        raise _refuse(
+            "harness_ctf_unsupported",
+            "CLI harness runs do not support CTF benchmarks.",
+            422,
+        )
+    if runner_kind not in rl_harness.ELIGIBLE_RUNNER_KINDS:
+        raise _refuse(
+            "harness_environment_ineligible",
+            f"CLI harness runs support container_shell, repo_patch_swe, and harbor_bundle "
+            f"benchmarks; this environment uses {runner_kind or 'unknown'!r}.",
+            422,
+        )
 
 
 def _lock_matches_digest(lock: HarnessLockedVersion, release_digest: str) -> bool:
@@ -337,7 +395,11 @@ def start_run(
     for task in task_specs or ():
         rl_sessions.require_train_task(roster, task)
     environment = lock.environment
-    _require_eligible(environment)
+    harness = body.get("harness")
+    if harness is not None:
+        _require_harness_eligible(environment)
+    else:
+        _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
     platform_base_url = public_base_url(request, error_status=503)
@@ -397,6 +459,22 @@ def start_run(
         # The key that started it: disabling or deleting it stops the run.
         "rl_api_key_id": _key_id(request),
     }
+    if harness is not None:
+        selected_tasks = (
+            list(task_specs)
+            if task_specs
+            else sorted(
+                key
+                for key, split_name in roster.items()
+                if split_name == TaskSplit.TRAIN
+            )
+        )
+        harness_assignments = rl_harness.assignments(
+            selected_tasks, roster, harness["names"], trials
+        )
+        extra_metadata["cli_harness"] = rl_harness.build_cli_harness_metadata(
+            harness, harness_assignments
+        )
     if training_run is not None:
         extra_metadata["training_run_id"] = str(training_run.id)
         extra_metadata["training_run"] = training_run.name
@@ -419,6 +497,8 @@ def start_run(
                 suite_version_id=lock.suite_version_id,
             ),
             extra_metadata=extra_metadata,
+            max_credits=body.get("max_credits"),
+            apply_policy=True,
         )
     except Exception:
         _forget_policy_key(environment.organization_id, secret.name)
@@ -500,7 +580,8 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
         "task_specs": list(metadata.get("selected_scenario_keys") or []),
         "trials": int(metadata.get("trials") or 1),
         "parallelism": int(runtime.get("parallelism") or 1),
-        "episodes": len(metadata.get("execution_manifest") or []),
+        "episodes": len(metadata.get("execution_manifest") or [])
+        or int(run.scenario_count or 0),
         "policy": policy_view,
         "state": run.state,
         "training_run": metadata.get("training_run"),
@@ -540,6 +621,13 @@ def policy_model(job: HostedHarnessJob) -> str | None:
     return str(model).strip() or None if model else None
 
 
+_ACTIVE_JOB_STATES = tuple(
+    state.value
+    for state in HostedHarnessJob.State
+    if state.value not in TERMINAL_JOB_STATES
+)
+
+
 def forget_ended_policy_keys() -> int:
     """Delete the stored trainer keys of path-B runs and test evaluations that have ended, as a
     terminal run never launches again. Returns how many were deleted."""
@@ -551,24 +639,8 @@ def forget_ended_policy_keys() -> int:
     stored_names = list(stored.values_list("name", flat=True))
     if not stored_names:
         return 0
-    ended_jobs = list(
-        HostedHarnessJob.no_workspace_objects.filter(
-            state__in=TERMINAL_JOB_STATES,
-            payload__metadata__policy_endpoint__secret__in=stored_names,
-        ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
-    )
-    ended_evals = list(
-        RlEvaluation.no_workspace_objects.filter(
-            state__in=(
-                RlEvaluation.State.COMPLETED,
-                RlEvaluation.State.FAILED,
-                RlEvaluation.State.CANCELED,
-            ),
-            policy_secret__in=stored_names,
-        ).values_list("policy_secret", flat=True)
-    )
-    # A hosted-agent auto held-out reuses the run's policy secret, so keep it while any
-    # live evaluation or non-terminal job still references it.
+    # Scope to the small active-state set (indexed by idx_hjob_state_deadline)
+    # rather than scanning all historical terminal HostedHarnessJob JSONB rows.
     live_eval_secrets = set(
         RlEvaluation.no_workspace_objects.filter(
             state__in=(RlEvaluation.State.PENDING, RlEvaluation.State.RUNNING),
@@ -576,25 +648,52 @@ def forget_ended_policy_keys() -> int:
         ).values_list("policy_secret", flat=True)
     )
     live_job_secrets = set(
-        HostedHarnessJob.no_workspace_objects.exclude(
-            state__in=TERMINAL_JOB_STATES,
-        )
-        .filter(
+        HostedHarnessJob.no_workspace_objects.filter(
+            state__in=_ACTIVE_JOB_STATES,
             split=TaskSplit.TRAIN,
             payload__metadata__policy_endpoint__secret__in=stored_names,
-        )
-        .values_list("payload__metadata__policy_endpoint__secret", flat=True)
+        ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
     )
     in_use = live_eval_secrets | live_job_secrets
-    to_delete = [name for name in set(ended_jobs + ended_evals) if name not in in_use]
+    candidates = [name for name in stored_names if name not in in_use]
+    if not candidates:
+        return 0
+    # Confirm each candidate belongs to an ended evaluation or terminal job
+    # (scoped by the secret's organization so idx_hjob_org_state narrows it).
+    ended_evals = list(
+        RlEvaluation.no_workspace_objects.filter(
+            state__in=(
+                RlEvaluation.State.COMPLETED,
+                RlEvaluation.State.FAILED,
+                RlEvaluation.State.CANCELED,
+            ),
+            policy_secret__in=candidates,
+        ).values_list("policy_secret", flat=True)
+    )
+    remaining = [name for name in candidates if name not in set(ended_evals)]
+    ended_jobs: list[str] = []
+    if remaining:
+        org_ids = list(
+            stored.filter(name__in=remaining)
+            .values_list("organization_id", flat=True)
+            .distinct()
+        )
+        ended_jobs = list(
+            HostedHarnessJob.no_workspace_objects.filter(
+                organization_id__in=org_ids,
+                state__in=TERMINAL_JOB_STATES,
+                split=TaskSplit.TRAIN,
+                payload__metadata__policy_endpoint__secret__in=remaining,
+            ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
+        )
+    to_delete = list(set(ended_jobs) | set(ended_evals))
     if not to_delete:
         return 0
     deleted, _ = stored.filter(name__in=to_delete).delete()
-    ended_eval_to_clear = [name for name in ended_evals if name not in in_use]
-    if ended_eval_to_clear:
-        RlEvaluation.no_workspace_objects.filter(
-            policy_secret__in=ended_eval_to_clear
-        ).update(policy_secret="")
+    if ended_evals:
+        RlEvaluation.no_workspace_objects.filter(policy_secret__in=ended_evals).update(
+            policy_secret=""
+        )
     return deleted
 
 
@@ -652,6 +751,72 @@ def reward(
     return REWARDS.get(status), None
 
 
+def receipt_reward(
+    receipt: Any,
+    *,
+    run: HostedHarnessJob | None = None,
+    call_metadata: Mapping[str, Any] | None = None,
+) -> tuple[float | None, str | None]:
+    """Score a sealed receipt using the same graded outcome as run results.
+
+    Unmeasured or proof-withheld trials earn no reward (``no_score`` /
+    ``inconclusive``); agent-domain errored trials earn ``0.0``; platform-domain
+    errored trials remain ungraded (``None``). Enforces ``harness_not_run`` when
+    the run requested a CLI harness and the receipt reports none.
+    """
+    if receipt is None:
+        return None, None
+    from simulate.services.hosted_harness_ingestion import (
+        graded_call_receipt,
+        receipt_outcome_status,
+    )
+
+    raw_body = getattr(receipt, "body", None) or {}
+    graded_body = (
+        graded_call_receipt(call_metadata)
+        if isinstance(call_metadata, Mapping)
+        and isinstance(call_metadata.get("hosted_harness_receipt"), Mapping)
+        else raw_body
+    )
+    if not isinstance(graded_body, Mapping):
+        graded_body = raw_body
+    call = graded_body.get("call") if isinstance(graded_body, Mapping) else None
+    call = call if isinstance(call, Mapping) else {}
+    failure = graded_body.get("failure") if isinstance(graded_body, Mapping) else None
+    failure = failure if isinstance(failure, Mapping) else {}
+
+    policy_calls = call.get("policy_calls")
+    reward_definition = call.get("reward_definition")
+    if (
+        reward_definition is not None
+        and reward_definition not in KNOWN_REWARD_DEFINITIONS
+    ):
+        return None, REWARD_DEFINITION_MISMATCH
+
+    outcome = (
+        receipt_outcome_status(dict(graded_body))
+        if isinstance(graded_body, Mapping) and "status" in graded_body
+        else str(getattr(receipt, "status", "") or "")
+    )
+    if outcome in ("no_score", "inconclusive"):
+        return None, outcome
+    cli_harness_requested = bool(
+        ((getattr(run, "payload", None) or {}).get("metadata") or {}).get("cli_harness")
+    )
+    if cli_harness_requested and outcome in REWARDS:
+        cli_meta = call.get("cli_harness")
+        if (
+            not isinstance(cli_meta, Mapping)
+            or not str(cli_meta.get("harness") or "").strip()
+        ):
+            return None, HARNESS_NOT_RUN
+    if outcome == "errored" and failure.get("domain") == "agent":
+        if not policy_calls:
+            return None, POLICY_NOT_CALLED
+        return 0.0, None
+    return reward(outcome, policy_calls, reward_definition)
+
+
 def _provenance(run: HostedHarnessJob, task: str) -> dict[str, Any]:
     """What was scored: the locked environment and suite versions, by content hash."""
     lock = _locked(run)
@@ -705,6 +870,9 @@ def _episode(
         "grading": None,
         "transcript": None,
         "policy_calls": None,
+        "harness": None,
+        "tool_calls": None,
+        "stop_reason": None,
     }
     if receipt is None:
         return episode
@@ -739,18 +907,30 @@ def _episode(
     )
     policy_calls = call.get("policy_calls")
     reward_definition = call.get("reward_definition")
-    value, code = reward(receipt.status, policy_calls, reward_definition)
+    call_metadata = getattr(
+        getattr(execution, "call_execution", None), "call_metadata", None
+    )
+    value, code = receipt_reward(receipt, run=run, call_metadata=call_metadata)
+    harness_name, tool_calls_count, stop_reason = rl_harness.episode_harness_info(body)
+    scored_definition = (
+        reward_definition
+        if code == REWARD_DEFINITION_MISMATCH and reward_definition
+        else REWARD_DEFINITION
+    )
     episode.update(
         attempt_number=attempt_number,
         attempt_id=attempt_id,
         reward=value,
         policy_calls=policy_calls,
+        harness=harness_name,
+        tool_calls=tool_calls_count,
+        stop_reason=stop_reason,
         grading={
             "graded": value is not None,
             "status": receipt.status,
             "code": code or failure.get("code"),
             "detail": failure.get("message") or body.get("reason"),
-            "reward_definition": reward_definition or REWARD_DEFINITION,
+            "reward_definition": scored_definition,
             "provenance": _provenance(run, task),
             # An episode with no label has no sub-goal outcomes to shape from either.
             "observations": _observations(body if value is not None else {}),
@@ -828,7 +1008,7 @@ def _transcript(
     chat_qs = (
         call.chat_messages.all()
         if "chat_messages" in prefetched
-        else call.chat_messages.order_by("created_at", "id")
+        else call.chat_messages.order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
     )
     for row in chat_qs:
         saw_tool_calls = False
@@ -931,12 +1111,21 @@ def _episodes_slice(
             _msg_num=Window(
                 expression=RowNumber(),
                 partition_by=[F("call_execution_id")],
-                order_by=[F("created_at").asc(), F("id").asc()],
+                order_by=[
+                    F(field).asc() for field in ChatMessageModel.TRANSCRIPT_ORDER
+                ],
             )
         )
         .filter(_msg_num__lte=row_cap)
-        .order_by("created_at", "id")
-        .only("call_execution_id", "role", "content", "tool_calls", "created_at")
+        .order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+        .only(
+            "call_execution_id",
+            "role",
+            "content",
+            "tool_calls",
+            "created_at",
+            "receipt_ordinal",
+        )
     )
     page = executions.prefetch_related(
         Prefetch("call_execution__transcripts", queryset=bounded_transcripts),
@@ -1175,7 +1364,9 @@ def fail_fast_if_policy_not_routed(
     )
     if not relevant_count:
         return None
-    total_episodes = len(metadata.get("execution_manifest") or [])
+    total_episodes = len(metadata.get("execution_manifest") or []) or int(
+        run.scenario_count or 0
+    )
     threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
     if relevant_count < threshold:
         return None
@@ -1218,30 +1409,44 @@ def stop_runs() -> dict[str, int]:
     )
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
-    live = _stoppable_runs().exclude(state__in=TERMINAL_JOB_STATES)
-    unlocked = list(live.filter(locked_version__unlocked_at__isnull=False))
+    live_runs = list(
+        _stoppable_runs()
+        .filter(state__in=_ACTIVE_JOB_STATES)
+        .select_related("locked_version")
+    )
+    if not live_runs:
+        return {"rl_unlocked": 0, "rl_key_revoked": 0}
+    unlocked = [
+        run
+        for run in live_runs
+        if run.locked_version is not None and run.locked_version.unlocked_at is not None
+    ]
     unlocked_ids = {run.id for run in unlocked}
+    remaining_runs = [run for run in live_runs if run.id not in unlocked_ids]
     key_ids = {
         str(value)
-        for value in live.exclude(id__in=unlocked_ids).values_list(
-            "payload__metadata__rl_api_key_id", flat=True
-        )
-        if value
+        for run in remaining_runs
+        if (value := ((run.payload or {}).get("metadata") or {}).get("rl_api_key_id"))
     }
     # A key that no longer exists (hard-deleted) is revoked too. Never scoped to a workspace
     # context: one left over from a request must not read a valid key as missing.
-    usable_keys = {
-        str(key_id)
-        for key_id in OrgApiKey.no_workspace_objects.filter(
-            id__in=key_ids, enabled=True, deleted=False
-        ).values_list("id", flat=True)
-    }
-    revoked_keys = key_ids - usable_keys
-    revoked = list(
-        live.exclude(id__in=unlocked_ids).filter(
-            payload__metadata__rl_api_key_id__in=list(revoked_keys)
-        )
+    usable_keys = (
+        {
+            str(key_id)
+            for key_id in OrgApiKey.no_workspace_objects.filter(
+                id__in=key_ids, enabled=True, deleted=False
+            ).values_list("id", flat=True)
+        }
+        if key_ids
+        else set()
     )
+    revoked_keys = key_ids - usable_keys
+    revoked = [
+        run
+        for run in remaining_runs
+        if str(((run.payload or {}).get("metadata") or {}).get("rl_api_key_id") or "")
+        in revoked_keys
+    ]
     stopped = {"rl_unlocked": 0, "rl_key_revoked": 0}
     for runs, reason in (
         (unlocked, RL_UNLOCKED_CANCEL_REASON),
@@ -1268,11 +1473,12 @@ def _attempt_status(
 
     receipt = getattr(execution, "receipt", None)
     value = None
+    code = None
     if receipt is not None:
-        call = (receipt.body or {}).get("call") or {}
-        value, _ = reward(
-            receipt.status, call.get("policy_calls"), call.get("reward_definition")
+        call_metadata = getattr(
+            getattr(execution, "call_execution", None), "call_metadata", None
         )
+        value, code = receipt_reward(receipt, run=run, call_metadata=call_metadata)
     if value is not None:
         return "complete", value, None
     # A cancelled run's unfinished episodes also get a receipt with no reward: the cancel,
@@ -1283,7 +1489,9 @@ def _attempt_status(
     ):
         return "cancelled", None, (run.cancel_reason or run.state)
     if receipt is not None:
-        return "grading_error", None, None
+        if code in ("no_score", "inconclusive"):
+            return code, None, code
+        return "grading_error", None, code
     if run.state in TERMINAL_JOB_STATES:
         return "cancelled", None, (run.cancel_reason or run.state)
     return "running", None, None
@@ -1314,7 +1522,7 @@ def attempt_rows(
             Prefetch(
                 "scenario_executions",
                 queryset=HostedHarnessExecution.no_workspace_objects.select_related(
-                    "source_scenario", "receipt"
+                    "source_scenario", "receipt", "call_execution"
                 ).order_by("source_scenario__scenario_key", "trial_index"),
             )
         )
@@ -1365,6 +1573,7 @@ def attempt_rows(
 
 
 __all__ = [
+    "HARNESS_NOT_RUN",
     "POLICY_NOT_CALLED",
     "POLICY_NOT_ROUTED",
     "POLICY_NOT_ROUTED_MESSAGE",
@@ -1380,6 +1589,7 @@ __all__ = [
     "forget_ended_policy_keys",
     "policy_launch",
     "policy_model",
+    "receipt_reward",
     "reward",
     "run_of",
     "run_view",

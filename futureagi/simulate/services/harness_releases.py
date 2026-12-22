@@ -22,16 +22,16 @@ import sqlite3
 import tarfile
 import tempfile
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import structlog
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -39,6 +39,7 @@ from simulate.constants.harness_environment import (
     ADAPTATION_APPROVAL_PREFIX,
     ADAPTATION_APPROVALS,
 )
+from simulate.constants.hosted_harness import PROVIDER_IMPORT_CONNECTORS
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -52,6 +53,10 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
+from simulate.models.harness_release import PUBLISHED_VISIBILITIES
+from simulate.selectors.agent_environments import in_scope
+from simulate.services.connected_agent_config import is_http_url
+from simulate.services.harness_credentials import ANY_WORKSPACE
 from simulate.services.harness_storage import put_private
 from simulate.services.harness_versioning.world_sqlite import (
     UnquotableNameError,
@@ -68,8 +73,12 @@ from simulate.services.hosted_harness import (
     next_run_cycle,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.private_storage import (
+    get_private_object,
+    remove_private_object,
+)
 from tfc.utils.storage_client import get_storage_client
 
 if TYPE_CHECKING:
@@ -85,6 +94,13 @@ BINDING_PROOF_SCHEMA = "futureagi.binding-proof.v1"
 RUN_MANIFEST_SCHEMA = "futureagi.run-manifest.v1"
 ADAPTATION_RESULT_SCHEMA = "futureagi.adaptation-result.v1"
 RUNTIME_ENGINE = "postgres"
+BENCHMARK_PROOF_ENGINES: frozenset[str] = frozenset(
+    {
+        "benchmark_grader",
+        "benchmark_grader_parity",
+        "bench_oracle_nop_contrast",
+    }
+)
 # A release's world snapshot, and the table its configurable policy lives in (contract §2.1).
 WORLD = "world"
 POLICY_TABLE = "environment_policy"
@@ -94,11 +110,14 @@ HOSTED_AGENT = "hosted_agent"
 # (`harness_code_agents`); `metadata.code_agent` says how its run starts it.
 MCP_CLIENT = "mcp_client"
 CODE_AGENT = "code_agent"
+HTTP_CHAT_CONNECTORS = frozenset({"http", "chat_endpoint"})
+ADAPTATION_TARGET_KEY_ENV = "API_KEY"
 COMPOSABLE = {
-    ("retell_chat", "provider_import"),
-    ("retell", "provider_import"),
-    ("vapi", "provider_import"),
+    *((connector, "provider_import") for connector in PROVIDER_IMPORT_CONNECTORS),
     ("http", "connect_only"),
+    ("chat_endpoint", "connect_only"),
+    ("http", None),
+    ("chat_endpoint", None),
     (HOSTED_AGENT, None),
     (MCP_CLIENT, None),
 }
@@ -107,6 +126,7 @@ MODALITY = {
     "retell": "voice",
     "vapi": "voice",
     "http": "text",
+    "chat_endpoint": "text",
     HOSTED_AGENT: "text",
     MCP_CLIENT: "text",
 }
@@ -138,8 +158,12 @@ BINDING_PROOF_PATH = "/work/binding-proof.json"
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
-def _error(code: str, message: str, status_code: int = 400) -> HostedHarnessError:
-    return HostedHarnessError(code, message, status_code=status_code)
+def _error(
+    code: str, message: str, status_code: int = 400, *, retryable: bool = False
+) -> HostedHarnessError:
+    return HostedHarnessError(
+        code, message, status_code=status_code, retryable=retryable
+    )
 
 
 def _hex(digest: str) -> str:
@@ -254,7 +278,7 @@ def release_manifest_digest(manifest: dict[str, Any]) -> str:
 def _remove(object_key: str) -> None:
     """Remove a stored object nothing refers to; storage that can't be reached leaves it."""
     try:
-        get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
+        remove_private_object(object_key, client=get_storage_client())
     except Exception:  # noqa: BLE001
         logger.warning(
             "harness_object_orphan_left", object_key=object_key, exc_info=True
@@ -264,7 +288,7 @@ def _remove(object_key: str) -> None:
 def _download(object_key: str) -> bytes:
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
+        response = get_private_object(object_key, client=get_storage_client())
         return response.read()
     except S3Error as exc:
         if exc.code != "NoSuchKey":
@@ -312,6 +336,40 @@ def owned_by_organization(organization):
 _owned_by = owned_by_organization
 
 
+def _in_workspace(workspace, prefix: str = "") -> Q:
+    """Environment releases `workspace` may see: its own, those with no workspace, and those
+    published to the organization, which are all organization-wide. A design's or
+    customization's releases otherwise stay in the workspace it was built in."""
+    if workspace is ANY_WORKSPACE:
+        return Q()
+    published = Q(**{f"{prefix}visibility__in": PUBLISHED_VISIBILITIES})
+    if not prefix:
+        return in_scope(workspace) | Q(workspace__isnull=True) | published
+    if workspace is None:
+        return Q(**{f"{prefix}workspace__isnull": True}) | published
+    return (
+        Q(**{f"{prefix}workspace": workspace})
+        | Q(**{f"{prefix}workspace__isnull": True})
+        | published
+    )
+
+
+def _suite_in_workspace(workspace) -> Q:
+    """Suite releases `workspace` may see: its own and those with no workspace, plus the suites
+    sealed with a published environment in that environment's workspace. A suite another
+    workspace customized on top of a published environment stays in that workspace."""
+    if workspace is ANY_WORKSPACE:
+        return Q()
+    return (
+        in_scope(workspace)
+        | Q(workspace__isnull=True)
+        | Q(
+            environment__visibility__in=PUBLISHED_VISIBILITIES,
+            workspace=F("environment__workspace"),
+        )
+    )
+
+
 def _visible(model, organization, digest: str):
     """The release `organization` may build on: its own first, otherwise a system release.
     Never another organization's, whatever digest it holds."""
@@ -320,15 +378,34 @@ def _visible(model, organization, digest: str):
     return own or candidates.filter(organization__isnull=True).first()
 
 
-def _usable(model, organization):
+def _usable(model, organization, workspace):
+    """System releases and `organization`'s releases that `workspace` may see. Pass
+    `ANY_WORKSPACE` only where no workspace exists; it is never a default."""
+    scope = (
+        _suite_in_workspace(workspace)
+        if model is HarnessSuiteRelease
+        else _in_workspace(workspace)
+    )
     return model.no_workspace_objects.filter(
-        Q(organization=organization) | Q(organization__isnull=True), deleted=False
+        Q(organization__isnull=True) | (Q(organization=organization) & scope),
+        deleted=False,
     )
 
 
-def visible_suite(organization, suite_id) -> HarnessSuiteRelease:
+def visible_suite(organization, suite_id, workspace) -> HarnessSuiteRelease:
+    """A suite release the caller in `workspace` may build on, by id, or 404."""
+    env_in_scope = (
+        Q()
+        if workspace is ANY_WORKSPACE
+        else Q(environment__organization__isnull=True)
+        | (
+            Q(environment__organization=organization)
+            & _in_workspace(workspace, prefix="environment__")
+        )
+    )
     suite: HarnessSuiteRelease | None = (
-        _usable(HarnessSuiteRelease, organization)
+        _usable(HarnessSuiteRelease, organization, workspace)
+        .filter(env_in_scope)
         .select_related("environment", "environment__parent")
         .filter(id=suite_id)
         .first()
@@ -372,6 +449,27 @@ def scenario_origin(entry: dict[str, Any]) -> str:
 def _suite_summary(
     suite: HarnessSuiteRelease, lock: dict[str, Any] | None = None
 ) -> dict[str, Any]:
+    from simulate.models.harness_versioning import TaskSplit
+    from simulate.services import rl_corpora
+
+    if rl_corpora.is_corpus_suite(suite):
+        roster = rl_corpora.roster_for_suite(suite)
+        counts = roster.counts()
+        train_count = counts.get(TaskSplit.TRAIN, 0)
+        test_count = counts.get(TaskSplit.TEST, 0)
+        return {
+            "id": str(suite.id),
+            "digest": suite.digest,
+            "name": suite.name,
+            "scenario_count": train_count + test_count,
+            "train_count": train_count,
+            "test_count": test_count,
+            "origins": {"base": 0, "specialized": 0, "custom": 0},
+            "source": rl_corpora.CORPUS_SOURCE,
+            "evaluation_only": roster.evaluation_only,
+            "policy_profile": suite.manifest.get("policy_profile") or {},
+            "lock": lock,
+        }
     scenarios = suite.manifest.get("scenarios") or []
     origins = {"base": 0, "specialized": 0, "custom": 0}
     for entry in scenarios:
@@ -388,28 +486,33 @@ def _suite_summary(
     }
 
 
-def list_releases(organization) -> list[dict[str, Any]]:
-    """The environment releases `organization` may compose (contract §7.6): system releases and
-    its own, each with the suites it may use. A release sealed again under its name replaces the
-    earlier one in the list; what was made from the earlier one still finds it by digest."""
-    usable = list(
-        _usable(HarnessEnvironmentRelease, organization)
-        .select_related("parent")
-        .order_by("name", "created_at", "id")
-    )
-    newest = {(release.organization_id, release.name): release for release in usable}
-    # A design published as a prebuilt environment is the same content as the organization's
-    # own release; the prebuilt one is listed in its place.
-    published = {one.digest for one in newest.values() if one.organization_id is None}
-    environments = [
-        one
-        for one in newest.values()
-        if one.organization_id is None or one.digest not in published
-    ]
+def base_suite_of(suites: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """Select the release's primary base suite, matching `readyEnvironments.js`."""
+    if not suites:
+        return None
+    for suite in suites:
+        if str(suite.get("name") or "").endswith("_base"):
+            return dict(suite)
+    for suite in suites:
+        scenario_count = int(suite.get("scenario_count") or 0)
+        origins = suite.get("origins") or {}
+        if origins.get("base") == scenario_count:
+            return dict(suite)
+    return dict(suites[0])
+
+
+def serialize_releases(
+    organization, environments: Sequence[HarnessEnvironmentRelease], workspace
+) -> list[dict[str, Any]]:
+    """Serialize environment releases with the suites `workspace` may use, their locks and
+    metadata. `workspace` is required: pass `ANY_WORKSPACE` only where no workspace exists."""
+    envs = list(environments)
+    if not envs:
+        return []
     suites: dict[Any, list[HarnessSuiteRelease]] = {}
     for suite in (
-        _usable(HarnessSuiteRelease, organization)
-        .filter(environment__in=environments)
+        _usable(HarnessSuiteRelease, organization, workspace)
+        .filter(environment__in=envs)
         .order_by("name", "created_at")
     ):
         suites.setdefault(suite.environment_id, []).append(suite)
@@ -417,16 +520,14 @@ def list_releases(organization) -> list[dict[str, Any]]:
 
     locks = {
         lock.suite_id: lock_summary(lock)
-        for lock in HarnessReleaseLock._base_manager.filter(
-            suite__environment__in=environments
-        )
+        for lock in HarnessReleaseLock._base_manager.filter(suite__environment__in=envs)
     }
     from simulate.services.public_benchmarks import (
         benchmark_release_summary_for_release,
     )
 
     results = []
-    for environment in environments:
+    for environment in envs:
         rules = (environment.policy or {}).get("rules") or []
         manifest = environment.manifest or {}
         results.append(
@@ -435,12 +536,13 @@ def list_releases(organization) -> list[dict[str, Any]]:
                 "digest": environment.digest,
                 "name": environment.name,
                 "system": environment.organization_id is None,
+                "visibility": environment.visibility,
                 "parent": (
                     {
                         "digest": environment.parent.digest,
                         "name": environment.parent.name,
                     }
-                    if environment.parent_id
+                    if environment.parent is not None
                     else None
                 ),
                 "provenance": list(
@@ -485,6 +587,27 @@ def list_releases(organization) -> list[dict[str, Any]]:
             }
         )
     return results
+
+
+def list_releases(organization, workspace) -> list[dict[str, Any]]:
+    """The environment releases `organization` may compose (contract §7.6): system releases and
+    its own, each with the suites it may use. A release sealed again under its name replaces the
+    earlier one in the list; what was made from the earlier one still finds it by digest."""
+    usable = list(
+        _usable(HarnessEnvironmentRelease, organization, workspace)
+        .select_related("parent")
+        .order_by("name", "created_at", "id")
+    )
+    newest = {(release.organization_id, release.name): release for release in usable}
+    # A design published as a prebuilt environment is the same content as the organization's
+    # own release; the prebuilt one is listed in its place.
+    published = {one.digest for one in newest.values() if one.organization_id is None}
+    environments = [
+        one
+        for one in newest.values()
+        if one.organization_id is None or one.digest not in published
+    ]
+    return serialize_releases(organization, environments, workspace)
 
 
 def container_image_provenance(
@@ -616,10 +739,66 @@ def _check_entries(suite: dict[str, Any]) -> None:
             )
 
 
+def _has_bench_world_runtime(
+    suite: Mapping[str, Any], environment_manifest: Mapping[str, Any] | None = None
+) -> bool:
+    for manifest in (suite, environment_manifest):
+        if isinstance(manifest, Mapping):
+            runtime = manifest.get("world_runtime")
+            if isinstance(runtime, str) and runtime.strip():
+                return True
+    return False
+
+
+def _extract_bench_splits(
+    suite_dir: Path, suite: Mapping[str, Any]
+) -> dict[str, str] | None:
+    """Read and validate sealed train/test splits for a bench suite release.
+
+    Prefers ``splits.json`` in the sealed suite directory (supporting ALK's
+    ``{"rule": ..., "splits": {...}}`` envelope, ready-splits documents, and flat
+    ``{task_key: "train" | "test"}`` objects) and falls back to ``suite["splits"]``
+    when present on the manifest.
+    """
+    from simulate.models.harness_versioning import TaskSplit
+
+    raw_splits: Any = None
+    splits_path = suite_dir / "splits.json"
+    if splits_path.is_file():
+        doc = _read_object(suite_dir, "splits.json")
+        raw_splits = doc.get("splits") if "splits" in doc else doc
+    elif "splits" in suite and suite.get("splits") is not None:
+        raw_splits = suite.get("splits")
+    else:
+        return None
+
+    if not isinstance(raw_splits, Mapping) or not raw_splits:
+        raise _error(
+            "release_invalid",
+            "bench suite splits must be a non-empty mapping of task keys to train or test",
+        )
+    valid_splits = (TaskSplit.TRAIN, TaskSplit.TEST)
+    normalized: dict[str, str] = {}
+    for key, val in raw_splits.items():
+        if not isinstance(key, str) or not key.strip() or val not in valid_splits:
+            raise _error(
+                "release_invalid",
+                "bench suite splits must map non-empty task keys to train or test",
+            )
+        normalized[key] = str(val)
+    return normalized
+
+
 def _checked_suite(
-    suite_dir: Path, environment_digest: str
+    suite_dir: Path,
+    environment_digest: str,
+    *,
+    environment_manifest: Mapping[str, Any] | None = None,
+    organization: Any = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """A suite's manifest and personas after the §7.2 checks against its environment."""
+    from simulate.services import rl_corpora
+
     suite = _verified(suite_dir, "suite.json")
     if suite.get("schema_version") != SUITE_RELEASE_SCHEMA:
         raise _error("release_invalid", "suite.json is not a suite release")
@@ -627,16 +806,50 @@ def _checked_suite(
         raise _error(
             "release_invalid", "the suite was proved against another environment"
         )
+
+    if rl_corpora.is_corpus_manifest(suite):
+        corpus_doc = _read_object(suite_dir, "corpus.json")
+        blind_raw = _read(suite_dir, "blind.json")
+        proofs_doc = _read_object(suite_dir, "proofs.json")
+        rl_corpora.validate_corpus_documents(
+            suite_manifest=suite,
+            corpus_doc=corpus_doc,
+            blind_raw=blind_raw,
+            proofs_doc=proofs_doc,
+            environment_digest=environment_digest,
+            is_system_release=(organization is None),
+        )
+        provision_path = suite_dir / "provision.json"
+        if provision_path.is_file():
+            personas = _read_object(suite_dir, "provision.json").get("personas") or []
+            if personas:
+                raise _error(
+                    "release_invalid",
+                    "corpus provision.json must declare an empty personas list",
+                )
+        return suite, []
+
     _check_entries(suite)
     proofs_doc = _read_object(suite_dir, "proofs.json")
-    if suite.get("source") == "public_benchmark":
+    is_bench = _has_bench_world_runtime(suite, environment_manifest)
+    is_public_benchmark = suite.get("source") == "public_benchmark"
+    if is_bench or is_public_benchmark:
         parity_proof = proofs_doc.get("parity_proof") or {}
+        engine = parity_proof.get("engine")
         fixture_digest = str(parity_proof.get("fixture_digest") or "")
+        allowed_engines = (
+            BENCHMARK_PROOF_ENGINES if is_bench else frozenset({"benchmark_grader"})
+        )
+        digest_ok = (
+            bool(_DIGEST.fullmatch(fixture_digest))
+            if (fixture_digest or is_public_benchmark)
+            else True
+        )
         if not (
-            parity_proof.get("engine") == "benchmark_grader"
+            engine in allowed_engines
             and parity_proof.get("parity_matched") is True
             and parity_proof.get("known_failure_matched") is True
-            and _DIGEST.fullmatch(fixture_digest)
+            and digest_ok
         ):
             raise _error(
                 "suite_runtime_unproved",
@@ -652,6 +865,11 @@ def _checked_suite(
             raise _error(
                 "suite_runtime_unproved", f"{suite['name']} has no PostgreSQL proof"
             )
+    if is_bench:
+        _extract_bench_splits(suite_dir, suite)
+    provision_path = suite_dir / "provision.json"
+    if is_bench and not suite["scenarios"] and not provision_path.is_file():
+        return suite, []
     personas = _read_object(suite_dir, "provision.json").get("personas") or []
     if [persona.get("scenario_key") for persona in personas] != [
         entry["key"] for entry in suite["scenarios"]
@@ -668,22 +886,32 @@ def _store_suite(
     suite: dict[str, Any],
     personas: list[dict[str, Any]],
     environment: HarnessEnvironmentRelease,
+    workspace=None,
 ) -> HarnessSuiteRelease:
     """Insert the suite row unless it exists; the caller holds `owned_by_organization(organization)`."""
+    from simulate.services import rl_corpora
+
     existing = HarnessSuiteRelease.no_workspace_objects.filter(
         organization=organization, digest=suite["digest"]
     ).first()
     if existing is not None:
-        return existing
+        return _shared_with(existing, workspace)
     parent = None
     if suite.get("parent"):
         parent = _visible(HarnessSuiteRelease, organization, suite["parent"]["digest"])
         if parent is None:
             raise _error("release_parent_missing", "register the parent suite first")
+    splits_payload: dict[str, Any] | None = None
+    if rl_corpora.is_corpus_manifest(suite):
+        blind_handles = rl_corpora.parse_blind_document(_read(suite_dir, "blind.json"))
+        splits_payload = {"blind": blind_handles}
+    elif _has_bench_world_runtime(suite, environment.manifest):
+        splits_payload = _extract_bench_splits(suite_dir, suite)
     object_key = _key(organization, "suite", suite["digest"])
     _upload(object_key, _archive(suite_dir))
     return HarnessSuiteRelease.no_workspace_objects.create(
         organization=organization,
+        workspace=workspace,
         digest=suite["digest"],
         name=suite["name"],
         environment=environment,
@@ -691,6 +919,7 @@ def _store_suite(
         object_key=object_key,
         manifest=suite,
         personas=personas,
+        splits=splits_payload,
     )
 
 
@@ -737,6 +966,7 @@ def _store_environment(
     organization,
     environment_dir: Path,
     release: dict[str, Any],
+    workspace=None,
 ) -> HarnessEnvironmentRelease:
     """Insert the environment row unless it exists; the caller holds `owned_by_organization(organization)`."""
     parent = None
@@ -750,11 +980,12 @@ def _store_environment(
         organization=organization, digest=release["digest"]
     ).first()
     if existing is not None:
-        return existing
+        return _shared_with(existing, workspace)
     object_key = _key(organization, "environment", release["digest"])
     _upload(object_key, _archive(environment_dir))
     return HarnessEnvironmentRelease.no_workspace_objects.create(
         organization=organization,
+        workspace=workspace,
         digest=release["digest"],
         name=release["name"],
         parent=parent,
@@ -763,6 +994,20 @@ def _store_environment(
         tools=_read(environment_dir, "tools.json"),
         policy=_read(environment_dir, "policy.json"),
     )
+
+
+_Release = TypeVar("_Release", HarnessEnvironmentRelease, HarnessSuiteRelease)
+
+
+def _shared_with(existing: _Release, workspace) -> _Release:
+    """An identical release sealed again: still the one row. Sealed again outside the
+    workspace that holds it, it becomes organization-wide, so both callers can use it."""
+    if existing.workspace_id is not None and existing.workspace_id != getattr(
+        workspace, "id", None
+    ):
+        existing.workspace = None
+        existing.save(update_fields=["workspace", "updated_at"])
+    return existing
 
 
 def register_environment_release(
@@ -781,18 +1026,37 @@ def register_environment_release(
 
 
 def register_release(
-    environment_dir: Path, suite_dir: Path, *, organization=None, expected_design=None
+    environment_dir: Path,
+    suite_dir: Path,
+    *,
+    organization=None,
+    workspace=None,
+    expected_design=None,
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
     """Store one sealed environment release and a suite proved against it.
 
     Both digests are recomputed and every file is checked against its manifest. The suite must
     carry a passing PostgreSQL proof, because hosted runs refuse one without it. An extension's
     parent must already be registered. Re-registering identical releases returns the existing
-    rows.
+    rows. `workspace` keeps the releases in the workspace that built them; `None` makes them
+    organization-wide.
     """
     environment_dir, suite_dir = Path(environment_dir), Path(suite_dir)
     release = _checked_environment(environment_dir)
-    suite, personas = _checked_suite(suite_dir, release["digest"])
+    import inspect
+
+    checked_suite_params = inspect.signature(_checked_suite).parameters
+    if "environment_manifest" in checked_suite_params or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in checked_suite_params.values()
+    ):
+        suite, personas = _checked_suite(
+            suite_dir,
+            release["digest"],
+            environment_manifest=release,
+            organization=organization,
+        )
+    else:
+        suite, personas = _checked_suite(suite_dir, release["digest"])
     if expected_design is not None:
         if (release["digest"], suite["digest"]) != expected_design["digests"]:
             raise _error(
@@ -837,9 +1101,11 @@ def register_release(
                 )
 
     with owned_by_organization(organization), transaction.atomic():
-        environment = _store_environment(organization, environment_dir, release)
+        environment = _store_environment(
+            organization, environment_dir, release, workspace
+        )
         return environment, _store_suite(
-            organization, suite_dir, suite, personas, environment
+            organization, suite_dir, suite, personas, environment, workspace
         )
 
 
@@ -909,7 +1175,10 @@ def _checked_binding(
     if document["prompt_changes"]:
         raise _error("binding_invalid", "prompt_changes must be empty")
     mode = document["mode"]
-    if mode == "conversation_only":
+    if (
+        mode == "conversation_only"
+        and agent.get("connector") not in HTTP_CHAT_CONNECTORS
+    ):
         raise _error(
             "compose_unsupported",
             "a conversation_only binding reaches no environment tool and is not composed",
@@ -942,17 +1211,19 @@ def _checked_binding(
                 "binding_unproved",
                 "a tool_routed binding needs a passing proof against this suite",
             )
-    elif mode != "canonical":
+    elif mode not in ("canonical", "conversation_only"):
         raise _error("binding_invalid", f"unknown binding mode {mode!r}")
     elif any(
         document[field] for field in ("agent_tools", "tools", "fixtures", "aliases")
     ):
-        raise _error("binding_invalid", "a canonical binding maps no agent tools")
+        raise _error("binding_invalid", f"a {mode} binding maps no agent tools")
     return document
 
 
 def _check_modality(agent_version: AgentVersion, connector: str) -> None:
-    """The runs record calls under the agent's definition, which must be of the same modality."""
+    """Validate agent definition modality against the selected connector."""
+    if connector == MCP_CLIENT:
+        return
     if agent_version.agent_definition.agent_type != MODALITY[connector]:
         raise _error(
             "agent_modality_mismatch",
@@ -1005,6 +1276,17 @@ def _composition_width(payload: dict[str, Any]) -> tuple[int, WidthLimit | None]
     return max(1, admitted), held
 
 
+def _refuse_corpus_composition(suite: HarnessSuiteRelease) -> None:
+    from simulate.services.rl_corpora import is_corpus_suite
+
+    if is_corpus_suite(suite):
+        raise _error(
+            "corpus_not_composable",
+            "Corpus releases cannot be composed or customized; train or evaluate directly via the RL front door.",
+            422,
+        )
+
+
 # One transaction: a retried call must never find the idempotent job without its scenarios.
 @transaction.atomic
 def create_composition(
@@ -1051,6 +1333,7 @@ def create_composition(
 
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
+    _refuse_corpus_composition(suite)
     if (
         agent_version.organization_id != organization.id
         or agent_version.agent_definition.deleted
@@ -1101,6 +1384,8 @@ def create_composition(
         target_id = str(config.get("agent_id") or "") or _declared_slug(
             str(config.get("name") or "")
         )
+    elif connector in HTTP_CHAT_CONNECTORS:
+        target_id = str(http_chat_profile(config)["url"])
     else:
         target_id = str(config.get(target_key) or "")
     binding = _checked_binding(
@@ -1375,6 +1660,42 @@ def declared_agent_digest(config: Mapping[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
 
+def http_chat_profile(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalized sanitized profile matching ALK `fi.alk.harness.adaptation.profile.http_chat_profile`."""
+    url = str(config.get("url") or config.get("source_target_id") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        raise _error(
+            "adaptation_profile_invalid",
+            "http chat agent requires an http:// or https:// url",
+        )
+    profile: dict[str, Any] = {
+        "provider": "http",
+        "source_target_id": url,
+        "url": url,
+        "tools": [],
+    }
+    model = str(config.get("model") or "").strip()
+    if model:
+        profile["model"] = model
+    instructions = str(
+        config.get("target_system_prompt") or config.get("instructions") or ""
+    ).strip()
+    if instructions:
+        profile["instructions"] = instructions
+    return profile
+
+
+def http_chat_digest(config: Mapping[str, Any]) -> str:
+    """Compute the exact `provider_digest` ALK `provider_profile_digest(http_chat_profile(...))` verifies."""
+    encoded = json.dumps(
+        http_chat_profile(config),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
 def canonical_agent_binding(
     agent_version: AgentVersion,
     connector: str,
@@ -1397,6 +1718,12 @@ def canonical_agent_binding(
         target_id = str(profile["source_target_id"])
         # ALK `_compose_benchmark_bundle` checks `declared_digest(job.agent.config) == binding.agent.provider_digest`.
         resolved_provider_digest = declared_agent_digest(normalized_config)
+    elif connector in HTTP_CHAT_CONNECTORS:
+        chat_profile = http_chat_profile(normalized_config)
+        target_id = str(chat_profile["url"])
+        resolved_provider_digest = str(
+            provider_digest or ""
+        ).strip() or http_chat_digest(normalized_config)
     else:
         target_key = "assistant_id" if connector == "vapi" else "agent_id"
         target_id = str(normalized_config.get(target_key) or "")
@@ -1481,6 +1808,7 @@ def create_hosted_agent_composition(
         return existing
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
+    _refuse_corpus_composition(suite)
     definition = AgentDefinition.objects.create(
         agent_name=name,
         agent_type=MODALITY[HOSTED_AGENT],
@@ -1842,13 +2170,49 @@ def adaptation_of(job: HostedHarnessJob) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def chat_endpoint_config(agent_version: AgentVersion) -> dict[str, Any] | None:
+    """The config a run reaches a version's HTTP chat endpoint with: the URL and model its
+    runtime pins, each falling back to the agent's, and the agent's prompt. A version that
+    pins an HTTP chat connector is a chat endpoint whatever its agent now says; one that
+    pins none is when its agent is an "others" text agent. None for any other version. The
+    URL is returned as found, unchecked."""
+    definition = agent_version.agent_definition
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=agent_version.id
+        )
+        .only("agent_payload")
+        .first()
+    )
+    payload = (runtime.agent_payload or {}) if runtime is not None else {}
+    if payload.get("connector") in HTTP_CHAT_CONNECTORS:
+        pinned = payload.get("config") or {}
+    elif (
+        str(definition.provider or "").strip().lower() == "others"
+        and str(definition.agent_type or "").strip().lower() == "text"
+    ):
+        pinned = {}
+    else:
+        return None
+    config: dict[str, Any] = {
+        "url": str(pinned.get("url") or definition.websocket_url or "").strip()
+    }
+    model_name = str(pinned.get("model") or definition.model or "").strip()
+    if model_name:
+        config["model"] = model_name
+    prompt_text = str(definition.description or "").strip()
+    if prompt_text:
+        config["target_system_prompt"] = prompt_text
+    return config
+
+
 def connected_agent_connection(
     organization, agent_version: AgentVersion
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """How a run reaches the hosted agent of a version connected on the Agents page: an
-    adaptation's `agent` (the provider and its agent id from the definition), and the provider
-    key from the version's stored credentials, stored as a secret only once a job is made.
-    Only Retell and Vapi agents are adapted (contract §7.5)."""
+    adaptation's `agent`, and the key from the version's stored credentials, stored as a
+    secret only once a job is made. A chat endpoint is reached with `chat_endpoint_config`;
+    Retell and Vapi agents by the definition's provider agent id (contract §7.5)."""
     from simulate.services.harness_agent_versions import (
         _own_provider_row,
         _row_values,
@@ -1858,33 +2222,48 @@ def connected_agent_connection(
     definition = agent_version.agent_definition
     provider = str(definition.provider or "").strip().lower()
     agent_type = str(definition.agent_type or "").strip().lower()
-    if provider == "others" and agent_type == "text":
-        endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
-        if not endpoint_url.startswith(("http://", "https://")):
+    config = chat_endpoint_config(agent_version)
+    if config is not None:
+        if not is_http_url(config["url"]):
             raise _error(
                 "adaptation_agent_unsupported",
                 "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
                 409,
             )
-        config: dict[str, Any] = {"url": endpoint_url}
-        model_name = str(getattr(definition, "model", "") or "").strip()
-        if model_name:
-            config["model"] = model_name
-        prompt_text = str(getattr(definition, "description", "") or "").strip()
-        if prompt_text:
-            config["target_system_prompt"] = prompt_text
         secret_values: dict[str, str] = {}
         stored = _version_values(organization.id, agent_version.id) or {}
-        if not stored:
-            stored = _row_values(_own_provider_row(agent_version.id))
         api_key = str(
-            stored.get("ALK_RUNNER_TARGET_API_KEY")
+            stored.get(TARGET_API_KEY_ENV)
             or stored.get("API_KEY")
             or stored.get("api_key")
             or ""
         ).strip()
+        if not api_key:
+            from simulate.services.voice_binding import MARKER
+
+            row = _own_provider_row(agent_version.id)
+            snapshot = getattr(agent_version, "configuration_snapshot", None) or {}
+            if (
+                row is not None
+                and not snapshot.get(MARKER)
+                and str(getattr(row, "provider_type", "") or "").lower()
+                in ("", "others", "vapi")
+                and not str(getattr(row, "assistant_id", "") or "").strip()
+                and not str(getattr(row, "agent_name", "") or "").strip()
+                and not str(getattr(row, "server_url", "") or "").strip()
+            ):
+                row_values = _row_values(row)
+                api_key = str(
+                    row_values.get(TARGET_API_KEY_ENV)
+                    or row_values.get("API_KEY")
+                    or row_values.get("api_key")
+                    or row_values.get("VAPI_API_KEY")
+                    or ""
+                ).strip()
+        if not api_key:
+            api_key = str(getattr(definition, "api_key", "") or "").strip()
         if api_key:
-            secret_values["ALK_RUNNER_TARGET_API_KEY"] = api_key
+            secret_values[ADAPTATION_TARGET_KEY_ENV] = api_key
         return (
             {"connector": "http", "mode": "connect_only", "config": config},
             secret_values,
@@ -2035,7 +2414,11 @@ def resolve_adaptation_agent(
         if v and str(k) not in RUN_OWNED_SETTINGS
     }
     read = agent_of(agent_version, allow_empty_tools=allow_empty_tools)
-    if not read["tools"] and not allow_empty_tools:
+    if (
+        not read["tools"]
+        and not allow_empty_tools
+        and resolved_agent.get("connector") not in HTTP_CHAT_CONNECTORS
+    ):
         # Nothing of the agent's can stand in for a world tool, so a binding would be empty.
         raise _error(
             "agent_has_no_tools",
@@ -2086,7 +2469,9 @@ def connect_target(
     suite = (
         _visible(HarnessSuiteRelease, job.organization, current["digest"])
         if current.get("digest")
-        else visible_suite(job.organization, metadata["design_result"]["suite"]["id"])
+        else visible_suite(
+            job.organization, metadata["design_result"]["suite"]["id"], ANY_WORKSPACE
+        )
     )
     if suite is None or (suite_id and str(suite.id) != str(suite_id)):
         raise _error(
@@ -2145,6 +2530,7 @@ def adaptation_payload(
 
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
+    _refuse_corpus_composition(suite)
     if agent_version.organization_id != organization.id:
         raise _error("agent_version_not_found", "agent version not found", 404)
     if target is not None:
@@ -2394,7 +2780,10 @@ def _adapt(
         "binding_digest": binding.get("digest"),
         "mode": mode,
     }
-    if mode == "conversation_only":
+    if (
+        mode == "conversation_only"
+        and job.payload["agent"].get("connector") not in HTTP_CHAT_CONNECTORS
+    ):
         # Recorded, not composed: no world-state claim can be made for such an agent.
         adaptation_result["compose"] = {
             "code": "compose_unsupported",
@@ -2544,6 +2933,11 @@ def _settle_adaptation(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     # The builder has finished; nothing it asked is left to answer.
     HostedHarnessConversation.no_workspace_objects.filter(job=job).update(
         blocking_input=None, updated_at=now
@@ -3165,6 +3559,7 @@ def customization_payload(
 
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
+    _refuse_corpus_composition(suite)
     change = change.strip()
     if not change and not source_selection:
         raise _error("customization_invalid", "say what should change in the copy")
@@ -3455,6 +3850,16 @@ def recoverable_customization(job: HostedHarnessJob, conversation: Any = None) -
     return bool(conversation and conversation.latest_workspace_object_key)
 
 
+def continuable_customization(job: HostedHarnessJob, conversation: Any = None) -> bool:
+    """Whether a customization copy can be continued: paused on an unanswered question
+    (PARKED with a stored checkpoint) or timed out after saving its approved workspace."""
+    if customization_of(job) is None or job.deleted or job.cancel_requested_at:
+        return False
+    if job.state == HostedHarnessJob.State.PARKED:
+        return parked_checkpoint(job) is not None
+    return recoverable_customization(job, conversation)
+
+
 def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, bool]:
     """Resume a paused or checkpointed timed-out copy; an already queued copy is idempotent."""
     stale_parked_key: str | None = None
@@ -3476,6 +3881,7 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
                 "customization_still_stopping",
                 "This copy is still stopping. Try again in a moment.",
                 409,
+                retryable=True,
             )
         payload = dict(locked.payload)
         metadata = dict(payload.get("metadata") or {})
@@ -3497,6 +3903,12 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
         metadata.update(next_run_cycle(locked))
         payload["metadata"] = metadata
         locked.payload = payload
+        # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+        from simulate.services.sandbox_admission import (
+            fence_lapsed_hosted_job_slots,
+        )
+
+        fence_lapsed_hosted_job_slots(locked.id)
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = HostedHarnessJob.State.QUEUED
         locked.failure = None
@@ -3595,6 +4007,7 @@ def _customized(
         output / "environment",
         output / "suite",
         organization=job.organization,
+        workspace=job.workspace,
         expected_design=_expected_design(job, result)
         if job.payload["metadata"].get("design_source_selection")
         else None,
@@ -3665,6 +4078,11 @@ def _settle_customization(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     HostedHarnessConversation.no_workspace_objects.filter(job=job).update(
         blocking_input=None, updated_at=now
     )

@@ -20,6 +20,7 @@ import {
   gatewayRefusalCopy,
   isRouteRefusedByGateway,
   isSandboxRouteEnabled,
+  UNSUPPORTED_CAPABILITY_COPY,
 } from "../lib/routeCapabilities";
 
 const monoFont =
@@ -86,12 +87,9 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
       "system",
       `Connected to ${sandbox.name} (${sandbox.id}) · /workspace`,
     ),
-    makeLine(
-      "system",
-      ptyAllowedByCaps
-        ? "Type any shell command below or click Connect Live PTY for a full interactive TTY."
-        : "Single-command SSE shell ready (interactive PTY is not offered on this deployment).",
-    ),
+    // Caps may still be loading here (PTY is opt-in), so the greeting
+    // names no PTY state; the header shows Connect Live PTY or why it is absent.
+    makeLine("system", "Single-command SSE shell ready. Type any shell command below."),
   ]);
 
   const ptyRef = useRef(null);
@@ -131,6 +129,8 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
   }, []);
 
   const connectPty = useCallback(async () => {
+    // PTY is opt-in: never ask for a channel token the caps reply does not offer.
+    if (!ptyAllowedByCaps) return;
     if (ptyRef.current) {
       ptyRef.current.close();
       ptyRef.current = null;
@@ -191,7 +191,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
         );
       }
     }
-  }, [api, sandbox.id, geometry.cols, geometry.rows, appendOutput]);
+  }, [api, sandbox.id, geometry.cols, geometry.rows, appendOutput, ptyAllowedByCaps]);
 
   const handleResize = (nextPreset) => {
     setGeometry(nextPreset);
@@ -414,7 +414,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
               sx={{ minWidth: 100 }}
               inputProps={{
                 "data-testid": "terminal-geometry",
-                style: { paddingTop: 4, paddingBottom: 4, fontSize: 12 },
+                style: { paddingTop: 4, paddingBottom: 4, fontSize: 11 },
               }}
             >
               {GEOMETRY_PRESETS.map((preset) => (
@@ -423,6 +423,15 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
                 </MenuItem>
               ))}
             </TextField>
+          )}
+          {caps && !ptyAllowedByCaps && transport !== "pty" && (
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              data-testid="terminal-pty-unavailable"
+            >
+              {UNSUPPORTED_CAPABILITY_COPY.pty}
+            </Typography>
           )}
           {canConnectPty &&
             (transport === "pty" ? (
@@ -519,7 +528,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
           bgcolor: "grey.925",
           color: "grey.150",
           fontFamily: monoFont,
-          fontSize: 13,
+          fontSize: 12,
           lineHeight: 1.55,
           cursor: "text",
           "& pre": {
@@ -601,7 +610,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
             bgcolor: "transparent",
             color: "grey.150",
             fontFamily: monoFont,
-            fontSize: 13,
+            fontSize: 12,
             "&::placeholder": {
               color: "grey.500",
             },

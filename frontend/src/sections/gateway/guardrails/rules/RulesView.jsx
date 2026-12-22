@@ -1,15 +1,20 @@
 import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
 
 import { paths } from "src/routes/paths";
+import Section from "src/components/section";
+import { ROW_HEIGHT } from "src/theme/sizes";
 
 import {
+  DetailRow,
   GatewayEmptyState,
   GatewayFilterBar,
   GatewayGrid,
+  InfoHint,
 } from "../../components/frame";
 import { migrateColumnState } from "../../components/frame/column-state";
 import useCardLayout from "../../components/useCardLayout";
@@ -20,10 +25,12 @@ import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { isStoredChecksMap } from "../../hooks/useConfigPatch";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useOrgConfig } from "../../providers/hooks/useOrgConfig";
-import { catalogEntry, isShownCheck } from "../catalog";
+import { STAGE_LABELS, catalogEntry, isShownCheck } from "../catalog";
+import { actionName } from "../catalog/actions";
 import {
   normalizeGuardrails,
   readableRuleId,
+  ruleLabel,
   ruleRows,
 } from "../catalog/rule-model";
 import { useGuardrailKpis } from "../hooks/useGuardrailKpis";
@@ -47,6 +54,12 @@ import {
   NOT_ENFORCED_STATUS,
   guardrailsAreOff,
 } from "../../utils/guardrailPipeline";
+
+// The node pipeline names its stages pre and post.
+const OPERATOR_STAGE = {
+  pre: STAGE_LABELS.request,
+  post: STAGE_LABELS.response,
+};
 
 const STATUS_FILTERS = [
   { value: "all", label: "All rules" },
@@ -91,7 +104,9 @@ function useLastWeek() {
 // Said when any rule reads the model's answer: which answers those checks
 // read, and what a block does to a stream.
 const AFTER_LLM_NOTE =
-  "After LLM checks read the text of the model's answer, not the prompt, on chat, completions, Anthropic Messages, Gemini and Responses requests, streamed or not. Other APIs' output (transcriptions, OCR, Assistants, Realtime) is not read. A stream that an After LLM check in block mode reads is held until the check passes, so its answer starts once it is complete; a blocked stream carries none of the answer and ends with the guardrail's error. A background Responses request is refused when an After LLM check would block it, as its answer never reaches the gateway.";
+  "After LLM checks read the model's answer, not the prompt.";
+const AFTER_LLM_DETAIL =
+  "They read chat, completions, Anthropic Messages, Gemini and Responses requests, streamed or not; other APIs' output (transcriptions, OCR, Assistants, Realtime) is not read. A stream that an After LLM check in block mode reads is held until the check passes, so its answer starts once it is complete; a blocked stream carries none of the answer and ends with the guardrail's error. A background Responses request is refused when an After LLM check would block it, as its answer never reaches the gateway.";
 
 /**
  * The org's guardrail rules: a 7-day strip, one grid (sortable, resizable,
@@ -168,7 +183,14 @@ export default function RulesView({ gatewayId }) {
         )
         .filter((row) => isShownCheck(catalogEntry(row.id), row.check))
         .map((row) => ({ ...row, label: readableLabel(row) })),
-    [saved, asMap, ruleStats.data, feedback.data, ruleStatsState, feedbackState],
+    [
+      saved,
+      asMap,
+      ruleStats.data,
+      feedback.data,
+      ruleStatsState,
+      feedbackState,
+    ],
   );
 
   const shown = useMemo(() => {
@@ -188,6 +210,16 @@ export default function RulesView({ gatewayId }) {
     [],
   );
 
+  // The open drawer keeps the row it was opened with (its form, save and
+  // remove stay bound to that session), but its 7-day stats are the open
+  // rule's current row, found by id in every rule (not only the filtered
+  // ones), so a read that fails or a retry that lands while it is open
+  // shows there. A rule no longer listed keeps the row it opened with.
+  const openId = open?.row?.id;
+  const openActivity = openId
+    ? rows.find((row) => row.id === openId) || open.row
+    : null;
+
   const columns = useMemo(
     () =>
       ruleColumns({
@@ -206,9 +238,22 @@ export default function RulesView({ gatewayId }) {
   const active = rows.filter((row) => row.enabled && !row.needsSetup).length;
   const readsAnswer = rows.some((row) => row.stage === "response");
 
+  const operatorGuardrails = useMemo(() => {
+    const fromPipeline =
+      gatewayConfig.data?.guardrail_pipeline?.operator_checks;
+    const fromGateway = gatewayConfig.data?.gateway?.operator_guardrails;
+    const list = Array.isArray(fromPipeline)
+      ? fromPipeline
+      : Array.isArray(fromGateway)
+        ? fromGateway
+        : [];
+    return list.filter((c) => c && c.enabled !== false);
+  }, [gatewayConfig.data]);
+
   if (orgConfig.isError) {
     return (
       <GatewayEmptyState
+        variant="error"
         icon="guardrails"
         title="Guardrails could not be loaded"
         description="The organization's gateway config did not load, so its rules are not shown. Nothing has changed."
@@ -246,7 +291,10 @@ export default function RulesView({ gatewayId }) {
 
   const save = (form, intent) => saveTarget(open, form, intent);
 
-  const isEmpty = !orgConfig.isLoading && rows.length === 0;
+  const isEmpty =
+    !orgConfig.isLoading &&
+    rows.length === 0 &&
+    operatorGuardrails.length === 0;
   const clearFilters = () => {
     setSearch("");
     setStatus("all");
@@ -320,6 +368,26 @@ export default function RulesView({ gatewayId }) {
               onChange={setStatus}
             />
           </GatewayFilterBar>
+          {(ruleStats.isError || feedback.isError) && (
+            <Alert
+              severity="error"
+              action={
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    if (ruleStats.isError) ruleStats.refetch();
+                    if (feedback.isError) feedback.refetch();
+                  }}
+                >
+                  Try again
+                </Button>
+              }
+            >
+              Rule activity could not be loaded.
+            </Alert>
+          )}
           {stacked && orgConfig.isLoading ? (
             <StackedCardsSkeleton />
           ) : stacked && !orgConfig.isLoading && shown.length > 0 ? (
@@ -339,7 +407,7 @@ export default function RulesView({ gatewayId }) {
               getRowId={(params) => params.data.id}
               height="auto"
               domLayout="autoHeight"
-              rowHeight={52}
+              rowHeight={ROW_HEIGHT.twoLine}
               onRowClicked={(event) => {
                 if (event.event?.target?.closest?.(`[${ROW_ACTION}]`)) return;
                 openRow(event.data);
@@ -355,6 +423,10 @@ export default function RulesView({ gatewayId }) {
           {readsAnswer && (
             <Typography typography="s3" color="text.secondary">
               {AFTER_LLM_NOTE}
+              <InfoHint
+                label="About After LLM checks"
+                title={AFTER_LLM_DETAIL}
+              />
             </Typography>
           )}
           {!orgConfig.isLoading && (
@@ -395,13 +467,38 @@ export default function RulesView({ gatewayId }) {
         onTurnOff={() => actions.toggleRule(open.row, false)}
         onRemove={() => actions.removeRule(open.row)}
       />
+      {operatorGuardrails.length > 0 && (
+        <Section
+          title="Set by the gateway operator"
+          description="Operator-managed at the gateway node. Read-only."
+          sx={{ mt: 2 }}
+          data-testid="operator-guardrails-section"
+        >
+          {operatorGuardrails.map((check) => (
+            <DetailRow
+              key={`${check.name}-${check.stage || "pre"}`}
+              label={ruleLabel(check.name)}
+            >
+              {OPERATOR_STAGE[check.stage || "pre"] ||
+                STAGE_LABELS[check.stage] ||
+                check.stage}
+              {" · "}
+              {actionName(check.action || "block")}
+            </DetailRow>
+          ))}
+        </Section>
+      )}
+
       <RuleDrawer
         open={Boolean(open) && !open?.row?.storedOnly}
         meta={open?.meta || null}
         row={open?.row || null}
+        activity={openActivity}
         asMap={asMap}
         canEdit={canEdit}
-        canRemove={actions.canRemoveRule}
+        canRemove={
+          open?.row ? actions.canRemoveRow(open.row) : actions.canRemoveRule
+        }
         enforced={!off}
         onClose={() => setOpen(null)}
         allowTry={Boolean(gatewayId)}

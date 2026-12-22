@@ -10,6 +10,8 @@ import {
   GRAPH_LOADING_MESSAGE,
   QUERY_FAILED_RETRY_MESSAGE,
 } from "src/utils/queryReadState";
+import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
+import { OBSERVE_SKILL_COPY } from "../../skillFilters";
 import PrimaryGraph from "../PrimaryGraph";
 
 const { propertyCatalogOptionsSpy } = vi.hoisted(() => ({
@@ -269,25 +271,148 @@ describe("PrimaryGraph", () => {
   });
 
   it("plots a gap for incomplete cost while keeping traffic and disclosure", async () => {
-    axios.post.mockResolvedValue({ data: { result: {
-      metric_name: "cost", query_complete: true, query_status: "complete", query_sampled: false,
-      data: [{ timestamp: "2026-10-20T12:00:00Z", value: 0.625, primary_traffic: 2,
-        cost_coverage: { status: "partial", known_subtotal: 1.25, known_fact_count: 1, unknown_fact_count: 1 } }],
-    } } });
-    renderWithQueryClient(<PrimaryGraph observeIdOverride="project-override" defaultMetric="cost" />);
+    axios.post.mockResolvedValue({
+      data: {
+        result: {
+          metric_name: "cost",
+          query_complete: true,
+          query_status: "complete",
+          query_sampled: false,
+          data: [
+            {
+              timestamp: "2026-10-20T12:00:00Z",
+              value: 0.625,
+              primary_traffic: 2,
+              cost_coverage: {
+                status: "partial",
+                known_subtotal: 1.25,
+                known_fact_count: 1,
+                unknown_fact_count: 1,
+              },
+            },
+          ],
+        },
+      },
+    });
+    renderWithQueryClient(
+      <PrimaryGraph
+        observeIdOverride="project-override"
+        defaultMetric="cost"
+      />,
+    );
     const chart = await screen.findByTestId("apex-chart");
     expect(chart).not.toHaveAttribute("data-primary-first-y");
-    expect(chart.getAttribute("data-primary-series-name")).toContain("Cost coverage incomplete");
+    expect(chart.getAttribute("data-primary-series-name")).toContain(
+      "Cost coverage incomplete",
+    );
+  });
+
+  // An empty trace list must not sit under a flat zero line and its legend.
+  it("shows the empty state, not a flat line, when no bucket saw traffic", async () => {
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 0, 0),
+      latencyBucket("2026-09-02T00:00:00Z", 0, 0),
+      latencyBucket("2026-09-03T00:00:00Z", null, 0),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(
+      await screen.findByText("No data available for this time range"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("apex-chart")).not.toBeInTheDocument();
+  });
+
+  it("plots a range once any bucket saw traffic, its zero buckets included", async () => {
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 0, 0),
+      latencyBucket("2026-09-02T00:00:00Z", 12, 3),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    expect(plottedLatencyPoints()).toHaveLength(2);
+  });
+
+  it("still plots a zero reading from buckets that report no traffic", async () => {
+    serveLatencyBuckets([{ timestamp: "2026-09-01T00:00:00Z", value: 0 }]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    expect(plottedLatencyPoints()[0].y).toBe(0);
   });
 
   it("requests the version split on the active trace graph only after the operator chooses it", async () => {
-    const filter = { column_id: "skill.version_id", filter_config: { col_type: "SKILL", filter_op: "equals",
-      filter_type: "text", filter_value: "33333333-3333-4333-8333-333333333333" } };
-    renderWithQueryClient(<PrimaryGraph observeIdOverride="project-override" allowSkillSplit extraFilters={[filter]} />);
-    await waitFor(() => expect(axios.post).toHaveBeenCalled());
-    expect(axios.post.mock.calls.at(-1)[1]).not.toHaveProperty("split_by");
-    fireEvent.click(screen.getByLabelText("Split by skill version"));
-    await waitFor(() => expect(axios.post.mock.calls.at(-1)[1].split_by).toBe("skill_version"));
+    setSkillTracesOverride(true);
+    try {
+      const filter = {
+        column_id: "skill.version_id",
+        filter_config: {
+          col_type: "SKILL",
+          filter_op: "equals",
+          filter_type: "text",
+          filter_value: "33333333-3333-4333-8333-333333333333",
+        },
+      };
+      renderWithQueryClient(
+        <PrimaryGraph
+          observeIdOverride="project-override"
+          allowSkillSplit
+          extraFilters={[filter]}
+        />,
+      );
+      await waitFor(() => expect(axios.post).toHaveBeenCalled());
+      expect(axios.post.mock.calls.at(-1)[1]).not.toHaveProperty("split_by");
+      fireEvent.click(screen.getByLabelText("Split by skill version"));
+      await waitFor(() =>
+        expect(axios.post.mock.calls.at(-1)[1].split_by).toBe("skill_version"),
+      );
+    } finally {
+      setSkillTracesOverride(null);
+    }
+  });
+
+  it("pauses the graph without sending a POST when skill traces are off and a SKILL filter is present", () => {
+    setSkillTracesOverride(false);
+    try {
+      const skillFilter = {
+        column_id: "skill.version_id",
+        filter_config: {
+          col_type: "SKILL",
+          filter_op: "equals",
+          filter_type: "text",
+          filter_value: "33333333-3333-4333-8333-333333333333",
+        },
+      };
+      const statusFilter = {
+        column_id: "status",
+        filter_config: {
+          col_type: "NORMAL",
+          filter_op: "equals",
+          filter_type: "text",
+          filter_value: "ERROR",
+        },
+      };
+      renderWithQueryClient(
+        <PrimaryGraph
+          observeIdOverride="project-override"
+          allowSkillSplit={false}
+          filters={[statusFilter, skillFilter]}
+          extraFilters={[skillFilter]}
+        />,
+      );
+      expect(axios.post).not.toHaveBeenCalled();
+      expect(
+        screen.getByText(OBSERVE_SKILL_COPY.skillsUnavailable),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Split by skill version"),
+      ).not.toBeInTheDocument();
+    } finally {
+      setSkillTracesOverride(null);
+    }
   });
 
   it("uses observeIdOverride as the graph project id", async () => {

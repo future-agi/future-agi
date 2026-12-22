@@ -559,7 +559,11 @@ class TestStartingSignIn:
             "https://auth.example.com/authorize?"
         )
         row = _row(connector)
-        assert row.oauth_server_metadata == METADATA
+        assert {
+            k: v
+            for k, v in row.oauth_server_metadata.items()
+            if k != "_registered_redirect_uri"
+        } == METADATA
         assert row.oauth_client_id == OLD_CLIENT_ID
         assert _decoded(row.oauth_client_secret) == OLD_CLIENT_SECRET
         assert row.oauth_state != ""
@@ -1204,7 +1208,11 @@ class TestRediscoveredMetadata:
 
         assert resp.status_code == 200, resp.content
         row = _row(connector)
-        assert row.oauth_server_metadata == METADATA
+        assert {
+            k: v
+            for k, v in row.oauth_server_metadata.items()
+            if k != "_registered_redirect_uri"
+        } == METADATA
         assert row.oauth_client_id == OLD_CLIENT_ID
         assert _decoded(row.oauth_client_secret) == OLD_CLIENT_SECRET
         assert row.oauth_access_token == ""
@@ -1225,6 +1233,30 @@ class TestRediscoveredMetadata:
         assert row.oauth_server_metadata == METADATA
         assert row.oauth_client_id == "synthetic-client"
         assert _decoded(row.oauth_access_token) == "synthetic-access"
+        assert REGISTER_URL not in [url for url, _ in old_server.requests]
+
+    def test_a_first_discovery_keeps_the_client_the_owner_entered(
+        self, auth_client, user, workspace, old_server
+    ):
+        # Nothing cached yet: the first discovery is not a move to another
+        # authorization server, so the client entered for it is used.
+        connector = _connector(
+            user,
+            workspace,
+            oauth_server_metadata={},
+            oauth_access_token="",
+            oauth_refresh_token="",
+            oauth_token_expires_at=None,
+        )
+
+        resp = self._authenticate(auth_client, connector)
+
+        assert resp.status_code == 200, resp.content
+        assert "client_id=synthetic-client" in resp.json()["authorization_url"]
+        row = _row(connector)
+        assert row.oauth_server_metadata == METADATA
+        assert row.oauth_client_id == "synthetic-client"
+        assert _decoded(row.oauth_client_secret) == "synthetic-secret"
         assert REGISTER_URL not in [url for url, _ in old_server.requests]
 
 

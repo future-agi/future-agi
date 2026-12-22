@@ -30,7 +30,7 @@ from model_hub.utils.azure_endpoints import (
     is_valid_azure_api_base,
     is_valid_saved_azure_base,
 )
-from tfc.utils.ssrf_guard import SsrfBlocked
+from tfc.utils.ssrf_guard import EndpointPolicy, SsrfBlocked, model_endpoint_policy
 from tfc.utils.ssrf_httpx import check_outbound_url
 
 logger = structlog.get_logger(__name__)
@@ -258,12 +258,25 @@ def is_filled_secret(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def private_model_endpoints_allowed() -> bool:
+    """True when this deployment's model endpoint policy admits private hosts.
+
+    ``model_endpoint_policy`` is public-only on a hosted deployment. A
+    self-hosted operator can admit private addresses (a model server on
+    their own network); ``CUSTOM_MODEL_DENY_PRIVATE_ENDPOINTS`` turns that
+    back off. Loopback, metadata and link-local addresses stay refused under
+    either policy.
+    """
+    return model_endpoint_policy() is EndpointPolicy.PRIVATE_ALLOWED
+
+
 def api_base_url_error(url: object, *, allow_unresolvable: bool = True) -> str | None:
-    """The message when ``url`` is not a permitted public http(s) base URL.
+    """The message when ``url`` is not a permitted http(s) base URL.
 
     Checks scheme, host, port, credentials, fragments, control/whitespace
     characters, internal names, non-public IP literals, and DNS answers via
-    ``check_outbound_url``.
+    ``check_outbound_url``. Private names and addresses pass only when
+    ``private_model_endpoints_allowed``.
     """
     if not isinstance(url, str):
         return API_BASE_NOT_ALLOWED
@@ -278,7 +291,9 @@ def api_base_url_error(url: object, *, allow_unresolvable: bool = True) -> str |
         return API_BASE_NOT_ALLOWED
     try:
         check_outbound_url(
-            stripped, allow_private=False, allow_unresolvable=allow_unresolvable
+            stripped,
+            allow_private=private_model_endpoints_allowed(),
+            allow_unresolvable=allow_unresolvable,
         )
     except SsrfBlocked:
         return API_BASE_NOT_ALLOWED

@@ -1,9 +1,11 @@
+import json
 import time
 from datetime import UTC, datetime, timedelta
 
 import structlog
 from django.db import DatabaseError
 from django.db.models import F, Q
+from django.db.models.expressions import RawSQL
 
 from integrations.models.integration_connection import EXPORT_PLATFORMS
 from integrations.services.export_failures import (
@@ -61,6 +63,25 @@ _SYNC_HEARTBEAT_SECONDS = 60
 # held runs lives in sync_cursor under this key.
 _REDACTION_MAX_RUNS = 3
 _REDACTION_HELD_RUNS_KEY = "redaction_held_runs"
+
+# A Datadog run records each log batch Datadog accepts under this key of
+# sync_cursor["request_logs"]: the last row of the batch, how many logs the
+# accepted batches held, and per-run segments of (created_at, id, window_start)
+# recording each failed run's intake window. When a later batch or the series
+# call fails, the next run sends the logs after the last acknowledged row only,
+# counts each segment's rows that fell inside that segment's intake window in
+# its series, and adds their count to the logs it reports. A success removes
+# the key. The record commits with the run's handled failure; a worker lost in
+# the middle of a run rolls it back, and the next run sends those logs again.
+_DATADOG_LOGS_ACKNOWLEDGED = "datadog_logs_acknowledged"
+
+# Short trailing window behind the saved Datadog request-log watermark that
+# incremental forward scans also check for rows whose created_at was set before
+# a slow commit completed. Seen row IDs inside this window are recorded under
+# _DATADOG_RESCAN_SEEN_IDS in sync_cursor["request_logs"] on each successful
+# run so previously exported or skipped rows are not processed again.
+DATADOG_LATE_COMMIT_RESCAN_WINDOW = timedelta(minutes=2)
+_DATADOG_RESCAN_SEEN_IDS = "datadog_rescan_seen_ids"
 
 
 def _trace_to_store(full_trace: dict, redact: bool, project_pk: object = None) -> dict:
@@ -789,12 +810,14 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
             if not connection.backfill_completed:
                 connection.backfill_completed = True
                 update_fields.append("backfill_completed")
-        # A sync that succeeds ends an unsupported-version stop.
-        if UNSUPPORTED_SINCE in (connection.sync_cursor or {}):
+        # A sync that succeeds ends an unsupported-version stop and any pending
+        # error-alert retries for unreached admins.
+        cursor = connection.sync_cursor or {}
+        if UNSUPPORTED_SINCE in cursor or PENDING_ERROR_ALERT_RECIPIENTS_KEY in cursor:
             connection.sync_cursor = {
                 key: value
-                for key, value in connection.sync_cursor.items()
-                if key != UNSUPPORTED_SINCE
+                for key, value in cursor.items()
+                if key not in (UNSUPPORTED_SINCE, PENDING_ERROR_ALERT_RECIPIENTS_KEY)
             }
         connection.save(update_fields=update_fields)
 
@@ -1075,13 +1098,18 @@ def _sync_locked_export_integration(connection):
         connection.status_message = ""
         connection.total_traces_synced = F("total_traces_synced") + logs_sent
         watermark = exported.get("watermark")
-        if watermark:
+        request_logs = connection.sync_cursor["request_logs"]
+        if watermark or _DATADOG_LOGS_ACKNOWLEDGED in request_logs:
+            # The run's success covers any log batches an earlier failed run
+            # had delivered, so their record ends here.
+            request_logs = {
+                key: value
+                for key, value in request_logs.items()
+                if key != _DATADOG_LOGS_ACKNOWLEDGED
+            }
             connection.sync_cursor = {
                 **connection.sync_cursor,
-                "request_logs": {
-                    **connection.sync_cursor["request_logs"],
-                    **watermark,
-                },
+                "request_logs": {**request_logs, **(watermark or {})},
             }
             update_fields.append("sync_cursor")
         if not connection.backfill_completed:
@@ -1168,14 +1196,33 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
     # Select new ingestions first; event time only determines whether Datadog
     # will retain the log. A late-completed request can still be within its
     # intake window even though it started before the last export.
-    candidates, watermark = _get_export_queryset(connection, sync_from, sync_to)
-    window_start = sync_to - DATADOG_LOG_WINDOW
-    accepted_age = Q(started_at__gte=window_start) | Q(
-        started_at__isnull=True, created_at__gte=window_start
+    prior_cursor = dict(connection.sync_cursor.get("request_logs", {}))
+    candidates, watermark, seed_seen_entries = _get_datadog_export_queryset(
+        connection, sync_from, sync_to
     )
-    skipped = candidates.exclude(accepted_age).count()
-    qs = candidates.filter(accepted_age)
+    window_start = sync_to - DATADOG_LOG_WINDOW
+    accepted_age = _within_datadog_window(window_start)
+    # Log batches an earlier failed run delivered are not sent again, but their
+    # rows stay in this run's series, whatever their age now: the series of
+    # that run never reached Datadog. Rows that were already outside the failed
+    # run's 18-hour intake window were never sent and stay skipped.
+    acknowledged = prior_cursor.get(_DATADOG_LOGS_ACKNOWLEDGED)
+    if acknowledged:
+        logs_delivered = _delivered_datadog_logs_q(acknowledged, window_start)
+        unsent_eligible = accepted_age & _after_request_log_watermark(acknowledged)
+        counted = candidates.filter(unsent_eligible | logs_delivered)
+        qs = candidates.filter(unsent_eligible)
+        skipped_qs = candidates.exclude(unsent_eligible | logs_delivered)
+        delivered_qs = candidates.filter(logs_delivered)
+        carried_logs = int(acknowledged.get("count", 0))
+    else:
+        counted = qs = candidates.filter(accepted_age)
+        skipped_qs = candidates.exclude(accepted_age)
+        delivered_qs = None
+        carried_logs = 0
+    skipped = skipped_qs.count()
 
+    processed_seen = list(seed_seen_entries)
     total_logs_sent = 0
     offset = 0
 
@@ -1186,6 +1233,7 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
 
         dd_logs = []
         for log in batch:
+            processed_seen.append((log.id, log.created_at))
             tags = [
                 f"model:{log.model}",
                 f"provider:{log.provider}",
@@ -1251,7 +1299,13 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
             )
         total_logs_sent += len(dd_logs)
         offset += BATCH_SIZE
-        _heartbeat_sync_claim(connection.id)
+        # Also moves updated_at, which keeps the poller's stale-claim check off.
+        _acknowledge_datadog_logs(
+            connection,
+            batch[-1],
+            carried_logs + total_logs_sent,
+            window_start=window_start,
+        )
 
         logger.debug(
             "datadog_batch_sent",
@@ -1260,9 +1314,10 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
         )
 
     # The series covers exactly the eligible ingestions sent above, including
-    # late completions and the created_at fallback for a missing event date.
+    # late completions and the created_at fallback for a missing event date,
+    # plus the rows whose logs an earlier failed run delivered.
     metrics_sent = 0
-    agg = qs.aggregate(
+    agg = counted.aggregate(
         total_requests=Count("id"),
         total_errors=Count("id", filter=Q(is_error=True)),
         avg_latency=Avg("latency_ms"),
@@ -1334,11 +1389,37 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
         result = service.export_metrics(credentials, series)
         metrics_sent = result.get("sent", 0)
 
+    if watermark is not None:
+        rescan_cutoff = (
+            datetime.fromisoformat(watermark["created_at"])
+            - DATADOG_LATE_COMMIT_RESCAN_WINDOW
+        )
+        if skipped:
+            processed_seen.extend(
+                skipped_qs.filter(created_at__gte=rescan_cutoff).values_list(
+                    "id", "created_at"
+                )
+            )
+        if delivered_qs is not None:
+            processed_seen.extend(
+                delivered_qs.filter(created_at__gte=rescan_cutoff).values_list(
+                    "id", "created_at"
+                )
+            )
+        watermark = {
+            **watermark,
+            _DATADOG_RESCAN_SEEN_IDS: _updated_datadog_rescan_seen(
+                prior_cursor, processed_seen, watermark
+            ),
+        }
+
     exported = {
-        "logs_sent": total_logs_sent,
+        "logs_sent": carried_logs + total_logs_sent,
         "metrics_sent": metrics_sent,
         # Expired rows are explicitly reported below, not silently retried
-        # forever. Nothing is acknowledged if a destination call failed.
+        # forever. The watermark is not acknowledged if a destination call
+        # failed; only the accepted log batches are, through
+        # _acknowledge_datadog_logs.
         "watermark": watermark,
     }
     if skipped:
@@ -1350,6 +1431,89 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
             "accepts logs from the last 18 hours."
         )
     return exported
+
+
+def _within_datadog_window(window_start):
+    return Q(started_at__gte=window_start) | Q(
+        started_at__isnull=True, created_at__gte=window_start
+    )
+
+
+def _delivered_datadog_logs_q(acknowledged, default_window_start):
+    """Build the Q filter for rows already delivered by earlier failed runs.
+
+    Each segment covers rows strictly after the preceding segment's watermark
+    (or from the start of the candidate set for the first segment), at or before
+    its own watermark, and inside the intake window of the run that sent it.
+    Falls back to a single segment if an older single-record shape is read.
+    """
+    segments = acknowledged.get("segments")
+    if not segments:
+        segments = [
+            {
+                "created_at": acknowledged["created_at"],
+                "id": acknowledged["id"],
+                "window_start": acknowledged.get("window_start"),
+            }
+        ]
+    delivered = None
+    prev_segment = None
+    for segment in segments:
+        seg_window_raw = segment.get("window_start")
+        seg_window_start = (
+            datetime.fromisoformat(seg_window_raw)
+            if seg_window_raw
+            else default_window_start
+        )
+        in_range = ~_after_request_log_watermark(segment)
+        if prev_segment is not None:
+            in_range &= _after_request_log_watermark(prev_segment)
+        seg_q = in_range & _within_datadog_window(seg_window_start)
+        delivered = seg_q if delivered is None else (delivered | seg_q)
+        prev_segment = segment
+    return delivered
+
+
+def _acknowledge_datadog_logs(connection, last_log, count, *, window_start):
+    """Record that Datadog accepted the logs through *last_log* in this run.
+
+    Each failed run that delivers logs gets its own segment with the run's
+    ``window_start`` so rows accepted in an earlier run stay counted on retry
+    even if they later age past 18 hours, while rows that aged out between two
+    failed runs and were never sent remain skipped.
+    """
+    request_logs = connection.sync_cursor.get("request_logs", {})
+    existing = request_logs.get(_DATADOG_LOGS_ACKNOWLEDGED) or {}
+    window_start_iso = window_start.isoformat()
+    watermark = _request_log_watermark(last_log)
+
+    segments = list(existing.get("segments") or [])
+    if not segments and existing.get("created_at") and existing.get("id"):
+        segments = [
+            {
+                "created_at": existing["created_at"],
+                "id": existing["id"],
+                "window_start": existing.get("window_start") or window_start_iso,
+            }
+        ]
+    new_segment = {**watermark, "window_start": window_start_iso}
+    if segments and segments[-1].get("window_start") == window_start_iso:
+        segments[-1] = new_segment
+    else:
+        segments.append(new_segment)
+
+    connection.sync_cursor = {
+        **connection.sync_cursor,
+        "request_logs": {
+            **request_logs,
+            _DATADOG_LOGS_ACKNOWLEDGED: {
+                **watermark,
+                "count": count,
+                "segments": segments,
+            },
+        },
+    }
+    connection.save(update_fields=["sync_cursor", "updated_at"])
 
 
 def _request_log_watermark(log):
@@ -1396,6 +1560,116 @@ def _get_export_queryset(connection, sync_from, sync_to):
         # even when no rows are eligible to send; never capture a second bound.
         qs = qs.filter(Q(started_at__gte=sync_from) | Q(started_at__isnull=True))
     return qs, watermark
+
+
+def _updated_datadog_rescan_seen(cursor, seen_entries, watermark):
+    """Build the pruned seen-ID map covering the trailing rescan window."""
+    cutoff = (
+        datetime.fromisoformat(watermark["created_at"])
+        - DATADOG_LATE_COMMIT_RESCAN_WINDOW
+    )
+    seen = {}
+    for row_id, ts_iso in (cursor.get(_DATADOG_RESCAN_SEEN_IDS) or {}).items():
+        if datetime.fromisoformat(ts_iso) >= cutoff:
+            seen[row_id] = ts_iso
+    for row_id, created_at in seen_entries:
+        if created_at >= cutoff:
+            seen[str(row_id)] = created_at.isoformat()
+    return seen
+
+
+def _get_datadog_export_queryset(connection, sync_from, sync_to):
+    """Select bounded forward ingestions plus late-committing trailing rows.
+
+    On incremental runs (when a watermark and seen-ID map exist), also inspect
+    a short trailing window behind the saved watermark for rows that committed
+    after the previous snapshot. The forward upper bound and the trailing ID
+    set are frozen here; the caller records every row actually read or skipped
+    during the run so rows committed mid-run are never exported twice.
+    """
+    from agentcc.models import AgentccRequestLog
+
+    cursor = connection.sync_cursor.get("request_logs", {})
+    base_qs = _scope_to_connection_workspace(
+        AgentccRequestLog.no_workspace_objects.filter(
+            organization=connection.organization,
+            deleted=False,
+            created_at__lt=sync_to,
+        ).order_by("created_at", "id"),
+        connection,
+    )
+    if not cursor.get("created_at"):
+        candidates, watermark = _get_export_queryset(connection, sync_from, sync_to)
+        if watermark is None:
+            return candidates, None, []
+        cutoff = (
+            datetime.fromisoformat(watermark["created_at"])
+            - DATADOG_LATE_COMMIT_RESCAN_WINDOW
+        )
+        seed_seen = list(
+            base_qs.filter(
+                ~_after_request_log_watermark(watermark),
+                created_at__gte=cutoff,
+            ).values_list("id", "created_at")
+        )
+        return candidates, watermark, seed_seen
+
+    forward_qs, forward_watermark = _bound_export_queryset(
+        base_qs.filter(_after_request_log_watermark(cursor))
+    )
+
+    has_seen_key = _DATADOG_RESCAN_SEEN_IDS in cursor
+    trailing_ids = []
+    if has_seen_key:
+        cursor_created_at = datetime.fromisoformat(cursor["created_at"])
+        rescan_start = cursor_created_at - DATADOG_LATE_COMMIT_RESCAN_WINDOW
+        seen_ids = list((cursor.get(_DATADOG_RESCAN_SEEN_IDS) or {}).keys())
+        trailing_q = Q(created_at__gte=rescan_start) & ~_after_request_log_watermark(
+            cursor
+        )
+        if seen_ids:
+            trailing_q &= ~Q(id__in=seen_ids)
+        trailing_ids = list(base_qs.filter(trailing_q).values_list("id", flat=True))
+
+    if trailing_ids and forward_watermark is not None:
+        candidates = base_qs.filter(
+            Q(id__in=trailing_ids)
+            | (
+                _after_request_log_watermark(cursor)
+                & ~_after_request_log_watermark(forward_watermark)
+            )
+        )
+        effective_watermark = forward_watermark
+    elif trailing_ids:
+        candidates = base_qs.filter(id__in=trailing_ids)
+        effective_watermark = {
+            "created_at": cursor["created_at"],
+            "id": cursor["id"],
+        }
+    else:
+        candidates = forward_qs
+        effective_watermark = forward_watermark
+
+    if effective_watermark is None:
+        return candidates, None, []
+
+    seed_seen = []
+    if not has_seen_key:
+        # Upgrade path: a cursor saved before trailing rescan existed has no
+        # seen-ID map yet. Seed it with all rows at or before the prior cursor
+        # inside the trailing window so already-exported rows are not resent.
+        cutoff = (
+            datetime.fromisoformat(effective_watermark["created_at"])
+            - DATADOG_LATE_COMMIT_RESCAN_WINDOW
+        )
+        seed_seen = list(
+            base_qs.filter(
+                ~_after_request_log_watermark(cursor),
+                created_at__gte=cutoff,
+            ).values_list("id", "created_at")
+        )
+
+    return candidates, effective_watermark, seed_seen
 
 
 def _scope_to_connection_workspace(qs, connection):
@@ -1528,6 +1802,44 @@ def _retry_on_429(fn, *args, max_retries=3, label="api_call", **kwargs):
                 raise
 
 
+PENDING_ERROR_ALERT_RECIPIENTS_KEY = "pending_error_alert_recipients"
+
+
+def _set_pending_error_alert_recipients(conn, failed_recipients: list[str]) -> None:
+    """Atomically set or clear only the pending-alert key in sync_cursor.
+
+    Uses a single-key PostgreSQL JSONB expression so concurrent sync/export
+    watermark updates on other keys in ``sync_cursor`` are never overwritten.
+    """
+    from integrations.models import IntegrationConnection
+
+    try:
+        if failed_recipients:
+            unique_failed = list(dict.fromkeys(failed_recipients))
+            IntegrationConnection.no_workspace_objects.filter(id=conn.id).update(
+                sync_cursor=RawSQL(
+                    "COALESCE(sync_cursor, '{}'::jsonb) || jsonb_build_object(%s, %s::jsonb)",
+                    (PENDING_ERROR_ALERT_RECIPIENTS_KEY, json.dumps(unique_failed)),
+                )
+            )
+        else:
+            IntegrationConnection.no_workspace_objects.filter(
+                id=conn.id,
+                sync_cursor__has_key=PENDING_ERROR_ALERT_RECIPIENTS_KEY,
+            ).update(
+                sync_cursor=RawSQL(
+                    "sync_cursor - %s",
+                    (PENDING_ERROR_ALERT_RECIPIENTS_KEY,),
+                )
+            )
+    except DatabaseError:
+        logger.warning(
+            "Failed to update pending error alert recipients",
+            connection_id=str(conn.id),
+            exc_info=True,
+        )
+
+
 @temporal_activity(
     time_limit=ERROR_ALERT_TIME_LIMIT_SECONDS, queue="tasks_s", max_retries=0
 )
@@ -1535,7 +1847,9 @@ def check_integration_error_alerts():
     """Send email alerts for connections that have been in error state > 1 hour.
 
     The hour counts from the first failed sync in the connection's current run
-    of failures, so the scheduler's retries never postpone the alert."""
+    of failures, so the scheduler's retries never postpone the alert. When some
+    admins' emails fail while others succeed, the failed addresses are recorded
+    and retried on subsequent passes without re-emailing reached admins."""
     from integrations.models import ConnectionStatus, IntegrationConnection
     from integrations.services.sync_retry import in_error_since
 
@@ -1549,6 +1863,7 @@ def check_integration_error_alerts():
     ).filter(
         Q(last_error_notified_at__isnull=True)
         | Q(last_error_notified_at__lte=twenty_four_hours_ago)
+        | Q(sync_cursor__has_key=PENDING_ERROR_ALERT_RECIPIENTS_KEY)
     )
 
     for conn in connections_in_error:
@@ -1558,35 +1873,83 @@ def check_integration_error_alerts():
         if in_error_since(conn) > one_hour_ago:
             continue
         recipients = _reachable_admin_emails(conn)
+        is_fresh_cycle = (
+            conn.last_error_notified_at is None
+            or conn.last_error_notified_at <= twenty_four_hours_ago
+        )
         if not recipients:
+            if not is_fresh_cycle:
+                _set_pending_error_alert_recipients(conn, [])
             logger.info(
                 "integration_error_alert_no_recipients", connection_id=str(conn.id)
             )
             continue
-        notified_at = datetime.now(UTC)
-        claimed = False
-        try:
-            claimed = bool(
-                IntegrationConnection.no_workspace_objects.filter(id=conn.id)
-                .filter(
-                    Q(last_error_notified_at__isnull=True)
-                    | Q(last_error_notified_at__lte=twenty_four_hours_ago)
+
+        if is_fresh_cycle:
+            notified_at = datetime.now(UTC)
+            claimed = False
+            try:
+                claimed = bool(
+                    IntegrationConnection.no_workspace_objects.filter(id=conn.id)
+                    .filter(
+                        Q(last_error_notified_at__isnull=True)
+                        | Q(last_error_notified_at__lte=twenty_four_hours_ago)
+                    )
+                    .update(last_error_notified_at=notified_at)
                 )
-                .update(last_error_notified_at=notified_at)
+                if not claimed:
+                    continue
+                send_result = _send_error_notification(conn, recipients)
+                failed = (
+                    list(send_result)
+                    if isinstance(send_result, (list, tuple, set))
+                    else []
+                )
+                _set_pending_error_alert_recipients(conn, failed)
+            except Exception as e:  # noqa: BLE001 - email delivery boundary; release stamp for retry
+                # _send_error_notification raises when no admin was reached, so
+                # the stamp is given back below and a later pass retries.
+                logger.warning(
+                    "Failed to send error notification",
+                    connection_id=str(conn.id),
+                    **exception_fields(e),
+                )
+                if claimed:
+                    _release_error_notified_at(conn, notified_at)
+        else:
+            cursor = conn.sync_cursor if isinstance(conn.sync_cursor, dict) else {}
+            pending = cursor.get(PENDING_ERROR_ALERT_RECIPIENTS_KEY)
+            pending_set = set(pending) if isinstance(pending, list) else set()
+            retry_recipients = [e for e in recipients if e in pending_set]
+            claimed = bool(
+                IntegrationConnection.no_workspace_objects.filter(
+                    id=conn.id,
+                    sync_cursor__has_key=PENDING_ERROR_ALERT_RECIPIENTS_KEY,
+                ).update(
+                    sync_cursor=RawSQL(
+                        "sync_cursor - %s",
+                        (PENDING_ERROR_ALERT_RECIPIENTS_KEY,),
+                    )
+                )
             )
-            if not claimed:
+            if not claimed or not retry_recipients:
                 continue
-            _send_error_notification(conn, recipients)
-        except Exception as e:
-            # email_helper raises only when no admin was reached, so the stamp
-            # is given back below and a later pass retries.
-            logger.warning(
-                "Failed to send error notification",
-                connection_id=str(conn.id),
-                **exception_fields(e),
-            )
-            if claimed:
-                _release_error_notified_at(conn, notified_at)
+            try:
+                send_result = _send_error_notification(conn, retry_recipients)
+                still_failed = (
+                    list(send_result)
+                    if isinstance(send_result, (list, tuple, set))
+                    else []
+                )
+                if still_failed:
+                    _set_pending_error_alert_recipients(conn, still_failed)
+            except Exception as e:
+                logger.warning(
+                    "Failed to resend error notification",
+                    connection_id=str(conn.id),
+                    **exception_fields(e),
+                )
+                _set_pending_error_alert_recipients(conn, retry_recipients)
 
 
 def _admin_emails(connection) -> list[str]:
@@ -1638,8 +2001,10 @@ def _reachable_admin_emails(connection) -> list[str]:
     ]
 
 
-def _send_error_notification(connection, recipient_emails=None):
-    """Send email notification for a connection in error state."""
+def _send_error_notification(connection, recipient_emails=None) -> list[str]:
+    """Send email notification per admin recipient and return any failed addresses.
+
+    Raises if every recipient failed so the caller can release its 24h claim."""
     from integrations.services.diagnostic_projection import public_status_message
     from tfc.utils.email import email_helper
     from tfc.utils.email_unsubscribe import INTEGRATION_ERRORS
@@ -1647,21 +2012,38 @@ def _send_error_notification(connection, recipient_emails=None):
     if recipient_emails is None:
         recipient_emails = _admin_emails(connection)
     if not recipient_emails:
-        return
+        return []
 
     subject = f"Integration Error: {connection.display_name}"
-
-    email_helper(
-        subject,
-        "integration_error.html",
-        {
-            "connection_name": connection.display_name,
-            "platform": connection.get_platform_display(),
-            "error_message": public_status_message(connection) or "Unknown error",
-        },
-        recipient_emails,
-        notification_category=INTEGRATION_ERRORS,
-    )
+    template_data = {
+        "connection_name": connection.display_name,
+        "platform": connection.get_platform_display(),
+        "error_message": public_status_message(connection) or "Unknown error",
+    }
+    failed: list[str] = []
+    reached = 0
+    last_exc: Exception | None = None
+    for email in recipient_emails:
+        try:
+            email_helper(
+                subject,
+                "integration_error.html",
+                template_data,
+                [email],
+                notification_category=INTEGRATION_ERRORS,
+            )
+            reached += 1
+        except Exception as exc:  # noqa: BLE001 - per-recipient delivery boundary; record failure for retry
+            failed.append(email)
+            last_exc = exc
+            logger.warning(
+                "Failed to send error notification to admin recipient",
+                connection_id=str(connection.id),
+                **exception_fields(exc),
+            )
+    if reached == 0 and last_exc is not None:
+        raise last_exc
+    return failed
 
 
 def dispatch_connection_sync(connection_id: str, *, retry: bool = False):

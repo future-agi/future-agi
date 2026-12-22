@@ -13,7 +13,7 @@ from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 from django.conf import settings
@@ -29,6 +29,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     resolve_eval_filter_metadata,
 )
 from tracer.services.clickhouse.query_builders.user_list import (
+    SEEDED_REMAP_PAIR_CAP,
     MatchingActivityWitness,
     UnsupportedBoundedUserListQuery,
 )
@@ -49,6 +50,12 @@ from tracer.services.users_matching_walk import (
     walk_matching_activity_page,
 )
 from tracer.services.users_walk_witness import WalkedTypedFilter, typed_walk_filter
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_keys,
+    reserved_value_key,
+    stored_file_attributes,
+)
 
 if TYPE_CHECKING:
     from tracer.services.derived_metrics.base_list_current import CurrentFactsRead
@@ -94,6 +101,8 @@ _CSV_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
 
 # Optional caller-supplied diagnostic deadlines retain these phase hints.
 # Public reads pass no admission deadline: latency targets are not abort caps.
+# The one server cap a numbered page always carries is the candidate wall
+# below (``USER_LIST_NUMBERED_CANDIDATE_WALL_MS``), never these.
 USER_LIST_PRESENCE_TIMEOUT_MS = 8_000
 USER_LIST_QUERY_TIMEOUT_MS = 8_000
 USER_LIST_ENRICHMENT_TIMEOUT_MS = 8_000
@@ -121,6 +130,22 @@ USER_LIST_ATTRIBUTE_SEED_TIMEOUT_MS = 1_500
 # for the wall it owns on the filtered page it serves (a plain-text exact
 # filter, or a number/boolean filter that is the only item on its key).
 USER_LIST_PAGE_WALL_MS = settings.USER_LIST_PAGE_WALL_MS
+# A numbered page (also every sorted page) cannot stop early and resume, and
+# the Users view starts no request wall for it. Its whole-window statements,
+# the seeded survivor map and the candidate page, run under this dedicated
+# wall measured from the presence probe, and each asks ClickHouse to stop at
+# what is left of it (``server_execution_cap_ms``: ``max_execution_time`` with
+# ``timeout_overflow_mode=throw``). It is a runaway stop, not a latency target:
+# it is at least 60 s (120 s by default), above the 38-41 s a slow page that
+# still returns takes today, so it stops the multi-minute statements that run
+# on after the client has gone, not those pages. A stopped statement is ``ReadDeadlineExceeded``, which
+# the view answers with its sanitized 503; before, the statement read on for
+# minutes after the client had gone. Only those two statements carry it: the
+# presence probe and the page enrichment are unchanged. On a profile locked at
+# ``readonly=1`` no setting reaches ClickHouse, so the cap does not apply there.
+USER_LIST_NUMBERED_CANDIDATE_WALL_MS = int(
+    cast(Any, settings).USER_LIST_NUMBERED_CANDIDATE_WALL_MS
+)
 
 _USER_LIST_READ_SETTINGS = {
     "max_threads": 1,
@@ -311,6 +336,17 @@ def _users_attr_enrichment_query(
     )
     if not requested_keys:
         return "", {}
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        refuse_promoted_attribute_sql,
+    )
+
+    # Promoted content keys and sentinels have no exact SQL value on items_v1
+    # rows; refuse them (503) while the store is readable.
+    refuse_promoted_attribute_sql(
+        requested_keys,
+        surface="users_attribute_columns",
+        project_ids=project_ids or project_id,
+    )
 
     params: dict = {"requested_attribute_keys": list(requested_keys)}
     project_clause = ""
@@ -584,6 +620,7 @@ class UsersListManager:
             if UserListQueryBuilderV2._is_relation_filter(item)
         )
         attribute_filter_items: dict[str, list[dict[str, Any]]] = {}
+        filtered_attribute_keys: list[str] = []
         # A native span column has no key in the attribute maps, so reading it
         # as a custom attribute evaluates it as NULL for every user. Keep those
         # leaves in their own namespace, answered from the span row.
@@ -601,6 +638,7 @@ class UsersListManager:
                 continue
             attribute_key = str(column_id)
             requested_attribute_keys.append(attribute_key)
+            filtered_attribute_keys.append(attribute_key)
             attribute_filter_items.setdefault(attribute_key, []).append(item)
         # Each native leaf keyed by its index in ``self.filters``: two leaves on
         # one column are two decisions.
@@ -614,6 +652,13 @@ class UsersListManager:
                 "Observe Users does not support payload attribute keys: "
                 + ", ".join(unsupported_attribute_keys)
             )
+        # Requested and filtered keys alike are read back into the rows. A
+        # filter on a container key also matches the evidence stored inside it,
+        # so those exact keys are refused for filters (projection stays cleaned).
+        if reserved_keys(self.attribute_keys) or any(
+            reserved_value_key(key) for key in filtered_attribute_keys
+        ):
+            raise ValueError(RESERVED_KEY_MESSAGE)
         self._attribute_value_types_by_user: dict[
             str, dict[str, dict[str, frozenset[str]]]
         ] = {}
@@ -645,6 +690,11 @@ class UsersListManager:
         self._native_filter_values_by_user: dict[str, dict[str, Any]] = {}
         # Per page user, each native leaf's decision keyed by filter index.
         self._native_dimension_matches_by_user: dict[str, dict[int, bool]] = {}
+        # Rows of each seeded survivor-map statement this request already read
+        # (``_seeded_remap_rows``): a cursor's refills share one window's map.
+        self._seeded_remap_rows_by_statement: dict[
+            tuple[str, str], list[dict[str, Any]]
+        ] = {}
         self._unqualified_attribute_fallback_used = False
         exact_text_filters: dict[str, tuple[str, ...]] = {}
         for attribute_key, items in attribute_filter_items.items():
@@ -830,6 +880,7 @@ class UsersListManager:
         # its shape, before any read, whether or not the window has user spans.
         query, params = builder.build_candidate_page_query()
         physical_query, physical_params = builder.build_physical_user_presence_query()
+        candidate_wall = ReadDeadline.start(USER_LIST_NUMBERED_CANDIDATE_WALL_MS)
         physical_presence = analytics.execute_ch_query(
             physical_query,
             physical_params,
@@ -842,6 +893,22 @@ class UsersListManager:
         )
         if not physical_presence.data:
             return [], 0, builder
+        if hasattr(builder, "build_seeded_remap_pairs_query"):
+            pairs_query, pairs_params = builder.build_seeded_remap_pairs_query()
+            if pairs_query:
+                pairs = self._seeded_remap_rows(
+                    analytics,
+                    pairs_query,
+                    pairs_params,
+                    timeout_ms=(
+                        deadline.remaining_ms(USER_LIST_QUERY_TIMEOUT_MS)
+                        if deadline
+                        else None
+                    ),
+                    server_execution_cap_ms=candidate_wall.remaining_ms(),
+                )
+                if builder.bind_seeded_remap_pairs(pairs):
+                    query, params = builder.build_candidate_page_query()
         result_row_cap = max_rows or limit or 1
         result = analytics.execute_ch_query(
             query,
@@ -849,10 +916,38 @@ class UsersListManager:
             timeout_ms=(
                 deadline.remaining_ms(USER_LIST_QUERY_TIMEOUT_MS) if deadline else None
             ),
+            server_execution_cap_ms=candidate_wall.remaining_ms(),
             settings=_read_settings(max_result_rows=result_row_cap),
         )
         formatted = builder.format_rows(result.data)
         return formatted["table"], formatted["total_count"], builder
+
+    def _seeded_remap_rows(
+        self,
+        analytics: V2AnalyticsQueryService,
+        query: str,
+        params: dict[str, Any],
+        **timeout: Any,
+    ) -> list[dict[str, Any]]:
+        """Rows of a seeded page's survivor-map statement, read once per request.
+
+        The statement returns at most ``SEEDED_REMAP_PAIR_CAP + 1`` rows, so
+        this row cap never throws; the builder declines a full read and its
+        page keeps the seeded map.
+        """
+
+        key = (query, repr(sorted(params.items())))
+        rows = self._seeded_remap_rows_by_statement.get(key)
+        if rows is None:
+            result = analytics.execute_ch_query(
+                query,
+                params,
+                **timeout,
+                settings=_page_read_settings(max_result_rows=SEEDED_REMAP_PAIR_CAP + 1),
+            )
+            rows = list(result.data or [])
+            self._seeded_remap_rows_by_statement[key] = rows
+        return rows
 
     def _read_page_metrics(
         self,
@@ -1000,11 +1095,20 @@ class UsersListManager:
                     # the earlier one-value projected response.
                     raw_values = [("", attr_row.get("attribute_value_json", ""))]
                 values = collected.setdefault(uid, {}).setdefault(key, {})
+                withheld = False
                 for storage_type, raw in raw_values:
                     try:
                         value = json.loads(raw) if isinstance(raw, str) else raw
                     except (json.JSONDecodeError, TypeError):
                         value = raw
+                    # The container keys ("fi", "fi.skill") carry file-read
+                    # evidence: a value is served only as it survives the
+                    # cleaning every other read path applies.
+                    kept = stored_file_attributes({key: value})
+                    if key not in kept:
+                        withheld = True
+                        continue
+                    value = kept[key]
                     # These values decide exact filter membership, not a
                     # dropdown preview. Discarding long strings silently turns
                     # real matches into misses (and presence into absence).
@@ -1023,6 +1127,8 @@ class UsersListManager:
                         storage_type = self._inferred_attribute_storage_type(value)
                     canonical = self._canonical_filter_value(value)
                     values[(storage_type, canonical)] = (value, storage_type)
+                if withheld and not values:
+                    del collected[uid][key]
 
         def _read_key_bucket(
             keys: tuple[str, ...],
@@ -1632,6 +1738,25 @@ class UsersListManager:
             empty_scope=self.empty_scope,
         )
         self._bind_current_facts(builder)
+        # The seeded page's survivor map, resolved once (refills reuse it), so
+        # the candidate statement below never evaluates the seed itself.
+        if hasattr(builder, "build_dimension_seeded_remap_pairs_query"):
+            pairs_query, pairs_params = (
+                builder.build_dimension_seeded_remap_pairs_query(
+                    window_start=window_start, window_end=window_end
+                )
+            )
+            if pairs_query:
+                builder.bind_dimension_seeded_remap_pairs(
+                    self._seeded_remap_rows(
+                        V2AnalyticsQueryService(),
+                        pairs_query,
+                        pairs_params,
+                        **_candidate_statement_timeout(deadline),
+                    ),
+                    window_start=window_start,
+                    window_end=window_end,
+                )
         query, params = builder.build_dimension_candidate_query(
             limit=limit,
             before_first_seen=before_first_seen,

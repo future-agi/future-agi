@@ -3,7 +3,8 @@ from __future__ import annotations
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from typing import Any, TypedDict
 
@@ -18,24 +19,30 @@ from simulate.models import (
     HostedHarnessEvent,
     HostedHarnessJob,
     HostedHarnessReceipt,
+    RunStopRecord,
 )
 from simulate.serializers.harness_job import CONNECTOR_ALIASES, LIVEKIT_ALIASES
+from simulate.temporal.constants import HOSTED_HARNESS_CLEANUP_RETRY_WINDOW_MINUTES
 
 logger = structlog.get_logger(__name__)
 
 Confirmation = HostedHarnessJob.CancelConfirmation
+StopStatus = RunStopRecord.Status
+StopKind = RunStopRecord.Kind
+UncheckedReason = RunStopRecord.UncheckedReason
 
 CLEANUP_GRACE = timedelta(minutes=10)
+CLEANUP_RETRY_WINDOW = timedelta(minutes=HOSTED_HARNESS_CLEANUP_RETRY_WINDOW_MINUTES)
 PROVIDER_CHECK_WINDOW = timedelta(minutes=5)
 _CHECK_MEMORY_TTL = PROVIDER_CHECK_WINDOW + timedelta(minutes=5)
 
 _CONFIRMED = frozenset({Confirmation.SANDBOX_ABSENT, Confirmation.PROVIDER_CALL_ENDED})
-_UNCHECKED = {
-    "no_key": Confirmation.UNCHECKED_NO_KEY,
-    "key_rejected": Confirmation.UNCHECKED_KEY_REJECTED,
-    "no_target": Confirmation.UNCHECKED_NO_TARGET,
-    "no_calls": Confirmation.UNCHECKED_NO_CALLS,
-    "too_many_calls": Confirmation.UNCHECKED_TOO_MANY_CALLS,
+_UNCHECKED: dict[str, str] = {
+    UncheckedReason.NO_KEY: Confirmation.UNCHECKED_NO_KEY,
+    UncheckedReason.KEY_REJECTED: Confirmation.UNCHECKED_KEY_REJECTED,
+    UncheckedReason.NO_TARGET: Confirmation.UNCHECKED_NO_TARGET,
+    UncheckedReason.NO_CALLS: Confirmation.UNCHECKED_NO_CALLS,
+    UncheckedReason.TOO_MANY_CALLS: Confirmation.UNCHECKED_TOO_MANY_CALLS,
 }
 _UNCONFIRMED = frozenset(
     {Confirmation.PROVIDER_CALL_OPEN, Confirmation.PROVIDER_UNCHECKED}
@@ -64,11 +71,19 @@ _RETELL_CALL_URL = "https://api.retellai.com/v2/get-call"
 _VAPI_WEB_CALL = "vapi.websocketCall"
 _VAPI_ENDED = frozenset({"ended"})
 _VAPI_PAGE_LIMIT = 100
+_VAPI_DEFAULT_MAX_LIST_PAGES = 10
+_VAPI_MAX_LIST_PAGES = 50
 _RETELL_CALLS_URL = "https://api.retellai.com/v3/list-calls"
 _RETELL_ENDED = frozenset({"ended", "not_connected", "error"})
 _RETELL_PAGE_LIMIT = 1000
 _REQUEST_TIMEOUT_SECONDS = 10
 _CALL_READ_BUDGET_SECONDS = 40
+_CALL_READ_BUDGET_PER_EXTRA_CALL_SECONDS = 0.25
+_MAX_CALL_READ_BUDGET_SECONDS = 120
+_RATE_LIMIT_MAX_RETRIES = 2
+_RATE_LIMIT_DEFAULT_BACKOFF_SECONDS = 1.0
+_RATE_LIMIT_INLINE_WAIT_CAP_SECONDS = 5.0
+_MAX_RETRY_AFTER_SECONDS = 60.0
 _CALL_EVENTS = ("scenario_started", "call_connected")
 
 
@@ -82,6 +97,7 @@ class ProviderCalls(StrEnum):
     NO_CALLS = "no_calls"
     TOO_MANY_CALLS = "too_many_calls"
     UNREACHABLE = "unreachable"
+    RATE_LIMITED = "rate_limited"
     CALL_NOT_FOUND = "call_not_found"
 
 
@@ -91,6 +107,12 @@ def unchecked_confirmation(outcome: ProviderCalls) -> str:
 
 class ProviderCallsActive(RuntimeError):
     pass
+
+
+class ProviderRateLimited(RuntimeError):
+    def __init__(self, retry_after: float | None = None) -> None:
+        super().__init__("provider_rate_limited")
+        self.retry_after = retry_after
 
 
 class RunStop(TypedDict):
@@ -131,28 +153,66 @@ def _rank(by: str | None) -> int:
     return 0
 
 
+def _status_for_confirmation(by: str | None) -> str:
+    return {
+        3: StopStatus.CONFIRMED,
+        2: StopStatus.CLEANUP_FAILED,
+        1: StopStatus.UNCONFIRMED,
+    }.get(_rank(by), StopStatus.REQUESTED)
+
+
 def cancel_status(job: HostedHarnessJob) -> str | None:
     if job.cancel_requested_at is None:
         return None
-    return {3: "confirmed", 2: "cleanup_failed", 1: "unconfirmed"}.get(
-        _rank(job.cancel_confirmed_by), "requested"
-    )
+    return _status_for_confirmation(job.cancel_confirmed_by)
 
 
 def stop_kind(payload: Mapping[str, Any]) -> str:
     from simulate.services.phone_telephony import uses_platform_phone_telephony
 
-    source_kind = str((payload.get("source") or {}).get("kind") or "")
     connector = provider_connector(payload)
-    if source_kind in _SANDBOX_SOURCES or treated_as_sandbox(connector):
-        return "sandbox"
+    if treated_as_sandbox(connector):
+        return StopKind.SANDBOX
     if connector or uses_platform_phone_telephony(payload):
-        return "provider"
-    return "endpoint"
+        return StopKind.PROVIDER
+    source_kind = str((payload.get("source") or {}).get("kind") or "")
+    if source_kind in _SANDBOX_SOURCES:
+        return StopKind.SANDBOX
+    return StopKind.ENDPOINT
 
 
 def provider_name(connector: Any) -> str | None:
     return _PROVIDER_NAMES.get(str(connector or "").strip().lower())
+
+
+def _stop_provider(payload: Mapping[str, Any], kind: str) -> str | None:
+    connector = provider_connector(payload)
+    agent = payload.get("agent")
+    named = agent.get("connector") if isinstance(agent, Mapping) else None
+    if kind == StopKind.PROVIDER or treated_as_sandbox(connector):
+        return provider_name(named)
+    return None
+
+
+def _normalize_confirmation(by: str | None) -> tuple[str | None, str | None]:
+    if not by:
+        return None, None
+    reason = next((key for key, value in _UNCHECKED.items() if value == by), None)
+    return (Confirmation.PROVIDER_UNCHECKED if reason else by), reason
+
+
+def serialize_stop_record(record: RunStopRecord) -> RunStop:
+    return RunStop(
+        status=record.status,
+        kind=record.kind,
+        provider=record.provider or None,
+        requested_at=record.requested_at.isoformat(),
+        confirmed_at=(record.confirmed_at.isoformat() if record.confirmed_at else None),
+        confirmed_by=record.confirmed_by or None,
+        reason=record.reason or None,
+        check_window_minutes=record.check_window_minutes,
+        cleanup_grace_minutes=record.cleanup_grace_minutes,
+    )
 
 
 def stop_summary(job: HostedHarnessJob) -> RunStop | None:
@@ -160,22 +220,16 @@ def stop_summary(job: HostedHarnessJob) -> RunStop | None:
         return None
     payload = job.payload or {}
     kind = stop_kind(payload)
-    connector = provider_connector(payload)
-    agent = payload.get("agent")
-    named = agent.get("connector") if isinstance(agent, Mapping) else None
-    by = job.cancel_confirmed_by or None
-    reason = next((key for key, value in _UNCHECKED.items() if value == by), None)
+    confirmed_by, reason = _normalize_confirmation(job.cancel_confirmed_by or None)
     return RunStop(
         status=cancel_status(job),
         kind=kind,
-        provider=provider_name(named)
-        if kind == "provider" or treated_as_sandbox(connector)
-        else None,
+        provider=_stop_provider(payload, kind),
         requested_at=job.cancel_requested_at.isoformat(),
         confirmed_at=job.cancel_confirmed_at.isoformat()
         if job.cancel_confirmed_at
         else None,
-        confirmed_by=Confirmation.PROVIDER_UNCHECKED if reason else by,
+        confirmed_by=confirmed_by,
         reason=reason,
         check_window_minutes=_minutes(PROVIDER_CHECK_WINDOW),
         cleanup_grace_minutes=_minutes(CLEANUP_GRACE),
@@ -205,6 +259,192 @@ def stop_summaries(test_execution_ids: Iterable[Any]) -> dict[str, RunStop]:
     return stops
 
 
+def stop_history(job: HostedHarnessJob) -> list[RunStop]:
+    """Return recorded stops for a job ordered newest first, surviving resume and reruns."""
+    prefetched = getattr(job, "_prefetched_objects_cache", None) or {}
+    if "stop_records" in prefetched:
+        records = sorted(
+            prefetched["stop_records"],
+            key=lambda record: (
+                record.requested_at,
+                record.stop_number,
+                record.created_at,
+            ),
+            reverse=True,
+        )
+    else:
+        records = list(
+            RunStopRecord.no_workspace_objects.filter(job=job).order_by(
+                "-requested_at", "-stop_number", "-created_at"
+            )
+        )
+    if records:
+        return [serialize_stop_record(record) for record in records]
+    legacy = stop_summary(job)
+    return [legacy] if legacy is not None else []
+
+
+def stop_histories(test_execution_ids: Iterable[Any]) -> dict[str, list[RunStop]]:
+    """Batch-fetch newest-first stop histories keyed by test_execution_id."""
+    execution_ids = list(test_execution_ids)
+    if not execution_ids:
+        return {}
+    by_execution: dict[str, list[RunStop]] = defaultdict(list)
+    records = (
+        RunStopRecord.no_workspace_objects.filter(
+            job__test_execution_id__in=execution_ids
+        )
+        .select_related("job")
+        .order_by("-requested_at", "-stop_number", "-created_at")
+    )
+    for record in records:
+        if record.job.test_execution_id is not None:
+            by_execution[str(record.job.test_execution_id)].append(
+                serialize_stop_record(record)
+            )
+    missing_ids = [
+        execution_id
+        for execution_id in execution_ids
+        if str(execution_id) not in by_execution
+    ]
+    if missing_ids:
+        for execution_id, summary in stop_summaries(missing_ids).items():
+            by_execution[execution_id] = [summary]
+    return dict(by_execution)
+
+
+def record_stop_request(
+    job: HostedHarnessJob,
+    *,
+    requested_at: datetime,
+    cancel_reason: str | None,
+) -> RunStopRecord:
+    last_number = (
+        RunStopRecord.no_workspace_objects.filter(job=job)
+        .order_by("-stop_number")
+        .values_list("stop_number", flat=True)
+        .first()
+        or 0
+    )
+    payload = job.payload or {}
+    kind = stop_kind(payload)
+    record: RunStopRecord = RunStopRecord.no_workspace_objects.create(
+        job=job,
+        stop_number=last_number + 1,
+        attempt_number=job.current_attempt_number,
+        status=StopStatus.REQUESTED,
+        kind=kind,
+        provider=_stop_provider(payload, kind),
+        requested_at=requested_at,
+        cancel_reason=cancel_reason,
+        check_window_minutes=_minutes(PROVIDER_CHECK_WINDOW),
+        cleanup_grace_minutes=_minutes(CLEANUP_GRACE),
+    )
+    return record
+
+
+def ensure_active_stop_record(job: HostedHarnessJob) -> RunStopRecord | None:
+    if job.cancel_requested_at is None:
+        return None
+    confirmed_by, reason = _normalize_confirmation(job.cancel_confirmed_by or None)
+    status = _status_for_confirmation(job.cancel_confirmed_by)
+    existing: RunStopRecord | None = (
+        RunStopRecord.no_workspace_objects.select_for_update()
+        .filter(job=job)
+        .order_by("-stop_number")
+        .first()
+    )
+    if existing is not None:
+        same_stop = existing.requested_at == job.cancel_requested_at or (
+            existing.confirmed_at is None
+            and job.state == HostedHarnessJob.State.CLEANING_UP
+        )
+        if same_stop:
+            if _rank(job.cancel_confirmed_by) > _rank(existing.confirmed_by):
+                existing.status = status
+                existing.confirmed_at = job.cancel_confirmed_at
+                existing.confirmed_by = confirmed_by or ""
+                existing.reason = reason
+                existing.save(
+                    update_fields=[
+                        "status",
+                        "confirmed_at",
+                        "confirmed_by",
+                        "reason",
+                        "updated_at",
+                    ]
+                )
+            return existing
+    last_number = existing.stop_number if existing is not None else 0
+    payload = job.payload or {}
+    kind = stop_kind(payload)
+    record: RunStopRecord = RunStopRecord.no_workspace_objects.create(
+        job=job,
+        stop_number=last_number + 1,
+        attempt_number=job.current_attempt_number,
+        status=status,
+        kind=kind,
+        provider=_stop_provider(payload, kind),
+        requested_at=job.cancel_requested_at,
+        confirmed_at=job.cancel_confirmed_at,
+        confirmed_by=confirmed_by or "",
+        reason=reason,
+        cancel_reason=job.cancel_reason,
+        check_window_minutes=_minutes(PROVIDER_CHECK_WINDOW),
+        cleanup_grace_minutes=_minutes(CLEANUP_GRACE),
+    )
+    return record
+
+
+def _sync_active_stop_record(
+    job: HostedHarnessJob, *, by: str, confirmed_at: datetime
+) -> None:
+    confirmed_by, reason = _normalize_confirmation(by)
+    status = _status_for_confirmation(by)
+    record = (
+        RunStopRecord.no_workspace_objects.select_for_update()
+        .filter(job=job)
+        .order_by("-stop_number")
+        .first()
+    )
+    if record is None:
+        if job.cancel_requested_at is None:
+            return
+        payload = job.payload or {}
+        kind = stop_kind(payload)
+        RunStopRecord.no_workspace_objects.create(
+            job=job,
+            stop_number=1,
+            attempt_number=job.current_attempt_number,
+            status=status,
+            kind=kind,
+            provider=_stop_provider(payload, kind),
+            requested_at=job.cancel_requested_at,
+            confirmed_at=confirmed_at,
+            confirmed_by=confirmed_by or "",
+            reason=reason,
+            cancel_reason=job.cancel_reason,
+            check_window_minutes=_minutes(PROVIDER_CHECK_WINDOW),
+            cleanup_grace_minutes=_minutes(CLEANUP_GRACE),
+        )
+        return
+    if _rank(by) <= _rank(record.confirmed_by):
+        return
+    record.status = status
+    record.confirmed_at = confirmed_at
+    record.confirmed_by = confirmed_by or ""
+    record.reason = reason
+    record.save(
+        update_fields=[
+            "status",
+            "confirmed_at",
+            "confirmed_by",
+            "reason",
+            "updated_at",
+        ]
+    )
+
+
 def provider_connector(payload: Mapping[str, Any]) -> str | None:
     from simulate.services.phone_telephony import uses_platform_phone_telephony
 
@@ -223,16 +463,15 @@ def confirm_cancel(job: HostedHarnessJob) -> None:
     if not stop_pending(job):
         return
     payload = job.payload or {}
-    source_kind = str((payload.get("source") or {}).get("kind") or "")
-    if source_kind in _SANDBOX_SOURCES:
-        record_confirmation(job.id, Confirmation.SANDBOX_ABSENT)
-    elif uses_platform_phone_telephony(payload):
+    if uses_platform_phone_telephony(payload):
         record_confirmation(job.id, Confirmation.PROVIDER_CALL_ENDED)
     elif provider_connector(payload) is not None:
         from simulate.tasks.hosted_harness_cancel import schedule_provider_call_check
 
         job_id = str(job.id)
         transaction.on_commit(lambda: schedule_provider_call_check(job_id))
+    elif str((payload.get("source") or {}).get("kind") or "") in _SANDBOX_SOURCES:
+        record_confirmation(job.id, Confirmation.SANDBOX_ABSENT)
 
 
 def record_confirmation(job_id: Any, by: str) -> bool:
@@ -240,15 +479,32 @@ def record_confirmation(job_id: Any, by: str) -> bool:
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job_id
         )
+        if locked.cancel_requested_at is None:
+            return False
         if _rank(by) <= _rank(locked.cancel_confirmed_by):
             return False
-        locked.cancel_confirmed_at = timezone.now()
+        now = timezone.now()
+        locked.cancel_confirmed_at = now
         locked.cancel_confirmed_by = by
         locked.save(
             update_fields=["cancel_confirmed_at", "cancel_confirmed_by", "updated_at"]
         )
+        _sync_active_stop_record(locked, by=by, confirmed_at=now)
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(locked.test_execution_id)
     logger.info("hosted_harness_cancel_confirmed", job_id=str(job_id), by=by)
     return True
+
+
+def _record_overdue_cleanup_failure_for(job: HostedHarnessJob | None) -> bool:
+    if (
+        job is None
+        or job.cancel_requested_at is None
+        or timezone.now() - job.cancel_requested_at < CLEANUP_GRACE
+    ):
+        return False
+    return record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
 
 
 def record_overdue_cleanup_failure(attempt_id: Any) -> bool:
@@ -257,13 +513,57 @@ def record_overdue_cleanup_failure(attempt_id: Any) -> bool:
         .only("id", "cancel_requested_at")
         .first()
     )
-    if (
-        job is None
-        or job.cancel_requested_at is None
-        or timezone.now() - job.cancel_requested_at < CLEANUP_GRACE
-    ):
+    return _record_overdue_cleanup_failure_for(job)
+
+
+def record_overdue_cleanup_failure_for_job(job_id: Any) -> bool:
+    job = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+        .only("id", "cancel_requested_at")
+        .first()
+    )
+    return _record_overdue_cleanup_failure_for(job)
+
+
+def _cleanup_retry_exhausted_for(
+    job: HostedHarnessJob | None, *, attempt_id: Any = None
+) -> bool:
+    if job is None or job.cancel_requested_at is None:
         return False
-    return record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
+    elapsed = timezone.now() - job.cancel_requested_at
+    if elapsed < CLEANUP_RETRY_WINDOW:
+        return False
+    record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
+    from simulate.services.hosted_harness import settle_cleanup_exhausted_job
+
+    settle_cleanup_exhausted_job(job.id, attempt_id=attempt_id)
+    logger.warning(
+        "hosted_harness_cleanup_retry_exhausted",
+        alert=True,
+        job_id=str(job.id),
+        attempt_id=str(attempt_id) if attempt_id else None,
+        elapsed_seconds=int(elapsed.total_seconds()),
+        cleanup_retry_window_minutes=_minutes(CLEANUP_RETRY_WINDOW),
+    )
+    return True
+
+
+def cleanup_retry_exhausted(attempt_id: Any) -> bool:
+    job = (
+        HostedHarnessJob.no_workspace_objects.filter(attempts__id=attempt_id)
+        .only("id", "cancel_requested_at")
+        .first()
+    )
+    return _cleanup_retry_exhausted_for(job, attempt_id=attempt_id)
+
+
+def cleanup_retry_exhausted_for_job(job_id: Any) -> bool:
+    job = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+        .only("id", "cancel_requested_at")
+        .first()
+    )
+    return _cleanup_retry_exhausted_for(job)
 
 
 def _check_memory_key(job: HostedHarnessJob) -> str:
@@ -316,9 +616,20 @@ def provider_calls(job: HostedHarnessJob) -> ProviderCalls:
             )
         reader = _vapi_calls if connector == "vapi" else _retell_calls
         return reader(api_key, target, attempt.created_at)
+    except ProviderRateLimited as error:
+        _log_rate_limited(job, connector, error.retry_after)
+        if error.retry_after is not None:
+            remember_check(job, retry_after=error.retry_after)
+        return ProviderCalls.RATE_LIMITED
     except requests.HTTPError as error:
         if _key_rejected(error):
             return ProviderCalls.KEY_REJECTED
+        if _rate_limited(error):
+            retry_after = _parse_retry_after(error.response)
+            _log_rate_limited(job, connector, retry_after)
+            if retry_after is not None:
+                remember_check(job, retry_after=retry_after)
+            return ProviderCalls.RATE_LIMITED
         _log_unreachable(job, connector, error)
         return ProviderCalls.UNREACHABLE
     except (requests.RequestException, ValueError) as error:
@@ -335,6 +646,17 @@ def _log_unreachable(job: HostedHarnessJob, connector: str, error: Exception) ->
         job_id=str(job.id),
         connector=connector,
         error=type(error).__name__,
+    )
+
+
+def _log_rate_limited(
+    job: HostedHarnessJob, connector: str, retry_after: float | None
+) -> None:
+    logger.warning(
+        "hosted_harness_cancel_provider_rate_limited",
+        job_id=str(job.id),
+        connector=connector,
+        retry_after=retry_after,
     )
 
 
@@ -402,6 +724,200 @@ def _key_rejected(error: requests.HTTPError) -> bool:
     return error.response is not None and error.response.status_code in (401, 403)
 
 
+def _rate_limited(error: requests.HTTPError) -> bool:
+    return error.response is not None and error.response.status_code == 429
+
+
+def _parse_retry_after(response: Any) -> float | None:
+    headers = getattr(response, "headers", None)
+    if not isinstance(headers, Mapping):
+        return None
+    raw = headers.get("Retry-After")
+    if raw is None:
+        raw = headers.get("retry-after")
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        seconds = float(text)
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(text)
+        except (TypeError, ValueError):
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        now = datetime.now(UTC)
+        seconds = (retry_at - now).total_seconds()
+    return max(0.0, min(seconds, _MAX_RETRY_AFTER_SECONDS))
+
+
+def _call_read_budget_seconds(remaining_count: int) -> float:
+    if _CALL_READ_BUDGET_SECONDS <= 0:
+        return float(_CALL_READ_BUDGET_SECONDS)
+    extra = (
+        max(0, remaining_count - _VAPI_PAGE_LIMIT)
+        * _CALL_READ_BUDGET_PER_EXTRA_CALL_SECONDS
+    )
+    return min(
+        float(_MAX_CALL_READ_BUDGET_SECONDS),
+        float(_CALL_READ_BUDGET_SECONDS) + extra,
+    )
+
+
+def _vapi_list_page_limit(remaining_count: int) -> int:
+    needed = (remaining_count + _VAPI_PAGE_LIMIT - 1) // _VAPI_PAGE_LIMIT + 2
+    return min(_VAPI_MAX_LIST_PAGES, max(_VAPI_DEFAULT_MAX_LIST_PAGES, needed))
+
+
+def _vapi_get(
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    timeout: float,
+    params: Mapping[str, str] | None = None,
+    deadline: float | None = None,
+) -> Any:
+    current_timeout = timeout
+    for attempt in range(_RATE_LIMIT_MAX_RETRIES + 1):
+        if params is not None:
+            response = requests.get(
+                url, headers=headers, params=params, timeout=current_timeout
+            )
+        else:
+            response = requests.get(url, headers=headers, timeout=current_timeout)
+        if getattr(response, "status_code", None) == 429:
+            retry_after = _parse_retry_after(response)
+            wait = (
+                retry_after
+                if retry_after is not None
+                else min(
+                    _RATE_LIMIT_DEFAULT_BACKOFF_SECONDS * (2**attempt),
+                    _RATE_LIMIT_INLINE_WAIT_CAP_SECONDS,
+                )
+            )
+            can_retry = (
+                attempt < _RATE_LIMIT_MAX_RETRIES
+                and wait <= _RATE_LIMIT_INLINE_WAIT_CAP_SECONDS
+            )
+            if can_retry and deadline is not None:
+                left = deadline - time.monotonic()
+                can_retry = left > wait + 1.0
+            if can_retry:
+                if wait > 0:
+                    time.sleep(wait)
+                if deadline is not None:
+                    current_timeout = min(
+                        max(deadline - time.monotonic(), 0.1),
+                        _REQUEST_TIMEOUT_SECONDS,
+                    )
+                continue
+            raise ProviderRateLimited(retry_after=retry_after)
+        response.raise_for_status()
+        return response
+    raise ProviderRateLimited()
+
+
+def _parse_vapi_timestamp(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        return datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _oldest_vapi_cursor(calls: list[Any]) -> tuple[str | None, datetime | None]:
+    oldest_raw: str | None = None
+    oldest_dt: datetime | None = None
+    for call in calls:
+        if not isinstance(call, Mapping):
+            continue
+        raw = call.get("createdAt")
+        if raw is None:
+            raw = call.get("created_at")
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        ts = raw.strip()
+        parsed = _parse_vapi_timestamp(ts)
+        if oldest_raw is None:
+            oldest_raw, oldest_dt = ts, parsed
+        elif parsed is not None and oldest_dt is not None:
+            if parsed < oldest_dt:
+                oldest_raw, oldest_dt = ts, parsed
+        elif ts < oldest_raw:
+            oldest_raw, oldest_dt = ts, parsed
+    return oldest_raw, oldest_dt
+
+
+def _vapi_list_pages(
+    api_key: str,
+    assistant_id: str,
+    since: datetime,
+    *,
+    wanted_ids: set[str] | None = None,
+    deadline: float | None = None,
+    max_pages: int = _VAPI_DEFAULT_MAX_LIST_PAGES,
+) -> tuple[list[Any] | None, bool]:
+    collected: list[Any] = []
+    seen_ids: set[str] = set()
+    cursor: str | None = None
+    cursor_dt: datetime | None = None
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    for page in range(max_pages):
+        timeout = float(_REQUEST_TIMEOUT_SECONDS)
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if page > 0 and left <= 0:
+                return collected, True
+            if left > 0:
+                timeout = min(left, _REQUEST_TIMEOUT_SECONDS)
+
+        params = {
+            "assistantId": assistant_id,
+            "createdAtGe": since.isoformat(),
+            "limit": str(_VAPI_PAGE_LIMIT),
+        }
+        if cursor is not None:
+            params["createdAtLt"] = cursor
+
+        response = _vapi_get(
+            _VAPI_CALLS_URL,
+            params=params,
+            headers=headers,
+            timeout=timeout,
+            deadline=deadline,
+        )
+        calls = response.json()
+        if not isinstance(calls, list):
+            if page == 0:
+                return None, False
+            return collected, True
+
+        collected.extend(calls)
+        if wanted_ids is not None:
+            for call in calls:
+                if isinstance(call, Mapping) and call.get("id"):
+                    seen_ids.add(str(call["id"]))
+            if wanted_ids.issubset(seen_ids):
+                return collected, False
+
+        if len(calls) < _VAPI_PAGE_LIMIT:
+            return collected, False
+
+        oldest_raw, oldest_dt = _oldest_vapi_cursor(calls)
+        if oldest_raw is None or oldest_raw == cursor:
+            return collected, True
+        if oldest_dt is not None and cursor_dt is not None and oldest_dt >= cursor_dt:
+            return collected, True
+        cursor, cursor_dt = oldest_raw, oldest_dt
+
+    return collected, True
+
+
 def _job_secrets(job: HostedHarnessJob) -> dict[str, str]:
     from simulate.services.hosted_harness import HostedHarnessError
     from simulate.services.hosted_harness_gateway import PlatformSecretResolver
@@ -458,21 +974,11 @@ def _livekit_rooms(job: HostedHarnessJob, config: Mapping[str, Any]) -> Provider
 
 
 def _vapi_calls(api_key: str, assistant_id: str, since: datetime) -> ProviderCalls:
-    response = requests.get(
-        _VAPI_CALLS_URL,
-        params={
-            "assistantId": assistant_id,
-            "createdAtGe": since.isoformat(),
-            "limit": str(_VAPI_PAGE_LIMIT),
-        },
-        headers={"Authorization": f"Bearer {api_key}"},
-        timeout=_REQUEST_TIMEOUT_SECONDS,
-    )
-    response.raise_for_status()
-    calls = response.json()
-    if not isinstance(calls, list):
+    deadline = time.monotonic() + _call_read_budget_seconds(0)
+    calls, truncated = _vapi_list_pages(api_key, assistant_id, since, deadline=deadline)
+    if calls is None:
         return ProviderCalls.UNKNOWN
-    if len(calls) >= _VAPI_PAGE_LIMIT:
+    if truncated:
         return ProviderCalls.TOO_MANY_CALLS
     ours = [
         call
@@ -532,9 +1038,16 @@ def _known_calls(
     remaining = [call_id for call_id in call_ids if call_id not in ended_ids]
     if not remaining:
         return ProviderCalls.ENDED
-    deadline = time.monotonic() + _CALL_READ_BUDGET_SECONDS
+    deadline = time.monotonic() + _call_read_budget_seconds(len(remaining))
     listed = (
-        _vapi_statuses(api_key, target, since)
+        _vapi_statuses(
+            api_key,
+            target,
+            since,
+            wanted_ids=set(remaining),
+            deadline=deadline,
+            max_pages=_vapi_list_page_limit(len(remaining)),
+        )
         if connector == "vapi"
         else _retell_statuses(api_key, target, since)
     )
@@ -578,19 +1091,23 @@ def _status_read_again(
         return listed
 
 
-def _vapi_statuses(api_key: str, assistant_id: str, since: datetime) -> dict[str, str]:
-    response = requests.get(
-        _VAPI_CALLS_URL,
-        params={
-            "assistantId": assistant_id,
-            "createdAtGe": since.isoformat(),
-            "limit": str(_VAPI_PAGE_LIMIT),
-        },
-        headers={"Authorization": f"Bearer {api_key}"},
-        timeout=_REQUEST_TIMEOUT_SECONDS,
+def _vapi_statuses(
+    api_key: str,
+    assistant_id: str,
+    since: datetime,
+    *,
+    wanted_ids: set[str] | None = None,
+    deadline: float | None = None,
+    max_pages: int = _VAPI_DEFAULT_MAX_LIST_PAGES,
+) -> dict[str, str]:
+    calls, _ = _vapi_list_pages(
+        api_key,
+        assistant_id,
+        since,
+        wanted_ids=wanted_ids,
+        deadline=deadline,
+        max_pages=max_pages,
     )
-    response.raise_for_status()
-    calls = response.json()
     return {
         str(call["id"]): str(call.get("status") or "")
         for call in (calls if isinstance(calls, list) else [])
@@ -626,12 +1143,12 @@ def _retell_statuses(api_key: str, agent_id: str, since: datetime) -> dict[str, 
 
 
 def _vapi_status(api_key: str, call_id: str, timeout: float) -> str:
-    response = requests.get(
+    response = _vapi_get(
         f"{_VAPI_CALLS_URL}/{call_id}",
         headers={"Authorization": f"Bearer {api_key}"},
         timeout=timeout,
+        deadline=time.monotonic() + timeout,
     )
-    response.raise_for_status()
     call = response.json()
     return str(call.get("status") or "") if isinstance(call, Mapping) else ""
 

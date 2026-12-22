@@ -2,12 +2,14 @@ import { useMCPReleaseFeatures } from "../hooks/useMCPReleaseFeatures";
 import { NOT_AVAILABLE_IN_DEPLOYMENT } from "src/sections/omega/shell/agent-infrastructure-nav";
 import React, { useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
+import ContentSkeleton from "src/components/content-skeleton";
 
 import { paths } from "src/routes/paths";
 
@@ -29,8 +31,10 @@ import { callOutcomeOf, toolLabel } from "../calls/toolCalls";
 import { plural } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
+import { isGatewayControlHidden } from "../../shell/page-status";
 import ServedToolsPanel from "./ServedToolsPanel";
 import RuntimeNotice from "../runtimeNotice";
+import { PageLink } from "../../components/frame";
 
 function Section({ title, note, actions, children }) {
   return (
@@ -57,13 +61,7 @@ function Rows({ children }) {
   return (
     <Box
       sx={{
-        borderRadius: 1,
-        border: "1px solid",
-        borderColor: "divider",
-        "& > *:not(:last-child)": {
-          borderBottom: "1px solid",
-          borderColor: "divider",
-        },
+        "& > *": { borderTop: "1px solid", borderColor: "divider" },
       }}
     >
       {children}
@@ -113,7 +111,7 @@ Row.propTypes = {
 // The tools the server itself lists, from the same inventory as the server
 // card's count, before virtual-server and key policy. Served tools, below,
 // is what clients of an endpoint get.
-function ServerTools({ tools, loading, error }) {
+function ServerTools({ tools, loading, error, onRetry }) {
   const count = loading || error ? "" : ` (${tools.length})`;
   return (
     <Box
@@ -127,13 +125,24 @@ function ServerTools({ tools, loading, error }) {
         component="h3"
       />
       {loading ? (
-        <Typography role="status" typography="s2">
-          Loading this server&apos;s tools
-        </Typography>
+        <ContentSkeleton
+          variant="rows"
+          rows={3}
+          label="Loading this server's tools"
+        />
       ) : error ? (
-        <Typography typography="s2" color="text.secondary">
+        <Alert
+          severity="error"
+          action={
+            onRetry ? (
+              <Button variant="outlined" size="small" onClick={onRetry}>
+                Try again
+              </Button>
+            ) : undefined
+          }
+        >
           This server&apos;s tools could not be loaded.
-        </Typography>
+        </Alert>
       ) : tools.length === 0 ? (
         <Typography typography="s2" color="text.secondary">
           This server lists no tools yet.
@@ -162,6 +171,7 @@ ServerTools.propTypes = {
   tools: PropTypes.array.isRequired,
   loading: PropTypes.bool,
   error: PropTypes.bool,
+  onRetry: PropTypes.func,
 };
 
 // How the server signs in, in words: the credential's kind, then what needs
@@ -195,6 +205,7 @@ export default function ServerDrawer({
   tools,
   toolsLoading = false,
   toolsError = false,
+  onRetryTools,
 }) {
   const navigate = useNavigate();
   const { explorer } = useMCPToolCallFeatures(gatewayId);
@@ -210,7 +221,12 @@ export default function ServerDrawer({
   });
   const { data: prompts } = useMCPPrompts(gatewayId, { enabled: !runtimeOff });
   const serverId = row?.id;
-  const { data: callPages, isLoading: callsLoading } = useMCPToolCalls(
+  const {
+    data: callPages,
+    isLoading: callsLoading,
+    isError: callsError,
+    refetch: refetchCalls,
+  } = useMCPToolCalls(
     { server_id: serverId, limit: 10 },
     { gatewayId, enabled: explorer && Boolean(serverId) && !runtimeOff },
   );
@@ -249,7 +265,7 @@ export default function ServerDrawer({
       onClose={onClose}
       title={serverId || ""}
       subtitle="MCP server"
-      width={600}
+      width={640}
     >
       {row && (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
@@ -286,7 +302,6 @@ export default function ServerDrawer({
               <GatewayAdminOnly allowed={canEdit}>
                 <Button
                   variant="outlined"
-                  color="error"
                   onClick={() => setConfirmRemove(true)}
                   disabled={!canEdit}
                 >
@@ -331,12 +346,13 @@ export default function ServerDrawer({
               tools={serverTools}
               loading={toolsLoading}
               error={toolsError}
+              onRetry={onRetryTools}
             />
           )}
 
           {runtimeOff ? (
             <RuntimeNotice />
-          ) : canEdit ? (
+          ) : isGatewayControlHidden("mcpServedTools") ? null : canEdit ? (
             <ServedToolsPanel
               key={serverId}
               gatewayId={gatewayId}
@@ -388,8 +404,7 @@ export default function ServerDrawer({
             <Section
               title="Recent tool calls"
               actions={
-                <Button
-                  variant="text"
+                <PageLink
                   onClick={() =>
                     navigate(
                       `${mcpUrl}?tab=calls&server=${encodeURIComponent(row.id)}`,
@@ -397,11 +412,26 @@ export default function ServerDrawer({
                   }
                 >
                   View all
-                </Button>
+                </PageLink>
               }
             >
               {callsLoading ? (
                 <Skeleton variant="rounded" height={80} />
+              ) : callsError ? (
+                <Alert
+                  severity="error"
+                  action={
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      onClick={() => refetchCalls()}
+                    >
+                      Try again
+                    </Button>
+                  }
+                >
+                  Recent tool calls could not be loaded.
+                </Alert>
               ) : calls.length === 0 ? (
                 <Typography typography="s2" color="text.secondary">
                   No tool calls recorded for this server.
@@ -436,16 +466,18 @@ export default function ServerDrawer({
 
           {!runtimeOff && (credentialVault || credentialVaultOff) && (
             <Box>
-              <Button
-                variant="text"
+              <PageLink
                 disabled={credentialVaultOff}
                 aria-describedby={
                   credentialVaultOff ? "mcp-manage-credentials-off" : undefined
                 }
                 onClick={() => navigate(`${mcpUrl}?tab=credentials`)}
+                sx={{
+                  "&:disabled": { color: "text.disabled", cursor: "default" },
+                }}
               >
                 Manage credentials
-              </Button>
+              </PageLink>
               {credentialVaultOff && (
                 <Typography
                   id="mcp-manage-credentials-off"
@@ -468,6 +500,7 @@ export default function ServerDrawer({
         showClose
         message={`This removes "${serverId}" from the saved configuration and revokes its stored credentials.`}
         confirmLabel="Remove server"
+        confirmColor="error"
         isLoading={removeMutation.isPending}
       />
     </GatewayDetailDrawer>
@@ -480,6 +513,7 @@ ServerDrawer.propTypes = {
   tools: PropTypes.array,
   toolsLoading: PropTypes.bool,
   toolsError: PropTypes.bool,
+  onRetryTools: PropTypes.func,
   // Owner or Admin (useGatewayAdmin): only they may edit or remove a server.
   canEdit: PropTypes.bool,
   row: PropTypes.object,

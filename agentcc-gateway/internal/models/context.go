@@ -237,6 +237,11 @@ type RequestContext struct {
 	// meanwhile.
 	GuardrailSnapshot any `json:"-"`
 
+	// RateLimitState holds the active rate-limit reservations and concurrency
+	// lease handles for this request so ProcessResponse and RunFinalizers can
+	// settle TPM and release leases cleanly on every exit path.
+	RateLimitState any `json:"-"`
+
 	// Multimodal request/response pairs — only one pair is set per request.
 	EmbeddingRequest  *EmbeddingRequest
 	EmbeddingResponse *EmbeddingResponse
@@ -625,6 +630,7 @@ func (rc *RequestContext) Release() {
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
 	rc.GuardrailSnapshot = nil
+	rc.RateLimitState = nil
 	rc.RequestHeaders = nil
 	rc.InternalService = nil
 	rc.CustomMetadataKeys = rc.CustomMetadataKeys[:0]
@@ -833,6 +839,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	cp.ProviderLocked = rc.ProviderLocked
 	cp.LockedProvider = rc.LockedProvider
 	cp.LogEvidence = rc.logEvidenceCopy()
+	cp.AddLogSecrets(rc.LogSecrets()...)
 	return cp
 }
 

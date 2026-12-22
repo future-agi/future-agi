@@ -18,8 +18,12 @@ import {
   useEnvironmentVersions,
   useMoveDefault,
 } from "src/api/simulate-environments/versions";
-import { named } from "./agents/agentVersionStatus";
-import { VERSIONS_COPY, WORKSPACE_COPY } from "./workspace.constants";
+import { named, numbered } from "./agents/agentVersionStatus";
+import {
+  REVIEW_COPY,
+  VERSIONS_COPY,
+  WORKSPACE_COPY,
+} from "./workspace.constants";
 import { refusalText } from "./evals/refusalText";
 import MakeDefaultConfirm from "./versions/MakeDefaultConfirm";
 import { VersionBadge } from "./versions/VersionBadge";
@@ -31,7 +35,7 @@ import useSimulationAccess from "../hooks/useSimulationAccess";
 // can be made the default. Shown once the server has answered (a failed refresh
 // keeps the last answer); hidden when versioning is off, has just been switched
 // off, or the environment has no versions.
-export default function EnvVersionPin({ env, onHistory }) {
+export default function EnvVersionPin({ env, onHistory, onReview }) {
   const [anchor, setAnchor] = useState(null);
   // The version waiting on the user's confirmation, with the default shown
   // when they picked it.
@@ -98,7 +102,7 @@ export default function EnvVersionPin({ env, onHistory }) {
           "&:hover": { borderColor: "text.disabled" },
         }}
       >
-        <Iconify icon="solar:code-linear" width={11} sx={{ opacity: 0.75 }} />
+        <Iconify icon="solar:code-linear" width={10} sx={{ opacity: 0.75 }} />
         <OverflowTooltip title={`${pin.prefix} ${currentLabel}`}>
           <Typography
             noWrap
@@ -110,7 +114,7 @@ export default function EnvVersionPin({ env, onHistory }) {
         <Iconify
           data-testid="env-version-chevron"
           icon="solar:alt-arrow-down-linear"
-          width={10}
+          width={9}
           sx={{ opacity: 0.65 }}
         />
       </Stack>
@@ -228,6 +232,29 @@ export default function EnvVersionPin({ env, onHistory }) {
                   .filter(Boolean)
                   .join(" · ")}
               </Typography>
+              {v.status === "draft" && (
+                <>
+                  <Typography
+                    sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+                  >
+                    {pin.draftNote}
+                  </Typography>
+                  {onReview && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="inherit"
+                      onClick={() => {
+                        close();
+                        onReview();
+                      }}
+                      sx={{ mt: 0.75 }}
+                    >
+                      {REVIEW_COPY.reviewAndSave}
+                    </Button>
+                  )}
+                </>
+              )}
               {canMakeDefault("environment", v) && (
                 <ViewerLock
                   locked={!canEdit}
@@ -248,7 +275,7 @@ export default function EnvVersionPin({ env, onHistory }) {
                     }
                     sx={{ mt: 0.75 }}
                   >
-                    {pin.rollBack(named(v))}
+                    {pin.rollBack(numbered(v))}
                   </Button>
                 </ViewerLock>
               )}
@@ -307,6 +334,8 @@ EnvVersionPin.propTypes = {
   }).isRequired,
   // Opens the History tab; no link without it.
   onHistory: PropTypes.func,
+  // Opens the Review and save drawer, offered on the draft row.
+  onReview: PropTypes.func,
 };
 
 // Small tag. Neutral by default (11/500 secondary on action.selected); a status

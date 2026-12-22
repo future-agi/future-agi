@@ -4,6 +4,7 @@ import React, { useRef } from "react";
 import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import SvgColor from "src/components/svg-color";
+import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
 import { getUniqueColorPalette } from "src/utils/utils";
 import { useRerunColumnInExperimentStoreShallow } from "./states";
 import { EXPERIMENT_COLUMN_STATUS } from "./constants";
@@ -52,14 +53,15 @@ export const CustomExperimentColumnHeader = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
-          sx={{ width: 20, height: 20, color: "info.main" }}
+          sx={{ width: 18, height: 18, color: "info.main" }}
         />
       );
     } else if (originType === "evaluation") {
       return (
-        <Iconify
-          icon="solar:check-circle-linear"
-          sx={{ color: "info.success" }}
+        <EvalColumnStatusIcon
+          col={col}
+          defaultIcon="solar:check-circle-linear"
+          defaultColor="info.success"
         />
       );
     } else if (
@@ -69,7 +71,7 @@ export const CustomExperimentColumnHeader = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_optimize.svg`}
-          sx={{ width: 20, height: 20, color: "primary.main" }}
+          sx={{ width: 18, height: 18, color: "primary.main" }}
         />
       );
     } else if (originType === "annotation_label") {
@@ -94,14 +96,14 @@ export const CustomExperimentColumnHeader = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_image.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (dataType === "audio") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_audio.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     }
@@ -132,7 +134,7 @@ export const CustomExperimentColumnHeader = (props) => {
         {renderIcon()}
         <Typography
           fontWeight={600}
-          fontSize="13px"
+          fontSize="12px"
           color={"text.secondary"}
           sx={{
             textOverflow: "ellipsis",

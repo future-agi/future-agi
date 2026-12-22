@@ -115,6 +115,7 @@ def agent_run_case(organization, workspace):
     )
     execution = TestExecution.no_workspace_objects.create(
         run_test=run_test,
+        agent_optimiser=agent,
         status="completed",
     )
     run = AgentPromptOptimiserRun.no_workspace_objects.create(

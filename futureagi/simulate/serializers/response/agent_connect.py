@@ -54,6 +54,9 @@ class FoundAgentSerializer(serializers.Serializer):
         read_only=True,
         default="none",
     )
+    code_project = serializers.CharField(
+        read_only=True, required=False, allow_null=True
+    )
     connected_agent_id = serializers.UUIDField(read_only=True, allow_null=True)
 
 
@@ -112,6 +115,7 @@ class HostedRunnerBlockerSerializer(serializers.Serializer):
 
 class AgentConnectAvailabilityResponseSerializer(serializers.Serializer):
     reading_enabled = serializers.BooleanField(read_only=True)
+    github_app_configured = serializers.BooleanField(read_only=True, required=False)
     hosted_runner_ready = serializers.BooleanField(read_only=True, required=False)
     hosted_runner_blockers = HostedRunnerBlockerSerializer(
         many=True, read_only=True, required=False

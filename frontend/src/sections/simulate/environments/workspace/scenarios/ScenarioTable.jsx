@@ -1,3 +1,4 @@
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import PropTypes from "prop-types";
 import { TagChip } from "src/components/tag-picker";
 import ScenarioBatchRow from "./ScenarioBatchRow";
@@ -138,6 +139,7 @@ export default function ScenarioTable({
   batch = null,
   total,
   isValidating,
+  isBenchmark = false,
   showHeader = true,
   headerOnly = false,
   stickyTop,
@@ -371,8 +373,7 @@ export default function ScenarioTable({
             />
           )}
           {shownSections.map((section) => {
-            const showBand =
-              Boolean(section.label) && section.label !== "Ungrouped";
+            const showBand = Boolean(section.label);
             const bandCount = section.totalInGroup ?? section.rows.length;
             return (
               <Fragment key={section.id}>
@@ -400,17 +401,23 @@ export default function ScenarioTable({
                           position: "sticky",
                           left: 12,
                           width: "max-content",
+                          // The scroll box's visible width, so the hide button never lands past its edge.
+                          maxWidth: "calc(100cqw - 24px)",
                         }}
                       >
-                        <Typography
-                          sx={{
-                            typography: "s3",
-                            fontWeight: "fontWeightMedium",
-                            color: "text.primary",
-                          }}
-                        >
-                          {section.label}
-                        </Typography>
+                        <OverflowTooltip title={section.label}>
+                          <Typography
+                            noWrap
+                            sx={{
+                              typography: "s3",
+                              fontWeight: "fontWeightMedium",
+                              color: "text.primary",
+                              minWidth: 0,
+                            }}
+                          >
+                            {section.label}
+                          </Typography>
+                        </OverflowTooltip>
                         <Typography
                           sx={{
                             typography: "s3",
@@ -437,7 +444,7 @@ export default function ScenarioTable({
                             >
                               <Iconify
                                 icon="solar:eye-closed-linear"
-                                width={14}
+                                width={13}
                               />
                             </IconButton>
                           </Tooltip>
@@ -578,10 +585,12 @@ export default function ScenarioTable({
                             )}
                           />
                           <UnsavedMark row={row} />
-                          <LifecycleMark
-                            lifecycle={row.lifecycle}
-                            validating={Boolean(isValidating?.(row))}
-                          />
+                          {!isBenchmark && (
+                            <LifecycleMark
+                              lifecycle={row.lifecycle}
+                              validating={Boolean(isValidating?.(row))}
+                            />
+                          )}
                         </Stack>
                         {hasTags && (
                           <Stack
@@ -840,6 +849,7 @@ ScenarioTable.propTypes = {
   onArchiveRow: PropTypes.func,
   mustPassDisabled: PropTypes.bool,
   isValidating: PropTypes.func,
+  isBenchmark: PropTypes.bool,
   showHeader: PropTypes.bool,
   headerOnly: PropTypes.bool,
   stickyTop: PropTypes.number,

@@ -18,8 +18,15 @@ _KNOWN_UNLISTED_ROUTED_PATHS = frozenset(
         "/accounts/organization/audit-logs/",
         # Omega session exchange: an internal hand-off, auto_schema=None.
         "/accounts/omega/session-exchange/",
+        # The /sos page's one-time code redeem; kept out of the public schema.
+        "/accounts/sos/redeem/",
+        # Frozen experiment results: swagger_schema = None until contracted.
+        "/model-hub/experiments/v2/{}/frozen-results/",
+        "/model-hub/experiments/v2/{}/frozen-results/{}/",
         "/tracer/charts/",
         "/tracer/charts/{}/",
+        # Dataset public link reissue: hidden until the link shapes are contracted.
+        "/tracer/shared-links/{}/reissue/",
         "/tracer/trace-annotation/",
         "/tracer/trace-annotation/{}/",
         "/usage/v2/retention/",

@@ -18,33 +18,61 @@ import (
 // Package-level injectable dependencies for offline deterministic CLI tests.
 // Nil values fall back to net.DefaultResolver and default http.Client.
 var (
-	defaultDNSResolver liveness.DNSResolver
-	defaultHTTPDoer    liveness.HTTPDoer
+	defaultDNSResolver  liveness.DNSResolver
+	defaultDNSResolvers []liveness.DNSResolver
+	defaultHTTPDoer     liveness.HTTPDoer
 )
 
 // livenessConfig holds optional DNS/HTTP probe flags shared by build, check, and audit.
 type livenessConfig struct {
-	checkDNS    bool
-	probeHTTP   bool
-	timeout     time.Duration
-	concurrency int
+	checkDNS      bool
+	probeHTTP     bool
+	twoResolvers  bool
+	includeSunset bool
+	timeout       time.Duration
+	concurrency   int
 }
 
 func (c livenessConfig) enabled() bool {
 	return c.checkDNS || c.probeHTTP
 }
 
+func (c livenessConfig) effectiveResolvers() ([]liveness.DNSResolver, []string) {
+	if len(defaultDNSResolvers) > 0 {
+		names := make([]string, len(defaultDNSResolvers))
+		for i := range defaultDNSResolvers {
+			if i < len(liveness.DefaultResolverAddresses) {
+				names[i] = liveness.DefaultResolverAddresses[i]
+			} else {
+				names[i] = fmt.Sprintf("resolver[%d]", i)
+			}
+		}
+		return defaultDNSResolvers, names
+	}
+	if defaultDNSResolver != nil {
+		return []liveness.DNSResolver{defaultDNSResolver}, []string{"injected"}
+	}
+	if c.twoResolvers {
+		return liveness.DefaultPublicResolvers(), liveness.DefaultResolverAddresses
+	}
+	return nil, []string{"system"}
+}
+
 func (c livenessConfig) run(cat *manifest.Catalog) (*liveness.Report, error) {
 	if !c.enabled() {
 		return nil, nil
 	}
+	resolvers, names := c.effectiveResolvers()
 	return liveness.Check(context.Background(), cat, liveness.Options{
-		Resolver:    defaultDNSResolver,
-		HTTPClient:  defaultHTTPDoer,
-		Timeout:     c.timeout,
-		Concurrency: c.concurrency,
-		Retries:     liveness.DefaultRetries,
-		ProbeHTTP:   c.probeHTTP,
+		Resolver:      defaultDNSResolver,
+		Resolvers:     resolvers,
+		ResolverNames: names,
+		HTTPClient:    defaultHTTPDoer,
+		Timeout:       c.timeout,
+		Concurrency:   c.concurrency,
+		Retries:       liveness.DefaultRetries,
+		ProbeHTTP:     c.probeHTTP,
+		IncludeSunset: c.includeSunset,
 	})
 }
 
@@ -169,14 +197,18 @@ func overCeiling(n, ceiling int, what string) string {
 	return fmt.Sprintf("%d %s (ceiling %d)", n, what, ceiling)
 }
 
-func runAudit(stdout io.Writer, catalogDir, bundleFile string, allowTest, asJSON, strict bool, ceilings auditCeilings, live livenessConfig) error {
+func runAudit(stdout io.Writer, catalogDir, bundleFile, deadHostsFlag string, record bool, outPath string, allowTest, asJSON, strict bool, ceilings auditCeilings, live livenessConfig) error {
 	var cat *manifest.Catalog
 	if bundleFile != "" {
 		data, err := os.ReadFile(bundleFile)
 		if err != nil {
 			return err
 		}
-		b, err := bundle.Decode(data)
+		decoded, err := bundle.MaybeGunzip(data)
+		if err != nil {
+			return fmt.Errorf("%s: %w", bundleFile, err)
+		}
+		b, err := bundle.Decode(decoded)
 		if err != nil {
 			return fmt.Errorf("%s: %w", bundleFile, err)
 		}
@@ -207,6 +239,48 @@ func runAudit(stdout io.Writer, catalogDir, bundleFile string, allowTest, asJSON
 		liveReport, err = live.run(cat)
 		if err != nil {
 			return err
+		}
+	} else if !record {
+		var deadHosts *liveness.DeadHostsFile
+		if deadHostsFlag != "" && deadHostsFlag != "auto" {
+			var err error
+			deadHosts, err = loadDeadHosts(nil, deadHostsFlag)
+			if err != nil {
+				return err
+			}
+		} else if deadHostsFlag == "auto" {
+			if info, err := os.Stat(catalogDir); err == nil && info.IsDir() {
+				deadHosts, err = loadDeadHosts(os.DirFS(catalogDir), "auto")
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if deadHosts != nil {
+			rep := liveness.ReportFromDeadHosts(cat, deadHosts, bundleFile != "")
+			if bundleFile != "" || len(rep.Findings) > 0 {
+				liveReport = rep
+			}
+		}
+	}
+
+	if record {
+		_, resolverNames := live.effectiveResolvers()
+		df := liveness.BuildDeadHostsFile(liveReport, resolverNames, live.probeHTTP)
+		encoded, err := liveness.EncodeDeadHostsFile(df)
+		if err != nil {
+			return err
+		}
+		target := outPath
+		if target == "" {
+			target = filepath.Join(catalogDir, deadHostsFile)
+		}
+		if err := writeFile(target, encoded); err != nil {
+			return err
+		}
+		if !asJSON {
+			fmt.Fprintf(stdout, "recorded %s: %d dead host(s), %d dead endpoint(s), %d finding(s)\n",
+				target, len(df.Hosts), len(df.Endpoints), len(df.Findings))
 		}
 	}
 

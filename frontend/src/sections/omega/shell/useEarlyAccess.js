@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
 import { isOmegaConsoleEnabled } from "./flags";
@@ -21,7 +21,7 @@ export const EARLY_ACCESS_KEY = Object.freeze([
 ]);
 
 export const fetchEarlyAccess = () =>
-  axios.get(uncontractedApiPath("/omega-rollout/early-access/"));
+  axios.get(apiPath("/omega-rollout/early-access/"));
 
 /**
  * The Early access listing `{ can_request, products }`, read only when the

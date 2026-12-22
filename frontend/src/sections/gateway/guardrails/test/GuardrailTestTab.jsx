@@ -171,7 +171,8 @@ export default function GuardrailTestTab({
     activeRoute && !isDefaultModel && !isCustomModel
       ? models.find((item) => item.route === activeRoute)
       : null;
-  const selectValue = isDefaultModel || isCustomModel ? activeRoute : selected?.route || "";
+  const selectValue =
+    isDefaultModel || isCustomModel ? activeRoute : selected?.route || "";
   const effectiveModel = isDefaultModel
     ? ""
     : isCustomModel
@@ -347,6 +348,7 @@ export default function GuardrailTestTab({
               severity="warning"
               action={
                 <Button
+                  variant="outlined"
                   size="small"
                   color="inherit"
                   disabled={providers.isFetching}
@@ -356,8 +358,8 @@ export default function GuardrailTestTab({
                 </Button>
               }
             >
-              Could not load configured models. Try again before
-              running a test; previously loaded routes may be stale.
+              Could not load configured models. Try again before running a test;
+              previously loaded routes may be stale.
             </Alert>
           ) : access === "pending" ? (
             <Typography typography="s2" color="text.secondary" role="status">
@@ -369,6 +371,8 @@ export default function GuardrailTestTab({
               Configure a provider model before testing. An Owner or Admin can
               update providers.{" "}
               <Link
+                color="text.link"
+                underline="hover"
                 component={RouterLink}
                 href={paths.dashboard.gateway.providers}
               >
@@ -494,6 +498,8 @@ export default function GuardrailTestTab({
                 </>
               )}
               <Link
+                color="text.link"
+                underline="hover"
                 component={RouterLink}
                 href={
                   failure.requestId

@@ -90,6 +90,7 @@ import {
 } from "./hooks/useDatasetListQuery";
 import useDatasetStars from "./hooks/useDatasetStars";
 import useDatasetStarSupport from "./hooks/useDatasetStarSupport";
+import { useDatasetDeleteDependencies } from "./hooks/useDatasetDeleteDependencies";
 import useGroupCollapse from "./hooks/useGroupCollapse";
 import useDatasetOrganize from "./organize/useDatasetOrganize";
 import useFolderActions from "./organize/useFolderActions";
@@ -238,6 +239,9 @@ const DevelopView = () => {
   const [activeId, setActiveId] = useState(null);
   const [pendingDelete, setPendingDelete] = useState([]); // hidden until undo window ends
   const [confirmItems, setConfirmItems] = useState(null);
+  const deleteDeps = useDatasetDeleteDependencies(confirmItems, {
+    enabled: Boolean(confirmItems?.length),
+  });
   const [duplicateTarget, setDuplicateTarget] = useState(null);
   const [editTarget, setEditTarget] = useState(null);
   // the interface contract: the dataset `Download…` dialog.
@@ -782,7 +786,7 @@ const DevelopView = () => {
           color="primary"
           disabled={!canCreate}
           size="small"
-          startIcon={<Iconify icon="solar:add-linear" width={20} />}
+          startIcon={<Iconify icon="solar:add-linear" width={18} />}
           onClick={() => openAdd()}
           sx={{ typography: "body2" }}
         >
@@ -941,7 +945,14 @@ const DevelopView = () => {
     <EmptyState compact title="No datasets on this page" />
   );
 
-  const confirm = confirmItems ? deleteConfirmCopy(confirmItems) : null;
+  const confirm = confirmItems
+    ? deleteConfirmCopy(confirmItems, {
+        leaderboards: deleteDeps.leaderboards,
+        results: deleteDeps.results,
+        includeUnknownDownstreamWarning:
+          !deleteDeps.loading && deleteDeps.isUnknown,
+      })
+    : null;
   // Grouped, each group shows its first datasets and `Show all n`: no pager.
   const showPager = !grouped && (total > view.size || view.page > 0);
   // The rail's counts come from the folder read on this backend; while it
@@ -1045,7 +1056,7 @@ const DevelopView = () => {
                       searchRef.current?.focus();
                     }}
                   >
-                    <Iconify icon="solar:close-linear" width={16} />
+                    <Iconify icon="solar:close-linear" width={14} />
                   </IconButton>
                 ) : (
                   <KeyCap>/</KeyCap>
@@ -1073,7 +1084,7 @@ const DevelopView = () => {
               startIcon={
                 <Iconify
                   icon={starredOnly ? "solar:star-bold" : "solar:star-linear"}
-                  width={16}
+                  width={14}
                   sx={{ color: starredOnly ? "warning.main" : "inherit" }}
                 />
               }
@@ -1150,7 +1161,7 @@ const DevelopView = () => {
             aria-haspopup="menu"
             aria-expanded={Boolean(moreAnchor)}
             onClick={(e) => setMoreAnchor(e.currentTarget)}
-            startIcon={<Iconify icon="solar:menu-dots-linear" width={16} />}
+            startIcon={<Iconify icon="solar:menu-dots-linear" width={14} />}
             sx={{ flexShrink: 0, color: "text.secondary" }}
           >
             More
@@ -1162,7 +1173,7 @@ const DevelopView = () => {
             variant="outlined"
             color="inherit"
             disabled={!canEdit}
-            startIcon={<Iconify icon="solar:add-folder-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-folder-linear" width={14} />}
             onClick={() => folderActions.open("create", "")}
             sx={{
               flexShrink: 0,
@@ -1363,7 +1374,7 @@ const DevelopView = () => {
                 headerMenu
                 enableSelection
                 selectOnHover
-                rowHeight={56}
+                rowHeight={dsSize.row.twoLine}
                 // the interface contract: Group by as full-width group rows (`Show all n` on a
                 // group larger than it shows); a column header's Group by is
                 // the same setting.

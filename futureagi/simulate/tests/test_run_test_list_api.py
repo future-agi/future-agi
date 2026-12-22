@@ -1694,17 +1694,27 @@ class TestRunTestDetailView:
             eval_template=suite_template,
             run_test=run_test_with_v10_scenario,
             mapping={},
+            harness_managed=True,
+        )
+        unmapped_user = SimulateEvalConfig.objects.create(
+            name="unmapped_user",
+            eval_template=word_count_eval_template,
+            run_test=run_test_with_v10_scenario,
+            mapping={},
+            harness_managed=False,
         )
         not_a_dict = SimulateEvalConfig.objects.create(
             name="not_a_dict",
             eval_template=word_count_eval_template,
             run_test=run_test_with_v10_scenario,
             mapping=["text"],
+            harness_managed=False,
         )
 
         url = f"/simulate/run-tests/{run_test_with_v10_scenario.id}/"
 
-        # Not a harness run: every eval is the person's to edit.
+        # Harness-managed columns are locked even before a hosted job is linked;
+        # user-owned evals (mapped, unmapped, or non-dict mapping) stay editable.
         native = auth_client.get(url)
         assert native.status_code == status.HTTP_200_OK, native.content
         assert {
@@ -1712,7 +1722,8 @@ class TestRunTestDetailView:
             for i in native.json()["simulate_eval_configs_detail"]
         } == {
             str(mapped.id): True,
-            str(harness_filled.id): True,
+            str(harness_filled.id): False,
+            str(unmapped_user.id): True,
             str(not_a_dict.id): True,
         }
 
@@ -1724,10 +1735,11 @@ class TestRunTestDetailView:
 
         items = {i["id"]: i for i in body["simulate_eval_configs_detail"]}
         assert items[str(mapped.id)]["editable"] is True
-        # Re-grading a harness-filled row is allowed; editing it is not.
+        # Re-grading a harness-managed suite column is allowed; editing it is not.
         assert items[str(harness_filled.id)]["editable"] is False
         assert items[str(harness_filled.id)]["regradable"] is True
-        assert items[str(not_a_dict.id)]["editable"] is False
+        assert items[str(unmapped_user.id)]["editable"] is True
+        assert items[str(not_a_dict.id)]["editable"] is True
         assert items[str(not_a_dict.id)]["mapping"] == ["text"]
 
         # Same field on the compatibility list.
@@ -3322,3 +3334,121 @@ class TestCallExecutionAPIView:
             status.HTTP_401_UNAUTHORIZED,
             status.HTTP_403_FORBIDDEN,
         )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestRunTestListEnvironmentRunsFilter:
+    """environment_runs=true keeps only run tests owned by a hosted harness job."""
+
+    def test_environment_runs_filters_results_and_count_in_mixed_org(
+        self, auth_client, organization, workspace, agent_definition
+    ):
+        env_alpha = RunTest.objects.create(
+            name="Env run alpha",
+            organization=organization,
+            workspace=workspace,
+            agent_definition=agent_definition,
+            source_type=RunTest.SourceTypes.AGENT_DEFINITION,
+        )
+        env_beta = RunTest.objects.create(
+            name="Env run beta",
+            organization=organization,
+            workspace=workspace,
+            agent_definition=agent_definition,
+            source_type=RunTest.SourceTypes.AGENT_DEFINITION,
+        )
+        plain_one = RunTest.objects.create(
+            name="Plain run alpha",
+            organization=organization,
+            workspace=workspace,
+            agent_definition=agent_definition,
+            source_type=RunTest.SourceTypes.AGENT_DEFINITION,
+        )
+        plain_two = RunTest.objects.create(
+            name="Plain run beta",
+            organization=organization,
+            workspace=workspace,
+            agent_definition=agent_definition,
+            source_type=RunTest.SourceTypes.AGENT_DEFINITION,
+        )
+        _link_harness_job(env_alpha)
+        _link_harness_job(env_beta)
+
+        # Without the flag, all four run tests appear.
+        unfiltered = auth_client.get("/simulate/run-tests/")
+        assert unfiltered.status_code == status.HTTP_200_OK, unfiltered.content
+        unfiltered_body = unfiltered.json()
+        unfiltered_ids = {row["id"] for row in unfiltered_body["results"]}
+        assert unfiltered_body["count"] == 4
+        assert unfiltered_ids == {
+            str(env_alpha.id),
+            str(env_beta.id),
+            str(plain_one.id),
+            str(plain_two.id),
+        }
+
+        # With environment_runs=false, behavior is unchanged.
+        false_resp = auth_client.get("/simulate/run-tests/?environment_runs=false")
+        assert false_resp.status_code == status.HTTP_200_OK, false_resp.content
+        assert false_resp.json()["count"] == 4
+
+        # With environment_runs=true, only hosted-harness runs appear with exact count.
+        filtered = auth_client.get("/simulate/run-tests/?environment_runs=true")
+        assert filtered.status_code == status.HTTP_200_OK, filtered.content
+        filtered_body = filtered.json()
+        assert filtered_body["count"] == 2
+        assert {row["id"] for row in filtered_body["results"]} == {
+            str(env_alpha.id),
+            str(env_beta.id),
+        }
+
+        # Combines cleanly with search and summary=true.
+        combined = auth_client.get(
+            "/simulate/run-tests/?environment_runs=true&search=alpha&summary=true"
+        )
+        assert combined.status_code == status.HTTP_200_OK, combined.content
+        combined_body = combined.json()
+        assert combined_body["count"] == 1
+        assert [row["id"] for row in combined_body["results"]] == [str(env_alpha.id)]
+
+    def test_environment_runs_never_returns_other_organization_runs(
+        self, auth_client, organization, workspace, agent_definition
+    ):
+        from accounts.models.organization import Organization
+
+        own_env = RunTest.objects.create(
+            name="Own org environment run",
+            organization=organization,
+            workspace=workspace,
+            agent_definition=agent_definition,
+            source_type=RunTest.SourceTypes.AGENT_DEFINITION,
+        )
+        _link_harness_job(own_env)
+
+        other_org = Organization.objects.create(name="Other env runs org")
+        other_workspace = Workspace.objects.create(
+            name="Other env workspace", organization=other_org
+        )
+        other_agent = AgentDefinition.objects.create(
+            agent_name="Other org agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=other_org,
+            workspace=other_workspace,
+            languages=["en"],
+        )
+        other_env = RunTest.objects.create(
+            name="Other org environment run",
+            organization=other_org,
+            workspace=other_workspace,
+            agent_definition=other_agent,
+            source_type=RunTest.SourceTypes.AGENT_DEFINITION,
+        )
+        _link_harness_job(other_env)
+
+        response = auth_client.get("/simulate/run-tests/?environment_runs=true")
+        assert response.status_code == status.HTTP_200_OK, response.content
+        body = response.json()
+        assert body["count"] == 1
+        assert [row["id"] for row in body["results"]] == [str(own_env.id)]

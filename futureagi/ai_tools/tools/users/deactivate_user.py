@@ -33,8 +33,9 @@ class DeactivateUserTool(BaseTool):
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
         from accounts.services.organization_access import (
+            can_manage_member,
             is_organization_admin,
-            membership_level,
+            target_membership_level,
         )
         from accounts.views.workspace_management import (
             SessionCacheUnavailableError,
@@ -76,12 +77,14 @@ class DeactivateUserTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        if (
-            membership_level(target_user, org) >= Level.OWNER
-            and membership_level(actor, org) < Level.OWNER
-        ):
+        if not can_manage_member(actor, target_user, org):
+            if target_membership_level(target_user, org) >= Level.OWNER:
+                return ToolResult.error(
+                    "Only Owners can deactivate another Owner.",
+                    error_code="PERMISSION_DENIED",
+                )
             return ToolResult.error(
-                "Only Owners can deactivate another Owner.",
+                "Only Owners can deactivate another Admin.",
                 error_code="PERMISSION_DENIED",
             )
 
@@ -104,9 +107,24 @@ class DeactivateUserTool(BaseTool):
                 OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, organization=org
                 ).update(is_active=False, updated_at=timezone.now())
+                deactivated_ws_ids = list(
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=target_user,
+                        workspace__organization=org,
+                        is_active=True,
+                    ).values_list("workspace_id", flat=True)
+                )
                 WorkspaceMembership.no_workspace_objects.filter(
                     user=target_user, workspace__organization=org
                 ).update(is_active=False)
+                if deactivated_ws_ids:
+                    from accounts.signals.membership_signals import (
+                        schedule_virtual_bundle_group_resync,
+                    )
+
+                    schedule_virtual_bundle_group_resync(
+                        org.id, workspace_ids=deactivated_ws_ids
+                    )
                 has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, is_active=True
                 ).exists()

@@ -91,6 +91,16 @@ export const waitingCapacityLabel = (status, capacityQueue) => {
   return pos ? `Waiting for capacity · ${pos}` : "Waiting for capacity";
 };
 
+export const waitingCapacityTail = (reason) =>
+  reason === "org_capacity"
+    ? "Starts automatically when a slot frees up"
+    : "Starts automatically when a sandbox frees up";
+
+export const waitingCapacityTooltip = (reason) =>
+  reason === "org_capacity"
+    ? `Waiting for capacity for your organization. ${waitingCapacityTail(reason)}.`
+    : `Waiting for capacity. ${waitingCapacityTail(reason)}.`;
+
 // An eval's or CSAT's scoring state, as the v3 calls API sends it. `error` is
 // what older payloads sent for a failed eval.
 export const SCORING_STATUS = {
@@ -143,6 +153,7 @@ export const STATUS_META = {
   waiting_for_capacity: { role: "warning", label: "Waiting for capacity" },
   booting: { role: "info", label: "Provisioning" },
   running: { role: "info", label: "Running" },
+  paused: { role: "warning", label: "Paused" },
   grading: { role: "info", label: "Grading" },
   passed: { role: "success", label: "Passed" },
   flaky: { role: "warning", label: "Flaky" },
@@ -157,7 +168,7 @@ export const STATUS_META = {
   error: { role: "danger", label: "Error" },
   // A stopped run until the backend confirms its sandbox is gone.
   cancelling: { role: "neutral", label: "Cancelling" },
-  stop_requested: { role: "neutral", label: "Stop requested" },
+  stop_requested: { role: "warning", label: "Stop requested" },
   stopped: { role: "neutral", label: "Stopped" },
   stop_unconfirmed: { role: "warning", label: "Stop not confirmed" },
   cleanup_failed: { role: "danger", label: "Cleanup failed" },

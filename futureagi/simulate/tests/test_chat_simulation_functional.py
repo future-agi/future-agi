@@ -263,6 +263,38 @@ class TestRunTestChatExecute:
             id=result["execution_id"]
         ).exists()
 
+    @pytest.mark.requires_ee
+    def test_chat_execute_at_the_plan_limit_creates_no_execution(
+        self, auth_client, organization, workspace, monkeypatch
+    ):
+        from ee.usage.schemas.events import CheckResult
+        from ee.usage.services import metering
+
+        seeded = _seed_chat_stack(organization, workspace)
+        run_test = seeded["run_test"]
+        checked = []
+
+        def refuse(org_id, event_type, *args, **kwargs):
+            checked.append(event_type)
+            return CheckResult(
+                allowed=False,
+                error_code="FREE_TIER_LIMIT",
+                dimension="text_sim_tokens",
+                reason="Free plan limit reached",
+            )
+
+        monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: False)
+        monkeypatch.setattr(metering, "check_usage", refuse)
+
+        response = auth_client.post(
+            self.URL.format(run_test_id=run_test.id), {}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert response.json()["error_code"] == "FREE_TIER_LIMIT"
+        assert checked == ["text_call"]
+        assert not SimulationTestExecution.objects.filter(run_test=run_test).exists()
+
     def test_chat_execute_unknown_run_test_returns_404(self, auth_client):
         response = auth_client.post(
             self.URL.format(run_test_id=uuid.uuid4()),

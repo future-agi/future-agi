@@ -13,16 +13,27 @@ from typing import Any, NamedTuple, cast, get_args
 
 from django.core.cache import cache
 from django.db import connections, router
+from django.db.models import F, Max
 from django.utils import timezone
 
 from model_hub.models.develop_dataset import Cell
-from simulate.constants.hosted_harness import SCENARIO_FAILURE_CODES
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    SCENARIO_FAILURE_CODES,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.models import (
     CallExecution,
     HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
     HostedHarnessScenario,
     SimulateEvalConfig,
     TestExecution,
+)
+from simulate.selectors.live_run_status import (
+    resolve_call_scenario_name,
 )
 from simulate.serializers.hosted_harness import HARNESS_FAILURE_DOMAINS
 from simulate.services.call_provider import (
@@ -32,8 +43,10 @@ from simulate.services.call_provider import (
 from simulate.services.harness_eval_suggestions import is_required
 from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_scenarios import (
+    NOISE_LABELS,
     authored_scenarios_for_calls,
     call_row_metadata,
+    level_label,
     pinned_scenarios,
 )
 from simulate.services.harness_workers import recorded_worker_names
@@ -46,7 +59,9 @@ from simulate.services.hosted_harness_ingestion import (
     format_check_broken_message,
     graded_call_receipt,
     sub_goal_result,
+    withheld_sub_goals,
 )
+from simulate.services.live_view_flag import live_view_enabled
 from simulate.services.run_results_v3_expressions import NUMERIC_JSON_PATTERN
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
@@ -81,7 +96,15 @@ from simulate.types import (
     worker_subject_id,
 )
 from simulate.utils.eval_summary import iter_live_eval_outputs
-from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
+from simulate.utils.processing_outcomes import (
+    CONCURRENCY_LIMIT_REASON,
+    HARNESS_VERDICT_WITHHELD_KEY,
+    REASON_INPUT_MISSING,
+    SILENT_AGENT_SKIP_REASON,
+    is_concurrency_limit_failure,
+    is_harness_verdict_withheld,
+)
+from simulate.utils.scenario_rows import org_cells
 
 OUTCOME_LABELS = {
     "queued": "Queued",
@@ -124,7 +147,16 @@ CALL_ROW_FIELDS = (
     "ended_at",
     "overall_score",
 )
-CALL_ROW_SCENARIO_FIELDS = ("name", "metadata")
+CALL_ROW_SCENARIO_FIELDS = ("name", "metadata", "scenario_type", "dataset_id")
+SCENARIO_TITLE_METADATA_KEYS = (
+    "title",
+    "display_name",
+    "summary",
+    "scenario_title",
+    "description",
+    "name",
+    "evidence",
+)
 CALL_ROW_METADATA_KEYS = (
     "row_data",
     "row_id",
@@ -139,7 +171,11 @@ CALL_ROW_METADATA_KEYS = (
     "harness_outcome_status",
     "harness_scenario_key",
     "harness_trial_index",
+    "processing_skipped",
+    "processing_skip_reason",
+    HARNESS_VERDICT_WITHHELD_KEY,
     STARTED_BY_KEY,
+    *SCENARIO_TITLE_METADATA_KEYS,
     *SCORING_META_KEYS,
 )
 
@@ -282,9 +318,14 @@ def call_outcome(
         CallExecution.CallStatus.CANCELLED,
     }:
         return "error"
+    if not call.eval_outputs and is_concurrency_limit_failure(
+        getattr(call, "ended_reason", None), getattr(call, "error_message", None)
+    ):
+        return "error"
     if call.status != CallExecution.CallStatus.COMPLETED:
         return "inconclusive"
 
+    withheld = is_harness_verdict_withheld(metadata)
     required: set[str | None] = set()
     if judged_by_required_evals(
         [eval_id for eval_id, one in live_eval_configs.items() if is_required(one)]
@@ -298,6 +339,12 @@ def call_outcome(
             and "failed" in required
         ):
             return "failed"
+        if (
+            harness_outcome
+            in (*HARNESS_NO_SCORE, *HARNESS_INCONCLUSIVE, *HARNESS_PASSED)
+            and withheld
+        ):
+            return "inconclusive"
         if harness_outcome in HARNESS_NO_SCORE:
             return "no_score"
         if harness_outcome in HARNESS_INCONCLUSIVE:
@@ -320,6 +367,8 @@ def call_outcome(
     ]
     if harness_outcome in HARNESS_FAILED or "failed" in verdicts:
         return "failed"
+    if withheld:
+        return "inconclusive"
     # Platform evals arrive after the receipt; one that passed scores the call.
     if harness_outcome in HARNESS_NO_SCORE and "passed" not in verdicts:
         return "no_score"
@@ -407,6 +456,58 @@ def _persona_details(value: Any) -> dict[str, Any] | None:
     }
 
 
+def _attach_harness_attempt_numbers(
+    calls: list[CallExecution],
+    executions: Sequence[HostedHarnessExecution],
+) -> None:
+    if not executions:
+        return
+    calls_by_id = {call.id: call for call in calls}
+    multi_attempt_executions = [
+        execution
+        for execution in executions
+        if int(getattr(execution, "job_attempt_number", 1) or 1) > 1
+    ]
+    if not multi_attempt_executions:
+        for execution in executions:
+            call = calls_by_id.get(execution.call_execution_id)
+            if call is not None:
+                call._harness_attempt_number = 1  # type: ignore[attr-defined]
+        return
+    exec_ids = [execution.id for execution in multi_attempt_executions]
+    max_receipt_attempt_by_exec = {
+        row["execution_id"]: int(row["max_attempt"] or 1)
+        for row in HostedHarnessReceipt.all_objects.filter(execution_id__in=exec_ids)
+        .values("execution_id")
+        .annotate(max_attempt=Max("attempt_number"))
+    }
+    job_ids = {execution.job_id for execution in multi_attempt_executions}
+    job_payloads = dict(
+        HostedHarnessJob.no_workspace_objects.filter(id__in=job_ids).values_list(
+            "id", "payload"
+        )
+    )
+    for execution in executions:
+        call = calls_by_id.get(execution.call_execution_id)
+        if call is None:
+            continue
+        receipt_attempt = max_receipt_attempt_by_exec.get(execution.id)
+        if receipt_attempt is not None:
+            call._harness_attempt_number = max(1, receipt_attempt)  # type: ignore[attr-defined]
+            continue
+        attempt_num = max(1, int(getattr(execution, "job_attempt_number", 1) or 1))
+        if attempt_num > 1:
+            payload = job_payloads.get(execution.job_id)
+            meta = payload.get("metadata") if isinstance(payload, Mapping) else None
+            rerun_keys = (
+                meta.get("rerun_execution_keys") if isinstance(meta, Mapping) else None
+            )
+            if isinstance(rerun_keys, list) and execution.execution_key in rerun_keys:
+                call._harness_attempt_number = attempt_num  # type: ignore[attr-defined]
+                continue
+        call._harness_attempt_number = 1  # type: ignore[attr-defined]
+
+
 def _harness_scenarios(
     calls: list[CallExecution],
 ) -> dict[str, HostedHarnessScenario]:
@@ -417,17 +518,38 @@ def _harness_scenarios(
     # all_objects, as the sub-goal filter and facet joins do: a pruned
     # scenario still describes the calls it ran.
     # One row per call either way, so no ordering is needed.
-    executions = (
+    executions_qs = (
         HostedHarnessExecution.all_objects.filter(call_execution_id__in=call_ids)
         .order_by()
         .select_related("source_scenario")
     )
+    if hasattr(executions_qs, "annotate"):
+        executions_qs = executions_qs.annotate(
+            job_attempt_number=F("job__current_attempt_number"),
+            job_organization_id=F("job__organization_id"),
+        )
+    executions = list(executions_qs)
+    org_ids_by_call: dict[str, Any] = {}
     for execution in executions:
-        scenarios[str(execution.call_execution_id)] = execution.source_scenario
-    for scenario in HostedHarnessScenario.all_objects.filter(
+        call_key = str(execution.call_execution_id)
+        job_org_id = getattr(execution, "job_organization_id", None)
+        execution.source_scenario._job_organization_id = job_org_id  # type: ignore[attr-defined]
+        scenarios[call_key] = execution.source_scenario
+        org_ids_by_call[call_key] = job_org_id
+    _attach_harness_attempt_numbers(calls, executions)
+    scenario_qs = HostedHarnessScenario.all_objects.filter(
         call_execution_id__in=call_ids
-    ).order_by():
-        scenarios.setdefault(str(scenario.call_execution_id), scenario)
+    )
+    if hasattr(scenario_qs, "annotate"):
+        scenario_qs = scenario_qs.annotate(
+            job_organization_id=F("job__organization_id")
+        )
+    for scenario in scenario_qs.order_by():
+        call_key = str(scenario.call_execution_id)
+        job_org_id = getattr(scenario, "job_organization_id", None)
+        scenario._job_organization_id = job_org_id  # type: ignore[attr-defined]
+        scenarios.setdefault(call_key, scenario)
+        org_ids_by_call.setdefault(call_key, job_org_id)
     # A pinned run shows its suite version's content, as its grouping does.
     keys = {}
     for call in calls:
@@ -437,11 +559,17 @@ def _harness_scenarios(
     pinned = pinned_scenarios(
         calls, {call.id: scenarios.get(str(call.id)) for call in calls}, keys
     )
-    return {
-        str(call_id): scenario
-        for call_id, scenario in pinned.items()
-        if scenario is not None
-    }
+    resolved: dict[str, HostedHarnessScenario] = {}
+    for call_id, pinned_scenario in pinned.items():
+        if pinned_scenario is not None:
+            call_key = str(call_id)
+            if (
+                getattr(pinned_scenario, "_job_organization_id", None) is None
+                and call_key in org_ids_by_call
+            ):
+                pinned_scenario._job_organization_id = org_ids_by_call[call_key]  # type: ignore[attr-defined]
+            resolved[call_key] = pinned_scenario
+    return resolved
 
 
 ROW_DIMENSION_COLUMNS = (
@@ -455,11 +583,21 @@ ROW_DIMENSION_COLUMNS = (
 )
 
 
+def _loaded_relation(instance: Any, name: str) -> Any:
+    """``instance``'s already-loaded ``name`` relation, or None; never a query."""
+    state = getattr(instance, "_state", None)
+    fields_cache = getattr(state, "fields_cache", None)
+    return fields_cache.get(name) if isinstance(fields_cache, dict) else None
+
+
 def _row_dimensions(
     calls: list[CallExecution],
     extra_row_ids: set[str] | None = None,
     names: tuple[str, ...] = ROW_DIMENSION_COLUMNS,
+    *,
+    execution: TestExecution | None = None,
 ) -> dict[str, dict[str, Any]]:
+    """Each row's dimension cells, scoped to live rows of ``execution``'s org when known."""
     row_ids: set[str] = set()
     for call in calls:
         metadata = call_row_metadata(call)
@@ -469,11 +607,23 @@ def _row_dimensions(
     if not row_ids:
         return {}
     dimensions: dict[str, dict[str, Any]] = defaultdict(dict)
+    organization_id = None
+    if execution is not None:
+        organization_id = execution.run_test.organization_id
+    elif calls:
+        # Only relations already loaded are read; a plain row object (or an
+        # unloaded relation) reads no organization and adds no query.
+        first_te = _loaded_relation(calls[0], "test_execution")
+        first_rt = _loaded_relation(first_te, "run_test")
+        organization_id = getattr(first_rt, "organization_id", None)
+    matching_cells = (
+        org_cells(organization_id).filter(row_id__in=row_ids, column__name__in=names)
+        if organization_id is not None
+        else Cell.all_objects.filter(row_id__in=row_ids, column__name__in=names)
+    )
     # Cell's default order, newest first: the oldest cell for a column wins.
-    cells = (
-        Cell.all_objects.filter(row_id__in=row_ids, column__name__in=names)
-        .order_by("-created_at")
-        .values_list("row_id", "column__name", "value")
+    cells = matching_cells.order_by("-created_at").values_list(
+        "row_id", "column__name", "value"
     )
     for row_id, column_name, value in cells:
         dimensions[str(row_id)][column_name] = value
@@ -568,24 +718,67 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
         or sources.scenario_metadata.get("goal")
         or call.scenario.name
     )
-    ideal_outcome = (
-        row_data.get("outcome")
-        or sources.scenario_dimensions.get("outcome")
-        or row_dimensions.get("outcome")
-    )
-    situation = (
-        row_data.get("situation")
-        or sources.scenario_dimensions.get("situation")
-        or row_dimensions.get("situation")
-    )
+    detached_template = metadata.get("persona_attribution") in ("mapped", "unknown")
+    if detached_template:
+        ideal_outcome = row_data.get("ideal_outcome") or row_data.get("outcome")
+        situation = row_data.get("situation")
+    else:
+        ideal_outcome = (
+            row_data.get("outcome")
+            or sources.scenario_dimensions.get("outcome")
+            or row_dimensions.get("outcome")
+        )
+        situation = (
+            row_data.get("situation")
+            or sources.scenario_dimensions.get("situation")
+            or row_dimensions.get("situation")
+        )
+    harness_scenario = getattr(sources, "harness_scenario", None)
+    scenario_name = call.scenario.name
+    if harness_scenario is not None and live_view_enabled(
+        org=getattr(harness_scenario, "_job_organization_id", None)
+    ):
+        suite_doc = getattr(harness_scenario, "_suite_doc", None) or row_data or None
+        scenario_name = resolve_call_scenario_name(
+            source_scenario_name=harness_scenario.name or None,
+            call_scenario_name=call.scenario.name,
+            call_scenario_type=call.scenario.scenario_type,
+            call_scenario_dataset_id=call.scenario.dataset_id,
+            has_harness_source=True,
+            scenario_key=(
+                harness_scenario.scenario_key
+                or str(metadata.get("harness_scenario_key") or "")
+            ),
+            suite_doc=suite_doc,
+            scenario_metadata=sources.scenario_metadata,
+            call_metadata=metadata,
+        )
+    if goal == call.scenario.name and scenario_name != call.scenario.name:
+        goal = scenario_name
     return {
-        "scenario": call.scenario.name,
+        "scenario": scenario_name,
         "scenario_details": str(situation) if situation else None,
         "goal": str(goal),
         "ideal_outcome": str(ideal_outcome) if ideal_outcome else None,
         "persona": persona_details.get("name") if persona_details else None,
         "persona_details": persona_details,
     }
+
+
+def _resolve_row_attempt_number(
+    db_attempt: int | None,
+    receipt: Mapping[str, Any],
+) -> int:
+    if isinstance(db_attempt, int) and db_attempt > 1:
+        return db_attempt
+    raw_receipt_attempt = receipt.get("attempt_number")
+    if (
+        isinstance(raw_receipt_attempt, int)
+        and not isinstance(raw_receipt_attempt, bool)
+        and raw_receipt_attempt > 1
+    ):
+        return raw_receipt_attempt
+    return max(1, db_attempt or 1)
 
 
 def _authored_branches(
@@ -649,7 +842,7 @@ def eval_rows(
         worker = worker_subject_id(subject)
         row: dict[str, Any] = {
             "id": str(eval_id),
-            "name": data.get("name") or str(eval_id),
+            "name": data.get("name") or (names or {}).get(str(eval_id)) or str(eval_id),
             "type": data.get("output_type") or "",
             "value": value,
             "score": round(score, 4) if score is not None else None,
@@ -780,9 +973,16 @@ def sub_goal_entries(
 def receipt_sub_goals(metadata: Mapping[str, object] | None) -> list[SubGoalEntry]:
     """The judged sub-goals a call's metadata holds, its receipt's first."""
     receipt = graded_call_receipt(metadata)
-    raw = (receipt.get("sub_goals") if isinstance(receipt, dict) else None) or (
-        metadata or {}
-    ).get("sub_goals")
+    receipt_goals = receipt.get("sub_goals") if isinstance(receipt, dict) else None
+    if receipt_goals:
+        raw = receipt_goals
+    else:
+        fallback = (metadata or {}).get("sub_goals")
+        raw = (
+            withheld_sub_goals(fallback)
+            if isinstance(fallback, list) and is_harness_verdict_withheld(metadata)
+            else fallback
+        )
     return sub_goal_entries(
         raw if isinstance(raw, list) else [], recorded_worker_names(metadata)
     )
@@ -1048,6 +1248,8 @@ def _reader_failure_reason(receipt: Mapping[str, Any]) -> str | None:
     if not isinstance(failure, Mapping):
         return None
     code = failure.get("code")
+    if code == EGRESS_BLOCKED:
+        return egress_blocked_message(blocked_hosts_from(failure))
     if isinstance(code, str) and code in _FIXED_FAILURE_REASONS:
         return _FIXED_FAILURE_REASONS[code]
     if code not in _READER_FAILURES:
@@ -1059,6 +1261,15 @@ def _reader_failure_reason(receipt: Mapping[str, Any]) -> str | None:
 _ERROR_CODE_PREFIX = re.compile(r"^(?:[a-z][a-z0-9_]*:(?:\s+|$))+")
 
 
+def _concurrency_limit_reason(call: CallExecution) -> str | None:
+    """User-facing reason when a call failed due to a provider concurrency limit."""
+    if is_concurrency_limit_failure(
+        getattr(call, "ended_reason", None), getattr(call, "error_message", None)
+    ):
+        return CONCURRENCY_LIMIT_REASON
+    return None
+
+
 def _errored_reason(outcome: str, error_message: str | None) -> str | None:
     """Why a call ended in error, from the message it recorded without its leading
     codes; None for any other outcome."""
@@ -1066,6 +1277,36 @@ def _errored_reason(outcome: str, error_message: str | None) -> str | None:
         return None
     reason = _ERROR_CODE_PREFIX.sub("", (error_message or "").strip()).strip()
     return reason[:1].upper() + reason[1:] or None
+
+
+def _background_noise_fields(
+    call: CallExecution, harness_scenario: HostedHarnessScenario | None
+) -> dict[str, Any]:
+    """Return ``background_noise``, ``background_noise_label``, and
+    ``background_noise_on`` for one call row."""
+    if (
+        call.simulation_call_type == CallExecution.SimulationCallType.TEXT
+        or harness_scenario is None
+    ):
+        return {
+            "background_noise": None,
+            "background_noise_label": None,
+            "background_noise_on": None,
+        }
+    raw = str(getattr(harness_scenario, "background_noise", "") or "").strip()
+    if not raw:
+        return {
+            "background_noise": None,
+            "background_noise_label": None,
+            "background_noise_on": None,
+        }
+    normalized_key = " ".join(raw.lower().replace("_", " ").split())
+    label = NOISE_LABELS.get(normalized_key) or level_label(raw)
+    return {
+        "background_noise": raw,
+        "background_noise_label": label or None,
+        "background_noise_on": normalized_key != "quiet line",
+    }
 
 
 def build_call_rows(
@@ -1126,11 +1367,15 @@ def build_call_rows(
         )
         harness_scenario = harness_scenarios.get(str(call.id))
         shared = _shared_columns(call, sources)
+        silent_agent = is_harness_verdict_withheld(metadata)
         receipt = graded_call_receipt(metadata)
         receipt = receipt if isinstance(receipt, dict) else {}
+        fallback_sub_goals = metadata.get("sub_goals")
+        if isinstance(fallback_sub_goals, list) and silent_agent:
+            fallback_sub_goals = withheld_sub_goals(fallback_sub_goals)
         raw_sub_goals = (
             receipt.get("sub_goals")
-            or metadata.get("sub_goals")
+            or fallback_sub_goals
             or (harness_scenario.sub_goals if harness_scenario else None)
             or []
         )
@@ -1232,7 +1477,13 @@ def build_call_rows(
                     if evaluation["required"] and evaluation["passed"] is False
                 ],
                 "execution_status": call.status,
-                "harness_outcome_status": metadata.get("harness_outcome_status"),
+                "harness_outcome_status": (
+                    None
+                    if silent_agent
+                    and str(metadata.get("harness_outcome_status") or "").lower()
+                    in HARNESS_PASSED
+                    else metadata.get("harness_outcome_status")
+                ),
                 # Why it was skipped, when the harness gave a reason; why an actor's call is inconclusive; a stopped call.
                 "outcome_reason": receipt.get("reason")
                 or _scenario_failure_reason(receipt)
@@ -1243,11 +1494,21 @@ def build_call_rows(
                     if call.status == CallExecution.CallStatus.CANCELLED
                     else None
                 )
+                or _concurrency_limit_reason(call)
                 or _errored_reason(outcome, call.error_message)
+                or (
+                    SILENT_AGENT_SKIP_REASON
+                    if silent_agent and outcome != "failed"
+                    else None
+                )
                 or _unscored_reason(outcome, sub_goal_results),
                 "source_scenario_key": metadata.get("harness_scenario_key"),
                 "trial_index": metadata.get("harness_trial_index"),
+                "attempt_number": _resolve_row_attempt_number(
+                    getattr(call, "_harness_attempt_number", None), receipt
+                ),
                 "modality": call.simulation_call_type,
+                **_background_noise_fields(call, harness_scenario),
                 "provider": call_agent_provider(call),
                 "started_at": call.started_at,
                 "completed_at": call.completed_at,

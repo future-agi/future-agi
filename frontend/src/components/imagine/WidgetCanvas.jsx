@@ -2,6 +2,7 @@ import React, { useMemo, useCallback } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import WidgetRenderer from "./WidgetRenderer";
 import { resolveBindings } from "./resolveBindings";
 import useDynamicAnalysis, { runAnalysis } from "./useDynamicAnalysis";
@@ -82,14 +83,14 @@ export default function WidgetCanvas({
         >
           <Iconify
             icon="solar:stars-minimalistic-linear"
-            width={48}
+            width={43}
             sx={{ opacity: 0.3 }}
           />
-          <Typography fontSize={12} fontWeight={500} color="text.secondary">
+          <Typography fontSize={11} fontWeight={500} color="text.secondary">
             Describe what you want to visualize
           </Typography>
           <Typography
-            fontSize={12}
+            fontSize={11}
             color="text.secondary"
             textAlign="center"
             maxWidth={320}
@@ -138,6 +139,16 @@ export default function WidgetCanvas({
               },
             }}
           >
+            {/* The widget read a side that holds only a preview; its config
+                shows the unavailable value in its place, never the preview. */}
+            {widget.contentUnavailable?.length > 0 && (
+              <Box sx={{ flexShrink: 0, px: 1.5, pt: 1 }}>
+                <ContentUnavailableChip
+                  sides={widget.contentUnavailable}
+                  previewShown={false}
+                />
+              </Box>
+            )}
             <WidgetRenderer
               widget={widget}
               traceData={traceData}

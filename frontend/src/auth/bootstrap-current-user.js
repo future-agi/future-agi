@@ -1,3 +1,4 @@
+import { recordWsUidCapability } from "src/components/websocket/open-authenticated-socket";
 import axios, { endpoints } from "src/utils/axios";
 import {
   SS_KEY_ORG_DISPLAY_NAME,
@@ -125,5 +126,6 @@ export async function bootstrapCurrentUser(accessToken) {
 
   const answeredFor = answeringToken(response, accessToken);
   if (storedAccessToken() !== answeredFor) throw new SessionReplacedError();
+  recordWsUidCapability(response?.headers);
   return { user: response?.data, accessToken: answeredFor };
 }

@@ -7,6 +7,7 @@ import { getStartedPage } from "./constant";
 import axios, { endpoints } from "src/utils/axios";
 import { useQuery } from "@tanstack/react-query";
 import { menuesConstant } from "./constant";
+import { useLocation } from "react-router-dom";
 import { useSearchParams } from "src/routes/hooks";
 import { ShowComponent } from "src/components/show";
 import { Loader } from "src/components/loading-screen";
@@ -20,6 +21,12 @@ const TryOutFeatures = React.lazy(
 );
 const _GetStartedDemoVideo = React.lazy(() => import("./GetStartedDemoVideo"));
 
+const STEPS_WITH_MODEL_ROUTES = [
+  "addKeys",
+  "createFirstDataset",
+  "createFirstEvaluation",
+  "RunFirstExperiment",
+];
 const ORG_NOT_READY_TIMEOUT_MS = 10_000;
 const RETRYABLE_CLIENT_STATUSES = [401, 408, 429];
 
@@ -30,7 +37,11 @@ const shouldRetrySetupStatus = (failureCount, err) =>
     RETRYABLE_CLIENT_STATUSES.includes(err.statusCode));
 
 const getSetupStatusErrorDetail = (err, isOrgNotReady) => {
-  if (isOrgNotReady || err?.transportCode === "ERR_NETWORK" || !err?.statusCode) {
+  if (
+    isOrgNotReady ||
+    err?.transportCode === "ERR_NETWORK" ||
+    !err?.statusCode
+  ) {
     return "Check your connection, then try again.";
   }
   if (
@@ -49,8 +60,12 @@ const selectSetupStatus = (response) => response?.data?.result;
 
 const GetStartedView = () => {
   const { menusList, keySelector } = menuesConstant;
+  const location = useLocation();
+  const explicitTabOnMountRef = useRef(
+    Boolean(new URLSearchParams(location.search).get("tab")),
+  );
   const [currentLabel, setQueryParamState] = useSearchParams({
-    tab: "addKeys",
+    tab: menusList[0].label,
   });
   const [_showDemoModal, setShowDemoModal] = useState(false);
   const { user: _user } = useAuthContext();
@@ -144,7 +159,8 @@ const GetStartedView = () => {
   ]);
 
   useEffect(() => {
-    if (hasOrganization || !orgNotReady || orgNotReadyReportedRef.current) return;
+    if (hasOrganization || !orgNotReady || orgNotReadyReportedRef.current)
+      return;
     orgNotReadyReportedRef.current = true;
     hadErrorCardRef.current = true;
     trackPostHogEvent("get_started_setup_status_failed", {
@@ -191,10 +207,19 @@ const GetStartedView = () => {
   // checks (waiting if a stale cached value is still being refreshed). Later
   // refetches, such as returning to the tab, keep the step the user chose.
   useEffect(() => {
-    if (!data || isFetching || isStale || openedStepScopeRef.current === scopeKey) {
+    if (
+      !data ||
+      isFetching ||
+      isStale ||
+      openedStepScopeRef.current === scopeKey
+    ) {
       return;
     }
     openedStepScopeRef.current = scopeKey;
+    if (explicitTabOnMountRef.current) {
+      explicitTabOnMountRef.current = false;
+      return;
+    }
     const firstIncomplete = menusList.find(
       (item) => !data?.[keySelector[item.label]],
     );
@@ -215,6 +240,37 @@ const GetStartedView = () => {
     }
     trackEvent(Events.demoVideoPageLoaded, { [PropertyName.status]: "Loaded" });
   }, [data]);
+
+  // Track step views once setup status has loaded (enum step key only).
+  const lastViewedStepRef = useRef(null);
+  useEffect(() => {
+    if (!data) return;
+    const stepKey = keySelector[currentLabel?.tab];
+    if (!stepKey || lastViewedStepRef.current === stepKey) return;
+    lastViewedStepRef.current = stepKey;
+    trackPostHogEvent("get_started_step_viewed", { step: stepKey });
+  }, [data, currentLabel?.tab, keySelector]);
+
+  // Track false -> true transitions on first-checks once per step.
+  const prevChecksRef = useRef(null);
+  const completedStepsReportedRef = useRef(new Set());
+  useEffect(() => {
+    if (!data) return;
+    const prev = prevChecksRef.current;
+    if (prev) {
+      Object.values(keySelector).forEach((stepKey) => {
+        if (
+          prev[stepKey] === false &&
+          data[stepKey] === true &&
+          !completedStepsReportedRef.current.has(stepKey)
+        ) {
+          completedStepsReportedRef.current.add(stepKey);
+          trackPostHogEvent("get_started_step_completed", { step: stepKey });
+        }
+      });
+    }
+    prevChecksRef.current = { ...data };
+  }, [data, keySelector]);
 
   const _handleClose = () => {
     setShowDemoModal(false);
@@ -255,9 +311,15 @@ const GetStartedView = () => {
           data={data}
           currentLabel={currentLabel.tab}
           setCurrentLabel={setCurrentLabel}
+          refetchChecks={refetch}
         />
         <Suspense>
-          <TryOutFeatures />
+          <TryOutFeatures
+            showModelRoutes={
+              !STEPS_WITH_MODEL_ROUTES.includes(currentLabel.tab)
+            }
+            onAddProviderKey={() => setQueryParamState({ tab: "addKeys" })}
+          />
         </Suspense>
       </ShowComponent>
       {/* <Suspense>

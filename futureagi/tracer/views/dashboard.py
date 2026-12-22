@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -10,6 +11,7 @@ from numbers import Real
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic
 from types import SimpleNamespace
+from typing import Any
 from uuid import UUID
 
 import structlog
@@ -28,7 +30,7 @@ from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, has_no_workspace_access
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.constants.dashboard import eval_snapshot_semantics
@@ -37,8 +39,12 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.models.project import Project
 from tracer.serializers.dashboard import (
+    DASHBOARD_EXPORT_SCHEMA_VERSION,
     DashboardCreateUpdateSerializer,
+    DashboardDetailResponseSerializer,
     DashboardDetailSerializer,
+    DashboardExportPayloadSerializer,
+    DashboardExportResponseSerializer,
     DashboardFilterValuesQuerySerializer,
     DashboardFilterValuesResponseSerializer,
     DashboardMetricsCatalogQuerySerializer,
@@ -47,6 +53,7 @@ from tracer.serializers.dashboard import (
     DashboardQueryApiResponseSerializer,
     DashboardReadFilterQuerySerializer,
     DashboardRefreshQuerySerializer,
+    DashboardResolveWorkspaceResponseSerializer,
     DashboardSampleOptInSerializer,
     DashboardSerializer,
     DashboardWidgetSerializer,
@@ -68,6 +75,7 @@ from tracer.services.clickhouse.attribute_reads import (
     ATTRIBUTE_READ_METADATA_TIMEOUT_MS,
     AttributeReadSelector,
     InvalidAttributeKey,
+    ReservedAttributeKey,
 )
 from tracer.services.clickhouse.client import (
     get_clickhouse_client,
@@ -197,6 +205,7 @@ from tracer.utils.property_registry import (
     names_a_stored_definition,
     parse_property_registry_id,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 from tracer.utils.workspace_scope import (
     get_request_organization,
     project_queryset_for_request,
@@ -303,15 +312,80 @@ def _invalid_metric_combination_cause(
 
 
 def _dashboard_api_read_unavailable(exc: Exception) -> bool:
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
     return (
         getattr(exc, "error_code", None) == "read_budget_exceeded"
         or is_read_budget_error(exc)
         or is_clickhouse_query_error(exc)
+        # A trajectory filter that cannot be answered exactly (refused, or
+        # failed closed on an unreadable item) is the same typed 503.
+        or isinstance(exc, TrajectoryHydrationUnavailable)
     )
 
 
 class DashboardQueryScopeError(ValueError):
     """A requested dashboard scope is outside the current workspace."""
+
+
+class ReservedDashboardQueryError(ValueError):
+    """A dashboard query names a skill file-read evidence key."""
+
+
+def _dashboard_query_attribute_keys(query_config: Any) -> Iterator[Any]:
+    """Yield every attribute key a dashboard query groups, filters or measures.
+
+    Reads both the public filter shape (``column_id``) and the flattened
+    internal one (``metric_name``), so a persisted, validated or normalized
+    config is judged by the same keys.
+    """
+
+    if not isinstance(query_config, dict):
+        return
+    breakdowns = query_config.get("breakdowns")
+    for breakdown in breakdowns if isinstance(breakdowns, list) else ():
+        if isinstance(breakdown, dict):
+            yield breakdown.get("name")
+            yield breakdown.get("attribute_key")
+    filters: list[Any] = []
+    top_level_filters = query_config.get("filters")
+    if isinstance(top_level_filters, list):
+        filters.extend(top_level_filters)
+    metrics = query_config.get("metrics")
+    for metric in metrics if isinstance(metrics, list) else ():
+        if not isinstance(metric, dict):
+            continue
+        yield metric.get("attribute_key")
+        if metric.get("type", "system_metric") == "system_metric":
+            # An unknown system metric is read as the span attribute it names,
+            # after the builder lowercases it.
+            for name in (metric.get("id"), metric.get("name")):
+                yield name
+                if isinstance(name, str):
+                    yield name.lower()
+        metric_filters = metric.get("filters")
+        if isinstance(metric_filters, list):
+            filters.extend(metric_filters)
+    for filter_item in filters:
+        if isinstance(filter_item, dict):
+            yield filter_item.get("column_id")
+            yield filter_item.get("columnId")
+            yield filter_item.get("metric_name")
+
+
+def _refuse_reserved_dashboard_query(query_config: Any) -> None:
+    """Refuse a query on the evidence namespace before any snapshot is read.
+
+    A snapshot computed for such a query before the keys were refused still
+    holds evidence values as series labels, so the refusal cannot wait for the
+    query builders: it runs ahead of every snapshot read and refresh schedule.
+    """
+
+    keys = _dashboard_query_attribute_keys(query_config)
+    if any(reserved_value_key(key) for key in keys):
+        raise ReservedDashboardQueryError(RESERVED_KEY_MESSAGE)
 
 
 class DashboardBoundedReadError(RuntimeError):
@@ -378,18 +452,10 @@ def _materialize_dashboard_query_scope(
         scoped["project_ids"] = project_ids
 
     if dataset_metrics:
-        from model_hub.utils.workspace_scope import scoped_dataset_queryset
-
-        organization = workspace.organization
-        scope_request = SimpleNamespace(
-            organization=organization,
-            workspace=workspace,
-            user=SimpleNamespace(
-                organization=organization,
-                workspace=workspace,
-                is_authenticated=True,
-            ),
+        from model_hub.utils.workspace_scope import (
+            scoped_dataset_queryset_for_stored_workspace,
         )
+
         try:
             requested_dataset_ids = [
                 str(UUID(str(value))) for value in scoped.get("dataset_ids") or []
@@ -400,7 +466,7 @@ def _materialize_dashboard_query_scope(
             ) from exc
         dataset_ids = []
         if requested_dataset_ids or expand_empty_scopes:
-            dataset_queryset = scoped_dataset_queryset(scope_request)
+            dataset_queryset = scoped_dataset_queryset_for_stored_workspace(workspace)
             if requested_dataset_ids:
                 dataset_queryset = dataset_queryset.filter(id__in=requested_dataset_ids)
             dataset_ids = sorted(
@@ -1788,7 +1854,7 @@ def _read_dashboard_rollup_fast_path(
     project_ids = frozen_config.get("project_ids", [])
     builder = DashboardQueryBuilderV2(frozen_config)
     if not project_ids:
-        metric_results = []
+        metric_results: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
         for item in prepared:
             metric_info = builder.metric_info(item["metric"])
             metric_info.update(
@@ -1832,7 +1898,7 @@ def _read_dashboard_rollup_fast_path(
             refresh_state=refresh_state,
         )
 
-    grouped = {}
+    grouped: dict[str, list[dict[str, Any]]] = {}
     for item in prepared:
         grouped.setdefault(item["source"], []).append(item)
     if len(grouped) > _DASHBOARD_ROLLUP_MAX_QUERIES:
@@ -1852,7 +1918,9 @@ def _read_dashboard_rollup_fast_path(
             error_code="read_budget_exceeded",
             refresh_state=refresh_state,
         )
-    rows_by_index = {item["index"]: [] for item in prepared}
+    rows_by_index: dict[int, list[dict[str, Any]]] = {
+        item["index"]: [] for item in prepared
+    }
     started = monotonic()
     query_count = 0
     rows_returned = 0
@@ -2019,8 +2087,13 @@ def _read_public_dashboard_query(
     deadline=None,
     try_rollup=True,
 ):
-    """Serve cached data or dispatch one deduplicated heavy refresh."""
+    """Serve cached data or dispatch one deduplicated heavy refresh.
 
+    Raises ``ReservedDashboardQueryError`` before any snapshot read or schedule
+    when the query names a skill file-read evidence key.
+    """
+
+    _refuse_reserved_dashboard_query(query_config)
     if deadline is None:
         deadline = ReadDeadline.start(_DASHBOARD_INTERACTIVE_TIMEOUT_MS)
     if not try_rollup:
@@ -2082,7 +2155,7 @@ def _read_public_dashboard_query(
 def _complete_empty_metric_results(builder, source):
     """Return exact empty rows for a concrete resource scope with no members."""
 
-    results = []
+    results: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     for metric in builder.metrics:
         metric_info = builder.metric_info(metric)
         metric_info.update(
@@ -2310,7 +2383,7 @@ class DashboardReadQuerySerializer(DashboardReadFilterQuerySerializer):
                 )
 
             if isinstance(metrics, list):
-                metric_errors = [{} for _metric in metrics]
+                metric_errors: list[dict[str, list[str]]] = [{} for _metric in metrics]
                 has_metric_filter_error = False
                 for index, metric in enumerate(metrics):
                     if (
@@ -2800,6 +2873,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
         except DashboardActionUnavailable:
             raise
+        except ReservedDashboardQueryError:
+            return self._gm.bad_request(RESERVED_KEY_MESSAGE)
         except Exception as exc:
             if _dashboard_api_read_unavailable(exc):
                 logger.warning(
@@ -5624,6 +5699,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         str(exc),
                         code=exc.code,
                     )
+                except ReservedAttributeKey:
+                    return self._gm.bad_request(RESERVED_KEY_MESSAGE)
                 except InvalidAttributeKey:
                     return self._gm.bad_request("Invalid attribute key")
                 except Exception as exc:
@@ -6329,6 +6406,181 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
 
         return self._gm.success_response({"agents": result})
 
+    @validated_request(
+        responses={
+            200: DashboardResolveWorkspaceResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="resolve-workspace")
+    def resolve_workspace(self, request, pk=None):
+        """Return the workspace that owns this dashboard, if the user has access.
+
+        Used by the frontend when a dashboard 404s in the current workspace
+        so it can auto-switch to the correct workspace instead of showing
+        "Dashboard not found".
+        """
+        # A request that authentication marked as having no workspace seat in
+        # the organization reads no workspace rows, so it cannot learn which
+        # workspace owns a dashboard either.
+        if has_no_workspace_access(request):
+            return self._gm.not_found("Dashboard not found")
+
+        try:
+            dashboard = Dashboard.no_workspace_objects.select_related(
+                "workspace",
+            ).get(pk=pk, deleted=False)
+        except Dashboard.DoesNotExist:
+            return self._gm.not_found("Dashboard not found")
+
+        workspace = dashboard.workspace
+
+        # A dashboard can outlive its workspace's active state; switching the
+        # user into a deleted or inactive workspace would strand them there.
+        if workspace.deleted or not workspace.is_active:
+            return self._gm.not_found("Dashboard not found")
+
+        # Verify the requesting user belongs to the same organization.
+        # A user in org A should not be able to probe dashboards in org B.
+        # Fall back to the user's own organization when the request-scoped
+        # attribute is missing so the boundary is always enforced.
+        from accounts.utils import get_request_organization
+
+        org = getattr(request, "organization", None) or get_request_organization(
+            request
+        )
+        # Fail closed: without a resolved organization there is no boundary to
+        # check against, so answer not-found rather than skip the check.
+        if org is None or workspace.organization_id != org.id:
+            return self._gm.not_found("Dashboard not found")
+
+        # Check if user has access to this workspace (membership or global role).
+        from accounts.models.workspace import WorkspaceMembership
+
+        has_access = WorkspaceMembership.no_workspace_objects.filter(
+            workspace=workspace,
+            user=request.user,
+            is_active=True,
+        ).exists()
+
+        if not has_access:
+            # An organization-wide role (Owner/Admin) reaches every workspace
+            # of the organization without a workspace seat.
+            from accounts.utils import resolve_org_role
+            from tfc.constants.roles import RolePermissions
+
+            org_role = resolve_org_role(request.user, workspace.organization)
+            has_access = bool(
+                org_role and org_role in RolePermissions.GLOBAL_ACCESS_ROLES
+            )
+
+        if not has_access:
+            return self._gm.not_found("Dashboard not found")
+
+        return self._gm.success_response(
+            {
+                "workspace_id": str(workspace.id),
+                "workspace_name": workspace.display_name or workspace.name,
+            }
+        )
+
+    @validated_request(
+        responses={
+            200: DashboardExportResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="export")
+    def export(self, request, pk=None):
+        """Export a workspace dashboard and its widgets as versioned JSON."""
+        try:
+            instance = self.get_object()
+        except Http404:
+            return self._gm.not_found("Dashboard not found.")
+
+        widgets = instance.widgets.filter(deleted=False).order_by(
+            "position", "created_at"
+        )
+        exported_widgets = [
+            {
+                "name": widget.name,
+                "description": widget.description,
+                "position": widget.position,
+                "width": widget.width,
+                "height": widget.height,
+                "query_config": stored_dashboard_query_for_read(
+                    deepcopy(widget.query_config or {})
+                ),
+                "chart_config": deepcopy(widget.chart_config or {}),
+            }
+            for widget in widgets
+        ]
+        payload = {
+            "schema_version": DASHBOARD_EXPORT_SCHEMA_VERSION,
+            "exported_at": timezone.now().isoformat(),
+            "dashboard": {
+                "name": instance.name,
+                "description": instance.description,
+                "widgets": exported_widgets,
+            },
+        }
+        return self._gm.success_response(payload)
+
+    @validated_request(
+        request_serializer=DashboardExportPayloadSerializer,
+        responses={
+            201: DashboardDetailResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            403: ApiErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=False, methods=["post"], url_path="import")
+    def import_dashboard(self, request):
+        """Import a versioned dashboard JSON definition into the active workspace."""
+        workspace = getattr(request, "workspace", None)
+        if workspace is None or has_no_workspace_access(request):
+            return self._gm.forbidden_response(
+                "An active workspace is required to import a dashboard."
+            )
+
+        dashboard_data = request.validated_data["dashboard"]
+        widgets_data = dashboard_data.get("widgets", [])
+
+        with transaction.atomic():
+            dashboard = Dashboard.objects.create(
+                workspace=workspace,
+                name=dashboard_data["name"],
+                description=dashboard_data.get("description", ""),
+                created_by=request.user,
+                updated_by=request.user,
+            )
+            if widgets_data:
+                DashboardWidget.objects.bulk_create(
+                    [
+                        DashboardWidget(
+                            dashboard=dashboard,
+                            name=widget_data["name"],
+                            description=widget_data.get("description", ""),
+                            position=widget_data.get("position", index),
+                            width=widget_data.get("width", 12),
+                            height=widget_data.get("height", 4),
+                            query_config=deepcopy(widget_data.get("query_config", {})),
+                            chart_config=deepcopy(widget_data.get("chart_config", {})),
+                            created_by=request.user,
+                        )
+                        for index, widget_data in enumerate(widgets_data)
+                    ]
+                )
+
+        response_serializer = DashboardDetailSerializer(
+            dashboard, context={"request": request}
+        )
+        return self._gm.success_response(
+            response_serializer.data, status=status.HTTP_201_CREATED
+        )
+
 
 class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
@@ -6548,6 +6800,14 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 frozen_annotation_label_ids_by_project
             )
         query_config["allow_sampled"] = False
+
+        # Ahead of every snapshot read and refresh schedule, on the legacy and
+        # v2 builder routes alike: a snapshot cached before these keys were
+        # refused must not be served back for them.
+        try:
+            _refuse_reserved_dashboard_query(query_config)
+        except ReservedDashboardQueryError:
+            return self._gm.bad_request(RESERVED_KEY_MESSAGE)
 
         if all(
             metric.get("source") == "derived_metrics"

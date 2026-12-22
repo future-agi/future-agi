@@ -16,6 +16,7 @@ import {
   NOT_IN_RELEASE,
   dimExceptLine,
 } from "src/components/NotInRelease/notInRelease";
+import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import WorkspaceSharingCard from "../WorkspaceSharingCard";
 
 // The Sharing card on Settings > Workspace > General. While this build does
@@ -105,7 +106,10 @@ beforeEach(() => {
   h.put.mockReset();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  setLaunchOverrideForTest(null);
+  cleanup();
+});
 
 describe("Sharing while this build does not serve the policy", () => {
   it("is shown with both controls off and disabled, and the shared release line says why", () => {
@@ -255,5 +259,29 @@ describe("Sharing with production defaults", () => {
     showCard();
     await waitFor(() => expect(h.get).toHaveBeenCalledWith(POLICY_URL));
     expect(screen.queryByTestId("workspace-sharing-card")).toBeNull();
+  });
+});
+
+describe("Sharing in a launch/production build", () => {
+  it("renders the sharing policy form by default even when launch mode is on", async () => {
+    setLaunchOverrideForTest({ launch: true, showUnreleased: false });
+    h.get.mockResolvedValue({ data: policy() });
+    showCard();
+
+    const publicLinks = await screen.findByRole("checkbox", {
+      name: "Public links",
+    });
+    expect(h.get).toHaveBeenCalledWith(POLICY_URL);
+    expect(publicLinks).toBeEnabled();
+    expect(publicLinks).toBeChecked();
+    expect(screen.queryByText(NOT_IN_RELEASE)).toBeNull();
+  });
+
+  it("still hides the form behind the release notice when policyServed={false} is passed explicitly", () => {
+    setLaunchOverrideForTest({ launch: true, showUnreleased: false });
+    showCard({ policyServed: false });
+
+    expect(screen.getByText(NOT_IN_RELEASE)).toBeVisible();
+    expect(h.get).not.toHaveBeenCalled();
   });
 });

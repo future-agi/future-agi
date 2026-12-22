@@ -228,6 +228,8 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         "- data_table: {dataBinding: {rowsFromSpans: true, columns: [{field: 'name', headerName: 'Span'}, {field: 'latency_ms', headerName: 'Latency'}]}}\n" +
         "- markdown analysis: {dynamicAnalysis: {prompt: 'Summarize findings...', contextFields: ['summary', 'rootSpan.input']}}\n" +
         "Span fields: name, observation_type, latency_ms, total_tokens, status, model, input, output.\n" +
+        "A span that lists input or output under content_unavailable holds only a shortened preview of it: " +
+        "do not analyze or quote that preview as the content; bound widgets show 'Full content unavailable' for it.\n" +
         "Summary fields: totalSpans, totalDurationMs, totalTokens, totalCost.\n" +
         "NEVER use static config with hardcoded values — ALWAYS use dataBinding or dynamicAnalysis.\n" +
         "For markdown analysis, use dynamicAnalysis so it re-runs on each trace.\n" +
@@ -363,15 +365,15 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
       >
         <Iconify
           icon="solar:stars-minimalistic-linear"
-          width={16}
+          width={14}
           sx={{ color: "primary.main" }}
         />
         <Typography
-          sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
+          sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}
         >
           Chat
         </Typography>
-        <Typography sx={{ fontSize: 12, color: "text.disabled", ml: "auto" }}>
+        <Typography sx={{ fontSize: 11, color: "text.disabled", ml: "auto" }}>
           Trace context attached
         </Typography>
       </Box>

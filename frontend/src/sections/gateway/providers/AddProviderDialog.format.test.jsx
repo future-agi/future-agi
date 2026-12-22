@@ -148,7 +148,7 @@ describe("provider format transitions", () => {
           ),
         );
         await userEvent.click(
-          await screen.findByRole("button", { name: "Select all" }),
+          await screen.findByRole("button", { name: /^Select all \d+$/ }),
         );
       }
       await waitFor(() =>
@@ -313,7 +313,7 @@ describe("speech and router presets", () => {
     });
     await waitFor(() => expect(fetchMutate).toHaveBeenCalled());
     await userEvent.click(
-      await screen.findByRole("button", { name: "Select all" }),
+      await screen.findByRole("button", { name: /^Select all \d+$/ }),
     );
     await waitFor(() =>
       expect(
@@ -347,6 +347,7 @@ describe("speech and router presets", () => {
   it.each([
     ["Telnyx", "telnyx", "https://api.telnyx.com/v2/ai", "/openai"],
     ["API Route", "api-route", "https://global.api-route.com", "/v1"],
+    ["GreenPT", "greenpt", "https://api.greenpt.ai", "/v1"],
   ])(
     "adds %s with the gateway's base URL and path prefix",
     async (label, name, baseUrl, prefix) => {

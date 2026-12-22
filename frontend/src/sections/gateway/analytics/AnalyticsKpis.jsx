@@ -5,6 +5,8 @@ import Skeleton from "@mui/material/Skeleton";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
+import MetricStrip from "src/components/metric-strip";
+
 import CostTotal from "../components/CostTotal";
 import { CACHE_OFF_LINE } from "../providers/providerTabs";
 import {
@@ -30,8 +32,9 @@ const P95_LATENCY_FIELD = "p95_latency_ms";
 // this period and the previous one each had at least MIN_TREND_SAMPLE
 // requests. With no earlier period to compare (the API's trend is null, as it
 // is when the previous period had no requests or a previous value of 0) the
-// change reads "—", never 0%; 0.0% is shown only for a real 0. Only cost, latency and error rate are coloured (up is bad);
-// counts and the cache hit rate read text.secondary either way.
+// change reads "—", never 0%; 0.0% is shown only for a real 0. Only cost, latency and error rate are coloured (up is bad,
+// status.danger.fg; down is good, status.success.fg); counts and the cache
+// hit rate read text.secondary either way.
 //
 // The Cost never reads as free over requests the gateway found no price for
 // (stored at 0): unknown when none had one, a floor when some had none
@@ -80,17 +83,6 @@ const KPIS = [
   { key: "active_models", label: "Models used", format: count },
 ];
 
-// In light, green.700 and error.dark clear 4.5:1 on white (success.main and
-// error.main do not); in dark, the theme's lifted accent pass and fail do.
-const GOOD = (theme) =>
-  theme.palette.mode === "dark"
-    ? theme.palette.accent.pass
-    : theme.palette.green[700];
-const BAD = (theme) =>
-  theme.palette.mode === "dark"
-    ? theme.palette.accent.fail
-    : theme.palette.error.dark;
-
 const NO_EARLIER_PERIOD = "No earlier period to compare";
 
 function NoTrend() {
@@ -112,7 +104,12 @@ function Trend({ value, costly, period }) {
   if (value == null) return <NoTrend />;
   if (!Number.isFinite(Number(value))) return null;
   const n = Number(value);
-  const color = !costly || n === 0 ? "text.secondary" : n > 0 ? BAD : GOOD;
+  const color =
+    !costly || n === 0
+      ? "text.secondary"
+      : n > 0
+        ? "status.danger.fg"
+        : "status.success.fg";
   return (
     <Tooltip title={`vs previous ${period}`} describeChild placement="top">
       <Typography
@@ -142,79 +139,44 @@ export default function AnalyticsKpis({
   // No earlier period at all: the request count itself has no trend.
   const noEarlierPeriod =
     overview?.total_requests != null && trend(overview.total_requests) == null;
+  const items = KPIS.map(({ key, label, format, render, costly, measured }) => {
+    const raw = val(overview?.[key]);
+    const value = measured ? perRequest(overview?.total_requests, raw) : raw;
+    // A total over unpriced requests is a floor or unknown: no change.
+    const comparable = !(Number(overview?.[key]?.unpriced_requests) > 0);
+    return {
+      key,
+      label,
+      value: loading ? (
+        <Skeleton width="60%" height={22} />
+      ) : (
+        <span>
+          {render ? render(overview) : format(value)}
+          {value != null &&
+            comparable &&
+            (noEarlierPeriod ? (
+              <NoTrend />
+            ) : (
+              sampleOk && (
+                <Trend
+                  value={trend(overview?.[key])}
+                  costly={costly}
+                  period={period}
+                />
+              )
+            ))}
+        </span>
+      ),
+      hint: key === "cache_hit_rate" && cacheOff ? CACHE_OFF_LINE : undefined,
+    };
+  });
   return (
     <Box
-      component="ul"
+      role="group"
       aria-label="Key metrics"
       aria-busy={loading ? "true" : "false"}
-      sx={{
-        m: 0,
-        p: 1.5,
-        listStyle: "none",
-        display: "grid",
-        gridTemplateColumns: {
-          xs: "repeat(2, minmax(0, 1fr))",
-          sm: "repeat(4, minmax(0, 1fr))",
-          lg: "repeat(8, minmax(0, 1fr))",
-        },
-        gap: 1.5,
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: 1,
-      }}
     >
-      {KPIS.map(({ key, label, format, render, costly, measured }) => {
-        const raw = val(overview?.[key]);
-        const value = measured
-          ? perRequest(overview?.total_requests, raw)
-          : raw;
-        // A total over unpriced requests is a floor or unknown: no change.
-        const comparable = !(Number(overview?.[key]?.unpriced_requests) > 0);
-        return (
-          <Box component="li" key={key} sx={{ minWidth: 0 }}>
-            <Typography
-              typography="s3"
-              color="text.secondary"
-              sx={{ display: "block" }}
-              noWrap
-            >
-              {label}
-            </Typography>
-            {loading ? (
-              <Skeleton width="60%" height={22} />
-            ) : (
-              <Typography
-                typography="m3"
-                sx={{
-                  fontVariantNumeric: "tabular-nums",
-                  overflowWrap: "anywhere",
-                }}
-              >
-                {render ? render(overview) : format(value)}
-                {value != null &&
-                  comparable &&
-                  (noEarlierPeriod ? (
-                    <NoTrend />
-                  ) : (
-                    sampleOk && (
-                      <Trend
-                        value={trend(overview?.[key])}
-                        costly={costly}
-                        period={period}
-                      />
-                    )
-                  ))}
-              </Typography>
-            )}
-            {/* NEW placement for site: retain period data alongside current state. */}
-            {key === "cache_hit_rate" && cacheOff && (
-              <Typography typography="s3" color="text.secondary">
-                {CACHE_OFF_LINE}
-              </Typography>
-            )}
-          </Box>
-        );
-      })}
+      <MetricStrip items={items} wrap />
     </Box>
   );
 }

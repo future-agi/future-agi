@@ -2,7 +2,6 @@ import React, { useMemo, useState } from "react";
 import {
   Typography,
   Box,
-  Drawer,
   IconButton,
   useTheme,
   FormControl,
@@ -10,7 +9,7 @@ import {
   FormControlLabel,
   Radio,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "../../iconify";
 import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
@@ -79,22 +78,18 @@ const AddDataset = ({
     return [...matchedFields, ...VIRTUAL_FIELDS];
   }, [observationFields]);
 
-  const covered = useDrawerCovered(Boolean(actionToDataset));
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={actionToDataset}
       onClose={handleClose}
-      sx={coveredDrawerSx(covered)}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           overflowY: "hidden",
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
           width: "45vw",
           p: 2,
         },
@@ -140,7 +135,7 @@ const AddDataset = ({
               <Typography
                 sx={{
                   fontWeight: 500,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                   paddingLeft: "5px",
                 }}
@@ -157,7 +152,7 @@ const AddDataset = ({
               <Typography
                 sx={{
                   fontWeight: 500,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                   paddingLeft: "5px",
                 }}
@@ -195,7 +190,7 @@ const AddDataset = ({
           onSuccess={onSuccess}
         />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

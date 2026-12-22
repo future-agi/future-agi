@@ -36,7 +36,16 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     resolved_id_expr,
 )
 from tracer.services.clickhouse.v2.query_builders.filters import (
+    ENVIRONMENT_READ_SQL,
+    RELEASE_READ_SQL,
     rewrite_v1_sql_to_v2,
+)
+from tracer.services.clickhouse.v2.saved_tags_flag import (
+    saved_tags_enabled,
+    saved_tags_joinable,
+)
+from tracer.services.clickhouse.v2.saved_tags_overlay import (
+    latest_saved_tags_select,
 )
 from tracer.services.clickhouse.value_recording_gate import (
     DEFAULT_URL_SOURCE_TRACES,
@@ -106,8 +115,16 @@ _VOICE_SYSTEM_VALUE_EXPRESSIONS = {
     "call_type": rewrite_v1_sql_to_v2(VOICE_CALL_TYPE_FILTER_EXPRESSION),
     "ended_reason": rewrite_v1_sql_to_v2(VOICE_ENDED_REASON_FILTER_EXPRESSION),
 }
+_ENVIRONMENT_RELEASE_VALUE_EXPRESSIONS = {
+    "environment": ENVIRONMENT_READ_SQL,
+    "release": RELEASE_READ_SQL,
+}
 SYSTEM_FILTER_VALUE_METRICS = frozenset(
-    {*_SYSTEM_VALUE_SOURCE_COLUMNS, *_VOICE_SYSTEM_VALUE_EXPRESSIONS}
+    {
+        *_SYSTEM_VALUE_SOURCE_COLUMNS,
+        *_VOICE_SYSTEM_VALUE_EXPRESSIONS,
+        *_ENVIRONMENT_RELEASE_VALUE_EXPRESSIONS,
+    }
 )
 
 
@@ -227,7 +244,95 @@ def _value_digest(value: str) -> str:
     return blake2b(value.encode("utf-8"), digest_size=16).hexdigest()
 
 
+def _latest_tag_value_cte() -> str:
+    """One ``latest_spans`` row per span or trace carrying tags to suggest.
+
+    Span tags, trace tags and saved tags share the lookback window. A saved row
+    replaces the ingested tags of its entity (an explicit empty list included),
+    so a removed tag drops out once nothing carries it. Saved rows of entities
+    with no ingested row in the window count when they were written in it.
+    Used only while ``saved_tags_joinable()`` (flag on, table present).
+    """
+
+    saved_span_tags = latest_saved_tags_select(
+        "project_id IN %(project_ids)s AND entity_type = 'span'"
+    )
+    saved_trace_tags = latest_saved_tags_select(
+        "project_id IN %(project_ids)s AND entity_type = 'trace'"
+    )
+    return f"""
+        span_tag_rows AS (
+            SELECT
+                project_id,
+                id AS entity_id,
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                argMax(tuple(tags), _version).1 AS raw_value
+            FROM spans
+            PREWHERE project_id IN %(project_ids)s
+              AND start_time >= %(window_start)s
+              AND start_time < %(window_end)s
+            GROUP BY project_id, trace_id, id, start_time
+        ),
+        trace_tag_rows AS (
+            SELECT
+                project_id,
+                toString(id) AS entity_id,
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                argMax(tuple(tags), _version).1 AS raw_value
+            FROM traces
+            PREWHERE project_id IN %(project_ids)s
+              AND created_at >= %(window_start)s
+              AND created_at < %(window_end)s
+            GROUP BY project_id, id
+        ),
+        saved_span_tags AS ({saved_span_tags}),
+        saved_trace_tags AS ({saved_trace_tags}),
+        latest_spans AS (
+            SELECT latest_is_deleted, raw_value
+            FROM (
+                SELECT
+                    ingested.latest_is_deleted AS latest_is_deleted,
+                    if(
+                        saved.entity_id != '', saved.latest_tags, ingested.raw_value
+                    ) AS raw_value
+                FROM span_tag_rows AS ingested
+                LEFT JOIN saved_span_tags AS saved
+                    ON saved.project_id = ingested.project_id
+                    AND saved.entity_id = ingested.entity_id
+                UNION ALL
+                SELECT
+                    ingested.latest_is_deleted AS latest_is_deleted,
+                    if(
+                        saved.entity_id != '', saved.latest_tags, ingested.raw_value
+                    ) AS raw_value
+                FROM trace_tag_rows AS ingested
+                LEFT JOIN saved_trace_tags AS saved
+                    ON saved.project_id = ingested.project_id
+                    AND saved.entity_id = ingested.entity_id
+                UNION ALL
+                SELECT 0 AS latest_is_deleted, latest_tags AS raw_value
+                FROM saved_span_tags
+                WHERE latest_version >= %(window_start)s
+                  AND latest_version < %(window_end)s
+                  AND (project_id, entity_id) NOT IN (
+                      SELECT project_id, entity_id FROM span_tag_rows
+                  )
+                UNION ALL
+                SELECT 0 AS latest_is_deleted, latest_tags AS raw_value
+                FROM saved_trace_tags
+                WHERE latest_version >= %(window_start)s
+                  AND latest_version < %(window_end)s
+                  AND (project_id, entity_id) NOT IN (
+                      SELECT project_id, entity_id FROM trace_tag_rows
+                  )
+            )
+        )
+    """
+
+
 def _latest_span_value_cte(source_column: str) -> str:
+    if source_column == "tags" and saved_tags_joinable():
+        return _latest_tag_value_cte()
     return f"""
         latest_spans AS (
             SELECT
@@ -286,8 +391,15 @@ def _system_value_expression(metric_name: str) -> tuple[str, str]:
         value = resolved_id_expr("latest_spans.raw_value", "filter_value_session_remap")
         return value, join
     if metric_name == "tag":
+        if not saved_tags_enabled():
+            return "arrayJoin(JSONExtract(latest_spans.raw_value, 'Array(String)'))", ""
+        # A saved tag is a string or a ``{"name", "color"}`` object; suggest
+        # the name either way, never the colour.
         return (
-            "arrayJoin(JSONExtract(latest_spans.raw_value, 'Array(String)'))",
+            "arrayJoin(arrayFilter(tag_name -> tag_name != '', arrayMap("
+            "tag_item -> if(toString(JSONType(tag_item)) = 'Object', "
+            "JSONExtractString(tag_item, 'name'), JSONExtractString(tag_item)), "
+            "JSONExtractArrayRaw(latest_spans.raw_value))))",
             "",
         )
     if metric_name == "prompt_name":
@@ -300,6 +412,27 @@ def _system_value_expression(metric_name: str) -> tuple[str, str]:
     if metric_name == "prompt_label":
         return "dictGet('prompt_label_dict', 'name', latest_spans.raw_value)", ""
     return "latest_spans.raw_value", ""
+
+
+def _system_metric_value_source(metric_name: str) -> tuple[str, str, str]:
+    """Return ``(latest_value_cte, value_expression, join)`` for a system metric."""
+
+    voice_expression = _VOICE_SYSTEM_VALUE_EXPRESSIONS.get(metric_name)
+    if voice_expression is not None:
+        return _latest_voice_value_cte(), voice_expression, ""
+    env_rel_expression = _ENVIRONMENT_RELEASE_VALUE_EXPRESSIONS.get(metric_name)
+    if env_rel_expression is not None:
+        return (
+            _latest_span_value_cte(env_rel_expression),
+            "latest_spans.raw_value",
+            "",
+        )
+    try:
+        source_column = _SYSTEM_VALUE_SOURCE_COLUMNS[metric_name]
+    except KeyError as exc:
+        raise ValueError("unsupported system filter-value metric") from exc
+    value_expression, join = _system_value_expression(metric_name)
+    return _latest_span_value_cte(source_column), value_expression, join
 
 
 def system_metric_url_source_spec(
@@ -364,6 +497,9 @@ def system_metric_url_source_spec(
             f"end_user_id IS NOT NULL AND end_user_id != toUUID('{NIL_UUID}')",
             False,
         )
+    env_rel_expression = _ENVIRONMENT_RELEASE_VALUE_EXPRESSIONS.get(metric_name)
+    if env_rel_expression is not None:
+        return env_rel_expression, f"{env_rel_expression} != ''", False
     source_column = _SYSTEM_VALUE_SOURCE_COLUMNS.get(metric_name)
     if source_column is None:
         return None
@@ -381,17 +517,24 @@ def _gate_system_filter_values(
     deadline: ReadDeadline | None = None,
     trace_execute: EvidenceExecute | None = None,
     memo: dict[Any, Any] | None = None,
-) -> tuple[tuple[str, ...], frozenset[str], bool]:
-    """Gate URL-bearing system filter values by source-trace recording verdicts."""
+) -> tuple[tuple[str, ...], frozenset[str]]:
+    """Gate URL-bearing system filter values by source-trace recording verdicts.
+
+    Returns ``(kept, dropped)``. A URL-bearing value is kept only when one of
+    its source traces keeps its recordings. Withheld values and values that
+    cannot be verified (no span source, e.g. a saved-only tag; a failed or
+    timed-out lookup; a read-only lane) are dropped, and every other value of
+    the page is still served.
+    """
 
     url_values = tuple(dict.fromkeys(v for v in values if value_holds_a_url(v)))
     if not url_values:
-        return tuple(values), frozenset(), True
+        return tuple(values), frozenset()
 
     spec = system_metric_url_source_spec(metric_name)
     if spec is None:
         dropped = frozenset(url_values)
-        return tuple(v for v in values if v not in dropped), dropped, False
+        return tuple(v for v in values if v not in dropped), dropped
 
     value_sql, held_sql, use_tag_array = spec
     verdicts = decide_url_values(
@@ -409,7 +552,7 @@ def _gate_system_filter_values(
     )
     dropped = frozenset(v for v in url_values if v not in verdicts.served)
     kept = tuple(v for v in values if v not in dropped)
-    return kept, dropped, verdicts.complete
+    return kept, dropped
 
 
 def gate_end_user_filter_values(
@@ -423,7 +566,12 @@ def gate_end_user_filter_values(
     trace_execute: EvidenceExecute | None = None,
     memo: dict[Any, Any] | None = None,
 ) -> tuple[tuple[str, ...], bool]:
-    """Gate URL-bearing end-user filter values via ``end_users`` -> ``spans``."""
+    """Gate URL-bearing end-user filter values via ``end_users`` -> ``spans``.
+
+    A URL-bearing value is kept only when one of its end users' source traces
+    keeps its recordings; withheld and unverifiable values are dropped and the
+    returned values stay complete (the flag is True).
+    """
 
     if source_column not in {"user_id", "user_id_type", "user_id_hash"}:
         raise ValueError("unsupported end-user filter-value column")
@@ -434,7 +582,7 @@ def gate_end_user_filter_values(
     non_url = tuple(v for v in values if not value_holds_a_url(v))
     project_scope = tuple(dict.fromkeys(str(p) for p in project_ids if p))
     if not project_scope:
-        return non_url, False
+        return non_url, True
 
     result_limit = max(256, len(url_values) * DEFAULT_URL_SOURCE_TRACES)
     lookup_sql = f"""
@@ -476,16 +624,15 @@ def gate_end_user_filter_values(
                 "max_result_rows": result_limit,
             },
         )
-    except Exception as exc:  # noqa: BLE001 - fail closed when lookup fails
+    except Exception as exc:  # noqa: BLE001 - unverified URL values are dropped
         logger.warning(
             "end_user_url_value_unverified",
             values=len(url_values),
             error_type=type(exc).__name__,
         )
-        return non_url, False
+        return non_url, True
 
     rows = list(result.data or [])
-    lookup_truncated = len(rows) >= result_limit
     ids_by_value: dict[str, list[str]] = {}
     all_ids: list[str] = []
     seen_ids: set[str] = set()
@@ -501,7 +648,7 @@ def gate_end_user_filter_values(
             all_ids.append(uid)
 
     if not all_ids:
-        return non_url, False
+        return non_url, True
 
     verdicts = decide_url_values(
         all_ids,
@@ -513,18 +660,13 @@ def gate_end_user_filter_values(
         trace_execute=trace_execute,
         memo=memo,
     )
-    served_values: set[str] = set()
-    complete = True
-    for url_value in url_values:
-        uids = ids_by_value.get(url_value, [])
-        if any(uid in verdicts.served for uid in uids):
-            served_values.add(url_value)
-        elif (
-            not uids or lookup_truncated or any(uid in verdicts.omitted for uid in uids)
-        ):
-            complete = False
+    served_values = {
+        url_value
+        for url_value in url_values
+        if any(uid in verdicts.served for uid in ids_by_value.get(url_value, []))
+    }
     kept = tuple(v for v in values if not value_holds_a_url(v) or v in served_values)
-    return kept, complete
+    return kept, True
 
 
 def gate_session_filter_options(
@@ -536,11 +678,15 @@ def gate_session_filter_options(
     trace_execute: EvidenceExecute | None = None,
     memo: dict[Any, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Gate hydrated session filter options whose labels or ids hold a URL."""
+    """Gate hydrated session filter options whose labels or ids hold a URL.
+
+    A URL-bearing option is kept only when one of its session's source traces
+    keeps its recordings; withheld and unverifiable options are dropped and the
+    returned options stay complete (the flag is True).
+    """
 
     url_flags: list[bool] = []
     session_ids: list[str] = []
-    complete = True
     for option in options:
         holds_url = any(
             value_holds_a_url(option.get(field))
@@ -552,8 +698,6 @@ def gate_session_filter_options(
         session_id = option.get("value")
         if isinstance(session_id, str) and session_id:
             session_ids.append(session_id)
-        else:
-            complete = False
 
     if not any(url_flags):
         return list(options), True
@@ -564,7 +708,7 @@ def gate_session_filter_options(
             option
             for option, holds_url in zip(options, url_flags, strict=True)
             if not holds_url
-        ], False
+        ], True
 
     verdicts = decide_url_values(
         session_ids,
@@ -584,7 +728,7 @@ def gate_session_filter_options(
         if not holds_url
         or (isinstance(option.get("value"), str) and option["value"] in verdicts.served)
     ]
-    return kept, complete and verdicts.complete
+    return kept, True
 
 
 def read_span_system_filter_values(
@@ -612,23 +756,11 @@ def read_span_system_filter_values(
             f"filter-value limit must be between 1 and {FILTER_VALUE_LEGACY_MAX}"
         )
     voice_expression = _VOICE_SYSTEM_VALUE_EXPRESSIONS.get(metric_name)
-    if voice_expression is None:
-        try:
-            source_column = _SYSTEM_VALUE_SOURCE_COLUMNS[metric_name]
-        except KeyError as exc:
-            raise ValueError("unsupported system filter-value metric") from exc
-        latest_value_cte = _latest_span_value_cte(source_column)
-    else:
-        latest_value_cte = _latest_voice_value_cte()
+    latest_value_cte, value_expression, join = _system_metric_value_source(metric_name)
     window_start, window_end = _window(lookback_days=lookback_days, now=now)
     project_scope = tuple(dict.fromkeys(str(value) for value in project_ids if value))
     if not project_scope:
         return FilterValueRead((), True, None, window_start, window_end)
-
-    if voice_expression is None:
-        value_expression, join = _system_value_expression(metric_name)
-    else:
-        value_expression, join = voice_expression, ""
     if voice_expression is not None:
         root_clause = (
             "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '') "
@@ -688,7 +820,7 @@ def read_span_system_filter_values(
     )
     rows = tuple(str(row["val"]) for row in (result.data or []))
     truncated = len(rows) > int(limit)
-    gated_values, _dropped, complete = _gate_system_filter_values(
+    gated_values, _dropped = _gate_system_filter_values(
         rows[: int(limit)],
         project_ids=project_scope,
         metric_name=metric_name,
@@ -698,15 +830,6 @@ def read_span_system_filter_values(
         deadline=deadline,
         trace_execute=trace_execute,
     )
-    if not complete:
-        return FilterValueRead(
-            gated_values,
-            False,
-            "recording_gate_unavailable",
-            window_start,
-            window_end,
-            has_more=truncated,
-        )
     return FilterValueRead(
         gated_values,
         not truncated,
@@ -1059,16 +1182,7 @@ def read_span_system_filter_value_cursor_page(
         )
 
     voice_expression = _VOICE_SYSTEM_VALUE_EXPRESSIONS.get(metric_name)
-    if voice_expression is None:
-        try:
-            source_column = _SYSTEM_VALUE_SOURCE_COLUMNS[metric_name]
-        except KeyError as exc:
-            raise ValueError("unsupported system filter-value metric") from exc
-        latest_value_cte = _latest_span_value_cte(source_column)
-        value_expression, join = _system_value_expression(metric_name)
-    else:
-        latest_value_cte = _latest_voice_value_cte()
-        value_expression, join = voice_expression, ""
+    latest_value_cte, value_expression, join = _system_metric_value_source(metric_name)
     if voice_expression is not None:
         root_clause = (
             "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '') "
@@ -1197,7 +1311,7 @@ def read_span_system_filter_value_cursor_page(
         query_count += 1
         rows = tuple(str(row["val"]) for row in (result.data or []))
         if any(value_holds_a_url(value) for value in rows):
-            _kept, slice_dropped, complete = _gate_system_filter_values(
+            _kept, slice_dropped = _gate_system_filter_values(
                 rows,
                 project_ids=project_scope,
                 metric_name=metric_name,
@@ -1208,21 +1322,6 @@ def read_span_system_filter_value_cursor_page(
                 trace_execute=trace_execute,
                 memo=memo,
             )
-            if not complete:
-                return FilterValueCursorPageRead(
-                    (),
-                    start,
-                    end,
-                    False,
-                    current_end,
-                    None,
-                    None,
-                    seen,
-                    "exhausted",
-                    (),
-                    resolved_seen_count,
-                    complete=False,
-                )
         else:
             slice_dropped = frozenset()
         emitted_before_query = len(emitted)
@@ -1352,7 +1451,115 @@ def read_session_message_filter_values(
         if search
         else ""
     )
-    query = f"""
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    state = trajectory_sql.trajectory_read_state()
+    if trajectory_sql.require_logical_reads_for(project_id, state):
+        query = _logical_session_message_values_sql(
+            aggregate=aggregate,
+            session_join=session_join,
+            resolved_session=resolved_session,
+            search_clause=search_clause,
+        )
+    elif state.projects_pointers:
+        # The scope has no item: the stored input is the content, but a
+        # compacted message the gate could not see fails the read (503)
+        # instead of listing its preview.
+        query = _guarded_session_message_values_sql(
+            aggregate=aggregate,
+            session_join=session_join,
+            resolved_session=resolved_session,
+            search_clause=search_clause,
+        )
+    else:
+        query = _session_message_values_sql(
+            aggregate=aggregate,
+            session_join=session_join,
+            resolved_session=resolved_session,
+            search_clause=search_clause,
+        )
+    params: dict[str, Any] = {
+        "project_id": str(project_id),
+        "window_start": window_start,
+        "window_end": window_end,
+        "result_limit": int(page_size) + 1,
+        "result_offset": int(page) * int(page_size),
+    }
+    if search:
+        params["filter_value_search"] = search
+    try:
+        result = analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=FILTER_VALUE_READ_TIMEOUT_MS,
+            settings={
+                **FILTER_VALUE_READ_SETTINGS,
+                "max_result_rows": int(page_size) + 1,
+            },
+        )
+    except Exception as exc:
+        typed = trajectory_sql.logical_content_error(exc)
+        if typed is None:
+            raise
+        trajectory_sql.report_logical_content_failure(
+            typed, params, surface="session_message_filter_values"
+        )
+        raise typed from exc
+    rows = tuple(str(row["val"]) for row in (result.data or []))
+    has_more = len(rows) > int(page_size)
+    candidate_values = rows[: int(page_size)]
+    url_values = tuple(
+        dict.fromkeys(v for v in candidate_values if value_holds_a_url(v))
+    )
+    if url_values:
+        verdicts = decide_url_values(
+            url_values,
+            project_ids=[str(project_id)],
+            value_sql="toString(input)",
+            held_sql=(
+                "input != '' "
+                "AND (parent_span_id IS NULL OR parent_span_id = '') "
+                "AND trace_session_id IS NOT NULL "
+                f"AND trace_session_id != toUUID('{NIL_UUID}')"
+            ),
+            window_start=window_start,
+            window_end=window_end,
+            organization=organization,
+            deadline=deadline,
+            trace_execute=trace_execute,
+        )
+        # Withheld and unverifiable URL values are dropped; the page stays
+        # complete so the other session messages are still listed.
+        served = tuple(
+            v
+            for v in candidate_values
+            if not value_holds_a_url(v) or v in verdicts.served
+        )
+        return FilterValueRead(
+            served,
+            True,
+            None,
+            window_start,
+            window_end,
+            has_more=has_more,
+        )
+    # This is a genuine numbered page, not a cardinality sample. A has-more
+    # sentinel does not make the returned page inexact.
+    return FilterValueRead(
+        candidate_values,
+        True,
+        None,
+        window_start,
+        window_end,
+        has_more=has_more,
+    )
+
+
+def _session_message_values_sql(
+    *, aggregate: str, session_join: str, resolved_session: str, search_clause: str
+) -> str:
+    """The dev statement: each session's first/last root input as stored."""
+    return f"""
         WITH latest_roots AS (
             SELECT
                 project_id,
@@ -1390,79 +1597,136 @@ def read_session_message_filter_values(
         ORDER BY val
         LIMIT %(result_limit)s OFFSET %(result_offset)s
     """
-    params: dict[str, Any] = {
-        "project_id": str(project_id),
-        "window_start": window_start,
-        "window_end": window_end,
-        "result_limit": int(page_size) + 1,
-        "result_offset": int(page) * int(page_size),
-    }
-    if search:
-        params["filter_value_search"] = search
-    result = analytics.execute_ch_query(
-        query,
-        params,
-        timeout_ms=FILTER_VALUE_READ_TIMEOUT_MS,
-        settings={
-            **FILTER_VALUE_READ_SETTINGS,
-            "max_result_rows": int(page_size) + 1,
-        },
+
+
+def _logical_session_message_values_sql(
+    *, aggregate: str, session_join: str, resolved_session: str, search_clause: str
+) -> str:
+    """The same statement over each message's logical text.
+
+    The session's first/last latest live root is chosen exactly as in the
+    dev statement (the input, its encoding and envelope travel as one value
+    through the same ``argMin``/``argMax``); its text is then the stored
+    input on an inline side and the rebuilt text on a compacted one
+    (``trajectory_sql.logical_text_join_sql``), so DISTINCT, the search and
+    the order see what an inline row holds. A compacted message whose
+    content did not rebuild fails the read (503), never a preview.
+    """
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    join, text = trajectory_sql.logical_text_join_sql(
+        trajectory_sql.INPUT_SIDE,
+        project_sql="project_id = toUUID(%(project_id)s)",
+        alias="session_message_rows",
     )
-    rows = tuple(str(row["val"]) for row in (result.data or []))
-    has_more = len(rows) > int(page_size)
-    candidate_values = rows[: int(page_size)]
-    url_values = tuple(
-        dict.fromkeys(v for v in candidate_values if value_holds_a_url(v))
+    return _pointer_session_message_values_sql(
+        aggregate=aggregate,
+        session_join=session_join,
+        resolved_session=resolved_session,
+        search_clause=search_clause,
+        text=text,
+        join=join,
     )
-    if url_values:
-        verdicts = decide_url_values(
-            url_values,
-            project_ids=[str(project_id)],
-            value_sql="toString(input)",
-            held_sql=(
-                "input != '' "
-                "AND (parent_span_id IS NULL OR parent_span_id = '') "
-                "AND trace_session_id IS NOT NULL "
-                f"AND trace_session_id != toUUID('{NIL_UUID}')"
-            ),
-            window_start=window_start,
-            window_end=window_end,
-            organization=organization,
-            deadline=deadline,
-            trace_execute=trace_execute,
-        )
-        served = tuple(
-            v
-            for v in candidate_values
-            if not value_holds_a_url(v) or v in verdicts.served
-        )
-        if not verdicts.complete:
-            return FilterValueRead(
-                served,
-                False,
-                "recording_gate_unavailable",
-                window_start,
-                window_end,
-                has_more=has_more,
-            )
-        return FilterValueRead(
-            served,
-            True,
-            None,
-            window_start,
-            window_end,
-            has_more=has_more,
-        )
-    # This is a genuine numbered page, not a cardinality sample. A has-more
-    # sentinel does not make the returned page inexact.
-    return FilterValueRead(
-        candidate_values,
-        True,
-        None,
-        window_start,
-        window_end,
-        has_more=has_more,
+
+
+def _guarded_session_message_values_sql(
+    *, aggregate: str, session_join: str, resolved_session: str, search_clause: str
+) -> str:
+    """The dev statement for a scope the item gate found without items, while
+    the pointer columns exist (READY or KILLED).
+
+    Each session's message is chosen as in the logical statement and its
+    value is the stored input, as in the dev statement; a chosen message
+    that is compacted all the same fails the read instead of listing its
+    preview (``trajectory_sql.inline_scope_guard_text_sql``, over the
+    message's own write time): with ``LOGICAL_CONTENT_NOT_YET_VISIBLE``
+    (retried) when it was written within the fresh window and its items can
+    still be on their way to this replica, else with
+    ``LOGICAL_CONTENT_UNAVAILABLE``. A root that is no session's first/last
+    message is not read, so it cannot fail the read.
+    """
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    return _pointer_session_message_values_sql(
+        aggregate=aggregate,
+        session_join=session_join,
+        resolved_session=resolved_session,
+        search_clause=search_clause,
+        text=trajectory_sql.inline_scope_guard_text_sql(
+            trajectory_sql.INPUT_SIDE, "session_message_rows"
+        ),
+        join="",
     )
+
+
+def _pointer_session_message_values_sql(
+    *,
+    aggregate: str,
+    session_join: str,
+    resolved_session: str,
+    search_clause: str,
+    text: str,
+    join: str,
+) -> str:
+    """The message statement over rows that carry the pointer columns and the
+    span's write time: ``text`` (over ``session_message_rows``, with
+    ``join``) is the value of each session's chosen message."""
+    return f"""
+        WITH latest_roots AS (
+            SELECT
+                project_id,
+                trace_id,
+                id,
+                start_time,
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
+                argMax(tuple(trace_session_id), _version).1
+                    AS latest_trace_session_id,
+                argMax(
+                    tuple(input, payload_encoding, payload_envelope, created_at),
+                    _version
+                ) AS latest_message
+            FROM spans
+            PREWHERE project_id = toUUID(%(project_id)s)
+              AND start_time >= %(window_start)s
+              AND start_time < %(window_end)s
+            GROUP BY project_id, trace_id, id, start_time
+        ),
+        session_messages AS (
+            SELECT
+                {resolved_session} AS resolved_trace_session_id,
+                {aggregate}(tuple(latest_message, latest_roots.project_id), start_time)
+                    AS session_message
+            FROM latest_roots
+            {session_join}
+            WHERE latest_is_deleted = 0
+              AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
+              AND latest_trace_session_id IS NOT NULL
+              AND latest_trace_session_id != toUUID('{NIL_UUID}')
+            GROUP BY resolved_trace_session_id
+        ),
+        session_message_rows AS (
+            SELECT
+                tupleElement(session_message, 2) AS project_id,
+                tupleElement(tupleElement(session_message, 1), 1) AS input,
+                tupleElement(tupleElement(session_message, 1), 2) AS payload_encoding,
+                tupleElement(tupleElement(session_message, 1), 3) AS payload_envelope,
+                tupleElement(tupleElement(session_message, 1), 4) AS created_at
+            FROM session_messages
+        ),
+        session_message_texts AS (
+            SELECT {text} AS val
+            FROM session_message_rows
+            {join}
+        )
+        SELECT DISTINCT toString(val) AS val
+        FROM session_message_texts
+        WHERE val IS NOT NULL
+          AND toString(val) != ''
+          {search_clause}
+        ORDER BY val
+        LIMIT %(result_limit)s OFFSET %(result_offset)s
+    """
 
 
 __all__ = [

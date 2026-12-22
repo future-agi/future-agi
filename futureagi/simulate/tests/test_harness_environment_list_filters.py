@@ -4,6 +4,8 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
 from simulate.constants.harness_environment import ADAPTATION_APPROVAL_PREFIX
 from simulate.models import (
     HarnessAgentVersionRuntime,
@@ -27,6 +29,7 @@ from simulate.tests.test_agent_overview_api import (
     _environment,
     _environment_version,
     _job,
+    _pinned_environment,
     _register,
     _run_of,
     _run_test,
@@ -592,6 +595,150 @@ def test_filter_for_list_filters_on_the_projected_agent_type(organization, works
 
 
 @pytest.mark.django_db
+def test_agent_type_filter_matches_settings_over_contract_precedence(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    # Browser settings win over a contract that names desktop/computer.
+    browser_settings_desktop_contract = _payload(
+        _environment(agent, 1),
+        agent={"connector": "auto"},
+        metadata={"browser_allowed_sites": ["https://example.com"]},
+    )
+    _contract(
+        browser_settings_desktop_contract,
+        {"modality": "chat", "environment_needs": ["desktop"]},
+    )
+    # Browser settings win over a contract with modality="voice" under auto connector.
+    browser_settings_voice_contract = _payload(
+        _environment(agent, 2),
+        agent={"connector": "auto"},
+        metadata={"surface_works_by": "page"},
+    )
+    _contract(browser_settings_voice_contract, {"modality": "voice"})
+    # Desktop settings win over a contract with modality="voice" under auto connector.
+    desktop_settings_voice_contract = _payload(
+        _environment(agent, 3),
+        agent={"connector": "auto"},
+        metadata={"desktop_environment": True},
+    )
+    _contract(desktop_settings_voice_contract, {"modality": "voice"})
+    # Disabled desktop_environment dict must not match as computer.
+    desktop_disabled_voice_contract = _payload(
+        _environment(agent, 4),
+        agent={"connector": "auto"},
+        metadata={"desktop_environment": {"enabled": False}},
+    )
+    _contract(desktop_disabled_voice_contract, {"modality": "voice"})
+
+    all_rows = {
+        row["id"]: row["agent_type"] for row in _get(auth_client, workspace)["results"]
+    }
+    assert all_rows[str(browser_settings_desktop_contract.id)] == "browser"
+    assert all_rows[str(browser_settings_voice_contract.id)] == "browser"
+    assert all_rows[str(desktop_settings_voice_contract.id)] == "computer"
+    assert all_rows[str(desktop_disabled_voice_contract.id)] == "voice"
+
+    assert _ids(_get(auth_client, workspace, agent_type="browser")) == {
+        str(browser_settings_desktop_contract.id),
+        str(browser_settings_voice_contract.id),
+    }
+    assert _ids(_get(auth_client, workspace, agent_type="computer")) == {
+        str(desktop_settings_voice_contract.id),
+    }
+    assert _ids(_get(auth_client, workspace, agent_type="voice")) == {
+        str(desktop_disabled_voice_contract.id),
+    }
+
+
+@pytest.mark.django_db
+def test_agent_filter_includes_failed_and_canceled_builds_linked_via_metadata(
+    auth_client, organization, workspace
+):
+    target = _agent(organization, workspace, "Northwind")
+    other = _agent(organization, workspace, "Contoso")
+
+    failed_meta = _set(
+        _payload(
+            _environment(target, 1),
+            metadata={"agent_definition_id": str(target.id)},
+        ),
+        run_test=None,
+        agent_version=None,
+        state=State.FAILED,
+    )
+    canceled_meta = _set(
+        _payload(
+            _environment(target, 2),
+            metadata={"agent_definition_id": str(target.id)},
+        ),
+        run_test=None,
+        agent_version=None,
+        state=State.CANCELED,
+    )
+    pinned = _pinned_environment(target, 3)
+    other_env = _set(
+        _payload(
+            _environment(other, 4),
+            metadata={"agent_definition_id": str(other.id)},
+        ),
+        run_test=None,
+        agent_version=None,
+        state=State.FAILED,
+    )
+
+    unfiltered = {
+        row["id"]: (row["agent"] or {}).get("id")
+        for row in _get(auth_client, workspace)["results"]
+    }
+    assert unfiltered[str(failed_meta.id)] == str(target.id)
+    assert unfiltered[str(canceled_meta.id)] == str(target.id)
+    assert unfiltered[str(other_env.id)] == str(other.id)
+
+    filtered = _get(auth_client, workspace, agent_definition_id=str(target.id))
+    assert _ids(filtered) == {
+        str(failed_meta.id),
+        str(canceled_meta.id),
+        str(pinned.id),
+    }
+    assert {row["agent"]["id"] for row in filtered["results"]} == {str(target.id)}
+
+
+@pytest.mark.django_db
+def test_cross_tenant_metadata_build_does_not_affect_delete_guard_or_owned_by(
+    auth_client, organization, workspace
+):
+    from accounts.models import Organization
+    from simulate.selectors.agent_environments import (
+        environment_jobs,
+        owned_by,
+        owned_by_any,
+    )
+    from simulate.services.agent_overview import testing_environment_counts
+
+    target = _agent(organization, workspace, "Northwind")
+    other_org = Organization.objects.create(name="Other Tenant Org")
+    cross_tenant_build = _set(
+        _payload(
+            _environment(target, 1),
+            metadata={"agent_definition_id": str(target.id)},
+        ),
+        organization=other_org,
+        workspace=None,
+        run_test=None,
+        agent_version=None,
+        state=State.FAILED,
+    )
+    assert cross_tenant_build.organization_id == other_org.id
+    assert testing_environment_counts([target.id]) == {}
+    assert environment_jobs().filter(owned_by(target.id)).count() == 0
+    assert environment_jobs().filter(owned_by_any([target.id])).count() == 0
+    assert (
+        _ids(_get(auth_client, workspace, agent_definition_id=str(target.id))) == set()
+    )
+
+
+@pytest.mark.django_db
 def test_search_matches_the_shown_name_or_the_repository(
     auth_client, organization, workspace
 ):
@@ -613,6 +760,112 @@ def test_search_matches_the_shown_name_or_the_repository(
     }
     assert _ids(_get(auth_client, workspace, search="acme/")) == {str(from_repo.id)}
     assert len(_ids(_get(auth_client, workspace, search="   "))) == 4
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "source", ["run", "pinned", "metadata_version", "metadata_definition", "slug"]
+)
+def test_search_matches_the_displayed_agent_after_rename(
+    auth_client, organization, workspace, source
+):
+    agent = _agent(
+        organization,
+        workspace,
+        "simulation-abcdef" if source == "slug" else "Northwind",
+    )
+    job = (
+        _pinned_environment(agent, 1) if source == "pinned" else _environment(agent, 1)
+    )
+    metadata = {"agent_name": "Northwind" if source == "slug" else "Stale label"}
+    if source.startswith("metadata"):
+        _set(job, run_test=None)
+        if source == "metadata_version":
+            version = agent.create_version(
+                description="p", commit_message="v1", status="active"
+            )
+            metadata.update(
+                build_agent_version_id="invalid",
+                design_review={"agent_version_id": str(version.id)},
+            )
+        else:
+            metadata["agent_definition_id"] = str(agent.id)
+    _payload(_set(job, name="Refund Desk"), metadata=metadata)
+    _set(_environment(agent, 2), run_test=None, name="Unlinked")
+
+    row = _get(auth_client, workspace, search="Refund")["results"][0]
+    assert row["agent"]["name"] == "Northwind"
+    assert _ids(_get(auth_client, workspace, search="  oRTHwin  ")) == {str(job.id)}
+    assert _ids(_get(auth_client, workspace, search=str(job.id))) == {str(job.id)}
+    for hidden in ("Stale label", "simulation-abcdef", str(job.id)[:8]):
+        assert not _ids(_get(auth_client, workspace, search=hidden))
+
+
+@pytest.mark.django_db
+def test_shared_run_test_uses_each_environments_own_label(
+    auth_client, organization, workspace, django_assert_num_queries
+):
+    run = _run_test(_agent(organization, workspace, "simulation-123abc"))
+    expected = {}
+    for minute, label in enumerate(("East Coast", "West Coast")):
+        job = _payload(_job(run, minutes=minute), metadata={"agent_name": label})
+        expected[str(job.id)] = label
+
+    rows = _get(auth_client, workspace)["results"]
+    assert {row["id"]: row["agent"]["name"] for row in rows} == expected
+    for job_id, label in expected.items():
+        assert _ids(_get(auth_client, workspace, search=label)) == {job_id}
+    with django_assert_num_queries(1):
+        matches = filter_for_list(
+            HostedHarnessJob.no_workspace_objects.filter(workspace=workspace),
+            search="coast",
+        )
+        assert {str(pk) for pk in matches.values_list("pk", flat=True)} == set(expected)
+
+
+@pytest.mark.django_db
+def test_agent_search_filters_before_paging(auth_client, organization, workspace):
+    agent = _agent(organization, workspace, "Northwind")
+    for minute in range(4):
+        job = _environment(agent, minute)
+        if minute != 2:
+            _payload(job, agent={"connector": "retell"})
+        _set(job, state=State.FAILED if minute == 3 else State.COMPLETED)
+    options = {
+        "search": "north",
+        "agent_type": "voice",
+        "status": "completed",
+        "limit": 1,
+    }
+    for page, name in enumerate(("env-1", "env-0"), start=1):
+        body = _get(auth_client, workspace, page=page, **options)
+        assert body["count"] == 2
+        assert [row["name"] for row in body["results"]] == [name]
+        assert sum(body["status_counts"].values()) == 4
+
+
+@pytest.mark.django_db
+def test_agent_search_respects_tenant_scope(auth_client, organization, workspace, user):
+    sibling = Workspace.objects.create(
+        name="Sibling", organization=organization, created_by=user
+    )
+    local = _agent(organization, workspace, "Local")
+    for minute, (org, ws) in enumerate(
+        ((organization, sibling), (Organization.objects.create(name="Elsewhere"), None))
+    ):
+        foreign = _agent(org, ws, "Outsider")
+        _environment(foreign, minute)
+        version = foreign.create_version(
+            description="p", commit_message="v1", status="active"
+        )
+        _payload(
+            _set(_environment(local, minute + 2), run_test=None),
+            metadata={
+                "agent_version_id": str(version.id),
+                "agent_definition_id": str(foreign.id),
+            },
+        )
+    assert not _ids(_get(auth_client, workspace, search="Outsider"))
 
 
 @pytest.mark.django_db

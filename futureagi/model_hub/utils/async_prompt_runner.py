@@ -1,3 +1,5 @@
+from contextlib import AsyncExitStack
+
 import structlog
 from channels.db import database_sync_to_async
 from django.db import close_old_connections
@@ -14,7 +16,9 @@ from model_hub.services.derived_variable_service import (
     extract_derived_variables_from_output,
 )
 from model_hub.utils.column_utils import is_json_response_format
+from model_hub.utils.prompt_config import resolve_prompt_template_format
 from tfc.constants.api_calls import APICallTypeChoices
+from tfc.utils.litellm_session import managed_litellm_async_session
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -73,7 +77,9 @@ async def run_template_async(
         output_format=output_format,
     )
 
+    session_stack = AsyncExitStack()
     try:
+        await session_stack.enter_async_context(managed_litellm_async_session())
         variable_names = execution.variable_names or {}
         max_len = max((len(values) for values in variable_names.values()), default=1)
 
@@ -106,9 +112,7 @@ async def run_template_async(
                     prompt_messages,
                     variable_combination,
                     model_name,
-                    template_format=config.get("configuration", {}).get(
-                        "template_format"
-                    ),
+                    template_format=resolve_prompt_template_format(config),
                 )
                 messages_with_replacement = remove_empty_text_from_messages(
                     messages_with_replacement
@@ -266,4 +270,5 @@ async def run_template_async(
             output_format=output_format,
         )
     finally:
+        await session_stack.aclose()
         await database_sync_to_async(close_old_connections)()

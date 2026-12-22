@@ -91,6 +91,10 @@ type Authenticator struct {
 	// Auth refusals of the HTTP middleware and the gRPC interceptor, by
 	// transport and reason (AuthSnapshot).
 	refusals authRefusals
+
+	// Per-workspace negative cache of project names confirmed to have no
+	// Experiment project so experiment-typed spans do not keep hitting PG.
+	noExperiment noExperimentCache
 }
 
 // OnProjectInvalidate registers a callback invoked whenever a project ID is
@@ -156,10 +160,10 @@ type projectRequest struct {
 	// name has no cached Experiment project, so the name is looked up even
 	// when it is cached.
 	lookup bool
-	// noExperiment: set by resolveProjectsForKey, for this request only, when
-	// the type-scoped lookup and the writer read have both answered that the
-	// name has no Experiment project. The name's experiment resources then
-	// take the name's own project (experimentProjectID).
+	// noExperiment: set from the per-workspace negative cache or by
+	// resolveProjectsForKey when the type-scoped lookup and the writer read
+	// have both answered that the name has no Experiment project. The name's
+	// experiment resources then take the name's own project (experimentProjectID).
 	noExperiment bool
 }
 
@@ -250,13 +254,18 @@ func (a *Authenticator) keyResolver() interface {
 	return a.pg
 }
 
-// InvalidateKey removes a hashed CacheKey after revocation or explicit
-// invalidation. In-flight key and project lookups cannot repopulate this entry;
-// the next request must authenticate again. It is also used by WatchRevocations.
+// InvalidateKey removes cached entries after revocation or explicit
+// invalidation. Accepts either a pair CacheKey or a plaintext-independent
+// “apikey:<sha256(api_key)>“ revocation token.
 func (a *Authenticator) InvalidateKey(cacheKey string) {
-	if a != nil {
-		a.cache.invalidateKey(cacheKey)
+	if a == nil {
+		return
 	}
+	if strings.HasPrefix(cacheKey, revocationIDPrefix) {
+		a.cache.invalidateByAPIKeyID(cacheKey)
+		return
+	}
+	a.cache.invalidateKey(cacheKey)
 }
 
 // projectInvalidationMessage is the structured JSON wire payload published on
@@ -384,6 +393,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, apiKey, secretKey stri
 	}
 
 	ck := CacheKey(apiKey, secretKey)
+	apiKeyID := APIKeyRevocationID(apiKey)
 	// At most one revalidation, with the original caller deadline. Repeated
 	// invalidation fails closed rather than retrying indefinitely.
 	for attempt := 0; attempt < 2; attempt++ {
@@ -398,7 +408,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, apiKey, secretKey stri
 		switch status {
 		case "fresh", "warm":
 			if status == "warm" || a.shouldCheckRevocation(entry) {
-				if revokedMs := a.revokedAtMs(ctx, ck); revokedMs > 0 && revokedMs >= entry.fetchedAt.UnixMilli() {
+				if revokedMs := a.revokedAtMs(ctx, ck, apiKeyID); revokedMs > 0 && revokedMs >= entry.fetchedAt.UnixMilli() {
 					a.cache.invalidateKey(ck)
 					break
 				}
@@ -413,7 +423,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, apiKey, secretKey stri
 			return entry.result, nil
 		}
 
-		result, err := a.authenticateUncached(ctx, apiKey, secretKey, ck)
+		result, err := a.authenticateUncached(ctx, apiKey, secretKey, ck, apiKeyID)
 		var changed *ProjectAuthChangedError
 		if errors.As(err, &changed) {
 			continue
@@ -446,7 +456,18 @@ func (a *Authenticator) shouldCheckRevocation(entry *cacheEntry) bool {
 	return entry.lastRevokeCheckMs.CompareAndSwap(lastMs, nowMs)
 }
 
-func (a *Authenticator) revokedAtMs(ctx context.Context, cacheKey string) int64 {
+func parseRevocationTimestamp(raw any, fallbackMs int64) int64 {
+	s, ok := raw.(string)
+	if !ok || s == "" {
+		return 0
+	}
+	if ms, parseErr := strconv.ParseInt(s, 10, 64); parseErr == nil && ms > 0 {
+		return ms
+	}
+	return fallbackMs
+}
+
+func (a *Authenticator) revokedAtMs(ctx context.Context, cacheKey, apiKeyID string) int64 {
 	if a == nil {
 		return 0
 	}
@@ -458,20 +479,28 @@ func (a *Authenticator) revokedAtMs(ctx context.Context, cacheKey string) int64 
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
-	val, err := a.rdb.Get(checkCtx, revokedKeyPrefix+cacheKey).Result()
-	if err != nil || val == "" {
+	redisKeys := []string{revokedKeyPrefix + cacheKey}
+	if apiKeyID != "" {
+		redisKeys = append(redisKeys, revokedKeyPrefix+apiKeyID)
+	}
+	vals, err := a.rdb.MGet(checkCtx, redisKeys...).Result()
+	if err != nil {
 		return 0
 	}
-	if ms, parseErr := strconv.ParseInt(val, 10, 64); parseErr == nil && ms > 0 {
-		return ms
+	fallbackMs := time.Now().UnixMilli()
+	var newestMs int64
+	for _, raw := range vals {
+		if ts := parseRevocationTimestamp(raw, fallbackMs); ts > newestMs {
+			newestMs = ts
+		}
 	}
-	return time.Now().UnixMilli()
+	return newestMs
 }
 
-func (a *Authenticator) authenticateUncached(ctx context.Context, apiKey, secretKey, ck string) (*ResolveResult, error) {
-	epoch := a.cache.keyGeneration(ck)
+func (a *Authenticator) authenticateUncached(ctx context.Context, apiKey, secretKey, ck, apiKeyID string) (*ResolveResult, error) {
+	ckEpoch, akEpoch := a.cache.keyGenerations(ck, apiKeyID)
 	// A request after invalidation must not join a lookup started before it.
-	lookup := a.sfKey.DoChan(fmt.Sprintf("%s:%d", ck, epoch), func() (any, error) {
+	lookup := a.sfKey.DoChan(fmt.Sprintf("%s:%d:%d", ck, ckEpoch, akEpoch), func() (any, error) {
 		sfCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		result, err := a.keyResolver().ValidateKey(sfCtx, apiKey, secretKey)
@@ -481,7 +510,7 @@ func (a *Authenticator) authenticateUncached(ctx context.Context, apiKey, secret
 		if result.Expired(time.Now()) {
 			return nil, ErrKeyExpired
 		}
-		if !a.cache.publishValidated(ck, result, epoch) {
+		if !a.cache.publishValidatedWithKey(ck, apiKeyID, result, ckEpoch, akEpoch) {
 			return nil, &ProjectAuthChangedError{}
 		}
 		if result == nil {
@@ -505,7 +534,7 @@ func (a *Authenticator) authenticateUncached(ctx context.Context, apiKey, secret
 	}
 	result, _ := resolved.Val.(*ResolveResult)
 	if result.Expired(time.Now()) {
-		a.cache.invalidateGeneration(ck, epoch)
+		a.cache.invalidateGeneration(ck, ckEpoch)
 		return nil, ErrKeyExpired
 	}
 	entry, _ := a.cache.peek(ck)
@@ -579,6 +608,11 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 	if !a.publishProjectLookup(cacheKey, result, lookup, epoch) {
 		return &ProjectAuthChangedError{}
 	}
+	for _, name := range missing {
+		if _, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); ok {
+			a.clearNoExperimentProject(result.WorkspaceID, name)
+		}
+	}
 
 	// The read pool may lag the writer. The Experiment projects that resources
 	// ask for and the read pool does not show yet are read once more, on the
@@ -588,13 +622,15 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 	// noExperiment.
 	var unconfirmed []string
 	for _, name := range missing {
-		if !requestFor(requests, name).experiment {
+		req := requestFor(requests, name)
+		if !req.experiment || req.noExperiment {
 			continue
 		}
 		if _, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); !ok {
 			unconfirmed = append(unconfirmed, name)
 		}
 	}
+	checkedNoExperiment := make(map[string]bool)
 	if primary, ok := resolver.(primaryProjectResolver); ok && len(unconfirmed) > 0 {
 		found, foundByType, err := primary.ResolveProjectsByTypeOnPrimary(ctx, result.OrgID, result.WorkspaceID, unconfirmed)
 		if err != nil {
@@ -607,10 +643,12 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 		n := 0
 		for _, name := range unconfirmed {
 			if _, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); ok {
+				a.clearNoExperimentProject(result.WorkspaceID, name)
 				n++
 			} else if req, listed := requests[name]; listed && typeScoped && !isReservedProjectName(name) {
 				req.noExperiment = true
 				requests[name] = req
+				checkedNoExperiment[name] = true
 			}
 		}
 		a.logger().Info("typed project lookup read the writer", "names", len(unconfirmed), "found", n)
@@ -680,6 +718,27 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 			return result.SetProjectsInWorkspace(result.WorkspaceID, created)
 		}) {
 			return &ProjectAuthChangedError{}
+		}
+	}
+
+	// Remember per workspace that a name with its own project has no
+	// Experiment project so subsequent experiment-typed spans do not keep
+	// hitting the read pool and writer. Names with no project at all are never
+	// negatively cached and continue to retry below.
+	for _, name := range missing {
+		if isReservedProjectName(name) || failed[name] {
+			continue
+		}
+		if checkedNoExperiment[name] {
+			if _, hasOwn := result.GetProjectInWorkspace(result.WorkspaceID, name); hasOwn {
+				if !a.markNoExperimentProject(cacheKey, result, name, epoch) {
+					return &ProjectAuthChangedError{}
+				}
+			}
+		} else if req := requestFor(requests, name); req.experiment && req.noExperiment {
+			if _, hasOwn := result.GetProjectInWorkspace(result.WorkspaceID, name); !hasOwn {
+				a.clearNoExperimentProject(result.WorkspaceID, name)
+			}
 		}
 	}
 
@@ -839,11 +898,12 @@ func (a *Authenticator) refreshKey(ctx context.Context, apiKey, secretKey string
 	defer cancel()
 
 	ck := CacheKey(apiKey, secretKey)
-	epoch := a.cache.keyGeneration(ck)
+	apiKeyID := APIKeyRevocationID(apiKey)
+	ckEpoch, akEpoch := a.cache.keyGenerations(ck, apiKeyID)
 
 	result, err := a.keyResolver().ValidateKey(ctx, apiKey, secretKey)
 	if errors.Is(err, ErrKeyExpired) || result.Expired(time.Now()) {
-		a.cache.invalidateGeneration(ck, epoch)
+		a.cache.invalidateGeneration(ck, ckEpoch)
 		return
 	}
 	if err != nil {
@@ -851,8 +911,8 @@ func (a *Authenticator) refreshKey(ctx context.Context, apiKey, secretKey string
 		return
 	}
 	if result == nil {
-		a.cache.invalidateGeneration(ck, epoch)
+		a.cache.invalidateGeneration(ck, ckEpoch)
 		return
 	}
-	a.cache.publishValidated(ck, result, epoch)
+	a.cache.publishValidatedWithKey(ck, apiKeyID, result, ckEpoch, akEpoch)
 }

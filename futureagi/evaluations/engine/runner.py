@@ -13,6 +13,7 @@ Callers handle their own:
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -25,11 +26,67 @@ from evaluations.engine.formatting import (
     extract_raw_result,
     format_eval_value,
 )
-from evaluations.engine.instance import create_eval_instance
+from evaluations.engine.instance import create_eval_instance, with_version_config
 from evaluations.engine.params import prepare_run_params
 from evaluations.engine.registry import get_eval_class
 
 logger = structlog.get_logger(__name__)
+
+
+_REQUIRED_COST_KEYS = {"total_cost", "prompt_cost", "completion_cost"}
+_REQUIRED_TOKEN_USAGE_KEYS = {
+    "total_tokens",
+    "prompt_tokens",
+    "completion_tokens",
+}
+_OPTIONAL_TOKEN_USAGE_KEYS = {
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+}
+
+
+def _valid_cost_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
+    )
+
+
+def _valid_token_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _sanitize_cost_payload(payload: Any) -> dict | None:
+    if not isinstance(payload, dict) or not _REQUIRED_COST_KEYS.issubset(
+        payload.keys()
+    ):
+        return None
+    if not all(_valid_cost_number(payload[key]) for key in _REQUIRED_COST_KEYS):
+        return None
+
+    sanitized = {key: payload[key] for key in _REQUIRED_COST_KEYS}
+    pricing_source = payload.get("pricing_source")
+    if isinstance(pricing_source, str):
+        sanitized["pricing_source"] = pricing_source
+    return sanitized
+
+
+def _sanitize_token_usage_payload(payload: Any) -> dict | None:
+    if not isinstance(payload, dict) or not _REQUIRED_TOKEN_USAGE_KEYS.issubset(
+        payload.keys()
+    ):
+        return None
+    if not all(_valid_token_count(payload[key]) for key in _REQUIRED_TOKEN_USAGE_KEYS):
+        return None
+
+    sanitized = {key: payload[key] for key in _REQUIRED_TOKEN_USAGE_KEYS}
+    for key in _OPTIONAL_TOKEN_USAGE_KEYS:
+        value = payload.get(key)
+        if _valid_token_count(value):
+            sanitized[key] = value
+    return sanitized
 
 
 @dataclass
@@ -43,10 +100,14 @@ class EvalRequest:
     runtime_config: dict | None = None  # Per-run config overrides
     organization_id: str | None = None
     workspace_id: str | None = None
+    actor_user_id: str | None = None
     version_number: int | None = None  # Specific template version
     use_working_copy: bool = (
         False  # Grade from live template row without resolving a version
     )
+    # An EvalTemplateVersion the caller already resolved (a binding's live
+    # pin). When set, it runs instead of a lookup by version_number.
+    pinned_version: Any = None
 
     # Advanced options
     config_overrides: dict = field(default_factory=dict)  # Extra config for instance
@@ -95,8 +156,8 @@ class EvalResult:
     end_time: float | None = None
     duration: float | None = None
 
-    # Cost tracking (populated from the evaluator instance post-run so callers
-    # can emit billing events without having to hold the instance themselves).
+    # Cost tracking (prefer valid, complete response-level fields; fall back to
+    # evaluator instance fields for compatibility).
     cost: dict | None = None
     token_usage: dict | None = None
     # The evaluator that ran, for callers that bill by evaluator type: a Jev
@@ -172,6 +233,45 @@ def _protect_runtime_verdict(value, response, eval_template):
     return value
 
 
+def _resolve_effective_multi_choice(
+    eval_instance: Any,
+    eval_template: Any,
+    request: EvalRequest | None = None,
+    *,
+    runtime_config: dict[str, Any] | None = None,
+    config_overrides: dict[str, Any] | None = None,
+) -> bool:
+    """Resolve effective multi_choice matching instance creation."""
+    for attr in ("_multi_choice", "multi_choice"):
+        val = getattr(eval_instance, attr, None)
+        if isinstance(val, bool):
+            return val
+    effective_runtime_config = (
+        runtime_config
+        if runtime_config is not None
+        else (request.runtime_config if request is not None else None)
+    )
+    run_config = (
+        effective_runtime_config.get("run_config")
+        if isinstance(effective_runtime_config, dict)
+        else None
+    )
+    if isinstance(run_config, dict):
+        run_mc = run_config.get("multi_choice")
+        if isinstance(run_mc, bool):
+            return run_mc
+    effective_overrides = (
+        config_overrides
+        if config_overrides is not None
+        else (request.config_overrides if request is not None else None)
+    )
+    if isinstance(effective_overrides, dict):
+        override_mc = effective_overrides.get("multi_choice")
+        if isinstance(override_mc, bool):
+            return override_mc
+    return bool(getattr(eval_template, "multi_choice", False))
+
+
 def run_eval(request: EvalRequest) -> EvalResult:
     """
     Run a single evaluation.
@@ -198,8 +298,15 @@ def run_eval(request: EvalRequest) -> EvalResult:
     )
 
     eval_template = request.eval_template
+    # The template create_eval_instance builds from: it reads a pin off the
+    # row itself, so a pinned run hands it the row and keeps the pinned copy
+    # for the reads below.
+    instance_template = eval_template
     resolved_version_kwargs: dict[str, Any] = {}
-    if (
+    if request.pinned_version is not None and not request.use_working_copy:
+        eval_template = with_version_config(eval_template, request.pinned_version)
+        resolved_version_kwargs["resolved_version"] = request.pinned_version
+    elif (
         build_from_version_enabled()
         and not request.use_working_copy
         and not is_template_version_copy(eval_template)
@@ -215,6 +322,7 @@ def run_eval(request: EvalRequest) -> EvalResult:
             eval_template, request.version_number, org
         )
         eval_template = template_as_of_version(eval_template, resolved_version)
+        instance_template = eval_template
         resolved_version_kwargs["resolved_version"] = resolved_version
 
     eval_type_id = (eval_template.config or {}).get("eval_type_id")
@@ -238,13 +346,14 @@ def run_eval(request: EvalRequest) -> EvalResult:
     config = dict(request.config_overrides)
     eval_instance, criteria = create_eval_instance(
         eval_class=eval_class,
-        eval_template=eval_template,
+        eval_template=instance_template,
         config=config,
         model=request.model,
         kb_id=request.kb_id,
         runtime_config=request.runtime_config,
         organization_id=request.organization_id,
         workspace_id=request.workspace_id,
+        actor_user_id=request.actor_user_id,
         version_number=request.version_number,
         is_futureagi=is_futureagi,
         use_working_copy=request.use_working_copy,
@@ -326,10 +435,15 @@ def run_eval(request: EvalRequest) -> EvalResult:
     response["duration"] = end_time - start_time
 
     formatter = getattr(eval_instance, "format_result", None)
+    effective_multi_choice = _resolve_effective_multi_choice(
+        eval_instance, eval_template, request
+    )
     value = (
         formatter(response, eval_template)
         if callable(formatter)
-        else format_eval_value(response, eval_template)
+        else format_eval_value(
+            response, eval_template, multi_choice=effective_multi_choice
+        )
     )
     if request.protect_runtime:
         value = _protect_runtime_verdict(value, response, eval_template)
@@ -341,6 +455,17 @@ def run_eval(request: EvalRequest) -> EvalResult:
         output_type=response.get("output"),
         duration=round(response["duration"], 3),
     )
+
+    response_cost = _sanitize_cost_payload(response.get("cost"))
+    response_token_usage = _sanitize_token_usage_payload(response.get("token_usage"))
+    cost: dict | None
+    token_usage: dict | None
+    if response_cost is not None and response_token_usage is not None:
+        cost = response_cost
+        token_usage = response_token_usage
+    else:
+        cost = getattr(eval_instance, "cost", None)
+        token_usage = getattr(eval_instance, "token_usage", None)
 
     return EvalResult(
         value=value,
@@ -355,7 +480,7 @@ def run_eval(request: EvalRequest) -> EvalResult:
         start_time=start_time,
         end_time=end_time,
         duration=end_time - start_time,
-        cost=getattr(eval_instance, "cost", None),
-        token_usage=getattr(eval_instance, "token_usage", None),
+        cost=cost,
+        token_usage=token_usage,
         evaluator=eval_instance,
     )

@@ -6,22 +6,31 @@ import {
   Button,
   Chip,
   Divider,
-  Link,
   Skeleton,
   Stack,
   Typography,
 } from "@mui/material";
 import Chart from "react-apexcharts";
-import { enqueueSnackbar } from "notistack";
 import { useTheme } from "@mui/material/styles";
 
 import { paths } from "src/routes/paths";
-import { RouterLink } from "src/routes/components";
 
-import { GatewayDetailDrawer, GatewayStatusChip } from "../components/frame";
+import {
+  GatewayDetailDrawer,
+  GatewayStatusChip,
+  PageLink,
+} from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useApiKeyDetail } from "./hooks/useApiKeys";
+import SecretRotationSection from "./SecretRotationSection";
+import {
+  CONFIG_KEY_ROTATE_REASON,
+  canRotateSecret,
+  isConfigKey,
+} from "./secretRotation";
+import MetricStrip from "src/components/metric-strip";
+import CodeBlock from "src/components/code-block";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { useAnalyticsUsage } from "../analytics/hooks/useAnalyticsUsage";
 import { rangeWindow } from "../analytics/analyticsRange";
@@ -29,16 +38,13 @@ import EventTime from "../components/EventTime";
 import CostTotal from "../components/CostTotal";
 import { overviewCost, perRequest, val } from "../utils/analyticsHelpers";
 import { formatPercent } from "../utils/formatters";
-import {
-  DetailFigure,
-  DetailRow,
-  DetailSection,
-} from "../providers/ui/DetailRows";
+import { DetailRow, DetailSection } from "../providers/ui/DetailRows";
 import FaIcon from "../providers/ui/FaIcon";
 import { copyText } from "../models/copyText";
 import { RESERVED_KEY_METADATA, canRotate } from "./rotate";
 import {
   KEY_STATUS,
+  effectiveKeyStatus,
   keyDisplayName,
   keyPrefixLabel,
   sentenceCase,
@@ -142,6 +148,7 @@ const KeyDetailDrawer = ({
   gatewayId,
   onEdit,
   onRotate,
+  onRotateSecret,
   onRevoke,
   revokeWarning,
   paperRef,
@@ -220,7 +227,11 @@ const KeyDetailDrawer = ({
   // Unknown and pending reads are not successful zero-traffic measurements.
   const figure = (read) => {
     if (!resolvedKeyId || overviewFailed) return "\u2014";
-    return overviewPending ? "Loading\u2026" : read();
+    return overviewPending ? (
+      <Skeleton width={56} role="status" aria-label="Loading…" />
+    ) : (
+      read()
+    );
   };
 
   const sparklineSeries = useMemo(() => {
@@ -246,15 +257,7 @@ const KeyDetailDrawer = ({
       },
       colors: [theme.palette.primary.main],
       stroke: { curve: "smooth", width: 2 },
-      fill: {
-        type: "gradient",
-        gradient: {
-          shadeIntensity: 1,
-          opacityFrom: 0.3,
-          opacityTo: 0.05,
-          stops: [0, 100],
-        },
-      },
+      fill: { type: "solid", opacity: 0.15 },
       tooltip: {
         theme: theme.palette.mode,
         x: localTimeTooltip(),
@@ -269,15 +272,19 @@ const KeyDetailDrawer = ({
     () => (keyData ? policiesForKey(guardrailPolicies, keyData.id) : []),
     [guardrailPolicies, keyData],
   );
+  const effectiveStatus = keyData ? effectiveKeyStatus(keyData) : null;
   const revokedLocally =
-    keyData?.status === "revoked" || Boolean(revokeWarning);
+    effectiveStatus === "revoked" || Boolean(revokeWarning);
   const status =
-    KEY_STATUS[revokedLocally ? "revoked" : keyData?.status] || null;
-  const live = keyData?.status === "active" && !revokedLocally;
+    KEY_STATUS[revokedLocally ? "revoked" : effectiveStatus] || null;
+  const live = effectiveStatus === "active" && !revokedLocally;
   const revocable =
-    ["active", "pending", "failed"].includes(keyData?.status) &&
+    ["active", "pending", "failed"].includes(effectiveStatus) &&
     !revokedLocally;
   const metadataRows = metadataRowsFor(keyData?.metadata);
+  // Secret rotation (TH-14033): who may revoke the key may rotate its secret
+  // and end its grace period.
+  const rotatable = live && canRotateSecret(keyData, canRevoke);
   const logsHref = `${paths.dashboard.gateway.logs}?api_key_id=${encodeURIComponent(
     keyData?.gatewayKeyId || keyId || "",
   )}`;
@@ -318,14 +325,25 @@ const KeyDetailDrawer = ({
                   onClick={() => canWrite && onRotate?.(keyData)}
                   disabled={!canWrite}
                 >
-                  Rotate
+                  Rotate key
                 </Button>
               </GatewayAdminOnly>
+            )}
+            {live && canRevoke(keyData) && (
+              <Button
+                variant="outlined"
+                onClick={() => rotatable && onRotateSecret?.(keyData)}
+                disabled={!rotatable}
+                title={
+                  isConfigKey(keyData) ? CONFIG_KEY_ROTATE_REASON : undefined
+                }
+              >
+                Rotate secret
+              </Button>
             )}
             <GatewayAdminOnly allowed={canRevoke(keyData)}>
               <Button
                 variant="outlined"
-                color="error"
                 onClick={() => canRevoke(keyData) && onRevoke?.(keyData)}
                 disabled={!canRevoke(keyData)}
               >
@@ -347,6 +365,7 @@ const KeyDetailDrawer = ({
           severity="error"
           action={
             <Button
+              variant="outlined"
               color="inherit"
               disabled={isFetching}
               onClick={() => refetch()}
@@ -377,6 +396,7 @@ const KeyDetailDrawer = ({
             action={
               keyData.gatewayKeyId ? (
                 <Button
+                  variant="outlined"
                   size="small"
                   startIcon={<FaIcon name="copy" />}
                   onClick={() =>
@@ -420,6 +440,15 @@ const KeyDetailDrawer = ({
             </Box>
           </DetailSection>
 
+          {keyData.secretRotatedAt && (
+            <SecretRotationSection
+              keyData={keyData}
+              live={live}
+              canEndGrace={canRevoke(keyData)}
+              onChanged={refetch}
+            />
+          )}
+
           <Divider />
 
           <DetailSection title="Allowed models">
@@ -451,6 +480,7 @@ const KeyDetailDrawer = ({
             action={
               <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                 <Button
+                  variant="outlined"
                   size="small"
                   startIcon={<FaIcon name="reload" />}
                   disabled={!resolvedKeyId || usageFetching}
@@ -458,80 +488,87 @@ const KeyDetailDrawer = ({
                 >
                   Refresh
                 </Button>
-                <Link
-                  component={RouterLink}
-                  href={logsHref}
-                  underline="hover"
-                  typography="s2"
-                  onClick={onClose}
-                  sx={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 0.5,
-                  }}
-                >
+                <PageLink to={logsHref} typography="s2" onClick={onClose}>
                   View logs
-                  <FaIcon name="open" size={14} />
-                </Link>
+                </PageLink>
               </Box>
             }
           >
             {analyticsFailed && (
-              <Alert severity="warning">
+              <Alert
+                severity="error"
+                action={
+                  <Button
+                    variant="outlined"
+                    color="inherit"
+                    size="small"
+                    disabled={usageFetching}
+                    onClick={() => {
+                      if (overviewFailed) overviewQuery.refetch?.();
+                      if (usageFailed) usageQuery.refetch?.();
+                    }}
+                  >
+                    Try again
+                  </Button>
+                }
+              >
                 Usage for this key could not be loaded.
               </Alert>
             )}
-            <Box
-              sx={{
-                display: "grid",
-                gridTemplateColumns: {
-                  xs: "repeat(2, minmax(0, 1fr))",
-                  sm: "repeat(4, minmax(0, 1fr))",
+            <MetricStrip
+              wrap
+              items={[
+                {
+                  key: "requests",
+                  label: "Requests",
+                  value: figure(() =>
+                    Number(
+                      val(overviewData?.total_requests) ?? 0,
+                    ).toLocaleString(),
+                  ),
                 },
-                gap: 2,
-              }}
-            >
-              <DetailFigure
-                label="Requests"
-                value={figure(() =>
-                  Number(
-                    val(overviewData?.total_requests) ?? 0,
-                  ).toLocaleString(),
-                )}
-              />
-              <DetailFigure
-                label="Cost"
-                value={figure(() => (
-                  <CostTotal {...overviewCost(overviewData)} />
-                ))}
-              />
-              <DetailFigure
-                label="Tokens"
-                value={figure(() =>
-                  Number(val(overviewData?.total_tokens) ?? 0).toLocaleString(),
-                )}
-              />
-              <DetailFigure
-                label="Error rate"
-                value={figure(() =>
-                  formatPercent(
-                    perRequest(
-                      overviewData?.total_requests,
-                      val(overviewData?.error_rate),
+                {
+                  key: "cost",
+                  label: "Cost",
+                  value: figure(() => (
+                    <CostTotal {...overviewCost(overviewData)} />
+                  )),
+                },
+                {
+                  key: "tokens",
+                  label: "Tokens",
+                  value: figure(() =>
+                    Number(
+                      val(overviewData?.total_tokens) ?? 0,
+                    ).toLocaleString(),
+                  ),
+                },
+                {
+                  key: "error-rate",
+                  label: "Error rate",
+                  value: figure(() =>
+                    formatPercent(
+                      perRequest(
+                        overviewData?.total_requests,
+                        val(overviewData?.error_rate),
+                      ),
                     ),
                   ),
-                )}
-              />
-            </Box>
+                },
+              ]}
+            />
             {resolvedKeyId && !overviewPending && !overviewFailed && (
               <Typography typography="s2" color="text.secondary">
                 {formatFreshness(overviewQuery.dataUpdatedAt)}
               </Typography>
             )}
             {resolvedKeyId && !usageFailed && usagePending && (
-              <Typography typography="s2" color="text.secondary" role="status">
-                Loading request history…
-              </Typography>
+              <Skeleton
+                variant="rounded"
+                height={100}
+                role="status"
+                aria-label="Loading request history…"
+              />
             )}
             {sparklineSeries.length > 0 && (
               <Chart
@@ -556,16 +593,12 @@ const KeyDetailDrawer = ({
                       spacing={1}
                       flexWrap="wrap"
                     >
-                      <Button
-                        component={RouterLink}
+                      <PageLink
                         to={`${paths.dashboard.gateway.guardrails.policies}?policy=${policy.id}`}
-                        size="small"
-                        variant="text"
                         onClick={onClose}
-                        sx={{ p: 0, minWidth: 0 }}
                       >
                         {policy.name}
-                      </Button>
+                      </PageLink>
                       <Chip
                         size="small"
                         variant="outlined"
@@ -577,6 +610,7 @@ const KeyDetailDrawer = ({
                       {isDormantPolicy(policy) && (
                         <Chip
                           size="small"
+                          variant="outlined"
                           color="warning"
                           label={DORMANT_POLICY_LABEL}
                           data-testid={`key-policy-dormant-${policy.id}`}
@@ -591,51 +625,16 @@ const KeyDetailDrawer = ({
 
           <Divider />
 
-          <DetailSection
-            title="Key self-check (GET /v1/key)"
-            action={
-              <Button
-                size="small"
-                startIcon={<FaIcon name="copy" />}
-                onClick={async () => {
-                  const cmd = `curl -s "$GATEWAY_URL/v1/key" -H "Authorization: Bearer $GATEWAY_API_KEY"`;
-                  try {
-                    await navigator.clipboard.writeText(cmd);
-                    enqueueSnackbar("Self-check command copied", {
-                      variant: "success",
-                    });
-                  } catch {
-                    enqueueSnackbar("Couldn't copy command", {
-                      variant: "error",
-                    });
-                  }
-                }}
-              >
-                Copy curl
-              </Button>
-            }
-          >
+          <DetailSection title="Key self-check (GET /v1/key)">
             <Typography typography="s3" color="text.secondary" sx={{ mb: 1 }}>
               Call GET /v1/key with this virtual key to inspect live spend,
               budget limits, expiry, and allowed models or providers.
             </Typography>
-            <Box
-              component="code"
-              sx={{
-                display: "block",
-                m: 0,
-                p: 1.25,
-                borderRadius: 1,
-                bgcolor: "background.subtle",
-                border: "1px solid",
-                borderColor: "divider",
-                typography: "code_sm",
-                whiteSpace: "pre-wrap",
-                overflowX: "auto",
-              }}
-            >
-              {`curl -s "$GATEWAY_URL/v1/key" \\\n  -H "Authorization: Bearer $GATEWAY_API_KEY"`}
-            </Box>
+            <CodeBlock
+              code={`curl -s "$GATEWAY_URL/v1/key" \\\n  -H "Authorization: Bearer $GATEWAY_API_KEY"`}
+              copyText={`curl -s "$GATEWAY_URL/v1/key" -H "Authorization: Bearer $GATEWAY_API_KEY"`}
+              ariaLabel="Copy self-check command"
+            />
           </DetailSection>
         </Stack>
       ) : (
@@ -654,6 +653,7 @@ KeyDetailDrawer.propTypes = {
   gatewayId: PropTypes.string,
   onEdit: PropTypes.func,
   onRotate: PropTypes.func,
+  onRotateSecret: PropTypes.func,
   onRevoke: PropTypes.func,
   revokeWarning: PropTypes.string,
   paperRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),

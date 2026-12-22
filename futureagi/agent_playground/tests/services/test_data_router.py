@@ -10,15 +10,27 @@ from agent_playground.models import (
     GraphExecution,
     Node,
     NodeExecution,
+    NodeTemplate,
     Port,
 )
 from agent_playground.models.choices import (
     GraphExecutionStatus,
     NodeExecutionStatus,
+    NodeType,
     PortDirection,
+    PortMode,
 )
 from agent_playground.models.node_connection import NodeConnection
-from agent_playground.services.engine import GraphAnalyzer, store_node_inputs
+from agent_playground.services.engine import (
+    GraphAnalyzer,
+    collect_node_inputs,
+    store_node_inputs,
+)
+from agent_playground.services.engine.branching import (
+    BRANCH_NOT_TAKEN_REASON,
+    BRANCH_NOT_TAKEN_VALUE,
+)
+from agent_playground.templates.conditional import CONDITIONAL_TEMPLATE_NAME
 
 
 @pytest.fixture
@@ -386,3 +398,306 @@ class TestStoreNodeInputs:
 
         assert result.all_valid is True
         assert len(result.routed_ports) == 0
+
+
+def _conditional_templates():
+    cond_tpl, _ = NodeTemplate.no_workspace_objects.get_or_create(
+        name=CONDITIONAL_TEMPLATE_NAME,
+        defaults={
+            "display_name": "Conditional",
+            "description": "",
+            "categories": ["logic"],
+            "input_definition": [],
+            "output_definition": [],
+            "input_mode": PortMode.DYNAMIC,
+            "output_mode": PortMode.DYNAMIC,
+            "config_schema": {},
+        },
+    )
+    echo_tpl, _ = NodeTemplate.no_workspace_objects.get_or_create(
+        name="echo",
+        defaults={
+            "display_name": "Echo",
+            "description": "",
+            "categories": ["testing"],
+            "input_definition": [],
+            "output_definition": [],
+            "input_mode": PortMode.DYNAMIC,
+            "output_mode": PortMode.DYNAMIC,
+            "config_schema": {},
+        },
+    )
+    return cond_tpl, echo_tpl
+
+
+@pytest.mark.unit
+class TestCollectBranchInputs:
+    """Tests for dead-branch input handling in collect_node_inputs()."""
+
+    def test_dead_input_gets_empty_string(
+        self, db, active_graph_version, graph_execution_for_routing
+    ):
+        cond_tpl, echo_tpl = _conditional_templates()
+        cond = Node.no_workspace_objects.create(
+            graph_version=active_graph_version,
+            node_template=cond_tpl,
+            type=NodeType.ATOMIC,
+            name="Cond",
+            config={},
+            position={"x": 0, "y": 0},
+        )
+        if_port = Port.no_workspace_objects.create(
+            node=cond,
+            key="custom",
+            display_name="if",
+            direction=PortDirection.OUTPUT,
+            data_schema={},
+        )
+        else_port = Port.no_workspace_objects.create(
+            node=cond,
+            key="custom",
+            display_name="else",
+            direction=PortDirection.OUTPUT,
+            data_schema={},
+        )
+        merge = Node.no_workspace_objects.create(
+            graph_version=active_graph_version,
+            node_template=echo_tpl,
+            type=NodeType.ATOMIC,
+            name="Merge",
+            config={},
+            position={"x": 200, "y": 0},
+        )
+        p1 = Port.no_workspace_objects.create(
+            node=merge,
+            key="custom",
+            display_name="p1",
+            direction=PortDirection.INPUT,
+            data_schema={},
+        )
+        p2 = Port.no_workspace_objects.create(
+            node=merge,
+            key="custom",
+            display_name="p2",
+            direction=PortDirection.INPUT,
+            data_schema={},
+        )
+        NodeConnection.no_workspace_objects.create(
+            graph_version=active_graph_version, source_node=cond, target_node=merge
+        )
+        Edge.no_workspace_objects.create(
+            graph_version=active_graph_version, source_port=if_port, target_port=p1
+        )
+        Edge.no_workspace_objects.create(
+            graph_version=active_graph_version, source_port=else_port, target_port=p2
+        )
+
+        cond_exec = NodeExecution.no_workspace_objects.create(
+            graph_execution=graph_execution_for_routing,
+            node=cond,
+            status=NodeExecutionStatus.SUCCESS,
+        )
+        ExecutionData.no_workspace_objects.create(
+            node_execution=cond_exec, port=if_port, payload={"x": 1}
+        )
+
+        topology = GraphAnalyzer.analyze(active_graph_version.id)
+        inputs = collect_node_inputs(merge.id, graph_execution_for_routing.id, topology)
+        assert inputs == {"p1": {"x": 1}, "p2": BRANCH_NOT_TAKEN_VALUE}
+
+    def test_dead_input_gets_default(
+        self, db, active_graph_version, graph_execution_for_routing
+    ):
+        cond_tpl, echo_tpl = _conditional_templates()
+        cond = Node.no_workspace_objects.create(
+            graph_version=active_graph_version,
+            node_template=cond_tpl,
+            type=NodeType.ATOMIC,
+            name="Cond",
+            config={},
+            position={"x": 0, "y": 0},
+        )
+        if_port = Port.no_workspace_objects.create(
+            node=cond,
+            key="custom",
+            display_name="if",
+            direction=PortDirection.OUTPUT,
+            data_schema={},
+        )
+        else_port = Port.no_workspace_objects.create(
+            node=cond,
+            key="custom",
+            display_name="else",
+            direction=PortDirection.OUTPUT,
+            data_schema={},
+        )
+        merge = Node.no_workspace_objects.create(
+            graph_version=active_graph_version,
+            node_template=echo_tpl,
+            type=NodeType.ATOMIC,
+            name="Merge",
+            config={},
+            position={"x": 200, "y": 0},
+        )
+        p1 = Port.no_workspace_objects.create(
+            node=merge,
+            key="custom",
+            display_name="p1",
+            direction=PortDirection.INPUT,
+            data_schema={},
+        )
+        p2 = Port.no_workspace_objects.create(
+            node=merge,
+            key="custom",
+            display_name="p2",
+            direction=PortDirection.INPUT,
+            data_schema={},
+            default_value="fallback",
+        )
+        NodeConnection.no_workspace_objects.create(
+            graph_version=active_graph_version, source_node=cond, target_node=merge
+        )
+        Edge.no_workspace_objects.create(
+            graph_version=active_graph_version, source_port=if_port, target_port=p1
+        )
+        Edge.no_workspace_objects.create(
+            graph_version=active_graph_version, source_port=else_port, target_port=p2
+        )
+
+        cond_exec = NodeExecution.no_workspace_objects.create(
+            graph_execution=graph_execution_for_routing,
+            node=cond,
+            status=NodeExecutionStatus.SUCCESS,
+        )
+        ExecutionData.no_workspace_objects.create(
+            node_execution=cond_exec, port=if_port, payload={"x": 1}
+        )
+
+        topology = GraphAnalyzer.analyze(active_graph_version.id)
+        inputs = collect_node_inputs(merge.id, graph_execution_for_routing.id, topology)
+        assert inputs == {"p1": {"x": 1}, "p2": "fallback"}
+
+    def test_transitive_dead_input(
+        self, db, active_graph_version, graph_execution_for_routing
+    ):
+        cond_tpl, echo_tpl = _conditional_templates()
+        cond = Node.no_workspace_objects.create(
+            graph_version=active_graph_version,
+            node_template=cond_tpl,
+            type=NodeType.ATOMIC,
+            name="Cond",
+            config={},
+            position={"x": 0, "y": 0},
+        )
+        if_port = Port.no_workspace_objects.create(
+            node=cond,
+            key="custom",
+            display_name="if",
+            direction=PortDirection.OUTPUT,
+            data_schema={},
+        )
+        else_port = Port.no_workspace_objects.create(
+            node=cond,
+            key="custom",
+            display_name="else",
+            direction=PortDirection.OUTPUT,
+            data_schema={},
+        )
+        node_b = Node.no_workspace_objects.create(
+            graph_version=active_graph_version,
+            node_template=echo_tpl,
+            type=NodeType.ATOMIC,
+            name="B",
+            config={},
+            position={"x": 100, "y": 0},
+        )
+        b_in = Port.no_workspace_objects.create(
+            node=node_b,
+            key="custom",
+            display_name="in",
+            direction=PortDirection.INPUT,
+            data_schema={},
+        )
+        b_out = Port.no_workspace_objects.create(
+            node=node_b,
+            key="custom",
+            display_name="out",
+            direction=PortDirection.OUTPUT,
+            data_schema={},
+        )
+        merge = Node.no_workspace_objects.create(
+            graph_version=active_graph_version,
+            node_template=echo_tpl,
+            type=NodeType.ATOMIC,
+            name="Merge",
+            config={},
+            position={"x": 200, "y": 0},
+        )
+        p1 = Port.no_workspace_objects.create(
+            node=merge,
+            key="custom",
+            display_name="p1",
+            direction=PortDirection.INPUT,
+            data_schema={},
+        )
+        p2 = Port.no_workspace_objects.create(
+            node=merge,
+            key="custom",
+            display_name="p2",
+            direction=PortDirection.INPUT,
+            data_schema={},
+        )
+        NodeConnection.no_workspace_objects.create(
+            graph_version=active_graph_version, source_node=cond, target_node=node_b
+        )
+        NodeConnection.no_workspace_objects.create(
+            graph_version=active_graph_version, source_node=cond, target_node=merge
+        )
+        NodeConnection.no_workspace_objects.create(
+            graph_version=active_graph_version, source_node=node_b, target_node=merge
+        )
+        Edge.no_workspace_objects.create(
+            graph_version=active_graph_version, source_port=if_port, target_port=p1
+        )
+        Edge.no_workspace_objects.create(
+            graph_version=active_graph_version, source_port=else_port, target_port=b_in
+        )
+        Edge.no_workspace_objects.create(
+            graph_version=active_graph_version, source_port=b_out, target_port=p2
+        )
+
+        cond_exec = NodeExecution.no_workspace_objects.create(
+            graph_execution=graph_execution_for_routing,
+            node=cond,
+            status=NodeExecutionStatus.SUCCESS,
+        )
+        ExecutionData.no_workspace_objects.create(
+            node_execution=cond_exec, port=if_port, payload={"x": 1}
+        )
+        NodeExecution.no_workspace_objects.create(
+            graph_execution=graph_execution_for_routing,
+            node=node_b,
+            status=NodeExecutionStatus.SKIPPED,
+            error_message=BRANCH_NOT_TAKEN_REASON,
+        )
+
+        topology = GraphAnalyzer.analyze(active_graph_version.id)
+        inputs = collect_node_inputs(merge.id, graph_execution_for_routing.id, topology)
+        assert inputs == {"p1": {"x": 1}, "p2": BRANCH_NOT_TAKEN_VALUE}
+
+    def test_non_conditional_missing_still_omitted(
+        self, db, two_node_chain, graph_execution_for_routing
+    ):
+        node_a = two_node_chain["node_a"]
+        node_b = two_node_chain["node_b"]
+        NodeExecution.no_workspace_objects.create(
+            graph_execution=graph_execution_for_routing,
+            node=node_a,
+            status=NodeExecutionStatus.SUCCESS,
+        )
+
+        topology = GraphAnalyzer.analyze(graph_execution_for_routing.graph_version_id)
+        inputs = collect_node_inputs(
+            node_b.id, graph_execution_for_routing.id, topology
+        )
+        assert inputs == {}

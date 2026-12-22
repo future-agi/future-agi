@@ -34,18 +34,18 @@ func TestOrgProviderSelectionPicksFirstKeyAllowedProvider(t *testing.T) {
 	cfg := lockedFallbackConfig(opA.URL, opB.URL, false)
 	cfg.Auth.Keys = append(cfg.Auth.Keys,
 		config.AuthKeyConfig{
-			Key:              keyOnlyBeta,
-			Name:             "only-beta",
-			KeyType:          "byok",
+			Key:       keyOnlyBeta,
+			Name:      "only-beta",
+			KeyType:   "byok",
 			Providers: []string{"beta-prov"},
-			Metadata:         map[string]string{"org_id": "synthetic-org"},
+			Metadata:  map[string]string{"org_id": "synthetic-org"},
 		},
 		config.AuthKeyConfig{
-			Key:              keyNone,
-			Name:             "none",
-			KeyType:          "byok",
+			Key:       keyNone,
+			Name:      "none",
+			KeyType:   "byok",
 			Providers: []string{"gamma-prov"},
-			Metadata:         map[string]string{"org_id": "synthetic-org"},
+			Metadata:  map[string]string{"org_id": "synthetic-org"},
 		},
 	)
 
@@ -144,11 +144,11 @@ func TestQueuedOrgProviderPinsAndRechecksAllowedProvider(t *testing.T) {
 
 	cfg := lockedFallbackConfig(opA.URL, opB.URL, false)
 	cfg.Auth.Keys = append(cfg.Auth.Keys, config.AuthKeyConfig{
-		Key:              keyOnlyBeta,
-		Name:             "queued-beta",
-		KeyType:          "byok",
+		Key:       keyOnlyBeta,
+		Name:      "queued-beta",
+		KeyType:   "byok",
 		Providers: []string{"beta-prov"},
-		Metadata:         map[string]string{"org_id": "synthetic-org"},
+		Metadata:  map[string]string{"org_id": "synthetic-org"},
 	})
 
 	orgCfg := &tenant.OrgConfig{

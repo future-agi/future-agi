@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -41,6 +40,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer h.releaseAccountPoolReservation(rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -167,6 +167,16 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Attach a read-only GenAI view before provider resolution so account-pool quota
+	// reservation can estimate prompt tokens and maxOutputTokens while rc.Request is nil.
+	switch action {
+	case "generateContent", "streamGenerateContent":
+		rc.PassThrough = requestview.Gemini(body, model, action == "streamGenerateContent")
+	case "countTokens":
+		rc.PassThrough = requestview.GeminiCountTokens(body, model)
+	case "embedContent":
+		rc.PassThrough = requestview.GeminiEmbedContent(body)
+	}
 	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, rc.Model)
 	if err != nil {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
@@ -211,12 +221,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// organization's, or the gateway's), and on this route the client's
 	// x-goog-api-key is its gateway key, which the provider would otherwise
 	// send to Google in place of the provider's.
-	googleHeaders := make(map[string]string)
-	for key := range r.Header {
-		if (len(key) > 6 && key[:7] == "X-Goog-" || len(key) > 6 && key[:7] == "x-goog-") && !credentials.IsHeader(key) {
-			googleHeaders[key] = r.Header.Get(key)
-		}
-	}
+	googleHeaders := genaifmt.ForwardedHeaders(r.Header)
 
 	// embedContent and countTokens are native-only (no canonical equivalent).
 	// Route them to the native provider, or 501 if not available.
@@ -255,7 +260,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 				return gp.EmbedContent(ctx, model, embed.Body(), googleHeaders)
 			}
 		}
-		h.handleGenAINativeOnly(ctx, w, rc, call)
+		h.handleGenAINativeOnlyWithOwnership(ctx, w, rc, h.isOrgOwnedProvider(rc, rc.Provider, gp), call)
 		return
 	}
 
@@ -306,6 +311,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Translation path: provider speaks OpenAI-canonical internally.
+	rc.PassThrough = nil
 	translator, ok := translation.InboundFor("google")
 	if !ok {
 		genaifmt.WriteError(w, http.StatusInternalServerError, "INTERNAL", "google translator not registered")
@@ -385,9 +391,20 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 			return refusal
 		}
 		defer h.endNativeAttempt(attempt, capbudget.NativeAborted)
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, rc.Provider, h.isOrgOwnedProvider(rc, rc.Provider, gp))
+		if rlErr != nil {
+			h.recordProviderRateLimitRejection(rc, rlErr)
+			return rlErr
+		}
 		respBody, statusCode, callErr = gp.GenerateContent(callCtx, model, body, headers)
 		if callErr != nil {
+			hold.Rollback()
 			return callErr
+		}
+		if statusCode >= 400 {
+			hold.Rollback()
+		} else {
+			hold.Attach(rc)
 		}
 		recordServedBy(rc, gp)
 		if statusCode < 400 {
@@ -454,7 +471,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	postComplete := false
 	defer func() {
 		h.endNativeAttempt(nativeAttempt, capbudget.NativeAborted)
-		if nativeAttempt != nil && !postComplete {
+		if !postComplete {
 			h.engine.RunPostPlugins(context.WithoutCancel(ctx), rc)
 		}
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
@@ -482,11 +499,18 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		if refusal != nil {
 			return refusal
 		}
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, rc.Provider, h.isOrgOwnedProvider(rc, rc.Provider, gp))
+		if rlErr != nil {
+			h.endNativeAttempt(attempt, capbudget.NativeAborted)
+			h.recordProviderRateLimitRejection(rc, rlErr)
+			return rlErr
+		}
 		streamCallCtx = callCtx
 		nativeAttempt = attempt
 		opened := false
 		defer func() {
 			if !opened {
+				hold.Rollback()
 				h.endNativeAttempt(attempt, capbudget.NativeAborted)
 			}
 		}()
@@ -498,6 +522,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 			return callErr
 		}
+		hold.Attach(rc)
 		recordServedBy(rc, gp)
 		stream = gate.wrap(callCtx, stream)
 		opened = true
@@ -513,6 +538,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		return
 	}
 
+	if rc.Flags.ShortCircuited {
+		postComplete = true
+	}
 	if rc.Flags.ShortCircuited && rc.Response != nil {
 		h.writeGenAIShortCircuit(w, rc)
 		return
@@ -763,6 +791,10 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 // with the fixed message in place of an error body that quotes a credential;
 // so does any other status outside 2xx whose body quotes one.
 func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, error)) {
+	h.handleGenAINativeOnlyWithOwnership(ctx, w, rc, h.isOrgOwnedProvider(rc, rc.Provider, nil), call)
+}
+
+func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, orgOwned bool, call func(context.Context) ([]byte, int, error)) {
 	op := "genai.embed_content"
 	reason := "embeddings return numeric vectors, not text output"
 	if rc.EndpointType == "genai_count_tokens" {
@@ -773,16 +805,28 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 	var respBody []byte
 	var statusCode int
 	if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+		hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider, orgOwned)
+		if rlErr != nil {
+			h.recordProviderRateLimitRejection(rc, rlErr)
+			return rlErr
+		}
 		var callErr error
 		respBody, statusCode, callErr = call(ctx)
-		if callErr == nil {
-			// The answer is passed through as the provider sent it: the log
-			// records the status written below and, for countTokens, the
-			// count (rc has no answer).
-			models.RecordPassedThroughAnswer(rc, nativeOnlyStatus(statusCode), respBody,
-				rc.EndpointType == "genai_count_tokens")
+		if callErr != nil {
+			hold.Rollback()
+			return callErr
 		}
-		return callErr
+		if statusCode >= 400 {
+			hold.Rollback()
+		} else {
+			hold.Attach(rc)
+		}
+		// The answer is passed through as the provider sent it: the log
+		// records the status written below and, for countTokens, the
+		// count (rc has no answer).
+		models.RecordPassedThroughAnswer(rc, nativeOnlyStatus(statusCode), respBody,
+			rc.EndpointType == "genai_count_tokens")
+		return nil
 	}); err != nil {
 		h.recordAccountPoolOutcome(rc, err)
 		// An error quoting a credential goes out with the fixed message (see

@@ -443,13 +443,32 @@ def _superseded(
 
 
 def _close(nudges: Any, state: str, *, code: str | None = None) -> list[str]:
-    ids = [str(one) for one in nudges.values_list("id", flat=True)]
+    rows = list(nudges.values_list("id", "organization_id", "workspace_id", "job_id"))
+    ids = [str(row[0]) for row in rows]
     if ids:
         HarnessNudge.no_workspace_objects.filter(id__in=ids).update(
             state=state,
             updated_at=timezone.now(),
             **({"error": {"code": code}} if code else {}),
         )
+        from simulate.utils.websocket_notifications import (
+            EnvironmentUpdateResource,
+            schedule_environment_update,
+        )
+
+        seen_scopes: set[tuple[Any, Any, Any]] = set()
+        for _, org_id, ws_id, job_id in rows:
+            scope_key = (org_id, ws_id, job_id)
+            if scope_key in seen_scopes:
+                continue
+            seen_scopes.add(scope_key)
+            schedule_environment_update(
+                organization_id=org_id,
+                workspace_id=ws_id,
+                resource=EnvironmentUpdateResource.VERSIONING,
+                environment_id=job_id,
+                state=state,
+            )
         logger.info(
             "harness_nudge_closed nudges=%s state=%s code=%s",
             ",".join(ids),
@@ -658,7 +677,7 @@ def _compare(
             credential=credential,
             purpose="compare",
         )
-    if response.status == "rate_limited":
+    if response.status in ("rate_limited", "org_rate_limited"):
         return "rate_limited", None
     if response.status == "not_connected":
         return "not_connected", None

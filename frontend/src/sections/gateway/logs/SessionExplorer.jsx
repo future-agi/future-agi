@@ -25,7 +25,10 @@ import StatusBadge from "src/components/status-badge/StatusBadge";
 import { useQuery } from "@tanstack/react-query";
 import axiosInstance, { endpoints } from "src/utils/axios";
 import EventTime from "../components/EventTime";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
 import SegmentedFilter from "../components/SegmentedFilter";
+import { useGatewayContext } from "../context/useGatewayContext";
+import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import useSessions from "./hooks/useSessions";
 import {
   NO_CHARGE,
@@ -202,6 +205,8 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [expandedSession, setExpandedSession] = useState(null);
+  const { gatewayId } = useGatewayContext();
+  const gatewayConfig = useGatewayConfig(gatewayId);
 
   const queryFilters = useMemo(
     () => ({ ...filters, ordering: SESSION_ORDERING_BY_SORT[sortBy] }),
@@ -245,6 +250,11 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
 
   return (
     <Section variant="panel" sx={{ p: 0, overflow: "hidden" }}>
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        sx={{ m: 2, mb: 0 }}
+      />
       {/* ---- Sort controls ---- */}
       <Stack
         direction="row"
@@ -297,7 +307,7 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
             >
               <AccordionSummary
                 expandIcon={
-                  <Iconify icon="solar:alt-arrow-down-linear" width={20} />
+                  <Iconify icon="solar:alt-arrow-down-linear" width={18} />
                 }
               >
                 <Stack

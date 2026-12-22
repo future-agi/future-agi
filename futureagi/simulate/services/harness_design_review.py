@@ -37,7 +37,8 @@ STATUSES = (AWAITING_APPROVAL, APPROVED, DISCARDED)
 AWAITING_STAGE = "awaiting_approval"
 DISCARD_REASON = "design_discarded"
 
-OPS = ("remove", "edit")
+OPS = ("remove", "edit", "add")
+MAX_RULE_CHARS = 2000
 COLLECTIONS = {
     "table": "tables",
     "tool": "tools",
@@ -523,6 +524,21 @@ def reading_version_id(job_id: str) -> str | None:
     return str(waiting[1].get("agent_version_id") or "") or None
 
 
+def any_reading_waiting(version_id: str, *, job_id: str) -> bool:
+    """True while ``job_id`` or any sibling build in its organization is still
+    waiting on an agent reading for ``version_id``."""
+    if reading_version_id(job_id) == str(version_id):
+        return True
+    org_id = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    if org_id is None:
+        return False
+    return bool(_readings_of([str(version_id)], {str(org_id)}).exists())
+
+
 def _readings_of(version_ids: list[str], organization_ids: set[str]):
     return (
         HostedHarnessJob.no_workspace_objects.filter(
@@ -667,6 +683,11 @@ def _close_reading(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     project_terminal_job_onto_run(job, now)
     logger.info("design_reading_failed", environment_id=str(job.id), code=code)
 
@@ -870,6 +891,20 @@ def _effective(proposal: dict[str, Any], edits: list[dict[str, Any]]) -> dict[st
         for item in view.get(key) or []
     }
     for edit in edits:
+        if edit["op"] == "add" and edit["kind"] == "rule":
+            rule_id = str(edit.get("id") or "")
+            if rule_id and ("rule", rule_id) not in by_id:
+                added_rule = {
+                    "id": rule_id,
+                    "text": edit["text"],
+                    "source": "your_change",
+                    "removed": False,
+                    "edited": True,
+                    "original_text": None,
+                }
+                view.setdefault("rules", []).append(added_rule)
+                by_id[("rule", rule_id)] = added_rule
+            continue
         item = by_id.get((edit["kind"], edit.get("id")))
         if item is None:
             continue
@@ -1114,6 +1149,27 @@ def _require_open(review: dict[str, Any]) -> None:
 
 def _validate(view: dict[str, Any], edit: dict[str, Any]) -> None:
     op, kind = edit["op"], edit["kind"]
+    if op == "add":
+        if kind != "rule":
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                "Only rules can be added; other changes go through the builder",
+                status_code=422,
+            )
+        rule_text = str(edit.get("text") or "").strip()
+        if not rule_text:
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                "The rule needs some text",
+                status_code=422,
+            )
+        if len(rule_text) > MAX_RULE_CHARS:
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                f"A rule can be at most {MAX_RULE_CHARS} characters",
+                status_code=422,
+            )
+        return
     if op == "edit" and kind != "rule":
         raise HostedHarnessError(
             "design_edit_invalid",
@@ -1172,8 +1228,13 @@ def add_edit(
     with transaction.atomic():
         locked, review = _locked(job)
         _require_open(review)
-        record: dict[str, Any] = {"op": op, "kind": kind, "id": str(item_id)}
-        if op == "edit":
+        resolved_id = (
+            f"rule-added-{uuid.uuid4().hex[:12]}"
+            if op == "add"
+            else str(item_id).strip()
+        )
+        record: dict[str, Any] = {"op": op, "kind": kind, "id": resolved_id}
+        if op in ("edit", "add"):
             record["text"] = str(text or "").strip()
         edits = [
             one
@@ -1262,11 +1323,20 @@ def _tools_using(tools: list[dict[str, Any]], table: str) -> dict[str, str]:
     return affected
 
 
+def _mentions_any(text: str, names: list[str]) -> bool:
+    return any(
+        _mentions(text, alias)
+        for name in names
+        for alias in (name, name.replace("_", " "))
+    )
+
+
 def impact(job: HostedHarnessJob, kind: str, item_id: str) -> dict[str, Any]:
     review = review_for(job)
     view = _effective(review.get("proposal") or {}, review.get("edits") or [])
     tools = [tool for tool in view.get("tools") or [] if not tool["removed"]]
     rules = [rule for rule in view.get("rules") or [] if not rule["removed"]]
+    use_cases = [case for case in view.get("use_cases") or [] if not case["removed"]]
     if kind == "tool":
         affected = _tools_needing(tools, item_id)
     elif kind == "table":
@@ -1281,11 +1351,12 @@ def impact(job: HostedHarnessJob, kind: str, item_id: str) -> dict[str, Any]:
         "rules": [
             {"id": rule["id"], "text": rule["text"]}
             for rule in rules
-            if any(
-                _mentions(rule["text"], alias)
-                for name in named
-                for alias in (name, name.replace("_", " "))
-            )
+            if _mentions_any(rule["text"], named)
+        ],
+        "use_cases": [
+            {"id": case["id"], "text": case["text"]}
+            for case in use_cases
+            if _mentions_any(case["text"], named)
         ],
     }
 
@@ -1573,6 +1644,13 @@ def approve(
                     "approved_seed_key": seed_key,
                 },
             )
+            # The approval starts a new build under this job's id: what an earlier
+            # attempt's lapsed lease left must not carry its place into it.
+            from simulate.services.sandbox_admission import (
+                fence_lapsed_hosted_job_slots,
+            )
+
+            fence_lapsed_hosted_job_slots(locked.id)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = AWAITING_REVIEW if sourced else "queued"
             locked.save(

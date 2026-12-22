@@ -15,7 +15,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 
-import { GatewayDetailDrawer, GatewayStatusChip } from "../../components/frame";
+import { GatewayDetailDrawer } from "../../components/frame";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { apiErrorMessage } from "../api";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
@@ -25,6 +25,7 @@ import SectionTitle from "../components/SectionTitle";
 import {
   NAMING,
   deleteVirtualServerPatch,
+  extractDirectUserIds,
   toolCandidates,
   formFromEntry,
   mcpEndpoint,
@@ -133,6 +134,7 @@ export default function VirtualServerDrawer({
   tools,
   inventory = { known: true },
   keys,
+  groups = [],
   takenSlugs,
 }) {
   const { canEdit, disabledReason } = useGatewayAdmin();
@@ -238,7 +240,8 @@ export default function VirtualServerDrawer({
       const id = key.gatewayKeyId || key.gateway_key_id;
       if (!id) return;
       const prefix = key.keyPrefix ? keyPrefixLabel(key.keyPrefix) : "";
-      labels[id] = key.name || (prefix ? `Unnamed key ${prefix}` : "Unnamed key");
+      labels[id] =
+        key.name || (prefix ? `Unnamed key ${prefix}` : "Unnamed key");
     });
     return labels;
   }, [keys]);
@@ -248,10 +251,29 @@ export default function VirtualServerDrawer({
   if (entry?.overrides && Object.keys(entry.overrides).length) {
     kept.push(`${Object.keys(entry.overrides).length} tool overrides`);
   }
+  const groupLabels = useMemo(() => {
+    const labels = {};
+    (Array.isArray(groups) ? groups : []).forEach((group) => {
+      const id = String(group?.id ?? group?.value ?? group ?? "").trim();
+      if (!id) return;
+      labels[id] = group?.name || group?.label || id;
+    });
+    return labels;
+  }, [groups]);
+  const groupOptions = useMemo(
+    () => [
+      ...new Set([
+        ...Object.keys(groupLabels),
+        ...(Array.isArray(form.groups) ? form.groups : []),
+      ]),
+    ],
+    [groupLabels, form.groups],
+  );
+
   if (entry?.access?.rules?.length)
     kept.push(`${entry.access.rules.length} access rules`);
-  if (entry?.access?.users?.length)
-    kept.push(`${entry.access.users.length} user ids`);
+  const directUsers = extractDirectUserIds(entry?.access?.users);
+  if (directUsers.length) kept.push(`${directUsers.length} user ids`);
 
   const endpoint =
     form.slug && !slugProblem ? mcpEndpoint(baseUrl, form.slug) : null;
@@ -333,7 +355,7 @@ export default function VirtualServerDrawer({
       onClose={onClose}
       title={isNew ? "New virtual server" : form.title || slug}
       subtitle={isNew ? "Virtual server" : `Virtual server · ${slug}`}
-      width={600}
+      width={640}
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5, pb: 1 }}>
         {!canEdit && <Alert severity="info">{disabledReason}</Alert>}
@@ -508,7 +530,7 @@ export default function VirtualServerDrawer({
 
         <Field
           title="Who can use it"
-          note="With no keys or agents named, every key in the organization can."
+          note="With no keys, agents, or groups named, every key in the organization can."
         >
           <ListInput
             disabled={!canEdit}
@@ -525,6 +547,19 @@ export default function VirtualServerDrawer({
             onChange={set("agents")}
             options={[]}
             placeholder="The x-agentcc-agent-id a caller sends"
+          />
+          <ListInput
+            disabled={!canEdit}
+            label="Workspace groups / teams"
+            value={form.groups}
+            onChange={set("groups")}
+            options={groupOptions}
+            getOptionLabel={
+              Object.keys(groupLabels).length > 0
+                ? (id) => groupLabels[id] || id
+                : undefined
+            }
+            placeholder="Select workspace groups or enter a group id"
           />
           <FormControlLabel
             control={
@@ -578,71 +613,57 @@ export default function VirtualServerDrawer({
             note="These settings are saved on this virtual server, but this gateway does not apply them. Calls are not held or limited by them."
           >
             {unenforced.map((item) => (
-              <Box
-                key={item.key}
-                sx={{
-                  display: "flex",
-                  alignItems: { xs: "flex-start", sm: "center" },
-                  flexDirection: { xs: "column", sm: "row" },
-                  gap: 1,
-                  justifyContent: "space-between",
-                  p: 1.25,
-                  borderRadius: 1,
-                  border: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography typography="s1">{item.label}</Typography>
-                  <Typography
-                    typography="s2"
-                    color="text.secondary"
-                    sx={{ overflowWrap: "anywhere" }}
-                  >
-                    {item.detail}
-                  </Typography>
-                </Box>
-                <GatewayStatusChip
-                  tone="neutral"
-                  label="Not enforced on this gateway"
-                />
+              <Box key={item.key} sx={{ minWidth: 0 }}>
+                <Typography typography="s1">{item.label}</Typography>
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ overflowWrap: "anywhere" }}
+                >
+                  {item.detail}
+                </Typography>
               </Box>
             ))}
           </Field>
         )}
 
         <Field
-          title={inventory.known
-            ? `${preview.length} tool ${preview.length === 1 ? "candidate" : "candidates"}${inventory.error ? " (stale)" : ""}`
-            : inventory.error ? "Tool candidates unavailable" : "Tool candidates not loaded"}
-          note="Uncomposed upstream inventory, not the served tool set. The gateway normalizes names and excludes reserved names, collisions and quarantined tools; the served count may be lower."
+          title={
+            inventory.known
+              ? `${preview.length} tool ${preview.length === 1 ? "candidate" : "candidates"}${inventory.error ? " (stale)" : ""}`
+              : inventory.error
+                ? "Tool candidates unavailable"
+                : "Tool candidates not loaded"
+          }
+          note="Upstream tools before the gateway normalizes names and drops reserved, colliding or quarantined ones."
         >
           <ToolInventoryNotice {...inventory} />
-          {inventory.known && (preview.length > 0 ? (
-            <Box
-              sx={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 0.75,
-                maxHeight: 180,
-                overflow: "auto",
-              }}
-            >
-              {preview.map((tool) => (
-                <Chip
-                  key={tool.ref}
-                  size="small"
-                  variant="outlined"
-                  label={tool.ref}
-                  sx={{ fontFamily: GATEWAY_MONO }}
-                />
-              ))}
-            </Box>
-          ) : (
-            <Typography typography="s2" color="text.secondary">
-              No candidate matches yet.
-            </Typography>
-          ))}
+          {inventory.known &&
+            (preview.length > 0 ? (
+              <Box
+                sx={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 0.75,
+                  maxHeight: 180,
+                  overflow: "auto",
+                }}
+              >
+                {preview.map((tool) => (
+                  <Chip
+                    key={tool.ref}
+                    size="small"
+                    variant="outlined"
+                    label={tool.ref}
+                    sx={{ fontFamily: GATEWAY_MONO }}
+                  />
+                ))}
+              </Box>
+            ) : (
+              <Typography typography="s2" color="text.secondary">
+                No candidate matches yet.
+              </Typography>
+            ))}
         </Field>
 
         {hold.failed && <MCPStatusBanner isError onRetry={hold.retry} />}
@@ -659,7 +680,6 @@ export default function VirtualServerDrawer({
         >
           {!isNew && (
             <Button
-              color="error"
               variant="outlined"
               onClick={() => setConfirmDelete(true)}
               disabled={!canEdit || patch.isPending || hold.held}
@@ -690,6 +710,7 @@ export default function VirtualServerDrawer({
         showClose
         message={`Clients of /mcp/v/${slug} get a 404 once the deletion is saved and synced; its tool calls stay in the log.`}
         confirmLabel="Delete virtual server"
+        confirmColor="error"
         isLoading={patch.isPending}
       />
     </GatewayDetailDrawer>
@@ -709,5 +730,6 @@ VirtualServerDrawer.propTypes = {
   tools: PropTypes.array.isRequired,
   inventory: PropTypes.shape(ToolInventoryNotice.propTypes),
   keys: PropTypes.array.isRequired,
+  groups: PropTypes.array,
   takenSlugs: PropTypes.arrayOf(PropTypes.string).isRequired,
 };

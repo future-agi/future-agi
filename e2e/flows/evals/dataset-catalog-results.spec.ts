@@ -296,7 +296,8 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
       expect(created.result).toMatchObject({ name: family.name, version: 'V1' });
       await attach(`template-${family.key}`, { request: wire, body: created });
     }));
-    await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Evaluate', exact: true }).click();
     for (const [index, family] of families.entries()) {
       // SavedEvalsList's populated header owns this Add; collapsed picker
       // rows can still contain other Add buttons while the drawer transitions.
@@ -515,7 +516,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
     await attach(`${label}-replay`, { params, body: replay, expectedIds: orderedIds(aliases) });
   };
   const openProperty = async (family: Family, append = false) => {
-    await page.getByRole('button', { name: 'Filter', exact: true }).click();
+    await page.getByRole('button', { name: /^Filter(?:, \d+ active)?$/ }).click();
     // TraceFilterPanel hydrates existing filters without an extra empty row.
     if (append) await page.getByRole('button', { name: 'Add filter', exact: true }).click();
     await page.getByRole('button', { name: 'Property', exact: true }).first().click();
@@ -570,7 +571,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
         }, { timeout: UI_READY });
 
         await test.step('backend check 4 / UI wall 2: inclusive numeric boundary', async () => {
-          await page.getByRole('button', { name: 'Filter', exact: true }).click();
+          await page.getByRole('button', { name: /^Filter(?:, \d+ active)?$/ }).click();
           await page.getByRole('button', { name: 'Clear all', exact: true }).click();
           await openProperty(number);
           await page.getByRole('combobox').filter({ hasText: 'equals' }).click();
@@ -631,7 +632,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
           dashPage.getByPlaceholder('Untitled Dashboard').press('Enter'),
         ]);
         await receipt('dashboard-named', named);
-        await dashPage.getByRole('button', { name: /^add widget$/i }).first().click();
+        await dashPage.getByTestId('empty-dashboard-custom-chart-card').click();
         await dashPage.getByText('Untitled widget', { exact: true }).click();
         await dashPage.getByPlaceholder('Untitled widget').fill(widgetName);
         await dashPage.getByPlaceholder('Untitled widget').press('Enter');

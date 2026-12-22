@@ -29,6 +29,7 @@ from model_hub.utils.custom_model_credentials import (
     AZURE_CREDENTIALS_REQUIRED,
     BEDROCK_API_KEY_REQUIRED,
     MODEL_PROVIDER_MISMATCH,
+    MODEL_VALIDATION_FAILED,
     PROVIDER_UNKNOWN,
     VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
@@ -294,6 +295,26 @@ def test_validation_refuses_a_saved_key_under_another_providers_model(monkeypatc
 
     assert isinstance(result, Exception)
     provider_call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "raised",
+    ["plain failure", "litellm.BadRequestError: x\nTraceback y"],
+    ids=["plain", "litellm-prefixed"],
+)
+def test_validation_failure_returns_the_fixed_message_not_the_provider_text(
+    monkeypatch, raised
+):
+    from model_hub.utils.utils import validate_model_working
+
+    provider_call = Mock(side_effect=Exception(raised))
+    monkeypatch.setattr(litellm, "completion", provider_call)
+
+    result = validate_model_working("gpt-4o", {"key": "synthetic-key"}, "openai")
+
+    assert isinstance(result, Exception)
+    assert str(result) == MODEL_VALIDATION_FAILED
+    provider_call.assert_called_once()
 
 
 # ---------------------------------------------------------------------------

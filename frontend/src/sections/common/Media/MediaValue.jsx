@@ -270,7 +270,7 @@ function AudioBlock({ item }) {
           download={item.name ?? "audio.wav"}
           disabled={!seekable.ready}
           startIcon={
-            <Iconify icon="solar:download-minimalistic-linear" width={14} />
+            <Iconify icon="solar:download-minimalistic-linear" width={13} />
           }
           sx={{ typography: "s3" }}
         >
@@ -305,7 +305,7 @@ function DocumentBlock({ item, maxHeight }) {
             target="_blank"
             rel="noreferrer"
             startIcon={
-              <Iconify icon="solar:square-top-down-linear" width={14} />
+              <Iconify icon="solar:square-top-down-linear" width={13} />
             }
             sx={{ typography: "s3" }}
           >
@@ -438,7 +438,9 @@ export default function MediaValue({
   if (size === "cell") {
     if (kind === "image") return <ImageStrip items={list} max={maxItems} />;
     if (kind === "audio")
-      return <AudioCellPlayer mediaRef={list[0]} dense={dense} />;
+      return (
+        <AudioCellPlayer key={list[0]?.url} mediaRef={list[0]} dense={dense} />
+      );
     if (kind === "video") return <VideoPoster mediaRef={list[0]} />;
     return (
       <Stack direction="row" gap={0.5} sx={{ minWidth: 0, overflow: "hidden" }}>

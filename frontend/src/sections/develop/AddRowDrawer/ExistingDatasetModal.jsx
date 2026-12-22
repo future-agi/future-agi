@@ -16,7 +16,7 @@ import {
 import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import { v1LineText } from "../AddDatasetDrawer/v1Line";
-import React, { useEffect, useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import { dsSize } from "src/theme/ds-tokens";
 import { existingDatasetValidationSchema, SKIP_FIELD } from "./validation";
@@ -44,7 +44,11 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
-import { getExistingDatasetConfigValues } from "./existingDatasetMapping";
+import {
+  getExistingDatasetConfigValues,
+  mergeTargetDatasetColumns,
+} from "./existingDatasetMapping";
+import { getAddRowsFromExistingPayload } from "./existingDatasetPayload";
 import { getCreatedDatasetCopyId } from "./existingDatasetResponse";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { prototypeImportOperationOffered } from "src/sections/common/Collab/routeOffer";
@@ -181,6 +185,7 @@ const ExistingDatasetModal = ({
     handleSubmit,
     reset,
     watch,
+    getValues,
     setValue,
     trigger,
     formState: { errors, isDirty },
@@ -191,6 +196,7 @@ const ExistingDatasetModal = ({
       // As production: "Import data and prompt configuration" is the default;
       // it lists the source's Run Prompt columns too (include_prompt).
       dataType: "ImportDataPromptConfiguration",
+      num_rows: "",
       config: {
         mapping: {},
       },
@@ -256,43 +262,98 @@ const ExistingDatasetModal = ({
     Array.isArray(datasetList) && sourceOptions.length === 0;
   const noSourceReasonId = useId();
 
-  const { data: currentDatasetColumns } = useGetDatasetColumns(dataset, {
-    enabled: !!dataset,
+  const {
+    data: currentDatasetColumns,
+    refetch: refetchCurrentDatasetColumns,
+  } = useGetDatasetColumns(dataset, {
+    enabled: Boolean(open && dataset),
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 
-  const { data: selectedDatasetColumn, isLoading: isSelectedDatasetColumn } =
-    useGetDatasetColumns(
-      selectedValue,
-      { enabled: !!selectedValue && !!dataType },
-      { include_prompt: dataType === "ImportDataPromptConfiguration" },
-    );
+  const {
+    data: selectedDatasetColumn,
+    isLoading: isSelectedDatasetColumn,
+    refetch: refetchSelectedDatasetColumns,
+  } = useGetDatasetColumns(
+    selectedValue,
+    {
+      enabled: Boolean(open && selectedValue && dataType),
+      staleTime: 0,
+      refetchOnMount: "always",
+    },
+    { include_prompt: dataType === "ImportDataPromptConfiguration" },
+  );
 
   useEffect(() => {
-    setSelectedDatasetColumns([]);
-    if (selectedDatasetColumn?.length > 0) {
-      setValue(
-        "config",
-        getExistingDatasetConfigValues(selectedDatasetColumn, {
-          isAddingToExistingDataset: Boolean(dataset),
-          targetColumns: currentDatasetColumns || [],
-        }),
-      );
-
-      const updatedWithCheckbox = selectedDatasetColumn.map((col) => ({
-        ...col,
-        checked: true,
-      }));
-
-      setSelectedDatasetColumns(updatedWithCheckbox);
-
-      const checkboxState = updatedWithCheckbox.reduce((acc, col) => {
-        acc[col.name] = true;
-        return acc;
-      }, {});
-
-      setCheckboxHandle(checkboxState);
+    if (!open) return;
+    if (dataset) {
+      refetchCurrentDatasetColumns();
     }
-  }, [currentDatasetColumns, dataset, selectedDatasetColumn, setValue]);
+    if (selectedValue && dataType) {
+      refetchSelectedDatasetColumns();
+    }
+  }, [
+    open,
+    dataset,
+    selectedValue,
+    dataType,
+    refetchCurrentDatasetColumns,
+    refetchSelectedDatasetColumns,
+  ]);
+
+  const prevSourceRef = useRef(selectedValue);
+  const checkboxHandleRef = useRef(checkboxHandle);
+  checkboxHandleRef.current = checkboxHandle;
+
+  useEffect(() => {
+    if (!selectedDatasetColumn?.length) {
+      setSelectedDatasetColumns([]);
+      return;
+    }
+
+    const sourceChanged = prevSourceRef.current !== selectedValue;
+    prevSourceRef.current = selectedValue;
+
+    const mergedTargets = mergeTargetDatasetColumns(
+      currentDatasetColumns || [],
+      dataset ? newColumnData : [],
+    );
+    setValue(
+      "config",
+      getExistingDatasetConfigValues(selectedDatasetColumn, {
+        isAddingToExistingDataset: Boolean(dataset),
+        targetColumns: mergedTargets,
+        existingMapping: sourceChanged ? null : getValues("config.mapping"),
+        skipValue: SKIP_FIELD,
+      }),
+    );
+
+    const prevCheckboxes = checkboxHandleRef.current || {};
+    const nextCheckboxes = {};
+    selectedDatasetColumn.forEach((col) => {
+      nextCheckboxes[col.name] =
+        !sourceChanged && prevCheckboxes[col.name] !== undefined
+          ? prevCheckboxes[col.name]
+          : true;
+    });
+    checkboxHandleRef.current = nextCheckboxes;
+    setCheckboxHandle(nextCheckboxes);
+    setSelectedDatasetColumns(
+      selectedDatasetColumn.map((col) => ({
+        ...col,
+        checked: nextCheckboxes[col.name],
+      })),
+    );
+  }, [
+    currentDatasetColumns,
+    dataset,
+    getValues,
+    newColumnData,
+    selectedDatasetColumn,
+    selectedValue,
+    setValue,
+  ]);
 
   // W3-7: the create door says what it will make before it makes it (IM1
   // preview of a `dataset` source with `target.new`; writes nothing).
@@ -341,6 +402,8 @@ const ExistingDatasetModal = ({
     onClose();
     reset();
     setCheckboxHandle({});
+    setNewColumnsData([]);
+    setSelectedDatasetColumns([]);
   };
 
   const closeDrawer = (skipConfirm = false) => {
@@ -371,6 +434,7 @@ const ExistingDatasetModal = ({
         },
       });
       setNewColumnsData((pre) => [...pre, createdColumn]);
+      refetchCurrentDatasetColumns();
       enqueueSnackbar("Successfully Created New Column", {
         variant: "success",
       });
@@ -469,10 +533,11 @@ const ExistingDatasetModal = ({
     );
 
     if (dataset) {
-      payload = {
-        source_dataset_id: selectedValue,
-        column_mapping: output,
-      };
+      payload = getAddRowsFromExistingPayload({
+        sourceDatasetId: selectedValue,
+        columnMapping: output,
+        numRows: formData.num_rows,
+      });
     } else {
       const columns = {};
       const outputcheckbox = replaceKeys(
@@ -658,6 +723,18 @@ const ExistingDatasetModal = ({
                       errors?.value ? "Choose a dataset to copy from" : ""
                     }
                   />
+                  {dataset && (
+                    <FormTextFieldV2
+                      control={control}
+                      fieldName="num_rows"
+                      fieldType="number"
+                      label="No. of rows"
+                      size="small"
+                      placeholder="All rows"
+                      helperText="Leave blank to import every row"
+                      fullWidth
+                    />
+                  )}
                   <RadioField
                     control={control}
                     fieldName={"dataType"}
@@ -711,7 +788,7 @@ const ExistingDatasetModal = ({
                       padding: theme.spacing(1.5),
                       overflow: "auto",
                       // As tall as its rows, up to the space available.
-                      maxHeight: `calc(100vh - ${dataset ? "330" : "380"}px)`,
+                      maxHeight: `calc(100vh - ${dataset ? "410" : "380"}px)`,
                     }}
                   >
                     <ShowComponent
@@ -757,32 +834,18 @@ const ExistingDatasetModal = ({
                           Object.keys(configData.mapping).length > 0 &&
                           selectedDatasetColumns?.length > 0 &&
                           selectedDatasetColumns.map((field) => {
-                            let allColumns = [];
-
                             const arr =
                               (dataset
                                 ? currentDatasetColumns
                                 : selectedDatasetColumns) || [];
 
-                            allColumns = arr.map((item) => ({
+                            let allColumns = mergeTargetDatasetColumns(
+                              arr,
+                              dataset ? newColumnData : [],
+                            ).map((item) => ({
                               headerName: item.name,
                               field: item.id,
                             }));
-
-                            if (newColumnData) {
-                              newColumnData.forEach((item) => {
-                                allColumns.push({
-                                  headerName: item.name,
-                                  field: item.id,
-                                });
-                              });
-                            }
-
-                            allColumns = Array.from(
-                              new Map(
-                                allColumns.map((item) => [item.field, item]),
-                              ).values(),
-                            );
                             // v2.1 g8: adding rows, any field can be skipped.
                             if (dataset && allColumns.length)
                               allColumns = [
@@ -912,7 +975,8 @@ const ExistingDatasetModal = ({
               </Box>
             </Box>
 
-            <ClosableDialog closeLabel="Close new column"
+            <ClosableDialog
+              closeLabel="Close new column"
               open={Boolean(openCreateColumn)}
               onClose={() => setOpenCreateColumn("")}
               maxWidth={false}

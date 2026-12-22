@@ -21,7 +21,7 @@ const UI_READY = 60_000;
 // - frontend/src/sections/simulate/environments/evidence/DraftImports.jsx
 // - frontend/src/sections/simulate/environments/evidence/reviewCopy.ts
 const NAV_ENVIRONMENT = 'Environments';
-const ENV_SEARCH = 'Search by environment name, repository or exact ID';
+const ENV_SEARCH = 'Search by environment or agent name, repository or exact ID';
 const BADGE_DUPLICATE = 'Already in this environment';
 const BADGE_REJECTED = 'Rejected';
 const BADGE_MERGED = 'Merged';

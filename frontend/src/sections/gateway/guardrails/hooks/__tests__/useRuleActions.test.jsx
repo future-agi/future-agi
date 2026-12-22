@@ -409,4 +409,145 @@ describe("useRuleActions", () => {
       false,
     );
   });
+
+  // A section with the policy sync's checks list and a rule beside it: the
+  // rule's row is edited as the rule it is stored as.
+  const MIXED = {
+    checks: [
+      {
+        name: "pii-detector",
+        enabled: true,
+        action: "block",
+        threshold: 0.6,
+        config: {},
+        _policy: "policy-pii",
+      },
+    ],
+    rules: [
+      {
+        name: "lakera-guard",
+        stage: "pre",
+        mode: "sync",
+        action: "warn",
+        threshold: 0.7,
+        enabled: true,
+        config: { provider: "lakera", api_key: "__encrypted__" },
+        _policy: "policy-1",
+      },
+    ],
+  };
+
+  it("edits a rule beside a checks list as the stored rule, keeping its policy and stage", async () => {
+    const actions = setup(MIXED);
+    const checks = normalizeGuardrails(MIXED).checks;
+    await act(() =>
+      actions.current.saveRule({
+        catalogName: "lakera-guard",
+        meta: catalogEntry("lakera-guard"),
+        check: checks["lakera-guard"],
+        form: {
+          enabled: true,
+          action: "warn",
+          threshold: 0.9,
+          fields: { api_key: "", endpoint: "", categories: [] },
+        },
+      }),
+    );
+    expect(post).toHaveBeenCalledTimes(1);
+    const [url, body] = post.mock.calls[0];
+    expect(url).toBe("/agentcc/gateways/gw-1/update-guardrail/");
+    expect(body).toEqual({
+      name: "lakera-guard",
+      config: {
+        ...MIXED.rules[0],
+        threshold: 0.9,
+      },
+    });
+  });
+
+  it("saves a new credential for a rule beside a checks list into that rule, leaving the checks list as stored", async () => {
+    const orgConfig = { guardrails: MIXED, routing: { strategy: "default" } };
+    const actions = setup(MIXED, orgConfig);
+    const checks = normalizeGuardrails(MIXED).checks;
+    await act(() =>
+      actions.current.saveRule({
+        catalogName: "lakera-guard",
+        meta: catalogEntry("lakera-guard"),
+        check: checks["lakera-guard"],
+        form: {
+          enabled: true,
+          action: "warn",
+          threshold: 0.7,
+          fields: {
+            api_key: "dummy-partner-credential-for-test",
+            endpoint: "",
+            categories: [],
+          },
+        },
+      }),
+    );
+    expect(post).toHaveBeenCalledTimes(1);
+    const [url, body] = post.mock.calls[0];
+    expect(url).toBe("/agentcc/org-configs/");
+    expect(body.guardrails.checks).toEqual(MIXED.checks);
+    expect(body.guardrails.rules).toHaveLength(1);
+    expect(body.guardrails.rules[0]).toEqual(
+      expect.objectContaining({
+        name: "lakera-guard",
+        stage: "pre",
+        mode: "sync",
+        _policy: "policy-1",
+      }),
+    );
+    expect(body.guardrails.rules[0].config).toEqual(
+      expect.objectContaining({
+        provider: "lakera",
+        api_key: "dummy-partner-credential-for-test",
+      }),
+    );
+  });
+
+  it("allows removing a rules[] entry even when a global policy checks[] list is present", async () => {
+    const { normalizeGuardrails } = await import("../../catalog/rule-model");
+    const saved = {
+      checks: [
+        { name: "pii", enabled: true, action: "block", _policy: "pol-1" },
+      ],
+      rules: [
+        { name: "input-validation", enabled: true, action: "block", config: { deny_regex: ["bad"] } },
+      ],
+    };
+    const normalized = normalizeGuardrails(saved);
+    expect(normalized.checks.pii).toBeDefined();
+    expect(normalized.checks["input-validation"]).toBeDefined();
+
+    remove.mockResolvedValueOnce({
+      data: { result: { action: "removed", version: 7, gateway_synced: true } },
+    });
+
+    const actions = setup(saved);
+
+    expect(
+      actions.current.canRemoveRow({ id: "pii", ruleName: "pii" }),
+    ).toBe(false);
+    expect(
+      actions.current.canRemoveRow({
+        id: "input_validation",
+        ruleName: "input-validation",
+      }),
+    ).toBe(true);
+
+    await act(async () => {
+      await actions.current.removeRule({
+        id: "input_validation",
+        ruleName: "input-validation",
+        label: "Input validation",
+      });
+    });
+
+    expect(remove).toHaveBeenCalledWith(
+      expect.stringContaining("update-guardrail"),
+      expect.objectContaining({ data: { name: "input-validation" } }),
+    );
+  });
 });

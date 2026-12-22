@@ -472,16 +472,15 @@ class TestUserAlertMonitorCreateAPI:
             response.json()
         )
 
-    def test_create_score_eval_without_choice_succeeds(
-        self, auth_client, organization, workspace, observe_project
+    @pytest.mark.parametrize("output, accepted", [("score", True), ("float", False)])
+    def test_create_score_eval_without_choice(
+        self, auth_client, organization, workspace, observe_project, output, accepted
     ):
-        """The frontend no longer sends threshold_metric_value for score evals;
-        that must be accepted even when the template carries labels."""
         eval_config = self._create_eval_config(
             organization,
             workspace,
             observe_project,
-            "score",
+            output,
             ["Complete", "Partial", "Incomplete"],
         )
 
@@ -499,6 +498,16 @@ class TestUserAlertMonitorCreateAPI:
             },
             format="json",
         )
+
+        if not accepted:
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert "This evaluation output is not supported for alerts." in str(
+                response.json()
+            )
+            assert not UserAlertMonitor.objects.filter(
+                metric=str(eval_config.id)
+            ).exists()
+            return
 
         assert response.status_code == status.HTTP_200_OK
         monitor = UserAlertMonitor.objects.get(name="Score Eval Alert No Choice")
@@ -1780,6 +1789,27 @@ class TestUserAlertMonitorDuplicateAPI:
             copied_monitor.threshold_operator == user_alert_monitor.threshold_operator
         )
         assert copied_monitor.is_mute is False
+
+    @pytest.mark.parametrize("rule", ["earlier", "current"])
+    def test_duplicate_keeps_the_threshold_rule(
+        self, auth_client, user_alert_monitor, rule
+    ):
+        # A copy reads its thresholds in the meaning the original's are in: an
+        # "earlier" provider error-rate monitor is read on the share with no
+        # errors, a "current" one on the share with errors.
+        user_alert_monitor.metric_type = "service_provider_error_rates"
+        user_alert_monitor.threshold_rule = rule
+        user_alert_monitor.save(update_fields=["metric_type", "threshold_rule"])
+
+        response = auth_client.post(
+            "/tracer/user-alerts/duplicate/",
+            {"id": str(user_alert_monitor.id), "name": f"Copy {rule}"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        copied_monitor = UserAlertMonitor.objects.get(name=f"Copy {rule}")
+        assert copied_monitor.threshold_rule == rule
 
     def test_duplicate_monitor_rejects_duplicate_name(
         self, auth_client, user_alert_monitor

@@ -3,7 +3,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import {
   Box,
-  Button,
+  Link,
   Stack,
   Typography,
   Checkbox,
@@ -61,7 +61,7 @@ function Change({ delta, unit = "", higherIsBetter = true, vs }) {
       >
         <Iconify
           icon={up ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
-          width={12}
+          width={11}
           sx={{ alignSelf: "center" }}
         />
         <Typography
@@ -98,6 +98,7 @@ export default function SummaryTable({
   selectedIds = [],
   canSelect,
   onToggleSelect,
+  liveViewEnabled = false,
 }) {
   // Scenario columns show once the server counts scenarios per run.
   const scenarioCols = rows.some((r) => r.scenarioCounts);
@@ -170,6 +171,7 @@ export default function SummaryTable({
                   selected={selectedIds.includes(r.executionId)}
                   selectable={!!canSelect?.(r)}
                   onToggleSelect={onToggleSelect}
+                  liveViewEnabled={liveViewEnabled}
                 />
               );
             })}
@@ -190,6 +192,7 @@ SummaryTable.propTypes = {
   selectedIds: PropTypes.arrayOf(PropTypes.string),
   canSelect: PropTypes.func,
   onToggleSelect: PropTypes.func,
+  liveViewEnabled: PropTypes.bool,
 };
 
 function SummaryRow({
@@ -202,6 +205,7 @@ function SummaryRow({
   selected,
   selectable,
   onToggleSelect,
+  liveViewEnabled = false,
 }) {
   const clickable = !!(row.executionId || row.adaptationJobId);
   const open = () => clickable && onOpenRun?.(row);
@@ -369,16 +373,17 @@ function SummaryRow({
             DASH
           )}
           {row.adaptationJobId && (
-            <Button
+            <Link
               component={RouterLink}
-              size="small"
+              underline="always"
+              typography="s2"
               to={paths.dashboard.simulate.environments.adaptation(
                 row.adaptationJobId,
               )}
               onClick={(event) => event.stopPropagation()}
             >
               View adaptation
-            </Button>
+            </Link>
           )}
           {row.adaptationJobId && row.runState === "failed" && (
             <Typography sx={{ typography: "s2", color: "error.main" }}>
@@ -388,9 +393,10 @@ function SummaryRow({
           {row.adaptationJobId &&
             row.compositionId &&
             row.runState === "failed" && (
-              <Button
+              <Link
                 component={RouterLink}
-                size="small"
+                underline="always"
+                typography="s2"
                 to={paths.dashboard.simulate.environments.workspaceTab(
                   row.compositionId,
                   "runs",
@@ -398,7 +404,7 @@ function SummaryRow({
                 onClick={(event) => event.stopPropagation()}
               >
                 Open environment runs
-              </Button>
+              </Link>
             )}
           <UnfinishedCallsFlag unfinished={row.unfinished} onOpen={open} />
           {row.adaptationJobId ? (
@@ -413,6 +419,7 @@ function SummaryRow({
             <StopRunControl
               executionId={row.executionId}
               stoppable={row.stoppable}
+              liveViewEnabled={liveViewEnabled}
             />
           )}
         </Stack>
@@ -512,6 +519,7 @@ SummaryRow.propTypes = {
   selected: PropTypes.bool,
   selectable: PropTypes.bool,
   onToggleSelect: PropTypes.func,
+  liveViewEnabled: PropTypes.bool,
 };
 
 function NumCell({ value, bold, muted }) {

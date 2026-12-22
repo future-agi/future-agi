@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -13,7 +13,8 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
-import { copyToClipboard } from "src/utils/copyToClipboard";
+
+import { useCopyCode, visuallyHidden } from "./useCopyCode";
 
 // Design System empty state. One component for every "nothing here" screen.
 //
@@ -46,8 +47,8 @@ function Steps({ steps }) {
               placeItems: "center",
               bgcolor: "background.muted",
               color: "text.secondary",
-              fontSize: 12,
-              lineHeight: "16px",
+              fontSize: 11,
+              lineHeight: "14px",
               fontWeight: 500,
               fontVariantNumeric: "tabular-nums",
             }}
@@ -56,15 +57,15 @@ function Steps({ steps }) {
           </Box>
           <Box sx={{ minWidth: 0 }}>
             <Typography
-              sx={{ fontSize: 12, lineHeight: "20px", fontWeight: 500 }}
+              sx={{ fontSize: 11, lineHeight: "18px", fontWeight: 500 }}
             >
               {step.title}
             </Typography>
             {step.description && (
               <Typography
                 sx={{
-                  fontSize: 12,
-                  lineHeight: "20px",
+                  fontSize: 11,
+                  lineHeight: "18px",
                   color: "text.tertiary",
                 }}
               >
@@ -83,19 +84,9 @@ Steps.propTypes = { steps: PropTypes.array.isRequired };
 function Quickstart({ quickstart }) {
   const { title = "Or send from code", snippets = [], waiting } = quickstart;
   const [active, setActive] = useState(0);
-  const [copyState, setCopyState] = useState("idle");
-  const timerRef = useRef(null);
-  useEffect(() => () => clearTimeout(timerRef.current), []);
+  const { codeRef, copy, copied, tooltip, status } = useCopyCode();
   const snippet = snippets[active];
   if (!snippet) return null;
-  const copied = copyState === "copied";
-  const copyFailed = copyState === "failed";
-  const copy = async () => {
-    const ok = await copyToClipboard(snippet.code);
-    setCopyState(ok ? "copied" : "failed");
-    clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => setCopyState("idle"), 1500);
-  };
   return (
     <Box
       sx={{
@@ -115,7 +106,7 @@ function Quickstart({ quickstart }) {
         sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: "divider" }}
       >
         <Typography
-          sx={{ fontSize: 12, lineHeight: "20px", fontWeight: 500, mr: "auto" }}
+          sx={{ fontSize: 11, lineHeight: "18px", fontWeight: 500, mr: "auto" }}
         >
           {title}
         </Typography>
@@ -133,40 +124,45 @@ function Quickstart({ quickstart }) {
             ))}
           </ToggleButtonGroup>
         )}
-        {copyFailed && (
-          <Typography variant="s3" role="status" color="error.main">
-            Couldn&apos;t copy
-          </Typography>
-        )}
-        <Tooltip
-          title={copied ? "Copied" : copyFailed ? "Couldn't copy" : "Copy"}
-        >
+        <Tooltip title={tooltip}>
           <IconButton
             size="small"
-            color={copyFailed ? "error" : "default"}
-            onClick={copy}
+            onClick={() => copy(snippet.code)}
             aria-label="Copy code"
           >
             <Iconify
               icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-              width={16}
+              width={14}
             />
           </IconButton>
         </Tooltip>
       </Stack>
       <Box
+        component="span"
+        role="status"
+        aria-live="polite"
+        sx={visuallyHidden}
+      >
+        {status}
+      </Box>
+      <Box
         component="pre"
+        ref={codeRef}
         sx={{
           m: 0,
           px: 1.75,
           py: 1.5,
           bgcolor: "background.muted",
           fontFamily: "monospace",
-          fontSize: 12,
-          lineHeight: "18px",
+          fontSize: 11,
+          lineHeight: "16px",
           color: "text.primary",
+          // Keep indentation but wrap long lines inside the box: a sideways
+          // scrollbar sits under the last line, out of view, so a long line
+          // just looked cut off. Copy uses the original text.
+          whiteSpace: "pre-wrap",
+          overflowWrap: "anywhere",
           overflowX: "auto",
-          whiteSpace: "pre",
         }}
       >
         {snippet.code}
@@ -193,7 +189,7 @@ function Quickstart({ quickstart }) {
             }}
           />
           <Typography
-            sx={{ fontSize: 12, lineHeight: "16px", color: "text.secondary" }}
+            sx={{ fontSize: 11, lineHeight: "14px", color: "text.secondary" }}
           >
             {waiting}
           </Typography>
@@ -209,8 +205,10 @@ export default function EmptyState({
   variant = "first-run",
   icon = "solar:inbox-linear",
   title,
+  titleProps,
   description,
   action,
+  actionDisabledReason,
   secondaryAction,
   docsHref,
   docsLabel = "Read the docs",
@@ -256,10 +254,11 @@ export default function EmptyState({
         </Box>
         <Stack spacing={0.5} alignItems="center">
           <Typography
+            {...titleProps}
             component="h2"
             sx={{
-              fontSize: 12,
-              lineHeight: "20px",
+              fontSize: 11,
+              lineHeight: "18px",
               fontWeight: 600,
               color: "text.primary",
             }}
@@ -268,7 +267,7 @@ export default function EmptyState({
           </Typography>
           {description && (
             <Typography
-              sx={{ fontSize: 12, lineHeight: "18px", color: "text.tertiary" }}
+              sx={{ fontSize: 11, lineHeight: "16px", color: "text.tertiary" }}
             >
               {description}
             </Typography>
@@ -296,8 +295,8 @@ export default function EmptyState({
                 onClick={onDocsClick}
                 underline="hover"
                 sx={{
-                  fontSize: 12,
-                  lineHeight: "20px",
+                  fontSize: 11,
+                  lineHeight: "18px",
                   color: "text.secondary",
                   display: "inline-flex",
                   alignItems: "center",
@@ -305,10 +304,17 @@ export default function EmptyState({
                 }}
               >
                 {docsLabel}
-                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                <Iconify icon="solar:arrow-right-up-linear" width={13} />
               </Link>
             )}
           </Stack>
+        )}
+        {actionDisabledReason && (
+          <Typography
+            sx={{ fontSize: 11, lineHeight: "16px", color: "text.secondary" }}
+          >
+            {actionDisabledReason}
+          </Typography>
         )}
       </Stack>
       {steps?.length > 0 && (
@@ -326,9 +332,15 @@ EmptyState.propTypes = {
   /** Iconify name or a 20px node. */
   icon: PropTypes.oneOfType([PropTypes.string, PropTypes.node]),
   title: PropTypes.node.isRequired,
+  /** Extra props for the title's <h2>, e.g. `{ ref, tabIndex: -1 }` so a
+   *  screen that replaces the page can move focus to its heading. */
+  titleProps: PropTypes.object,
   description: PropTypes.node,
   /** The primary <Button> (verb + noun). */
   action: PropTypes.node,
+  /** Why the primary action is disabled; shown as text under it. A disabled
+   *  button takes no focus, so a hover tooltip never reaches keyboard users. */
+  actionDisabledReason: PropTypes.node,
   secondaryAction: PropTypes.node,
   docsHref: PropTypes.string,
   docsLabel: PropTypes.string,
