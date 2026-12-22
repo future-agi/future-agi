@@ -2,32 +2,85 @@ package budget
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// SetAdmissionEstimator installs the estimate of a call's worst-case cost in
-// USD, at the same prices and markup as the cost recorded after the call (ok
-// false: the call cannot be priced). It is read only for an org whose
-// budgets.admission_estimate is on; set it before the gateway serves.
-func (p *Plugin) SetAdmissionEstimator(f func(rc *models.RequestContext) (usd float64, ok bool)) {
+// EstimateState is what the gateway knows of a call's cost before it is sent.
+type EstimateState int
+
+const (
+	// Unpriced: the call has no price, so it is never counted (unpricedCost).
+	Unpriced EstimateState = iota
+	// Unestimated: the call has a price, but its size is not known yet, as
+	// for every call Estimable says no to.
+	Unestimated
+	// Estimated: USD is the call's worst-case cost, 0 for a free model.
+	Estimated
+)
+
+// CallEstimate is the cost of a call as known before it is sent.
+type CallEstimate struct {
+	State EstimateState
+	USD   float64
+}
+
+// Estimable reports whether a call's worst-case cost can be read from its
+// request: a chat body, priced by tokens.
+func Estimable(rc *models.RequestContext) bool {
+	return rc.Request != nil && isChat(rc)
+}
+
+func isChat(rc *models.RequestContext) bool {
+	return rc.EndpointType == "" || rc.EndpointType == "chat"
+}
+
+// SetAdmissionEstimator installs the estimate of a call's worst-case cost, at
+// the same prices and markup as the cost recorded after the call; set it
+// before the gateway serves.
+func (p *Plugin) SetAdmissionEstimator(f func(rc *models.RequestContext) CallEstimate) {
 	p.estimate = f
 }
 
-// estimateFor is the call's worst-case cost for an org that opted in. A call
-// that cannot be priced, or a gateway with no estimator, cannot be held to
-// the budget, so it is refused.
-func (p *Plugin) estimateFor(rc *models.RequestContext) (float64, *models.APIError) {
+// callEstimate is the estimate of rc's cost. A call the estimator finds no
+// price for may still have one in the budget's own table, which calculateCost
+// books it at; without an estimator nothing says that a call has no price.
+func (p *Plugin) callEstimate(rc *models.RequestContext) CallEstimate {
+	e := CallEstimate{State: Unestimated}
 	if p.estimate != nil {
-		if usd, ok := p.estimate(rc); ok && usd >= 0 {
-			return usd, nil
-		}
+		e = p.estimate(rc)
 	}
-	return 0, models.ErrLimit(http.StatusBadRequest, models.ErrTypeInvalidRequest, "budget_unenforceable",
+	if e.State == Estimated {
+		if !(e.USD >= 0) || math.IsInf(e.USD, 1) {
+			return CallEstimate{State: Unestimated}
+		}
+		return e
+	}
+	if _, ok := p.pricing.lookupModelPricing(rc.SpendModel()); ok {
+		e.State = Unestimated
+	}
+	return e
+}
+
+// requireEstimate refuses, under budgets.admission_estimate, a chat call whose
+// cost is not known before it is sent: it cannot be held to the budget.
+func requireEstimate(rc *models.RequestContext, e CallEstimate) *models.APIError {
+	if !isChat(rc) || e.State == Estimated {
+		return nil
+	}
+	return models.ErrLimit(http.StatusBadRequest, models.ErrTypeInvalidRequest, "budget_unenforceable",
 		"This request's cost cannot be estimated, so it cannot be checked against the org budget (budgets.admission_estimate is on).",
 		models.PaymentMeta{})
 }
+
+// unpricedCost is what a call with no price counts for against a budget, held
+// before it is sent and booked after it: nothing, so it always passes a level
+// that is not spent yet. It is never a guess: the model may be free to the
+// org. provider served the call (a fallback may have changed it); no provider
+// is treated differently.
+func unpricedCost(_ string) float64 { return 0 }
 
 // worstCaseMessage is the detail of a refusal on the estimate: the call's
 // worst-case cost against what is left of the level's limit.

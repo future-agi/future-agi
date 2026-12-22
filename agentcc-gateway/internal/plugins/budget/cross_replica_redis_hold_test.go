@@ -178,3 +178,111 @@ func TestOME1885_ReplicasWithoutSharedLedgerOvershoot(t *testing.T) {
 		rc.RunFinalizers()
 	}
 }
+
+// sharedReplicas are n gateway replicas on one Redis with one key budget.
+func sharedReplicas(t *testing.T, n int, level *tenant.BudgetLevelConfig, estimate func(*models.RequestContext) CallEstimate) []*Plugin {
+	t.Helper()
+	prefix := crossReplicaPrefix(t, crossReplicaRedisClient(t))
+	cfg := keyBudget(level)
+	replicas := make([]*Plugin, n)
+	for i := range replicas {
+		replicas[i] = New(nil, testPricing(), false, testTenantStore(holdRulesOrg, cfg))
+		replicas[i].SetRedisBudget(redisstate.NewBudgetStore(crossReplicaRedisClient(t), prefix))
+		replicas[i].SetAdmissionEstimator(estimate)
+	}
+	return replicas
+}
+
+// sharedBurst sends n calls at once over the replicas and returns the
+// admitted ones. Every refusal must ask for a retry: nothing is spent yet.
+func sharedBurst(t *testing.T, replicas []*Plugin, n int, model string) []*models.RequestContext {
+	t.Helper()
+	var (
+		mu       sync.Mutex
+		admitted []*models.RequestContext
+		wg       sync.WaitGroup
+	)
+	start := make(chan struct{})
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			rc := holdRulesRC(model)
+			res := replicas[i%len(replicas)].ProcessRequest(context.Background(), rc)
+			mu.Lock()
+			defer mu.Unlock()
+			if res.Error == nil {
+				admitted = append(admitted, rc)
+			} else if res.Error.Code != "budget_throttled" || res.Error.RetryAfterSec < 1 {
+				t.Errorf("refused with %s, Retry-After %d; want budget_throttled", res.Error.Code, res.Error.RetryAfterSec)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	return admitted
+}
+
+func sharedSpend(t *testing.T, p *Plugin) float64 {
+	t.Helper()
+	total, _, ok := p.redisBudget.GetSpend(holdRulesOrg, "key", holdRulesKey, "daily")
+	if !ok {
+		t.Fatal("ledger not readable")
+	}
+	return total
+}
+
+func TestThreeReplicasPricedBurst(t *testing.T) {
+	replicas := sharedReplicas(t, 3, &tenant.BudgetLevelConfig{Limit: 1}, fixedEstimate(0.25))
+	admitted := sharedBurst(t, replicas, 48, "m")
+	if len(admitted) != 4 {
+		t.Fatalf("admitted %d of 48 at $0.25 under $1, want 4", len(admitted))
+	}
+	for i, rc := range admitted {
+		settle(replicas[i%3], rc, "0.25")
+	}
+	if got := sharedSpend(t, replicas[0]); got > 1 {
+		t.Errorf("spent $%v of $1", got)
+	}
+}
+
+func TestThreeReplicasPerModelOnlyBurst(t *testing.T) {
+	replicas := sharedReplicas(t, 3, &tenant.BudgetLevelConfig{PerModel: map[string]float64{"dear": 1}}, fixedEstimate(0.25))
+	if got := len(sharedBurst(t, replicas, 48, "dear")); got != 4 {
+		t.Fatalf("admitted %d of 48 under a $1 model limit, want 4", got)
+	}
+}
+
+// Before any call has settled, one call with no estimate runs at a time over
+// all replicas. A replica that has just started admits such calls once the
+// shared ledger has a cost, however little of the limit is spent, also while
+// another replica has calls in flight.
+func TestThreeReplicasUnestimatedCalls(t *testing.T) {
+	replicas := sharedReplicas(t, 3, &tenant.BudgetLevelConfig{Limit: 100}, stateEstimate(Unestimated))
+	admitted := sharedBurst(t, replicas, 30, "embed")
+	if len(admitted) != 1 {
+		t.Fatalf("admitted %d of 30 before any cost is known, want 1", len(admitted))
+	}
+	settle(replicas[0], admitted[0], "0.0001")
+
+	cold := sharedReplicas(t, 1, &tenant.BudgetLevelConfig{Limit: 100}, stateEstimate(Unestimated))[0]
+	cold.SetRedisBudget(replicas[0].redisBudget)
+	for range 3 {
+		admit(t, replicas[0], holdRulesRC("embed")) // stay in flight
+		settle(cold, admit(t, cold, holdRulesRC("embed")), "0.0001")
+	}
+}
+
+// The default rule on the shared ledger: a lone call larger than the limit
+// passes on one replica, and the next one waits on another.
+func TestLoneCallAcrossReplicas(t *testing.T) {
+	replicas := sharedReplicas(t, 2, &tenant.BudgetLevelConfig{Limit: 0.02}, fixedEstimate(1.28))
+	first := admit(t, replicas[0], holdRulesRC("m"))
+	wantRetry(t, refuse(t, replicas[1], holdRulesRC("m")))
+	settle(replicas[0], first, "0.01")
+	settle(replicas[1], admit(t, replicas[1], holdRulesRC("m")), "0.02")
+	if err := refuse(t, replicas[0], holdRulesRC("m")); err.Code != "org_budget_exceeded" {
+		t.Errorf("code = %s, want org_budget_exceeded", err.Code)
+	}
+}

@@ -2,13 +2,13 @@ package budget
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"sync"
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 const orgHoldTTL = 2 * time.Minute
@@ -23,6 +23,9 @@ type orgPendingHold struct {
 	amount     float64
 	limit      float64
 	modelLimit float64
+	// admitLone is the default rule on the shared ledger: with nothing else
+	// held, a call passes though its amount is more than what is left.
+	admitLone bool
 }
 
 type orgHeldLevel struct {
@@ -68,21 +71,6 @@ func (r *orgBudgetReservation) Release() {
 	})
 }
 
-func (p *Plugin) maxOrgHoldAmount(rc *models.RequestContext) float64 {
-	if v, ok := p.orgHolds.Load(rc); ok {
-		if res, ok := v.(*orgBudgetReservation); ok && res != nil {
-			var maxAmt float64
-			for _, h := range res.holds {
-				if h.amount > maxAmt {
-					maxAmt = h.amount
-				}
-			}
-			return maxAmt
-		}
-	}
-	return 0
-}
-
 func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
 	if v, ok := p.orgHolds.LoadAndDelete(rc); ok {
 		if res, ok := v.(*orgBudgetReservation); ok {
@@ -91,24 +79,30 @@ func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
 	}
 }
 
+// roll starts the counter's current period when a new one has begun. What is
+// held stays held: a call in flight settles into the period it ends in, and
+// its release takes back its own hold only. Caller must hold bc.mu.
+func (bc *orgBudgetCounter) roll(period string, now time.Time) {
+	start := budgetpkg.PeriodStart(period, now)
+	if !start.After(bc.periodStart) {
+		return
+	}
+	bc.totalSpend = 0
+	bc.modelSpend = make(map[string]float64)
+	bc.largestCall = 0
+	bc.periodStart = start
+}
+
 func (bc *orgBudgetCounter) currentHeld(period string, now time.Time) (float64, map[string]float64, float64) {
 	bc.mu.Lock()
 	defer bc.mu.Unlock()
 
-	start := budgetpkg.PeriodStart(period, now)
-	if start.After(bc.periodStart) {
-		bc.totalSpend = 0
-		bc.modelSpend = make(map[string]float64)
-		bc.heldSpend = 0
-		bc.modelHeld = make(map[string]float64)
-		bc.observedMax = 0
-		bc.periodStart = start
-	}
+	bc.roll(period, now)
 	mh := make(map[string]float64, len(bc.modelHeld))
 	for m, v := range bc.modelHeld {
 		mh[m] = v
 	}
-	return bc.heldSpend, mh, bc.observedMax
+	return bc.heldSpend, mh, bc.largestCall
 }
 
 func (p *PricingLookup) lookupModelPricing(model string) (modelPricing, bool) {
@@ -131,54 +125,82 @@ func (p *PricingLookup) lookupModelPricing(model string) (modelPricing, bool) {
 	return modelPricing{}, false
 }
 
-// concurrencyHoldEstimate returns the USD amount reserved while a request is
-// in flight against a hard org/key/team/user/tag budget level so concurrent
-// bursts cannot overshoot without bound.
-func (p *Plugin) concurrencyHoldEstimate(rc *models.RequestContext, observedMax, limit, explicitEstimate float64) float64 {
-	if explicitEstimate > 0 {
-		return explicitEstimate
+// holdAmount is what a call holds of a blocking limit while it is in flight.
+// A call with a price but no estimate is held at the largest call of the
+// period; before there is one, at the whole limit, so that such calls run one
+// at a time until the first has settled.
+func (p *Plugin) holdAmount(rc *models.RequestContext, e CallEstimate, largest, limit float64) float64 {
+	switch e.State {
+	case Estimated:
+		return e.USD
+	case Unpriced:
+		return unpricedCost(rc.Provider)
 	}
-	var est float64
-	if p.estimate != nil {
-		if usd, ok := p.estimate(rc); ok && usd > 0 {
-			est = usd
-		}
+	if amount := max(largest, p.tableEstimate(rc)); amount > 0 {
+		return amount
 	}
-	if est <= 0 && p.pricing != nil {
-		if mp, ok := p.pricing.lookupModelPricing(rc.SpendModel()); ok {
-			promptTok := 32
-			outputTok := 32
-			if rc.Request != nil {
-				var chars int
-				for _, m := range rc.Request.Messages {
-					chars += len(m.Content)
-				}
-				if chars/4 > promptTok {
-					promptTok = chars / 4
-				}
-				if rc.Request.MaxTokens != nil && *rc.Request.MaxTokens > 0 {
-					outputTok = *rc.Request.MaxTokens
-					if outputTok > 256 {
-						outputTok = 256
-					}
-				}
-			}
-			est = float64(promptTok)*mp.inputPerMTok/1_000_000 + float64(outputTok)*mp.outputPerMTok/1_000_000
-		}
-	}
-	if observedMax > est {
-		est = observedMax
-	}
-	if est <= 0 && limit > 0 {
-		// Unpriced model with no prior settled spend: hold the full limit for
-		// the first in-flight call so an unbounded burst cannot race past it
-		// before the first call settles and records its actual cost.
-		est = limit
-	}
-	if math.IsNaN(est) || math.IsInf(est, 0) || est < 0 {
+	return limit
+}
+
+// tableEstimate is a rough cost of a chat call at the budget's own prices, 0
+// for any other call and for a model the table does not price.
+func (p *Plugin) tableEstimate(rc *models.RequestContext) float64 {
+	mp, ok := p.pricing.lookupModelPricing(rc.SpendModel())
+	if !ok || !Estimable(rc) {
 		return 0
 	}
-	return est
+	promptTok, outputTok := 32, 32
+	var chars int
+	for _, m := range rc.Request.Messages {
+		chars += len(m.Content)
+	}
+	promptTok = max(promptTok, chars/4)
+	if rc.Request.MaxTokens != nil && *rc.Request.MaxTokens > 0 {
+		outputTok = min(*rc.Request.MaxTokens, 256)
+	}
+	return float64(promptTok)*mp.inputPerMTok/1_000_000 + float64(outputTok)*mp.outputPerMTok/1_000_000
+}
+
+// holdVerdict is a blocking limit's answer to a call.
+type holdVerdict int
+
+const (
+	holdFits holdVerdict = iota
+	// limitSpent: the recorded spend has reached the limit.
+	limitSpent
+	// overWorstCase: the call alone would pass the limit, under strict.
+	overWorstCase
+	// holdsFull: the calls in flight hold what the call needs.
+	holdsFull
+)
+
+// judgeHold decides whether a call of amount fits a blocking limit. By
+// default a call passes when nothing else is held, though amount is more than
+// what is left: one call may take the spend past the limit, a burst may not.
+// strict (budgets.admission_estimate) refuses that call too.
+func judgeHold(limit, spent, held, amount float64, strict bool) holdVerdict {
+	switch {
+	case spent >= limit:
+		return limitSpent
+	case strict && spent+amount > limit:
+		return overWorstCase
+	case held > 0 && amount > 0 && spent+held+amount > limit:
+		return holdsFull
+	}
+	return holdFits
+}
+
+// holdsFullRefusal is the 429 budget_throttled of a call that does not fit
+// next to the calls in flight. The budget is not spent, so it asks for a
+// retry: the calls in flight give back what they do not use.
+func holdsFullRefusal(rc *models.RequestContext, level, key, period string, limit float64, now time.Time) *models.APIError {
+	name := "org budget"
+	if level != "org" {
+		name = fmt.Sprintf("%s '%s' budget", level, key)
+	}
+	refusalPeriod := budgetpkg.RefusalPeriod(period)
+	return budgetThrottled(rc, budgetpkg.RefusalLevel(level, key), refusalPeriod, budgetpkg.PeriodStart(refusalPeriod, now), tenant.BudgetActionBlock,
+		fmt.Sprintf("%s: the requests in flight hold what is left of the $%s %s limit. Retry shortly.", name, usdAmount(limit), period), 1)
 }
 
 // placeOrgHolds commits local and optional cross-replica Redis holds for all
@@ -207,19 +229,16 @@ func (p *Plugin) placeOrgHolds(rc *models.RequestContext, pending []orgPendingHo
 		if durable != nil {
 			holdID = fmt.Sprintf("obh-%p-%d-%d", p, now.UnixNano(), p.orgHoldSeq.Add(1))
 			durableKey = redisKeyPart(h.key)
-			_, allowed, ok := durable.ReserveHold(h.orgID, h.level, durableKey, h.period, h.model, holdID, h.amount, h.limit, h.modelLimit, orgHoldTTL)
+			_, allowed, ok := durable.ReserveHold(h.orgID, h.level, durableKey, h.period, h.model, holdID, h.amount, h.limit, h.modelLimit, orgHoldTTL, h.admitLone)
 			if ok && !allowed {
 				rollback()
-				refusalLevel := budgetpkg.RefusalLevel(h.level, h.key)
-				period := budgetpkg.RefusalPeriod(h.period)
-				start := budgetpkg.PeriodStart(period, now)
-				rc.Metadata["org_budget_blocked"] = "true"
-				stampRefusal(rc, refusalLevel, period, start, "block")
-				msg := fmt.Sprintf("org budget exceeded: concurrent limit reached for $%s %s limit", usdAmount(h.limit), h.period)
-				if h.level != "org" {
-					msg = fmt.Sprintf("%s '%s' budget exceeded: concurrent limit reached for $%s %s limit", h.level, h.key, usdAmount(h.limit), h.period)
+				limit := h.limit
+				if limit <= 0 {
+					limit = h.modelLimit
 				}
-				return orgBudgetBlock(orgScope(h.level, h.key), msg, period, start, now)
+				// Another replica may have spent the limit since it was read
+				// here; the retry is then told so.
+				return holdsFullRefusal(rc, h.level, h.key, h.period, limit, now)
 			}
 			if !ok {
 				holdID = ""

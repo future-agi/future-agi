@@ -67,15 +67,17 @@ func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string
 	hc := p.getOrgHierarchy(orgID)
 	now := p.clock()
 	level := func(name, key string, lc *tenant.BudgetLevelConfig) *models.APIError {
-		if lc == nil || lc.Limit <= 0 {
+		if !enforcedLevel(lc) {
 			return nil
 		}
 		period := lc.Period
 		if period == "" {
 			period = defaultPeriod
 		}
-		if err := p.unseededBudget(orgLevelCheck{orgID: orgID, level: name, key: key, period: period, action: lc.LevelAction()}); err != nil {
-			return err
+		if lc.Limit > 0 {
+			if err := p.unseededBudget(orgLevelCheck{orgID: orgID, level: name, key: key, period: period, action: lc.LevelAction()}); err != nil {
+				return err
+			}
 		}
 		limit, ok := perModelLimit(lc.PerModel, model)
 		if !ok || limit <= 0 {

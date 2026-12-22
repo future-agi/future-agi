@@ -458,11 +458,7 @@ func seedCounter(bc *orgBudgetCounter, period string, now time.Time, totalSpend 
 	if bc.periodStart.After(start) {
 		return // a live request already advanced this counter past the snapshot
 	}
-	if bc.periodStart.Before(start) {
-		bc.periodStart = start
-		bc.totalSpend = 0
-		clear(bc.modelSpend)
-	}
+	bc.roll(period, now)
 	if bc.modelSpend == nil {
 		bc.modelSpend = make(map[string]float64)
 	}

@@ -721,6 +721,7 @@ func main() {
 			func(providerID, model, endpointID string) (models.PriceCard, bool) {
 				return h.Deps().Prices(providerID, model, endpointID)
 			},
+			costPlugin.AdmissionPrice,
 			func(providerID, model string) int {
 				db := h.ModelDB()
 				if db == nil {

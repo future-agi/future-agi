@@ -123,6 +123,10 @@ redis.call('HINCRBY', key, 'total', ARGV[1])
 if model_field ~= '' then
     redis.call('HINCRBY', key, model_field, ARGV[1])
 end
+-- The largest call of the period: what a call with no estimate is held at.
+if tonumber(ARGV[1]) > tonumber(redis.call('HGET', key, 'largest_call') or '0') then
+    redis.call('HSET', key, 'largest_call', ARGV[1])
+end
 if ttl > 0 then
     local current_ttl = redis.call('TTL', key)
     if current_ttl < 0 then
@@ -245,8 +249,15 @@ func (s *BudgetStore) RecordSpend(org, level, key, period, model string, cost fl
 // GetSpend retrieves the current spend from Redis.
 // Returns (totalSpend, perModelSpend, ok).
 func (s *BudgetStore) GetSpend(org, level, key, period string) (float64, map[string]float64, bool) {
+	total, perModel, _, ok := s.GetSpendAndLargest(org, level, key, period)
+	return total, perModel, ok
+}
+
+// GetSpendAndLargest is GetSpend with the largest single call recorded in the
+// period, 0 when none is, all from one read.
+func (s *BudgetStore) GetSpendAndLargest(org, level, key, period string) (total float64, perModel map[string]float64, largest float64, ok bool) {
 	if s.client == nil || !s.client.Available() {
-		return 0, nil, false
+		return 0, nil, 0, false
 	}
 
 	redisKey := s.budgetKey(org, level, key, period)
@@ -262,26 +273,27 @@ func (s *BudgetStore) GetSpend(org, level, key, period string) (float64, map[str
 	})
 
 	if err != nil {
-		return 0, nil, false
+		return 0, nil, 0, false
 	}
 
 	if len(fields) == 0 {
-		return 0, nil, true // key doesn't exist yet
+		return 0, nil, 0, true // key doesn't exist yet
 	}
 
-	var totalSpend float64
-	modelSpend := make(map[string]float64)
+	perModel = make(map[string]float64)
 
 	for field, value := range fields {
 		micros, _ := strconv.ParseInt(value, 10, 64)
 		if field == "total" {
-			totalSpend = microsToUSD(micros)
+			total = microsToUSD(micros)
+		} else if field == "largest_call" {
+			largest = microsToUSD(micros)
 		} else if strings.HasPrefix(field, "model:") {
-			modelSpend[field[6:]] = microsToUSD(micros)
+			perModel[field[6:]] = microsToUSD(micros)
 		}
 	}
 
-	return totalSpend, modelSpend, true
+	return total, perModel, largest, true
 }
 
 // SeedSpendAt pins the Redis key to the window checked by the caller, even
@@ -479,19 +491,28 @@ local model_limit = tonumber(ARGV[5])
 local expire_ms = tonumber(ARGV[6])
 local now_ms = tonumber(ARGV[7])
 local meta_ttl = tonumber(ARGV[8])
+local admit_lone = ARGV[9] == '1'
 if not amount or amount <= 0 then
     return -1
 end
 ` + budgetHoldSweepLua + `
 local spent = tonumber(redis.call('HGET', key, 'total') or '0')
 local held_total = tonumber(redis.call('HGET', held_key, 'total') or '0')
-if limit > 0 and (spent + held_total + amount) > limit then
+-- admit_lone: with nothing else held, a call passes while the limit is not
+-- spent, even when its amount is more than what is left.
+local function refused(cap, used, held)
+    if admit_lone then
+        return used >= cap or (held > 0 and used + held + amount > cap)
+    end
+    return used + held + amount > cap
+end
+if limit > 0 and refused(limit, spent, held_total) then
     return -1
 end
 if model_field ~= '' and model_limit > 0 then
     local model_spent = tonumber(redis.call('HGET', key, model_field) or '0')
     local model_held = tonumber(redis.call('HGET', held_key, model_field) or '0')
-    if (model_spent + model_held + amount) > model_limit then
+    if refused(model_limit, model_spent, model_held) then
         return -2
     end
 end
@@ -547,7 +568,9 @@ func (s *BudgetStore) holdKeys(org, level, key, period string) (budgetKey, holds
 
 // ReserveHold atomically checks recorded spend + active cross-replica holds +
 // amount against limit and modelLimit, and records a bounded-TTL hold in Redis.
-func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration) (float64, bool, bool) {
+// admitLone lets a call through while nothing else is held and the limit is
+// not spent, though amount is more than what is left.
+func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool) (float64, bool, bool) {
 	if s.client == nil || !s.client.Available() || holdID == "" || amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) || limit < 0 || modelLimit < 0 || math.IsNaN(limit) || math.IsNaN(modelLimit) {
 		return -1, false, false
 	}
@@ -573,7 +596,7 @@ func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string,
 		result, err = reserveBudgetHoldScript.Run(ctx, rdb,
 			[]string{bKey, holdsKey, holdExpKey, heldKey},
 			holdID, models.SpendMicros(amount), usdToMicros(limit), modelField, usdToMicros(modelLimit),
-			now.Add(ttl).UnixMilli(), now.UnixMilli(), metaTTL,
+			now.Add(ttl).UnixMilli(), now.UnixMilli(), metaTTL, admitLone,
 		).Int64()
 		return err
 	})
@@ -606,7 +629,7 @@ func (s *BudgetStore) ReleaseHold(org, level, key, period, model, holdID string)
 		).Err()
 	})
 	if err != nil {
-		slog.Debug("redis budget release-hold failed", "org", org, "level", level, "error", err)
+		slog.Warn("redis budget release-hold failed; the hold counts until it expires", "org", org, "level", level, "error", err)
 		return false
 	}
 	return true

@@ -34,6 +34,12 @@ type RedisBudgetBackend interface {
 	Available() bool
 }
 
+// largestCallReader is a RedisBudgetBackend that also keeps the largest
+// single call of the period, read with the spend.
+type largestCallReader interface {
+	GetSpendAndLargest(org, level, key, period string) (total float64, perModel map[string]float64, largest float64, ok bool)
+}
+
 // Plugin enforces hierarchical spend budgets as a pipeline plugin.
 // Priority 90: runs after auth (100) and RBAC (95).
 type Plugin struct {
@@ -51,9 +57,8 @@ type Plugin struct {
 	orgCounters  sync.Map           // orgID -> *orgHierarchyCounters
 	now          func() time.Time   // the clock; time.Now outside tests
 
-	// estimate is the worst-case cost of a call (SetAdmissionEstimator), read
-	// only for orgs with budgets.admission_estimate on.
-	estimate func(rc *models.RequestContext) (float64, bool)
+	// estimate is the worst-case cost of a call (SetAdmissionEstimator).
+	estimate func(rc *models.RequestContext) CallEstimate
 
 	unpricedWarned      sync.Map     // model -> struct{}: models already warned about
 	unpricedWarnedCount atomic.Int32 // size of unpricedWarned, for the cap
@@ -272,7 +277,7 @@ type orgBudgetCounter struct {
 	modelSpend  map[string]float64
 	heldSpend   float64
 	modelHeld   map[string]float64
-	observedMax float64
+	largestCall float64 // the largest cost recorded this period
 	periodStart time.Time
 
 	// The level's throttle (K9): the wall-clock minute and the requests
@@ -365,8 +370,8 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 
 		var est float64
 		if p.estimate != nil {
-			if usd, ok := p.estimate(rc); ok && usd > 0 {
-				est = usd
+			if e := p.estimate(rc); e.State == Estimated && e.USD > 0 {
+				est = e.USD
 			}
 		}
 
@@ -477,10 +482,27 @@ type orgLevelCheck struct {
 	perModel                  map[string]float64
 
 	// admit is budgets.admission_estimate: the level reads the ledger fail
-	// closed and a block level counts estimate, the call's worst-case cost
-	// in USD, against what is left.
+	// closed and a block level counts an estimated worst case against what
+	// is left.
 	admit    bool
-	estimate float64
+	estimate CallEstimate
+}
+
+// enforcedLevel reports whether lc has a limit to hold calls to: its own, or
+// one for a model.
+func enforcedLevel(lc *tenant.BudgetLevelConfig) bool {
+	if lc == nil {
+		return false
+	}
+	if lc.Limit > 0 {
+		return true
+	}
+	for _, limit := range lc.PerModel {
+		if limit > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // checkOrgHierarchicalBudgets checks all per-org budget levels and returns an error if blocked.
@@ -495,10 +517,9 @@ func (p *Plugin) checkOrgHierarchicalBudgets(budgets *tenant.BudgetsConfig, orgI
 	}
 	warnThreshold := budgets.WarnFraction()
 
-	var estimate float64
+	estimate := p.callEstimate(rc)
 	if budgets.AdmissionEstimate {
-		var err *models.APIError
-		if estimate, err = p.estimateFor(rc); err != nil {
+		if err := requireEstimate(rc, estimate); err != nil {
 			return err
 		}
 	}
@@ -522,7 +543,7 @@ func (p *Plugin) checkOrgHierarchicalBudgets(budgets *tenant.BudgetsConfig, orgI
 	}
 
 	level := func(name, key string, lc *tenant.BudgetLevelConfig) *models.APIError {
-		if lc == nil || lc.Limit <= 0 {
+		if !enforcedLevel(lc) {
 			return nil
 		}
 		period := lc.Period
@@ -595,19 +616,36 @@ func (p *Plugin) checkOrgHierarchicalBudgets(budgets *tenant.BudgetsConfig, orgI
 // past the limit a block level refuses now, a throttle level is listed for a
 // throttle slot, a warn level only warns.
 func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext, lowestRemaining *float64, throttled *[]levelThrottle, pendingHolds *[]orgPendingHold, now time.Time, c orgLevelCheck) *models.APIError {
-	if err := p.unseededBudget(c); err != nil {
-		return err
+	// The seed reads no per-model spend for these levels.
+	if c.limit > 0 {
+		if err := p.unseededBudget(c); err != nil {
+			return err
+		}
 	}
 	bc := hc.getOrCreateCounter(c.level, c.key)
-	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(bc, c.orgID, c.level, c.key, c.period, now)
+	spend, modelSpend, sharedLargest, ledgerOK := p.getCounterSpendLedger(bc, c.orgID, c.level, c.key, c.period, now)
 	if c.admit && !ledgerOK && c.action == tenant.BudgetActionBlock {
 		return ledgerUnreadableRefusal(c.level, c.key)
 	}
-	held, modelHeld, observedMax := bc.currentHeld(c.period, now)
-	effectiveSpend := spend + held
+	held, modelHeld, largest := bc.currentHeld(c.period, now)
+
+	// The booked model's own limit is what a level with no total limit holds.
+	bookedModel, bookedLimit := "", 0.0
+	if rc.Model != "" && c.perModel != nil {
+		bookedModel = budgetpkg.BookingModel(c.perModel, rc.Model, rc.RoutedModel)
+		if limit, ok := perModelLimit(c.perModel, bookedModel); ok && limit > 0 {
+			bookedLimit = limit
+		}
+	}
+	blocks := c.action == tenant.BudgetActionBlock
+	strict := c.admit && c.estimate.State == Estimated
 	holdAmt := 0.0
-	if c.action == tenant.BudgetActionBlock {
-		holdAmt = p.concurrencyHoldEstimate(rc, observedMax, c.limit, c.estimate)
+	if blocks {
+		guard := c.limit
+		if guard <= 0 {
+			guard = bookedLimit
+		}
+		holdAmt = p.holdAmount(rc, c.estimate, max(largest, sharedLargest), guard)
 	}
 	refusalLevel := budgetpkg.RefusalLevel(c.level, c.key)
 	period := budgetpkg.RefusalPeriod(c.period)
@@ -641,38 +679,36 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		return nil
 	}
 
-	note(c.limit - effectiveSpend)
-	if c.level == "org" {
-		rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", math.Max(c.limit-effectiveSpend, 0))
-	}
-	if effectiveSpend >= c.limit*c.warn {
-		rc.Metadata["org_budget_warning"] = "true"
-	}
-	if effectiveSpend >= c.limit {
-		msg := fmt.Sprintf("org budget exceeded: spent $%s of $%s %s limit", usdAmount(effectiveSpend), usdAmount(c.limit), c.period)
-		if c.level != "org" {
-			msg = fmt.Sprintf("%s '%s' budget exceeded: spent $%s of $%s %s limit", c.level, c.key, usdAmount(effectiveSpend), usdAmount(c.limit), c.period)
+	if c.limit > 0 {
+		note(c.limit - spend)
+		if c.level == "org" {
+			rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", math.Max(c.limit-spend, 0))
 		}
-		if err := past(msg); err != nil {
-			return err
+		if spend >= c.limit*c.warn {
+			rc.Metadata["org_budget_warning"] = "true"
 		}
-	} else if c.action == tenant.BudgetActionBlock && c.estimate > 0 && effectiveSpend+c.estimate > c.limit {
-		if err := past(worstCaseMessage(c.level, c.key, c.estimate, c.limit-effectiveSpend)); err != nil {
-			return err
-		}
-	} else if c.action == tenant.BudgetActionBlock && held > 0 && holdAmt > 0 && effectiveSpend+holdAmt > c.limit {
-		if err := past(worstCaseMessage(c.level, c.key, holdAmt, c.limit-effectiveSpend)); err != nil {
-			return err
+		switch judgeHold(c.limit, spend, held, holdAmt, strict) {
+		case limitSpent:
+			msg := fmt.Sprintf("org budget exceeded: spent $%s of $%s %s limit", usdAmount(spend), usdAmount(c.limit), c.period)
+			if c.level != "org" {
+				msg = fmt.Sprintf("%s '%s' budget exceeded: spent $%s of $%s %s limit", c.level, c.key, usdAmount(spend), usdAmount(c.limit), c.period)
+			}
+			if err := past(msg); err != nil {
+				return err
+			}
+		case overWorstCase:
+			if err := past(worstCaseMessage(c.level, c.key, holdAmt, c.limit-spend)); err != nil {
+				return err
+			}
+		case holdsFull:
+			return holdsFullRefusal(rc, c.level, c.key, c.period, c.limit, now)
 		}
 	}
 
 	// Check per-model limits: the model named and, through an alias, the
 	// model it is routed to (OME-1005), whose limit its spend is booked
 	// against (SpendModel). Both must pass.
-	var matchedModelLimit float64
-	bookedModel := ""
 	if rc.Model != "" && c.perModel != nil {
-		bookedModel = budgetpkg.BookingModel(c.perModel, rc.Model, rc.RoutedModel)
 		seenCanonical := make(map[string]bool, 2)
 		for _, model := range rc.PolicyModels() {
 			cm := budgetpkg.CanonicalModel(model)
@@ -684,48 +720,34 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			if !ok || modelLimit <= 0 {
 				continue
 			}
-			if cm == bookedModel {
-				matchedModelLimit = modelLimit
-			}
 			ms := modelSpend[cm]
-			mh := modelHeld[cm]
-			effMS := ms + mh
-			note(modelLimit - effMS)
-			if effMS >= modelLimit*c.warn {
+			note(modelLimit - ms)
+			if ms >= modelLimit*c.warn {
 				rc.Metadata["org_budget_warning"] = "true"
 			}
-			if effMS >= modelLimit {
-				// A refusal on the routed model names the requested one, as
-				// routed, never the routed target (OME-1057).
-				named := "model '" + rc.Model + "'"
-				if model != rc.Model {
-					named += " as routed"
-				}
-				msg := fmt.Sprintf("%s '%s' per-model budget exceeded: %s spent $%s of $%s %s limit", c.level, c.key, named, usdAmount(effMS), usdAmount(modelLimit), c.period)
+			// A refusal on the routed model names the requested one, as
+			// routed, never the routed target (OME-1057).
+			named := "model '" + rc.Model + "'"
+			if model != rc.Model {
+				named += " as routed"
+			}
+			switch judgeHold(modelLimit, ms, modelHeld[cm], holdAmt, strict) {
+			case limitSpent:
+				msg := fmt.Sprintf("%s '%s' per-model budget exceeded: %s spent $%s of $%s %s limit", c.level, c.key, named, usdAmount(ms), usdAmount(modelLimit), c.period)
 				if err := past(msg); err != nil {
 					return err
 				}
-			} else if c.action == tenant.BudgetActionBlock && c.estimate > 0 && effMS+c.estimate > modelLimit {
-				named := "model '" + rc.Model + "'"
-				if model != rc.Model {
-					named += " as routed"
-				}
-				if err := past(worstCaseMessage(c.level, c.key, c.estimate, modelLimit-effMS) + " (" + named + " per-model budget)"); err != nil {
+			case overWorstCase:
+				if err := past(worstCaseMessage(c.level, c.key, holdAmt, modelLimit-ms) + " (" + named + " per-model budget)"); err != nil {
 					return err
 				}
-			} else if c.action == tenant.BudgetActionBlock && mh > 0 && holdAmt > 0 && effMS+holdAmt > modelLimit {
-				named := "model '" + rc.Model + "'"
-				if model != rc.Model {
-					named += " as routed"
-				}
-				if err := past(worstCaseMessage(c.level, c.key, holdAmt, modelLimit-effMS) + " (" + named + " per-model budget)"); err != nil {
-					return err
-				}
+			case holdsFull:
+				return holdsFullRefusal(rc, c.level, c.key, c.period, modelLimit, now)
 			}
 		}
 	}
 
-	if c.action == tenant.BudgetActionBlock && holdAmt > 0 {
+	if blocks && holdAmt > 0 {
 		*pendingHolds = append(*pendingHolds, orgPendingHold{
 			counter:    bc,
 			orgID:      c.orgID,
@@ -734,8 +756,9 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			period:     c.period,
 			model:      bookedModel,
 			amount:     holdAmt,
-			limit:      c.limit,
-			modelLimit: matchedModelLimit,
+			limit:      max(c.limit, 0),
+			modelLimit: bookedLimit,
+			admitLone:  !strict,
 		})
 	}
 
@@ -777,6 +800,20 @@ func mergeChecks(a, b budgetpkg.CheckResult) budgetpkg.CheckResult {
 	return out
 }
 
+// budgetThrottled is the 429 a call can retry past: the budget refuses it now
+// and is not exhausted. action is the level's own.
+func budgetThrottled(rc *models.RequestContext, level, period string, start time.Time, action, message string, retryAfterSec int) *models.APIError {
+	rc.Metadata["org_budget_throttled"] = "true"
+	stampRefusal(rc, level, period, start, action)
+	return &models.APIError{
+		Status:        http.StatusTooManyRequests,
+		Type:          models.ErrTypeRateLimit,
+		Code:          "budget_throttled",
+		Message:       message,
+		RetryAfterSec: retryAfterSec,
+	}
+}
+
 // takeThrottleSlots admits the request through every throttle level it is
 // past (contract K9): each admits rpm requests per wall-clock minute. When
 // one has no slot left the request gets 429 budget_throttled with Retry-After
@@ -796,15 +833,7 @@ func (p *Plugin) takeThrottleSlots(hc *orgHierarchyCounters, rc *models.RequestC
 			if retry < 1 {
 				retry = 1
 			}
-			rc.Metadata["org_budget_throttled"] = "true"
-			stampRefusal(rc, t.level, t.period, t.start, tenant.BudgetActionThrottle)
-			return &models.APIError{
-				Status:        http.StatusTooManyRequests,
-				Type:          models.ErrTypeRateLimit,
-				Code:          "budget_throttled",
-				Message:       t.message,
-				RetryAfterSec: retry,
-			}
+			return budgetThrottled(rc, t.level, t.period, t.start, tenant.BudgetActionThrottle, t.message, retry)
 		}
 	}
 	for _, t := range throttled {
@@ -821,13 +850,7 @@ func (p *Plugin) getCounterSpend(bc *orgBudgetCounter, period string, now time.T
 	bc.mu.Lock()
 	defer bc.mu.Unlock()
 
-	start := budgetpkg.PeriodStart(period, now)
-	if start.After(bc.periodStart) {
-		bc.totalSpend = 0
-		bc.modelSpend = make(map[string]float64)
-		bc.periodStart = start
-	}
-
+	bc.roll(period, now)
 	ms := make(map[string]float64, len(bc.modelSpend))
 	for m, s := range bc.modelSpend {
 		ms[m] = s
@@ -845,7 +868,6 @@ func (p *Plugin) releaseTrackerHolds(rc *models.RequestContext) {
 
 // ProcessResponse records actual spend against all applicable budgets.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	heldOrgUSD := p.maxOrgHoldAmount(rc)
 	defer p.releaseTrackerHolds(rc)
 	defer p.releaseOrgHolds(rc)
 	p.finishCaps(rc) // no cap state for a platform-funded call: it returns at once
@@ -858,21 +880,10 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	if rc.Metadata[models.MetadataVideoSettlement] == models.VideoSettlementDirect {
 		return pipeline.ResultContinue()
 	}
-	cost := p.calculateCost(rc)
-	if cost == 0 && !rc.Flags.CacheHit && isUnpricedBillableUsage(rc) {
-		// OME-1479: never silently let unpriced BYOK calls bypass hard budgets at $0.
-		if rc.Metadata == nil {
-			rc.Metadata = map[string]string{}
-		}
-		rc.Metadata["budget_unpriced_warning"] = "true"
-		if heldOrgUSD > 0 {
-			cost = heldOrgUSD
-			slog.Warn("budget: unpriced call debited pre-call reservation against blocking budget",
-				"model", rc.SpendModel(),
-				"org_id", rc.Metadata[tenant.MetadataKeyOrgID],
-				"reserved_usd", heldOrgUSD,
-			)
-		}
+	cost, priced := p.calculateCost(rc)
+	if !priced {
+		cost = unpricedCost(rc.Provider)
+		p.warnUnpriced(rc)
 	}
 
 	// Global budget tracking.
@@ -916,19 +927,6 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	return pipeline.ResultContinue()
-}
-
-// isUnpricedBillableUsage reports whether rc completed a non-cached billable
-// model response whose cost could not be priced (cost_source == "unpriced").
-func isUnpricedBillableUsage(rc *models.RequestContext) bool {
-	if rc == nil || rc.Response == nil || rc.Response.Usage == nil {
-		return false
-	}
-	if rc.Response.Usage.PromptTokens+rc.Response.Usage.CompletionTokens <= 0 {
-		return false
-	}
-	return rc.Metadata["cost_source"] == string(models.CostSourceUnpriced) ||
-		rc.Billing.CostSource == models.CostSourceUnpriced
 }
 
 // orgBudgetPeriod is the period the org level counts over: the org's
@@ -1025,18 +1023,11 @@ func (p *Plugin) recordToCounter(bc *orgBudgetCounter, model string, cost float6
 	bc.mu.Lock()
 	defer bc.mu.Unlock()
 
-	start := budgetpkg.PeriodStart(period, now)
-	if start.After(bc.periodStart) {
-		bc.totalSpend = 0
-		bc.modelSpend = make(map[string]float64)
-		bc.periodStart = start
-	}
+	bc.roll(period, now)
 	// Recorded as the shared ledger records it, so the ledgers agree.
 	cost = models.SpendUSD(cost)
 	bc.totalSpend += cost
-	if cost > bc.observedMax {
-		bc.observedMax = cost
-	}
+	bc.largestCall = max(bc.largestCall, cost)
 	if model != "" {
 		bc.modelSpend[model] += cost
 	}
@@ -1062,18 +1053,27 @@ func (p *Plugin) recordToCounterWithRedis(bc *orgBudgetCounter, orgID, level, ke
 // calls on a stale ledger. Other replicas' spend is only in Redis, so Redis
 // wins whenever it holds more.
 func (p *Plugin) getCounterSpendWithRedis(bc *orgBudgetCounter, orgID, level, key, period string, now time.Time) (float64, map[string]float64) {
-	total, perModel, _ := p.getCounterSpendLedger(bc, orgID, level, key, period, now)
+	total, perModel, _, _ := p.getCounterSpendLedger(bc, orgID, level, key, period, now)
 	return total, perModel
 }
 
-// getCounterSpendLedger is getCounterSpendWithRedis with whether the shared
-// ledger answered: false when Redis is attached but down or unreadable, so
-// the spend is the local counter alone. True without Redis, which is
-// local-only by design.
-func (p *Plugin) getCounterSpendLedger(bc *orgBudgetCounter, orgID, level, key, period string, now time.Time) (float64, map[string]float64, bool) {
+// getCounterSpendLedger is getCounterSpendWithRedis with the largest call the
+// shared ledger holds for the period and whether the ledger answered: false
+// when Redis is attached but down or unreadable, so the spend is the local
+// counter alone. True without Redis, which is local-only by design.
+func (p *Plugin) getCounterSpendLedger(bc *orgBudgetCounter, orgID, level, key, period string, now time.Time) (float64, map[string]float64, float64, bool) {
 	local, localModels := p.getCounterSpend(bc, period, now)
 	if p.redisBudget != nil && p.redisBudget.Available() {
-		total, modelSpend, ok := p.redisBudget.GetSpend(orgID, level, redisKeyPart(key), period)
+		var (
+			total, largest float64
+			modelSpend     map[string]float64
+			ok             bool
+		)
+		if r, keepsLargest := p.redisBudget.(largestCallReader); keepsLargest {
+			total, modelSpend, largest, ok = r.GetSpendAndLargest(orgID, level, redisKeyPart(key), period)
+		} else {
+			total, modelSpend, ok = p.redisBudget.GetSpend(orgID, level, redisKeyPart(key), period)
+		}
 		if ok {
 			if local > total {
 				total = local
@@ -1087,10 +1087,10 @@ func (p *Plugin) getCounterSpendLedger(bc *orgBudgetCounter, orgID, level, key, 
 					merged[m] = s
 				}
 			}
-			return total, merged, true
+			return total, merged, largest, true
 		}
 	}
-	return local, localModels, p.redisBudget == nil
+	return local, localModels, 0, p.redisBudget == nil
 }
 
 // InvalidateOrg is called on every change to an org's config (main.go's
@@ -1110,21 +1110,24 @@ func (p *Plugin) getOrgHierarchy(orgID string) *orgHierarchyCounters {
 	return actual.(*orgHierarchyCounters)
 }
 
-func (p *Plugin) calculateCost(rc *models.RequestContext) float64 {
+// calculateCost is the cost of a served call. priced is false when the call
+// was billable and no price resolves for it: not in the cost plugin, whose
+// price is read first, and not in the budget's own table.
+func (p *Plugin) calculateCost(rc *models.RequestContext) (cost float64, priced bool) {
 	// A legacy prepaid key's request the cache answered made no upstream
 	// call, and credits never debits the key for it (credits chargeKey), so
 	// the budget records the nothing the key was debited, not the cached
 	// usage priced by the cost plugin (a semantic hit) or from its own table
 	// (an exact hit). The key is told apart as credits managedKey does.
 	if rc.Flags.CacheHit && rc.Metadata["key_type"] == "managed" && rc.Metadata["auth_key_id"] != "" {
-		return 0
+		return 0, true
 	}
 
 	// Try reading from metadata first (if cost plugin already ran).
 	costStr, hasCost := rc.Metadata["cost"]
 	if costStr != "" {
 		if cost, err := strconv.ParseFloat(costStr, 64); err == nil {
-			return cost
+			return cost, true
 		}
 	}
 
@@ -1134,12 +1137,14 @@ func (p *Plugin) calculateCost(rc *models.RequestContext) float64 {
 	// the budget records the nothing credits charged, never the cached usage
 	// priced from its own table.
 	if rc.Flags.CacheHit && rc.Metadata["billing_mode"] == models.BillingModeManaged {
-		return 0
+		return 0, true
 	}
 
 	// Calculate independently from usage data.
 	if rc.Response == nil || rc.Response.Usage == nil {
-		return 0
+		// Only a chat answer carries its usage here; for any other call the
+		// cost plugin says whether it had a price.
+		return 0, rc.Response != nil || rc.Flags.CacheHit || rc.Metadata["cost_source"] != string(models.CostSourceUnpriced)
 	}
 
 	model := rc.ResolvedModel
@@ -1147,39 +1152,44 @@ func (p *Plugin) calculateCost(rc *models.RequestContext) float64 {
 		model = rc.Model
 	}
 
-	knownFree := isFreeCatalogueTokenRequest(rc, hasCost)
+	// A price of 0 leaves no cost behind; it is a price all the same.
+	priced = isFreeCatalogueTokenRequest(rc, hasCost) || rc.Flags.CacheHit ||
+		rc.Response.Usage.PromptTokens+rc.Response.Usage.CompletionTokens <= 0
 	if p.pricing == nil {
-		if !knownFree {
+		if !priced {
 			slog.Warn("budget: no pricing table available")
 		}
-		return 0
+		return 0, priced
 	}
 
-	cost, ok := p.pricing.calculateCost(model, rc.Response.Usage.PromptTokens, rc.Response.Usage.CompletionTokens)
+	tableCost, ok := p.pricing.calculateCost(model, rc.Response.Usage.PromptTokens, rc.Response.Usage.CompletionTokens)
 	if !ok {
 		// Try the other model name.
 		if model == rc.ResolvedModel && rc.Model != "" {
-			cost, ok = p.pricing.calculateCost(rc.Model, rc.Response.Usage.PromptTokens, rc.Response.Usage.CompletionTokens)
+			tableCost, ok = p.pricing.calculateCost(rc.Model, rc.Response.Usage.PromptTokens, rc.Response.Usage.CompletionTokens)
 		}
 	}
-	if !ok {
-		if !knownFree && rc.Response.Usage.PromptTokens+rc.Response.Usage.CompletionTokens > 0 {
-			p.warnUnpriced(rc, model)
-		}
-		return 0
-	}
-	return cost
+	return tableCost, ok || priced
 }
 
-// isFreeCatalogueTokenRequest reports whether rc was priced as a stated-free
-// token model from the catalogue (cost absent, cost_source == "catalogue").
+// isFreeCatalogueTokenRequest reports whether rc was priced at 0 (cost absent):
+// a stated-free token model of the catalogue, or the org's own price.
 func isFreeCatalogueTokenRequest(rc *models.RequestContext, hasCost bool) bool {
 	switch rc.EndpointType {
 	case "", "chat", "completion", "completions", "responses", "embedding":
-		return !hasCost && rc.Metadata["cost_source"] == "catalogue"
+		return !hasCost && (rc.Metadata["cost_source"] == "catalogue" || rc.Metadata["cost_source"] == string(models.CostSourceOrgCustom))
 	default:
 		return false
 	}
+}
+
+// orgBudgetsOn reports whether rc's org has budgets switched on.
+func (p *Plugin) orgBudgetsOn(rc *models.RequestContext) bool {
+	if p.tenantStore == nil {
+		return false
+	}
+	orgCfg := p.tenantStore.Get(rc.Metadata[tenant.MetadataKeyOrgID])
+	return orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled
 }
 
 // perModelLimit returns the configured per-model limit matching canonical model
@@ -1204,22 +1214,26 @@ func (p *Plugin) UnpricedAlertCount() int64 {
 	return p.unpricedAlertCount.Load()
 }
 
-// warnUnpriced records an unpriced-model budget alert counter on every hit
-// and logs once per model that spend for the model cannot be metered.
-// Returning a silent zero here is what let budgets pass unpriced traffic
-// without any sign that they were not counting it. Budgets price from their
-// own table, not the model database the cost plugin reads, so the hint names
-// both keys: setting only one leaves the other gap open.
-func (p *Plugin) warnUnpriced(rc *models.RequestContext, model string) {
-	if !p.enabled {
+// warnUnpriced marks a call that no budget counts because it has no price, and
+// logs once per model how to price it, when a budget applies: the gateway's
+// own or the org's. Budgets price from their own table, not the model
+// database the cost plugin reads, so the hint names both keys: setting only
+// one leaves the other gap open. A call that is not chat is marked only: the
+// cost plugin logs its missing price.
+func (p *Plugin) warnUnpriced(rc *models.RequestContext) {
+	if !p.enabled && !p.orgBudgetsOn(rc) {
 		return
 	}
-	if rc != nil {
-		if rc.Metadata == nil {
-			rc.Metadata = make(map[string]string)
-		}
-		rc.Metadata["budget_unpriced_warning"] = "true"
-		rc.Metadata["org_budget_warning"] = "true"
+	if rc.Metadata == nil {
+		rc.Metadata = make(map[string]string)
+	}
+	rc.Metadata["budget_unpriced_warning"] = "true"
+	if rc.Response == nil {
+		return
+	}
+	model := rc.ResolvedModel
+	if model == "" {
+		model = rc.Model
 	}
 	p.unpricedAlertCount.Add(1)
 	if p.unpricedWarnedCount.Load() >= maxUnpricedWarnings {
