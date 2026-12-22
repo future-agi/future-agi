@@ -426,6 +426,16 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
             )
 
         parameters = _operation_parameters(path_item, operation, contract)
+        if "query_fields" in entry:
+            fields = entry["query_fields"]
+            query = {p["name"] for p in parameters if p["in"] == "query"}
+            if not isinstance(fields, list) or not set(fields) <= query:
+                raise ToolGenerationError(f"Invalid query_fields for {name}")
+            parameters = [
+                p
+                for p in parameters
+                if p["in"] != "query" or p["name"] in fields or p.get("required")
+            ]
         if entry.get("idempotency_header"):
             # A documented HTTP header uses the catalog's stable SDK argument.
             parameters = [
@@ -478,8 +488,8 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
         if entry.get("idempotency_header"):
             if (
                 entry["idempotency_header"] is not True
-                or "idempotency_key" in input_schema["properties"]
-            ):
+                and entry["idempotency_header"] != "uuid"
+            ) or "idempotency_key" in input_schema["properties"]:
                 raise ToolGenerationError(f"Invalid idempotency_header for {name}")
             input_schema["properties"]["idempotency_key"] = {
                 "type": "string",
@@ -487,6 +497,12 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
                 "maxLength": 255,
                 "description": "Any unique value; reuse it to repeat this call safely.",
             }
+            if entry["idempotency_header"] == "uuid":
+                input_schema["properties"]["idempotency_key"] = {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Use a new UUID. Reuse it only for an identical retry.",
+                }
             input_schema.setdefault("required", []).append("idempotency_key")
             headers["idempotency_key"] = "Idempotency-Key"
         annotations = _annotations(method, access)
