@@ -56,6 +56,9 @@ from simulate.services.env_hub import (
 )
 from simulate.services.env_hub.certification import (
     ENV_HUB_JOB_SCHEMA,
+    CertificationOutcome,
+    CertifierExitCode,
+    complete_env_hub_job,
     env_hub_job_of,
 )
 from simulate.services.env_hub.packages import (
@@ -67,6 +70,13 @@ from simulate.services.env_hub.packages import (
     validate_package,
 )
 from simulate.services.harness_versioning import archives
+from simulate.services.hosted_harness import record_cleanup, register_attempt
+from simulate.tests.test_env_hub_certification_launch import (
+    SANDBOX_TEMPLATE_BUILD_ID,
+    SANDBOX_TEMPLATE_NAME,
+    _certificate_document,
+    _write_certified_output,
+)
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -2228,13 +2238,19 @@ def test_submission_rollback_on_archive_upload_failure_skips_certification_dispa
 @override_settings(
     ENV_HUB_PRIVATE_PUBLISH=True,
     HARNESS_PUBLIC_BASE_URL="https://platform.test.futureagi.com",
+    ALK_E2B_TEMPLATE_REFERENCE=SANDBOX_TEMPLATE_NAME,
+    ALK_E2B_TEMPLATE_BUILD_ID=SANDBOX_TEMPLATE_BUILD_ID,
 )
 def test_submission_under_publisher_contention_returns_202_and_stays_pending(
     org_and_workspace: tuple[Organization, Workspace],
     mock_release_storage: dict[str, bytes],
     dispatch_spy: list[tuple[str, str]],
     django_capture_on_commit_callbacks,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
+    monkeypatch.setattr(harness_releases, "_upload", mock_release_storage.__setitem__)
+    monkeypatch.setattr(harness_releases, "_download", mock_release_storage.__getitem__)
     organization, workspace = org_and_workspace
     _create_org_publisher(organization, handle="acme")
     client = _admin_client(organization, workspace)
@@ -2269,6 +2285,166 @@ def test_submission_under_publisher_contention_returns_202_and_stays_pending(
     assert second_version.certification_job_id is None
     assert HostedHarnessJob.no_workspace_objects.count() == 1
     assert len(dispatch_spy) == 1
+
+    first_job = HostedHarnessJob.no_workspace_objects.get(
+        id=first_version.certification_job_id
+    )
+    output_dir = tmp_path / "certified-first"
+    _write_certified_output(output_dir, first_version)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        settled = complete_env_hub_job(
+            first_job, output_dir, exit_code=CertifierExitCode.CERTIFIED
+        )
+    assert settled.state == HostedHarnessJob.State.COMPLETED
+
+    first_version.refresh_from_db()
+    second_version.refresh_from_db()
+    assert first_version.certification_status == EnvHubCertification.CERTIFIED.value
+    assert second_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert second_version.certification_job_id is not None
+    assert second_version.certification_job_id != first_job.id
+    assert HostedHarnessJob.no_workspace_objects.count() == 2
+    assert dispatch_spy == [
+        (str(first_job.id), "https://platform.test.futureagi.com"),
+        (
+            str(second_version.certification_job_id),
+            "https://platform.test.futureagi.com",
+        ),
+    ]
+
+
+@pytest.mark.django_db
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL="https://platform.test.futureagi.com",
+)
+def test_submission_under_publisher_contention_dispatches_on_reject_and_failure(
+    org_and_workspace: tuple[Organization, Workspace],
+    mock_release_storage: dict[str, bytes],
+    dispatch_spy: list[tuple[str, str]],
+    django_capture_on_commit_callbacks,
+    tmp_path: Path,
+) -> None:
+    organization, workspace = org_and_workspace
+    _create_org_publisher(organization, handle="acme")
+    client = _admin_client(organization, workspace)
+    first_archive = _pack_with_lock(_python_wheel_files(version="1.0.0"))
+    second_archive = _pack_with_lock(_python_wheel_files(version="1.1.0"))
+    third_archive = _pack_with_lock(_python_wheel_files(version="1.2.0"))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        first_response = client.post(
+            SUBMISSIONS_URL,
+            {"file": _upload_file(first_archive)},
+            format="multipart",
+        )
+    assert first_response.status_code == 202, first_response.json()
+    first_version = EnvHubVersion.no_workspace_objects.get(
+        id=first_response.json()["id"]
+    )
+    assert first_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert first_version.certification_job_id is not None
+
+    with django_capture_on_commit_callbacks(execute=True):
+        second_response = client.post(
+            SUBMISSIONS_URL,
+            {"file": _upload_file(second_archive)},
+            format="multipart",
+        )
+    assert second_response.status_code == 202, second_response.json()
+    second_version = EnvHubVersion.no_workspace_objects.get(
+        id=second_response.json()["id"]
+    )
+    assert second_version.certification_status == EnvHubCertification.PENDING.value
+    assert second_version.certification_job_id is None
+
+    with django_capture_on_commit_callbacks(execute=True):
+        third_response = client.post(
+            SUBMISSIONS_URL,
+            {"file": _upload_file(third_archive)},
+            format="multipart",
+        )
+    assert third_response.status_code == 202, third_response.json()
+    third_version = EnvHubVersion.no_workspace_objects.get(
+        id=third_response.json()["id"]
+    )
+    assert third_version.certification_status == EnvHubCertification.PENDING.value
+    assert third_version.certification_job_id is None
+
+    first_job = HostedHarnessJob.no_workspace_objects.get(
+        id=first_version.certification_job_id
+    )
+    reject_dir = tmp_path / "rejected-first"
+    reject_dir.mkdir(parents=True, exist_ok=True)
+    rejection_cert = _certificate_document(
+        first_version,
+        status=CertificationOutcome.REJECTED.value,
+        checks=[
+            {
+                "id": "C3",
+                "status": "failed",
+                "code": "vacuous_nop",
+                "detail": "nop baseline passed",
+            }
+        ],
+        environment_digest="",
+        suite_digest="",
+        public_suite_digest=None,
+    )
+    (reject_dir / "certificate.json").write_text(
+        json.dumps(rejection_cert), encoding="utf-8"
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        settled_rejected = complete_env_hub_job(
+            first_job, reject_dir, exit_code=CertifierExitCode.REJECTED
+        )
+    assert settled_rejected.state == HostedHarnessJob.State.COMPLETED
+
+    first_version.refresh_from_db()
+    second_version.refresh_from_db()
+    third_version.refresh_from_db()
+    assert first_version.certification_status == EnvHubCertification.REJECTED.value
+    assert second_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert second_version.certification_job_id is not None
+    assert second_version.certification_job_id != first_job.id
+    assert third_version.certification_status == EnvHubCertification.PENDING.value
+    assert third_version.certification_job_id is None
+
+    second_job = HostedHarnessJob.no_workspace_objects.get(
+        id=second_version.certification_job_id
+    )
+    attempt = register_attempt(
+        second_job.id,
+        endpoint_base_url="https://platform.test.futureagi.com",
+        provider_ref="sbx-contention-fail",
+    ).attempt
+    attempt.terminal_stage = "completed"
+    attempt.save(update_fields=["terminal_stage", "updated_at"])
+
+    with django_capture_on_commit_callbacks(execute=True):
+        settled_failed = record_cleanup(
+            attempt.id,
+            provider_ref="sbx-contention-fail",
+            verified_absent=True,
+        )
+    assert settled_failed.state == HostedHarnessJob.State.FAILED
+
+    second_version.refresh_from_db()
+    third_version.refresh_from_db()
+    assert second_version.certification_status == EnvHubCertification.REJECTED.value
+    assert third_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert third_version.certification_job_id is not None
+    assert third_version.certification_job_id not in {first_job.id, second_job.id}
+    assert dispatch_spy == [
+        (str(first_job.id), "https://platform.test.futureagi.com"),
+        (str(second_job.id), "https://platform.test.futureagi.com"),
+        (
+            str(third_version.certification_job_id),
+            "https://platform.test.futureagi.com",
+        ),
+    ]
 
 
 @pytest.mark.django_db
