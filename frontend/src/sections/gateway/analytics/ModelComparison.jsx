@@ -11,7 +11,8 @@ import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import useCardLayout from "../components/useCardLayout";
 import { formatMs } from "../logs/logStatus";
 import { EMPTY, costTotal } from "../utils/formatters";
-import { providerLabel } from "../utils/providerLabel";
+import { isManagedMode, providerLabel } from "../utils/providerLabel";
+import { providerDisplayName } from "../providers/providerDisplayName";
 import { useAnalyticsModels } from "./hooks/useAnalyticsModels";
 import { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
@@ -51,10 +52,14 @@ const rowCost = (value, row, of) =>
 const costOrUnknown = (value, row) =>
   rowCost(value, row).unknown ? null : numeric({ value });
 
-// The provider a row shows: "Future AGI managed" for a managed row, from
-// its billing mode, never from the provider's name; the org's own OpenRouter
-// key keeps "openrouter".
-const shownProvider = (row) => providerLabel(row?.provider, row?.billing_mode);
+// The provider a row shows: "Future AGI" for a managed row, from its billing
+// mode, never from the provider's name; non-managed rows show the brand name
+// for known provider IDs and the saved ID otherwise.
+const shownProvider = (row) => {
+  const raw = providerLabel(row?.provider, row?.billing_mode);
+  if (!raw || isManagedMode(row?.billing_mode)) return raw;
+  return providerDisplayName({ name: raw });
+};
 
 function Clipped({ value }) {
   return (
