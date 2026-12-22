@@ -6946,16 +6946,6 @@ const TraceFilterPanel = ({
                         }}
                         aria-label="Filter combinator"
                         data-testid="filter-combinator-toggle"
-                        sx={{
-                          "& .MuiToggleButton-root": {
-                            py: 0.25,
-                            px: 1,
-                            fontSize: "0.75rem",
-                            lineHeight: 1.4,
-                            textTransform: "uppercase",
-                            borderColor: "divider",
-                          },
-                        }}
                       >
                         <ToggleButton
                           value="and"
