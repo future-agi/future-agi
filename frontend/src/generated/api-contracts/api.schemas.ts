@@ -2409,6 +2409,8 @@ export interface NodeExecutionDataApi {
   /** @minLength 1 */
   readonly port_key?: string;
   /** @minLength 1 */
+  readonly port_display_name?: string;
+  /** @minLength 1 */
   readonly port_direction?: string;
   readonly payload?: NodeExecutionDataApiPayload;
   readonly is_valid?: boolean;
@@ -2422,6 +2424,8 @@ export interface NodeExecutionDetailResultApi {
   readonly node_name?: string;
   /** @minLength 1 */
   readonly node_type?: string;
+  /** @minLength 1 */
+  readonly node_template_name?: string;
   /** @minLength 1 */
   readonly status?: string;
   readonly started_at?: string;
@@ -2812,9 +2816,9 @@ export interface CreateNodeApi {
   node_template_id?: string;
   ref_graph_version_id?: string;
   position?: CreateNodeApiPosition;
+  config?: CreateNodeApiConfig;
   source_node_id?: string;
   prompt_template?: PromptTemplateDataApi;
-  config?: CreateNodeApiConfig;
   ports?: PortCreateApi[];
   /** List of input mappings from port display_name to source reference */
   input_mappings?: InputMappingApi[];
@@ -2916,8 +2920,8 @@ export interface UpdateNodeApi {
    */
   name?: string;
   position?: UpdateNodeApiPosition;
-  prompt_template?: PromptTemplateDataApi;
   config?: UpdateNodeApiConfig;
+  prompt_template?: PromptTemplateDataApi;
   ref_graph_version_id?: string;
   /** List of input mappings from port display_name to source reference */
   input_mappings?: InputMappingApi[];
@@ -2958,6 +2962,51 @@ export interface UpdatePortApi {
   display_name: string;
 }
 
+export type NodeTemplatePresentationApiOutputHandles =
+  (typeof NodeTemplatePresentationApiOutputHandles)[keyof typeof NodeTemplatePresentationApiOutputHandles];
+
+export const NodeTemplatePresentationApiOutputHandles = {
+  single: "single",
+  per_port: "per_port",
+} as const;
+
+export type NodeTemplatePresentationApiRunOutput = { [key: string]: unknown };
+
+export interface NodeTemplatePresentationApi {
+  /** @minLength 1 */
+  icon: string;
+  /** @minLength 1 */
+  color: string;
+  palette_order: number;
+  output_handles: NodeTemplatePresentationApiOutputHandles;
+  /** @minLength 1 */
+  port_label: string;
+  run_output: NodeTemplatePresentationApiRunOutput;
+}
+
+export type NodeTemplateFormApiConfigSchema = { [key: string]: unknown };
+
+export type NodeTemplateFormApiUiSchema = { [key: string]: unknown };
+
+export type NodeTemplateFormApiDefaultConfig = { [key: string]: unknown };
+
+export interface NodeTemplateFormApi {
+  config_schema: NodeTemplateFormApiConfigSchema;
+  ui_schema: NodeTemplateFormApiUiSchema;
+  default_config: NodeTemplateFormApiDefaultConfig;
+}
+
+export interface NodeTemplatePortsApi {
+  derives_ports: boolean;
+}
+
+export interface NodeTemplateAvailabilityApi {
+  palette: boolean;
+  editable: boolean;
+  /** @minLength 1 */
+  reason: string;
+}
+
 export type NodeTemplateListApiCategories = { [key: string]: unknown };
 
 export interface NodeTemplateListApi {
@@ -2971,6 +3020,20 @@ export interface NodeTemplateListApi {
   /** @minLength 1 */
   readonly icon?: string;
   readonly categories?: NodeTemplateListApiCategories;
+  readonly contract_version?: number;
+  presentation?: NodeTemplatePresentationApi;
+  form?: NodeTemplateFormApi;
+  ports?: NodeTemplatePortsApi;
+  availability?: NodeTemplateAvailabilityApi;
+}
+
+export interface NodeTemplateListResultApi {
+  node_templates: NodeTemplateListApi[];
+}
+
+export interface NodeTemplateListResponseApi {
+  status?: boolean;
+  result: NodeTemplateListResultApi;
 }
 
 export type NodeTemplateDetailApiCategories = { [key: string]: unknown };
@@ -3019,6 +3082,37 @@ export interface NodeTemplateDetailApi {
   readonly output_mode?: NodeTemplateDetailApiOutputMode;
   /** JSON Schema for Node.config validation */
   readonly config_schema?: NodeTemplateDetailApiConfigSchema;
+}
+
+export type DerivePortsRequestApiConfig = { [key: string]: unknown };
+
+export interface DerivePortsRequestApi {
+  config: DerivePortsRequestApiConfig;
+}
+
+export interface DerivedInputPortApi {
+  /** @minLength 1 */
+  name: string;
+}
+
+export type DerivedOutputPortApiMetadata = { [key: string]: unknown };
+
+export interface DerivedOutputPortApi {
+  /** @minLength 1 */
+  name: string;
+  metadata: DerivedOutputPortApiMetadata;
+}
+
+export interface DerivePortsResultApi {
+  derives_ports: boolean;
+  inputs: DerivedInputPortApi[];
+  outputs: DerivedOutputPortApi[];
+  errors: string[];
+}
+
+export interface DerivePortsResponseApi {
+  status?: boolean;
+  result: DerivePortsResultApi;
 }
 
 export interface AccountPoolItemApi {
@@ -5574,6 +5668,10 @@ export type GatewayConfigPatchRequestApiModelMap = {
   [key: string]: { [key: string]: unknown };
 };
 
+export type GatewayConfigPatchRequestApiManagedModels = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface GatewayConfigPatchRequestApi {
   guardrails?: GatewayConfigPatchRequestApiGuardrails;
   routing?: GatewayConfigPatchRequestApiRouting;
@@ -5590,6 +5688,7 @@ export interface GatewayConfigPatchRequestApi {
   audit?: GatewayConfigPatchRequestApiAudit;
   model_database?: GatewayConfigPatchRequestApiModelDatabase;
   model_map?: GatewayConfigPatchRequestApiModelMap;
+  managed_models?: GatewayConfigPatchRequestApiManagedModels;
   /** @maxLength 500 */
   change_description?: string;
 }
@@ -12109,6 +12208,82 @@ export interface IntegrationMessageResponseApi {
   result: IntegrationMessageResultApi;
 }
 
+export type DestinationHealthOutApiState =
+  (typeof DestinationHealthOutApiState)[keyof typeof DestinationHealthOutApiState];
+
+export const DestinationHealthOutApiState = {
+  healthy: "healthy",
+  failing: "failing",
+  slow: "slow",
+  off: "off",
+  blocked: "blocked",
+  unknown: "unknown",
+} as const;
+
+export interface DestinationHealthOutApi {
+  state: DestinationHealthOutApiState;
+  /** @minLength 1 */
+  reason: string;
+  since: string;
+}
+
+export interface DestinationUseOutApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+/**
+ * Webhook endpoints: deliveries made in the last 24 hours
+ */
+export interface DestinationStatsOutApi {
+  total: number;
+  succeeded: number;
+  failed: number;
+}
+
+export interface DestinationOutApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  health: DestinationHealthOutApi;
+  used_by: DestinationUseOutApi[];
+  last_used_at: string;
+  org_wide?: boolean;
+  stats_24h?: DestinationStatsOutApi;
+}
+
+export interface WebhooksAccessOutApi {
+  /** False: the Webhooks section is absent on this install */
+  available: boolean;
+  reasons: string[];
+  can_view: boolean;
+  /** Create, edit, test and redeliver in the current workspace */
+  can_manage: boolean;
+  /** Workspace admin: run targeting, bulk redeliver, resume, the workspace policy */
+  can_admin: boolean;
+  /** Org-wide endpoints and the org policy */
+  org_admin: boolean;
+  /** @minLength 1 */
+  workspace_id: string;
+}
+
+export interface DestinationsOutApi {
+  destinations: DestinationOutApi[];
+  webhooks: WebhooksAccessOutApi;
+}
+
+export interface DestinationsResponseApi {
+  status?: boolean;
+  result: DestinationsOutApi;
+}
+
 export interface GitHubInstallResultApi {
   /** @minLength 1 */
   install_url: string;
@@ -12317,6 +12492,7 @@ export interface MCPConnectionResultApi {
   readonly id?: string;
   connection_mode?: MCPConnectionResultApiConnectionMode;
   is_active?: boolean;
+  readonly reconnect_required?: boolean;
   /** @maxLength 100 */
   client_name?: string;
   /** @maxLength 50 */
@@ -20743,13 +20919,69 @@ export interface LocalFileDatasetCreateStartedResponseApi {
   result: LocalFileDatasetCreateStartedResultApi;
 }
 
+export type ManualDatasetCreateRequestApiKind =
+  (typeof ManualDatasetCreateRequestApiKind)[keyof typeof ManualDatasetCreateRequestApiKind];
+
+export const ManualDatasetCreateRequestApiKind = {
+  rows: "rows",
+  task_suite: "task_suite",
+} as const;
+
+export type ManualDatasetCreateRequestApiEnvironment = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type ManualDatasetColumnApiType =
+  (typeof ManualDatasetColumnApiType)[keyof typeof ManualDatasetColumnApiType];
+
+export const ManualDatasetColumnApiType = {
+  text: "text",
+  integer: "integer",
+  float: "float",
+  boolean: "boolean",
+  json: "json",
+  array: "array",
+  datetime: "datetime",
+} as const;
+
+export type ManualDatasetColumnApiRole =
+  (typeof ManualDatasetColumnApiRole)[keyof typeof ManualDatasetColumnApiRole];
+
+export const ManualDatasetColumnApiRole = {
+  input: "input",
+  expected: "expected",
+  metadata: "metadata",
+} as const;
+
+export interface ManualDatasetColumnApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  name: string;
+  type?: ManualDatasetColumnApiType;
+  role?: ManualDatasetColumnApiRole;
+}
+
 export interface ManualDatasetCreateRequestApi {
-  /** @minLength 1 */
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
   dataset_name: string;
-  /** @minimum 1 */
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
   number_of_rows?: number;
-  /** @minimum 1 */
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
   number_of_columns?: number;
+  columns?: ManualDatasetColumnApi[];
+  kind?: ManualDatasetCreateRequestApiKind;
+  environment?: ManualDatasetCreateRequestApiEnvironment;
 }
 
 export interface ManualDatasetCreateResultApi {
@@ -94844,13 +95076,6 @@ export type AgentPlaygroundNodeTemplatesListParams = {
   limit?: number;
 };
 
-export type AgentPlaygroundNodeTemplatesList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: NodeTemplateListApi[];
-};
-
 export type AgentccAccountPoolsAnalyticsListParams = {
   /**
    * @minLength 1
@@ -96130,6 +96355,15 @@ export type IntegrationsConnectionsSlackChannelsListParams = {
    * @maxLength 512
    */
   cursor?: string;
+};
+
+export type IntegrationsDestinationsListParams = {
+  /**
+   * Only this kind, e.g. webhook or slack
+   * @minLength 1
+   * @maxLength 50
+   */
+  kind?: string;
 };
 
 export type IntegrationsSyncLogsListParams = {
