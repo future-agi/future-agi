@@ -150,6 +150,7 @@ func TestMessagesTranslationRefusesWhatItWouldLose(t *testing.T) {
 		{"content document", "32", block(`{"type":"document","source":{"type":"content","content":"inline"}}`), "source must be base64 or text"},
 		{"file document", "32", block(`{"type":"document","source":{"type":"file","file_id":"file_1"}}`), "source must be base64 or text"},
 		{"document without a source", "32", block(`{"type":"document"}`), "source must be base64 or text"},
+		{"text document without data", "32", block(`{"type":"document","source":{"type":"text","media_type":"text/plain","text":"in the wrong field"}}`), "Put its text in source.data"},
 		{"search_result", "32", block(`{"type":"search_result","source":"https://example.invalid","title":"T","content":[{"type":"text","text":"found"}]}`), "search_result blocks can't be sent"},
 	} {
 		for _, native := range []bool{false, true} {

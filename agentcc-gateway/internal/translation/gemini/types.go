@@ -117,7 +117,6 @@ type geminiGenerationConfig struct {
 	MaxOutputTokens         *int            `json:"maxOutputTokens,omitempty"`
 	ProtoMaxOutputTokens    *int            `json:"max_output_tokens,omitempty"`
 	CandidateCount          *int            `json:"candidateCount,omitempty"`
-	ProtoCandidateCount     *int            `json:"candidate_count,omitempty"`
 	StopSequences           []string        `json:"stopSequences,omitempty"`
 	ProtoStopSequences      []string        `json:"stop_sequences,omitempty"`
 	ResponseMimeType        string          `json:"responseMimeType,omitempty"`
@@ -218,12 +217,6 @@ func (r *geminiRequest) generationConfig() (*geminiGenerationConfig, error) {
 			return nil, fmt.Errorf("gemini inbound: duplicate maxOutputTokens")
 		}
 		cfg.MaxOutputTokens, cfg.ProtoMaxOutputTokens = cfg.ProtoMaxOutputTokens, nil
-	}
-	if cfg.ProtoCandidateCount != nil {
-		if cfg.CandidateCount != nil {
-			return nil, fmt.Errorf("gemini inbound: duplicate candidateCount")
-		}
-		cfg.CandidateCount, cfg.ProtoCandidateCount = cfg.ProtoCandidateCount, nil
 	}
 	if cfg.ProtoStopSequences != nil {
 		if cfg.StopSequences != nil {

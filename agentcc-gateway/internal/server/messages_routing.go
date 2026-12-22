@@ -87,11 +87,16 @@ func messagesDocumentTranslationError(content json.RawMessage) *models.APIError 
 		case "document":
 			var source struct {
 				Type string `json:"type"`
+				Data string `json:"data"`
 			}
 			_ = json.Unmarshal(block.Source, &source)
 			if source.Type != "base64" && source.Type != "text" {
 				return models.ErrBadRequest("messages_document_unsupported",
-					"This document can't be sent to this model's provider through /v1/messages: its source must be base64 or text. Send the document's content as base64 or text, or use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks).")
+					"This document can't be sent to this model's provider through /v1/messages: its source must be base64 or text. Send the document's content as text, or as base64 if the model reads files, or use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks).")
+			}
+			if source.Type == "text" && source.Data == "" {
+				return models.ErrBadRequest("messages_document_unsupported",
+					"This document has no text. Put its text in source.data.")
 			}
 		}
 	}

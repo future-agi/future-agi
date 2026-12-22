@@ -95,7 +95,7 @@ func TestFieldUnderBothNamesIsRefused(t *testing.T) {
 // The generation settings under their protobuf names take effect as under their
 // JSON names, in the translated request and in the native inspection view.
 func TestGenerationConfigUnderProtobufNames(t *testing.T) {
-	body := []byte(`{"generation_config":{"max_output_tokens":3,"top_p":0.5,"top_k":4,"candidate_count":2,"response_modalities":["TEXT"]},"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`)
+	body := []byte(`{"generation_config":{"max_output_tokens":3,"top_p":0.5,"top_k":4,"response_modalities":["TEXT"]},"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`)
 	translated, drops, err := translator().RequestToCanonical(body)
 	if err != nil {
 		t.Fatalf("RequestToCanonical: %v", err)
@@ -108,8 +108,8 @@ func TestGenerationConfigUnderProtobufNames(t *testing.T) {
 		t.Fatalf("NativeInspectionRequest: %v", err)
 	}
 	for _, view := range []*models.ChatCompletionRequest{translated, native} {
-		if view.MaxTokens == nil || *view.MaxTokens != 3 || view.TopP == nil || *view.TopP != 0.5 || view.N == nil || *view.N != 2 {
-			t.Errorf("request = %s; want max_tokens 3, top_p 0.5, n 2", mustMarshal(t, view))
+		if view.MaxTokens == nil || *view.MaxTokens != 3 || view.TopP == nil || *view.TopP != 0.5 {
+			t.Errorf("request = %s; want max_tokens 3, top_p 0.5", mustMarshal(t, view))
 		}
 	}
 }

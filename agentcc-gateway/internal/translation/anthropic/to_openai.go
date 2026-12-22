@@ -2,6 +2,7 @@
 package anthropic
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -153,6 +154,9 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	}
 
 	out.Messages = msgs
+	if asksForCitations(req.Messages) {
+		drops = append(drops, "citations_unsupported")
+	}
 
 	// Clean up Extra map if nothing was added.
 	if len(out.Extra) == 0 {
@@ -451,6 +455,48 @@ type oaiFilePart struct {
 	File oaiFileObj `json:"file"`
 }
 
+// textDocument is the text of a text document, after its title and context when
+// it has them.
+func textDocument(b ContentBlock) string {
+	var head string
+	if b.Title != "" {
+		head = "Title: " + b.Title + "\n"
+	}
+	if b.Context != "" {
+		head += "Context: " + b.Context + "\n"
+	}
+	if head != "" {
+		head += "\n"
+	}
+	return head + b.Source.Data
+}
+
+// asksForCitations reports whether a document in msgs turns citations on, which
+// the OpenAI format has no field for.
+func asksForCitations(msgs []AnthropicMsg) bool {
+	for _, m := range msgs {
+		if !bytes.Contains(m.Content, []byte(`"citations"`)) {
+			continue
+		}
+		var blocks []struct {
+			Type      string          `json:"type"`
+			Citations json.RawMessage `json:"citations"`
+		}
+		if json.Unmarshal(m.Content, &blocks) != nil {
+			continue
+		}
+		for _, b := range blocks {
+			var c struct {
+				Enabled bool `json:"enabled"`
+			}
+			if b.Type == "document" && json.Unmarshal(b.Citations, &c) == nil && c.Enabled {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // convertContentParts converts a slice of non-tool_result ContentBlocks into
 // an OpenAI content field. Returns a JSON string if there's only plain text;
 // returns a JSON array of content parts when any multimodal part is present.
@@ -507,7 +553,7 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 			}
 			if b.Source.Type == "text" {
 				if b.Source.Data != "" {
-					parts = append(parts, oaiTextPart{Type: "text", Text: b.Source.Data})
+					parts = append(parts, oaiTextPart{Type: "text", Text: textDocument(b)})
 				}
 				continue
 			}

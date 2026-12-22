@@ -731,6 +731,8 @@ func TestRequestToCanonical_TextDocumentBecomesTextPart(t *testing.T) {
 	}{
 		{"with a question", doc + `,{"type":"text","text":"What is the code?"}`, []string{"The code is 4417.", "What is the code?"}},
 		{"alone", doc, []string{"The code is 4417."}},
+		{"with a title and context", `{"type":"document","title":"Door codes","context":"From the 2026 handbook","source":{"type":"text","media_type":"text/plain","data":"The code is 4417."}}`,
+			[]string{"Title: Door codes\nContext: From the 2026 handbook\n\nThe code is 4417."}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req, _, err := tr.RequestToCanonical([]byte(`{"model":"m","max_tokens":64,"messages":[{"role":"user","content":[` + tc.content + `]}]}`))
@@ -752,5 +754,25 @@ func TestRequestToCanonical_TextDocumentBecomesTextPart(t *testing.T) {
 				t.Fatalf("text parts = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// Citations cannot be asked for in the OpenAI format, so the loss is reported.
+func TestRequestToCanonical_ReportsLostCitations(t *testing.T) {
+	for _, tc := range []struct {
+		citations string
+		want      []string
+	}{
+		{`{"enabled":true}`, []string{"citations_unsupported"}},
+		{`{"enabled":false}`, nil},
+		{`null`, nil},
+	} {
+		_, drops, err := tr.RequestToCanonical([]byte(`{"model":"m","max_tokens":64,"messages":[{"role":"user","content":[{"type":"document","citations":` + tc.citations + `,"source":{"type":"text","media_type":"text/plain","data":"The code is 4417."}}]}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(drops, tc.want) {
+			t.Errorf("citations %s: drops = %v, want %v", tc.citations, drops, tc.want)
+		}
 	}
 }
