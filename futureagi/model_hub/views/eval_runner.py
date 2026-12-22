@@ -1564,10 +1564,45 @@ class EvaluationRunner:
                 id=dataset.id
             )
 
+            # HTTP source labels can change without replacing their output IDs.
+            # Keep non-HTTP evaluation column behavior unchanged.
+            http_source = (
+                getattr(self.experiment_dataset, "legacy_prompt_config", None) or {}
+            ).get("target_type") == "http"
+            lookup = column_config
+            if http_source:
+                if column_config["source"] == SourceChoices.EVALUATION_REASON.value:
+                    from model_hub.services.http_reason_columns import (
+                        resolve_http_reason_twins,
+                    )
+
+                    metric_name = (
+                        self.user_eval_metric.name
+                        if self.user_eval_metric is not None
+                        else ""
+                    )
+                    reason = resolve_http_reason_twins(
+                        column_config,
+                        canonical_name=column_config["name"],
+                        historical_name=f"{metric_name}-{column_config['name']}",
+                    )
+                    if reason is not None:
+                        self.experiment_dataset.columns.add(reason)
+                        return reason
+                lookup = {
+                    "dataset": column_config["dataset"],
+                    "source": column_config["source"],
+                    "source_id": column_config["source_id"],
+                    "deleted": False,
+                    "defaults": {
+                        key: column_config[key] for key in ("name", "data_type")
+                    },
+                }
+
             # Now try to get or create the column
             # This is safe because we have the dataset locked
             try:
-                column, created = Column.objects.get_or_create(**column_config)
+                column, created = Column.objects.get_or_create(**lookup)
             except Exception:
                 # Another task created it between our check and create
                 # Retry to get the existing column
@@ -1578,6 +1613,17 @@ class EvaluationRunner:
                     deleted=False,
                 )
                 created = False
+
+            # Labels and result types are mutable attributes, not identity.
+            # Reuse the score/reason column (and its cells) after a source rename.
+            if http_source:
+                changed_fields = []
+                for field in ("name", "data_type"):
+                    if getattr(column, field) != column_config[field]:
+                        setattr(column, field, column_config[field])
+                        changed_fields.append(field)
+                if changed_fields:
+                    column.save(update_fields=changed_fields)
 
             if created:
                 # FIX: Set status to RUNNING for experiment eval columns.

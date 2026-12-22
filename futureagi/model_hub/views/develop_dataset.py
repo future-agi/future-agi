@@ -642,6 +642,20 @@ def _bounded_dataset_error(*, status_code, code, detail):
     )
 
 
+def _evaluation_scores_http_source(eval_metric, experiment=None):
+    """Whether ``eval_metric`` scores the output of an HTTP endpoint source."""
+    from model_hub.services.http_experiment_source import http_source_ids
+
+    if experiment is not None and http_source_ids(experiment):
+        return True
+    return ExperimentDatasetTable.no_workspace_objects.filter(
+        experiment__user_eval_template_ids=eval_metric,
+        experiment__deleted=False,
+        deleted=False,
+        legacy_prompt_config__target_type="http",
+    ).exists()
+
+
 def _request_experiment_queryset(request):
     organization = _request_organization(request)
     if organization is None:
@@ -9247,6 +9261,14 @@ class StartEvalsProcess(APIView):
                     }
                     column_order_changed = True
                 else:
+                    # Retype the existing result for the selected jury version.
+                    from model_hub.services.composite_result_columns import (
+                        retype_existing_result_column,
+                    )
+
+                    column = retype_existing_result_column(
+                        user_eval_metric, column, data_type
+                    )
                     # Reconcile: ensure reason column is in column_order
                     # (may have been dropped by a concurrent column_order overwrite)
                     reason_col = Column.objects.filter(
@@ -9812,22 +9834,63 @@ class EditAndRunUserEvalView(APIView):
                 #    Column.objects.get(source_id=eval_metric.id) here crashes.
                 if new_config.get("reason_column"):
                     if experiment_id:
-                        per_edt_cols = Column.objects.filter(
-                            source__in=[
+                        experiment = ExperimentsTable.objects.filter(
+                            id=experiment_id
+                        ).first()
+                        per_edt_filter = {
+                            "source__in": [
                                 SourceChoices.EXPERIMENT_EVALUATION.value,
                                 SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
                             ],
-                            source_id__endswith=f"-sourceid-{eval_metric.id}",
-                            deleted=False,
+                            "source_id__endswith": f"-sourceid-{eval_metric.id}",
+                            "deleted": False,
+                        }
+                        if experiment is not None:
+                            per_edt_filter["dataset_id"] = (
+                                experiment.snapshot_dataset_id or experiment.dataset_id
+                            )
+                        per_edt_cols = Column.objects.filter(**per_edt_filter)
+                        http_reasons = _evaluation_scores_http_source(
+                            eval_metric, experiment
                         )
                         for col in per_edt_cols:
-                            Column.objects.get_or_create(
-                                name=f"{eval_metric.name}-{col.name}-reason",
-                                data_type=DataTypeChoices.TEXT.value,
-                                source=SourceChoices.EVALUATION_REASON.value,
-                                dataset=col.dataset,
-                                source_id=f"{col.id}-sourceid-{eval_metric.id}",
-                            )
+                            reason_config: dict[str, Any] = {
+                                "name": f"{eval_metric.name}-{col.name}-reason",
+                                "data_type": DataTypeChoices.TEXT.value,
+                                "source": SourceChoices.EVALUATION_REASON.value,
+                                "dataset": col.dataset,
+                                "source_id": f"{col.id}-sourceid-{eval_metric.id}",
+                            }
+                            if http_reasons:
+                                from model_hub.services.http_experiment_source import (
+                                    http_source_ids,
+                                )
+                                from model_hub.services.http_reason_columns import (
+                                    resolve_http_reason_twins,
+                                )
+
+                                if (
+                                    experiment is not None
+                                    and any(
+                                        (col.source_id or "").startswith(
+                                            f"{source_id}-"
+                                        )
+                                        for source_id in http_source_ids(experiment)
+                                    )
+                                    and resolve_http_reason_twins(
+                                        reason_config,
+                                        canonical_name=f"{col.name}-reason",
+                                        historical_name=reason_config["name"],
+                                    )
+                                    is not None
+                                ):
+                                    continue
+                                reason_config["defaults"] = {
+                                    key: reason_config.pop(key)
+                                    for key in ("name", "data_type")
+                                }
+                                reason_config["deleted"] = False
+                            Column.objects.get_or_create(**reason_config)
                         # Rebuild snapshot_dataset.column_order so new reason cols
                         # surface in the grid.
                         try:
@@ -9835,9 +9898,6 @@ class EditAndRunUserEvalView(APIView):
                                 _build_and_save_v2_column_order,
                             )
 
-                            experiment = ExperimentsTable.objects.filter(
-                                id=experiment_id
-                            ).first()
                             if experiment and experiment.snapshot_dataset_id:
                                 _build_and_save_v2_column_order(
                                     experiment, experiment.snapshot_dataset
