@@ -20,7 +20,9 @@ from agent_playground.services.engine.utils.json_path import (
 from agent_playground.templates.code_execution import (
     CODE_LANGUAGES,
     CODE_NODE_DISABLED_MESSAGE,
+    DEFAULT_TIMEOUT_SECONDS,
     MAX_CODE_CHARS,
+    MAX_TIMEOUT_SECONDS,
     code_node_enabled,
 )
 from agentic_eval.core_evals.fi_utils.sandbox import (
@@ -32,8 +34,6 @@ from agentic_eval.core_evals.fi_utils.sandbox import (
 logger = structlog.get_logger(__name__)
 
 CONFIG_KEYS: Final = frozenset({"language", "code", "timeout_seconds"})
-DEFAULT_TIMEOUT_SECONDS: Final = 30
-MAX_TIMEOUT_SECONDS: Final = 60  # code-executor/server.py MAX_TIMEOUT
 MAX_INPUT_BYTES: Final = 1024 * 1024
 MAX_RESULT_BYTES: Final = 512 * 1024
 MAX_LOG_CHARS: Final = 10_000
@@ -350,10 +350,11 @@ def run_code(
 ) -> CodeRunResult:
     """Run a code node's main() on the code executor.
 
-    Raises CodeNodeDisabledError when code nodes are off, and ValueError for
-    a bad config or bad inputs. The outcome of the run itself is the result.
+    Raises CodeNodeDisabledError when code nodes are off for the organization,
+    and ValueError for a bad config or bad inputs. The outcome of the run
+    itself is the result.
     """
-    if not code_node_enabled():
+    if not code_node_enabled(organization_id):
         raise CodeNodeDisabledError(CODE_NODE_DISABLED_MESSAGE)
     errors = code_config_errors(config, partial=False)
     if errors:

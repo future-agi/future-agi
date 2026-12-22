@@ -34,7 +34,7 @@ class TestSeedNodeTemplatesCommand:
         # Re-seed should restore the correct value
         call_command("seed_node_templates")
         template.refresh_from_db()
-        assert template.display_name == "LLM Prompt"
+        assert template.display_name == "Prompt node"
 
     def test_protected_fields_not_updated(self, db):
         """Protected structural fields are not updated on re-seed."""
@@ -117,4 +117,4 @@ class TestPostMigrateSignalSeed:
 
         _seed_after_migrate(sender=None)
         template.refresh_from_db()
-        assert template.display_name == "LLM Prompt"
+        assert template.display_name == "Prompt node"

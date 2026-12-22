@@ -1238,7 +1238,8 @@ def eval_node_template(db):
     """The eval NodeTemplate, built from the registered definition."""
     from agent_playground.templates.eval_node import EVAL_TEMPLATE
 
-    return NodeTemplate.no_workspace_objects.create(**EVAL_TEMPLATE)
+    stored = {k: v for k, v in EVAL_TEMPLATE.items() if k != "ui"}
+    return NodeTemplate.no_workspace_objects.create(**stored)
 
 
 @pytest.fixture

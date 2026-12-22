@@ -7,7 +7,10 @@ from agent_playground.views.graph import GraphViewSet
 from agent_playground.views.graph_execution import GraphExecutionViewSet
 from agent_playground.views.node import NodeCrudViewSet
 from agent_playground.views.node_connection import NodeConnectionCrudViewSet
-from agent_playground.views.node_template import NodeTemplateViewSet
+from agent_playground.views.node_template import (
+    NodeTemplateDerivePortsView,
+    NodeTemplateViewSet,
+)
 from agent_playground.views.port import PortCrudViewSet
 from agent_playground.views.trace_import import TraceToGraphView
 
@@ -79,6 +82,11 @@ urlpatterns = [
         "graphs/from-trace/",
         TraceToGraphView.as_view(),
         name="graph-from-trace",
+    ),
+    path(
+        "node-templates/<str:name>/derive-ports/",
+        NodeTemplateDerivePortsView.as_view(),
+        name="node-template-derive-ports",
     ),
     # Version endpoints
     path(
