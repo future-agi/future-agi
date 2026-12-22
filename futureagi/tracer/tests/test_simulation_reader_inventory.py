@@ -3691,6 +3691,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "no call content, for the project being exported"
             ),
         ),
+        "_has_recent_voice_only_roots": filed(
+            PROJECT_SET,
+            why=(
+                "ProjectView.retrieve's bounded 30-day boolean check for SDK "
+                "voice-only Observe projects, returning no span content and keeping "
+                "mixed text+voice projects on standard Trace/Span mode"
+            ),
+        ),
     },
     "integrations.services.reencrypt": {
         "_count_delivery_columns": filed(

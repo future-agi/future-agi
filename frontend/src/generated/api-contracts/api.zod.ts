@@ -109268,6 +109268,7 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
         status: zod.string().min(1),
         started_at: zod.iso.datetime({ offset: true }),
         completed_at: zod.iso.datetime({ offset: true }),
+        evals_updated_at: zod.iso.datetime({ offset: true }).optional(),
         ordinal: zod.number(),
         agent_version: zod.string().min(1),
         environment_version: zod
@@ -152472,6 +152473,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
     status: zod.string().min(1),
     started_at: zod.iso.datetime({ offset: true }),
     completed_at: zod.iso.datetime({ offset: true }),
+    evals_updated_at: zod.iso.datetime({ offset: true }).optional(),
     ordinal: zod.number(),
     agent_version: zod.string().min(1),
     environment_version: zod
@@ -171422,6 +171424,12 @@ export const TracerEvalTaskListResponse = zod.object({
             ),
         })
         .optional(),
+      weekly_spend_limit_usd: zod
+        .string()
+        .optional()
+        .describe(
+          "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+        ),
       last_run: zod.iso.datetime({ offset: true }).optional(),
       spans_limit: zod
         .number()
@@ -172005,6 +172013,12 @@ export const TracerEvalTaskCreateBody = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -175082,6 +175096,12 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   name: zod
     .string()
     .min(1)
@@ -175891,6 +175911,12 @@ export const TracerEvalTaskReadResponse = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -176469,6 +176495,12 @@ export const TracerEvalTaskUpdateBody = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -177046,6 +177078,12 @@ export const TracerEvalTaskUpdateResponse = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -177658,6 +177696,12 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -178285,6 +178329,12 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
         ),
     })
     .optional(),
+  weekly_spend_limit_usd: zod
+    .string()
+    .optional()
+    .describe(
+      "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -190411,6 +190461,7 @@ export const TracerProjectReadResponse = zod.object({
       })
       .optional(),
     has_traces: zod.boolean().optional(),
+    has_voice_calls: zod.boolean().optional(),
   }),
 });
 

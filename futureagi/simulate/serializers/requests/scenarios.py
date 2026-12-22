@@ -5,6 +5,7 @@ from model_hub.models.choices import (
     EXCLUDED_SCENARIO_SOURCES,
     DataTypeChoices,
 )
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import Scenarios
 from simulate.serializers.requests.query_params import (
     MAX_JSON_ARRAY_QUERY_ITEMS,
@@ -186,11 +187,7 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
         if value is None:
             return value
         request = self.context.get("request")
-        organization = None
-        if request is not None:
-            organization = getattr(request, "organization", None) or getattr(
-                getattr(request, "user", None), "organization", None
-            )
+        organization = request_organization(request) if request is not None else None
         problem = script_url_error(value, getattr(organization, "id", None))
         if problem:
             raise serializers.ValidationError(problem)
@@ -208,12 +205,14 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError("Request context is required.")
         from model_hub.models.develop_dataset import Dataset
 
+        organization = request_organization(request)
+        if organization is None:
+            raise serializers.ValidationError("Dataset not found or not accessible.")
         try:
             Dataset.objects.get(
                 id=value,
                 deleted=False,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
             )
             return value
         except Dataset.DoesNotExist as e:
@@ -229,12 +228,16 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError("Request context is required.")
         from simulate.models import AgentDefinition
 
+        organization = request_organization(request)
+        if organization is None:
+            raise serializers.ValidationError(
+                "Agent definition not found or not accessible."
+            )
         try:
             AgentDefinition.objects.get(
                 id=value,
                 deleted=False,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
             )
             return value
         except AgentDefinition.DoesNotExist as e:
@@ -250,12 +253,16 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError("Request context is required.")
         from model_hub.models.run_prompt import PromptTemplate
 
+        organization = request_organization(request)
+        if organization is None:
+            raise serializers.ValidationError(
+                "Prompt template not found or not accessible."
+            )
         try:
             filters = {
                 "id": value,
                 "deleted": False,
-                "organization": getattr(request, "organization", None)
-                or request.user.organization,
+                "organization": organization,
             }
             request_workspace = getattr(request, "workspace", None) or getattr(
                 request.user, "workspace", None
@@ -277,14 +284,16 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError("Request context is required.")
         from model_hub.models.run_prompt import PromptVersion
 
+        organization = request_organization(request)
+        if organization is None:
+            raise serializers.ValidationError(
+                "Prompt version not found or not accessible."
+            )
         try:
             filters = {
                 "id": value,
                 "deleted": False,
-                "original_template__organization": getattr(
-                    request, "organization", None
-                )
-                or request.user.organization,
+                "original_template__organization": organization,
             }
             request_workspace = getattr(request, "workspace", None) or getattr(
                 request.user, "workspace", None
@@ -385,12 +394,16 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
             request = self.context.get("request")
             from model_hub.models.develop_dataset import Column, Dataset, Row
 
+            organization = (
+                request_organization(request) if request is not None else None
+            )
+            if organization is None:
+                return data
             try:
                 source_dataset = Dataset.objects.get(
                     id=data["dataset_id"],
                     deleted=False,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                 )
             except Dataset.DoesNotExist:
                 # Already validated in validate_dataset_id; skip DB checks

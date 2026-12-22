@@ -97,6 +97,7 @@ from model_hub.utils.utils import (
     contains_sql,
     remove_empty_text_from_messages,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.run_prompt import TemplateRenderError, populate_placeholders
 from model_hub.views.utils.disabled_code import (
     code_execution_disabled_message,
@@ -137,7 +138,7 @@ def _invalid_embedding_config(embedding_config) -> bool:
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None)
+    return request_organization(request)
 
 
 def _request_organization_id(request):

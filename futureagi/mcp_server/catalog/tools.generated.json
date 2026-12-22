@@ -4720,6 +4720,19 @@
           "sampling_policy": {
             "$ref": "#/definitions/SamplingPolicy"
           },
+          "weekly_spend_limit_usd": {
+            "anyOf": [
+              {
+                "title": "Weekly spend limit usd",
+                "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+                "type": "string",
+                "format": "decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last_run": {
             "anyOf": [
               {
@@ -5105,6 +5118,7 @@
             "filters",
             "sampling_rate",
             "sampling_policy",
+            "weekly_spend_limit_usd",
             "last_run",
             "spans_limit",
             "run_type",
@@ -5133,6 +5147,19 @@
         "properties": {
           "sampling_policy": {
             "$ref": "#/definitions/SamplingPolicy"
+          },
+          "weekly_spend_limit_usd": {
+            "anyOf": [
+              {
+                "title": "Weekly spend limit usd",
+                "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+                "type": "string",
+                "format": "decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "title": "Name",
@@ -5741,6 +5768,7 @@
           "query": [],
           "body": [
             "sampling_policy",
+            "weekly_spend_limit_usd",
             "name",
             "filters",
             "sampling_rate",

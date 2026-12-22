@@ -36,6 +36,7 @@ from model_hub.tasks.develop_dataset import (
     generate_new_rows,
 )
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.utils.dataset_limit import (
     dataset_add_refusal,
     dataset_row_limit_reached_response,
@@ -182,7 +183,7 @@ def stamp_synthetic_dataset_config(
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -207,9 +208,12 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
@@ -294,9 +298,11 @@ class CreateSyntheticDataset(APIView):
                 except ImportError:
                     Entitlements = None
 
-                org = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
+                org = _request_organization(request)
+                if org is None:
+                    return self._gm.forbidden_response(
+                        "Organization context is required."
+                    )
                 if Entitlements is not None:
                     feat_check = Entitlements.check_feature(
                         str(org.id), "has_synthetic_data"
@@ -309,6 +315,8 @@ class CreateSyntheticDataset(APIView):
             validated_data = request.validated_data
             dataset_name = validated_data["dataset"]["name"]
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             # SyntheticDataAgent requires the ee module.
             try:
@@ -560,8 +568,11 @@ class UpdateSyntheticDatasetConfigView(APIView):
             if kb_refusal is not None:
                 return kb_refusal
 
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             cred_refusal = _synthetic_credentials_refusal(
-                self._gm, request, _request_organization(request)
+                self._gm, request, organization
             )
             if cred_refusal is not None:
                 return cred_refusal
@@ -638,10 +649,7 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 create_synthetic_dataset.delay(
                     validated_data=validated_data,
                     dataset_id=dataset.id,
-                    organization_id=(
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id,
+                    organization_id=organization.id,
                     creating_synthetic_dataset=True,
                     request_uuid=request_uuid,
                 )

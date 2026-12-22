@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Alert, Box, Button, Typography, useTheme } from "@mui/material";
 import ErrorState from "src/components/error-state";
@@ -36,6 +36,7 @@ import { reportInstallOutcome } from "./useGitHubInstallWindow";
 import useIntegrationOAuthWindow, {
   reportOAuthInstallOutcome,
 } from "./useIntegrationOAuthWindow";
+import WebhooksSection from "./webhooks/WebhooksSection";
 
 const SLACK_RETURN_TO_KEY = "slack-integration-return-to";
 const GITHUB_RETURN_TO_KEY = "github-integration-return-to";
@@ -55,6 +56,7 @@ export default function IntegrationsList() {
   const theme = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
+  const { workspaceId: workspaceRouteId } = useParams();
   const queryClient = useQueryClient();
   const { data, isLoading, isError } = useIntegrationConnections();
   const { mutate: startSlackInstall, isPending: connectingSlack } =
@@ -590,6 +592,8 @@ export default function IntegrationsList() {
           </Section>
         ))}
       </Box>
+
+      <WebhooksSection workspaceRouteId={workspaceRouteId} />
 
       {/* Wizard Dialog */}
       <AddIntegrationWizard

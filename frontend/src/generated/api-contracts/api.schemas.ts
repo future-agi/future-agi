@@ -53487,6 +53487,7 @@ export interface RunExecutionApi {
   status: string;
   started_at: string;
   completed_at: string;
+  evals_updated_at?: string;
   ordinal: number;
   /** @minLength 1 */
   agent_version: string;
@@ -74371,6 +74372,8 @@ export interface EvalTaskApi {
    */
   sampling_rate: number;
   sampling_policy?: SamplingPolicyApi;
+  /** Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC. */
+  weekly_spend_limit_usd?: string;
   last_run?: string;
   /**
    * @minimum 1
@@ -75524,6 +75527,8 @@ export const EvalTaskUpdateRequestApiEditType = {
 
 export interface EvalTaskUpdateRequestApi {
   sampling_policy?: SamplingPolicyApi;
+  /** Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC. */
+  weekly_spend_limit_usd?: string;
   /**
    * @minLength 1
    * @maxLength 255
@@ -81166,6 +81171,7 @@ export interface ProjectDetailResultApi {
   sampling_rate: number;
   linked_agent?: LinkedAgentRefApi;
   has_traces?: boolean;
+  has_voice_calls?: boolean;
 }
 
 export interface ProjectDetailResponseApi {

@@ -3352,6 +3352,58 @@ export const endpoints = {
     },
     validate: apiPath("/integrations/connections/validate/"),
     syncLogs: apiPath("/integrations/sync-logs/"),
+    destinations: apiPath("/integrations/destinations/"),
+  },
+  webhooks: {
+    endpoints: apiPath("/webhooks/endpoints/"),
+    endpoint: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/", { endpoint_id: id }),
+    enable: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/enable/", {
+        endpoint_id: id,
+      }),
+    disable: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/disable/", {
+        endpoint_id: id,
+      }),
+    resume: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/resume/", {
+        endpoint_id: id,
+      }),
+    rotateSecret: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/rotate-secret/", {
+        endpoint_id: id,
+      }),
+    revokePreviousSecret: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/revoke-previous-secret/", {
+        endpoint_id: id,
+      }),
+    test: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/test/", { endpoint_id: id }),
+    endpointDeliveries: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/deliveries/", {
+        endpoint_id: id,
+      }),
+    activity: (id) =>
+      apiPath("/webhooks/endpoints/{endpoint_id}/activity/", {
+        endpoint_id: id,
+      }),
+    deliveries: apiPath("/webhooks/deliveries/"),
+    delivery: (id) =>
+      apiPath("/webhooks/deliveries/{delivery_id}/", { delivery_id: id }),
+    redeliver: (id) =>
+      apiPath("/webhooks/deliveries/{delivery_id}/redeliver/", {
+        delivery_id: id,
+      }),
+    redeliverBulk: apiPath("/webhooks/deliveries/redeliver/"),
+    preview: apiPath("/webhooks/preview/"),
+    eventTypes: apiPath("/webhooks/event-types/"),
+    egressIps: apiPath("/webhooks/egress-ips/"),
+    policy: apiPath("/webhooks/policy/"),
+    workspacePolicy: (workspaceId) =>
+      apiPath("/webhooks/policy/workspace/{workspace_id}/", {
+        workspace_id: workspaceId,
+      }),
   },
   agentPlayground: {
     listGraphs: apiPath("/agent-playground/graphs/"),

@@ -307,6 +307,7 @@ describe("ConnectedAgentsView", () => {
       ...row,
       environment_count: 0,
       environments: [],
+      tested_by_environment: false,
     }));
     axios.get.mockImplementation((_, { params }) => {
       const data = pageOf(rows, params);
@@ -444,7 +445,9 @@ describe("ConnectedAgentsView", () => {
         data: {
           ...page,
           results: page.results.map((agent) =>
-            agent.id === busy.id ? { ...agent, environment_count: 0 } : agent,
+            agent.id === busy.id
+              ? { ...agent, environment_count: 0, tested_by_environment: false }
+              : agent,
           ),
         },
       });

@@ -317952,6 +317952,12 @@
                     "format": "date-time",
                     "x-nullable": true
                 },
+                "evals_updated_at": {
+                    "title": "Evals updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
                 "ordinal": {
                     "title": "Ordinal",
                     "type": "integer",
@@ -366394,6 +366400,13 @@
                 "sampling_policy": {
                     "$ref": "#/definitions/SamplingPolicy"
                 },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
                 "last_run": {
                     "title": "Last run",
                     "type": "string",
@@ -368955,6 +368968,13 @@
             "properties": {
                 "sampling_policy": {
                     "$ref": "#/definitions/SamplingPolicy"
+                },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
                 },
                 "name": {
                     "title": "Name",
@@ -382398,6 +382418,11 @@
                 },
                 "has_traces": {
                     "title": "Has traces",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "has_voice_calls": {
+                    "title": "Has voice calls",
                     "type": "boolean",
                     "x-nullable": true
                 }

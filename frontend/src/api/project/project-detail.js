@@ -20,11 +20,19 @@ export const useGetProjectDetails = (
   keepPrevious = false,
   // `errorHandled`: the caller shows its own page for a failed read (the
   // Insights hub's "unavailable" page), so no app-wide toast repeats it.
-  { errorHandled = false } = {},
+  { errorHandled = false, includeHasVoiceCalls = false } = {},
 ) => {
   return useQuery({
-    queryKey: projectDetailQueryKey(projectId),
-    queryFn: () => fetchProjectDetail(projectId),
+    queryKey: includeHasVoiceCalls
+      ? [...projectDetailQueryKey(projectId), "voice"]
+      : projectDetailQueryKey(projectId),
+    queryFn: () =>
+      fetchProjectDetail(
+        projectId,
+        includeHasVoiceCalls
+          ? { params: { include_has_traces: true } }
+          : undefined,
+      ),
     select: (d) => d?.data?.result,
     enabled: enabled,
     staleTime: 1 * 60 * 1000, // 1 min stale time

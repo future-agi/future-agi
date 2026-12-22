@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from model_hub.models.tts_voices import TTSVoice
+from model_hub.utils.workspace_scope import request_organization
 
 
 class TTSVoiceSerializer(serializers.ModelSerializer):
@@ -20,7 +21,11 @@ class TTSVoiceSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at", "updated_at", "voice_type"]
 
     def create(self, validated_data):
-        validated_data["organization"] = self.context["request"].user.organization
+        request = self.context["request"]
+        organization = request_organization(request)
+        if organization is None:
+            raise serializers.ValidationError("User organization not found")
+        validated_data["organization"] = organization
         # Ensure voice_type is custom
         validated_data["voice_type"] = "custom"
         return super().create(validated_data)
