@@ -59,48 +59,6 @@ def _old_index_name(fk: str) -> str:
     return f"unique_queue_{fk}"
 
 
-def _create_new_index_sql(fk: str, *, legacy: bool) -> str:
-    name = _new_index_name(fk, legacy=legacy)
-    col = f"{fk}_id"
-    if legacy:
-        return (
-            f'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "{name}" '
-            f'ON "{TABLE}" ("queue_id", "{col}") '
-            f'WHERE (NOT "deleted" AND "project_id" IS NULL AND "{col}" IS NOT NULL);'
-        )
-    return (
-        f'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "{name}" '
-        f'ON "{TABLE}" ("queue_id", "project_id", "{col}") '
-        f'WHERE (NOT "deleted" AND "project_id" IS NOT NULL AND "{col}" IS NOT NULL);'
-    )
-
-
-def _create_old_index_sql(fk: str) -> str:
-    name = _old_index_name(fk)
-    col = f"{fk}_id"
-    return (
-        f'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "{name}" '
-        f'ON "{TABLE}" ("queue_id", "{col}") '
-        f'WHERE (NOT "deleted" AND "{col}" IS NOT NULL);'
-    )
-
-
-def _drop_index_sql(name: str) -> str:
-    return f'DROP INDEX CONCURRENTLY IF EXISTS "{name}";'
-
-
-def _new_state_constraint(fk: str, *, legacy: bool) -> models.UniqueConstraint:
-    return models.UniqueConstraint(
-        fields=["queue", fk] if legacy else ["queue", "project", fk],
-        condition=models.Q(
-            deleted=False,
-            project__isnull=legacy,
-            **{f"{fk}__isnull": False},
-        ),
-        name=_new_index_name(fk, legacy=legacy),
-    )
-
-
 def preflight_check_new_uniqueness(apps, schema_editor) -> None:
     """Abort before index creation if any active rows violate the new uniqueness."""
     del apps
@@ -207,41 +165,253 @@ class Migration(migrations.Migration):
             preflight_check_new_uniqueness,
             reverse_code=migrations.RunPython.noop,
         ),
-        *[
-            migrations.SeparateDatabaseAndState(
-                state_operations=[
-                    migrations.AddConstraint(
-                        model_name="queueitem",
-                        constraint=_new_state_constraint(fk, legacy=legacy),
-                    )
-                ],
-                database_operations=[
-                    migrations.RunSQL(
-                        sql=_create_new_index_sql(fk, legacy=legacy),
-                        reverse_sql=_drop_index_sql(_new_index_name(fk, legacy=legacy)),
-                    )
-                ],
-            )
-            for fk in TELEMETRY_FKS
-            for legacy in (False, True)
-        ],
-        *[
-            migrations.SeparateDatabaseAndState(
-                state_operations=[
-                    migrations.RemoveConstraint(
-                        model_name="queueitem",
-                        name=_old_index_name(fk),
-                    )
-                ],
-                database_operations=[
-                    migrations.RunSQL(
-                        sql=_drop_index_sql(_old_index_name(fk)),
-                        reverse_sql=_create_old_index_sql(fk),
-                    )
-                ],
-            )
-            for fk in TELEMETRY_FKS
-        ],
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.AddConstraint(
+                    model_name="queueitem",
+                    constraint=models.UniqueConstraint(
+                        fields=["queue", "project", "trace"],
+                        condition=models.Q(
+                            deleted=False,
+                            project__isnull=False,
+                            trace__isnull=False,
+                        ),
+                        name="unique_queue_project_trace",
+                    ),
+                )
+            ],
+            database_operations=[
+                migrations.RunSQL(
+                    sql=(
+                        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                        '"unique_queue_project_trace" '
+                        'ON "model_hub_queueitem" ("queue_id", "project_id", "trace_id") '
+                        'WHERE (NOT "deleted" AND "project_id" IS NOT NULL '
+                        'AND "trace_id" IS NOT NULL);'
+                    ),
+                    reverse_sql=(
+                        'DROP INDEX CONCURRENTLY IF EXISTS "unique_queue_project_trace";'
+                    ),
+                )
+            ],
+        ),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.AddConstraint(
+                    model_name="queueitem",
+                    constraint=models.UniqueConstraint(
+                        fields=["queue", "trace"],
+                        condition=models.Q(
+                            deleted=False,
+                            project__isnull=True,
+                            trace__isnull=False,
+                        ),
+                        name="unique_queue_legacy_trace",
+                    ),
+                )
+            ],
+            database_operations=[
+                migrations.RunSQL(
+                    sql=(
+                        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                        '"unique_queue_legacy_trace" '
+                        'ON "model_hub_queueitem" ("queue_id", "trace_id") '
+                        'WHERE (NOT "deleted" AND "project_id" IS NULL '
+                        'AND "trace_id" IS NOT NULL);'
+                    ),
+                    reverse_sql=(
+                        'DROP INDEX CONCURRENTLY IF EXISTS "unique_queue_legacy_trace";'
+                    ),
+                )
+            ],
+        ),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.AddConstraint(
+                    model_name="queueitem",
+                    constraint=models.UniqueConstraint(
+                        fields=["queue", "project", "observation_span"],
+                        condition=models.Q(
+                            deleted=False,
+                            project__isnull=False,
+                            observation_span__isnull=False,
+                        ),
+                        name="unique_queue_project_observation_span",
+                    ),
+                )
+            ],
+            database_operations=[
+                migrations.RunSQL(
+                    sql=(
+                        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                        '"unique_queue_project_observation_span" '
+                        'ON "model_hub_queueitem" ("queue_id", "project_id", "observation_span_id") '
+                        'WHERE (NOT "deleted" AND "project_id" IS NOT NULL '
+                        'AND "observation_span_id" IS NOT NULL);'
+                    ),
+                    reverse_sql=(
+                        "DROP INDEX CONCURRENTLY IF EXISTS "
+                        '"unique_queue_project_observation_span";'
+                    ),
+                )
+            ],
+        ),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.AddConstraint(
+                    model_name="queueitem",
+                    constraint=models.UniqueConstraint(
+                        fields=["queue", "observation_span"],
+                        condition=models.Q(
+                            deleted=False,
+                            project__isnull=True,
+                            observation_span__isnull=False,
+                        ),
+                        name="unique_queue_legacy_observation_span",
+                    ),
+                )
+            ],
+            database_operations=[
+                migrations.RunSQL(
+                    sql=(
+                        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                        '"unique_queue_legacy_observation_span" '
+                        'ON "model_hub_queueitem" ("queue_id", "observation_span_id") '
+                        'WHERE (NOT "deleted" AND "project_id" IS NULL '
+                        'AND "observation_span_id" IS NOT NULL);'
+                    ),
+                    reverse_sql=(
+                        "DROP INDEX CONCURRENTLY IF EXISTS "
+                        '"unique_queue_legacy_observation_span";'
+                    ),
+                )
+            ],
+        ),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.AddConstraint(
+                    model_name="queueitem",
+                    constraint=models.UniqueConstraint(
+                        fields=["queue", "project", "trace_session"],
+                        condition=models.Q(
+                            deleted=False,
+                            project__isnull=False,
+                            trace_session__isnull=False,
+                        ),
+                        name="unique_queue_project_trace_session",
+                    ),
+                )
+            ],
+            database_operations=[
+                migrations.RunSQL(
+                    sql=(
+                        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                        '"unique_queue_project_trace_session" '
+                        'ON "model_hub_queueitem" ("queue_id", "project_id", "trace_session_id") '
+                        'WHERE (NOT "deleted" AND "project_id" IS NOT NULL '
+                        'AND "trace_session_id" IS NOT NULL);'
+                    ),
+                    reverse_sql=(
+                        "DROP INDEX CONCURRENTLY IF EXISTS "
+                        '"unique_queue_project_trace_session";'
+                    ),
+                )
+            ],
+        ),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.AddConstraint(
+                    model_name="queueitem",
+                    constraint=models.UniqueConstraint(
+                        fields=["queue", "trace_session"],
+                        condition=models.Q(
+                            deleted=False,
+                            project__isnull=True,
+                            trace_session__isnull=False,
+                        ),
+                        name="unique_queue_legacy_trace_session",
+                    ),
+                )
+            ],
+            database_operations=[
+                migrations.RunSQL(
+                    sql=(
+                        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                        '"unique_queue_legacy_trace_session" '
+                        'ON "model_hub_queueitem" ("queue_id", "trace_session_id") '
+                        'WHERE (NOT "deleted" AND "project_id" IS NULL '
+                        'AND "trace_session_id" IS NOT NULL);'
+                    ),
+                    reverse_sql=(
+                        "DROP INDEX CONCURRENTLY IF EXISTS "
+                        '"unique_queue_legacy_trace_session";'
+                    ),
+                )
+            ],
+        ),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.RemoveConstraint(
+                    model_name="queueitem",
+                    name="unique_queue_trace",
+                )
+            ],
+            database_operations=[
+                migrations.RunSQL(
+                    sql='DROP INDEX CONCURRENTLY IF EXISTS "unique_queue_trace";',
+                    reverse_sql=(
+                        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                        '"unique_queue_trace" '
+                        'ON "model_hub_queueitem" ("queue_id", "trace_id") '
+                        'WHERE (NOT "deleted" AND "trace_id" IS NOT NULL);'
+                    ),
+                )
+            ],
+        ),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.RemoveConstraint(
+                    model_name="queueitem",
+                    name="unique_queue_observation_span",
+                )
+            ],
+            database_operations=[
+                migrations.RunSQL(
+                    sql=(
+                        "DROP INDEX CONCURRENTLY IF EXISTS "
+                        '"unique_queue_observation_span";'
+                    ),
+                    reverse_sql=(
+                        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                        '"unique_queue_observation_span" '
+                        'ON "model_hub_queueitem" ("queue_id", "observation_span_id") '
+                        'WHERE (NOT "deleted" AND "observation_span_id" IS NOT NULL);'
+                    ),
+                )
+            ],
+        ),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.RemoveConstraint(
+                    model_name="queueitem",
+                    name="unique_queue_trace_session",
+                )
+            ],
+            database_operations=[
+                migrations.RunSQL(
+                    sql=(
+                        "DROP INDEX CONCURRENTLY IF EXISTS "
+                        '"unique_queue_trace_session";'
+                    ),
+                    reverse_sql=(
+                        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                        '"unique_queue_trace_session" '
+                        'ON "model_hub_queueitem" ("queue_id", "trace_session_id") '
+                        'WHERE (NOT "deleted" AND "trace_session_id" IS NOT NULL);'
+                    ),
+                )
+            ],
+        ),
         migrations.RunPython(
             migrations.RunPython.noop,
             reverse_code=preflight_check_old_uniqueness,

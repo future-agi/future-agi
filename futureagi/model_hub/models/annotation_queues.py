@@ -733,16 +733,52 @@ class QueueItem(BaseModel):
                 condition=Q(deleted=False, call_execution__isnull=False),
                 name="unique_queue_call_execution",
             ),
-        ] + [
             models.UniqueConstraint(
-                fields=["queue", fk] if legacy else ["queue", "project", fk],
+                fields=["queue", "project", "trace"],
+                condition=Q(deleted=False, project__isnull=False, trace__isnull=False),
+                name="unique_queue_project_trace",
+            ),
+            models.UniqueConstraint(
+                fields=["queue", "trace"],
+                condition=Q(deleted=False, project__isnull=True, trace__isnull=False),
+                name="unique_queue_legacy_trace",
+            ),
+            models.UniqueConstraint(
+                fields=["queue", "project", "observation_span"],
                 condition=Q(
-                    deleted=False, project__isnull=legacy, **{f"{fk}__isnull": False}
+                    deleted=False,
+                    project__isnull=False,
+                    observation_span__isnull=False,
                 ),
-                name=f"unique_queue_{'legacy' if legacy else 'project'}_{fk}",
-            )
-            for fk in PROJECT_SCOPED_QUEUE_FKS
-            for legacy in (False, True)
+                name="unique_queue_project_observation_span",
+            ),
+            models.UniqueConstraint(
+                fields=["queue", "observation_span"],
+                condition=Q(
+                    deleted=False,
+                    project__isnull=True,
+                    observation_span__isnull=False,
+                ),
+                name="unique_queue_legacy_observation_span",
+            ),
+            models.UniqueConstraint(
+                fields=["queue", "project", "trace_session"],
+                condition=Q(
+                    deleted=False,
+                    project__isnull=False,
+                    trace_session__isnull=False,
+                ),
+                name="unique_queue_project_trace_session",
+            ),
+            models.UniqueConstraint(
+                fields=["queue", "trace_session"],
+                condition=Q(
+                    deleted=False,
+                    project__isnull=True,
+                    trace_session__isnull=False,
+                ),
+                name="unique_queue_legacy_trace_session",
+            ),
         ]
 
     def clean(self):

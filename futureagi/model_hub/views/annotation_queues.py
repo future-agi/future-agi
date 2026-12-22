@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
+from typing import Any
 
 import structlog
 from django.conf import settings
@@ -5803,7 +5804,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
 
         # Group by queue and include labels + source info
         results = []
-        preferred = {}
+        preferred: dict[Any, QueueItem] = {}
         for item in items:
             previous = preferred.get(item.queue_id)
             # Keep queue order and its first eligible item, except when an
@@ -6774,7 +6775,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             # deduped within the payload so a repeated (project, id) can't create two
             # rows. Collector IDs are unique only within a project.
             candidates = []
-            keys_by_fk = defaultdict(set)
+            keys_by_fk: defaultdict[str, set[tuple[str | None, str]]] = defaultdict(set)
             for item_data in items_data:
                 source_type = item_data["source_type"]
                 source_id = str(item_data["source_id"])
@@ -6866,7 +6867,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 scoped = fk_field in PROJECT_SCOPED_QUEUE_FKS
                 lookup = {f"{fk_field}_id__in": {pk for _, pk in keys}}
                 if scoped:
-                    lookup["project_id__in"] = {scope for scope, _ in keys}
+                    lookup["project_id__in"] = {
+                        scope for scope, _ in keys if scope is not None
+                    }
                 existing_by_fk[fk_field] = {
                     (str(pid) if scoped else None, str(pk))
                     for pid, pk in QueueItem.objects.filter(
