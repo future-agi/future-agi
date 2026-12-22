@@ -1,4 +1,4 @@
-"""Reject newly added or changed executable and oversized Git blobs."""
+"""Reject newly added or changed executable, oversized, and denied-path Git blobs."""
 
 import argparse
 import hashlib
@@ -29,6 +29,25 @@ MAGICS = (
         )
     ),
 )
+DENIED_PATH_PREFIXES = (
+    b"docs/ux/",
+    b"proof/",
+    b"docs/proof/",
+    b"research/",
+    b"release/security/reviews/",
+    b"futureagi/tfc/temporal/tests/replay/",
+)
+DENIED_EXACT_PATHS = (b"tools/verify_dry_runs.sh",)
+
+
+def denied_path_reason(path):
+    for prefix in DENIED_PATH_PREFIXES:
+        if path.startswith(prefix) or path == prefix.rstrip(b"/"):
+            return f"denied internal path ({os.fsdecode(prefix)})"
+    for denied in DENIED_EXACT_PATHS:
+        if path == denied:
+            return f"denied internal path ({os.fsdecode(denied)})"
+    return None
 
 
 def git(*args, **kwargs):
@@ -169,15 +188,24 @@ def main(argv=None):
         kinds = {oid: blob_magic(oid, size) for oid, size in sizes.items()}
         failed = False
         for path, oid in changes:
-            if path in allowed:
-                continue
-            size, kind = sizes[oid], kinds[oid]
-            reasons = [kind] if kind else []
-            if size > LIMIT:
-                reasons.append(f"over {LIMIT} bytes")
+            reasons = []
+            denied = denied_path_reason(path)
+            if denied:
+                reasons.append(denied)
+            if path not in allowed:
+                size, kind = sizes[oid], kinds[oid]
+                if kind:
+                    reasons.append(kind)
+                if size > LIMIT:
+                    reasons.append(f"over {LIMIT} bytes")
             if reasons:
                 failed = True
-                print(f"{os.fsdecode(path)!r}: {size} bytes ({'; '.join(reasons)})")
+                if path in allowed:
+                    print(f"{os.fsdecode(path)!r}: {'; '.join(reasons)}")
+                else:
+                    print(
+                        f"{os.fsdecode(path)!r}: {sizes[oid]} bytes ({'; '.join(reasons)})"
+                    )
         if failed:
             return 1
         print(
