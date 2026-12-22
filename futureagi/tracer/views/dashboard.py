@@ -6901,6 +6901,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             deepcopy(cache_identity_override)
             if cache_identity_override is not None
             else {
+                "organization_id": str(workspace.organization_id),
                 "workspace_id": str(workspace.id),
                 "query_config": deepcopy(query_config),
             }

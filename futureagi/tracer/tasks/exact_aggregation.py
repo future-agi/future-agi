@@ -216,10 +216,14 @@ def _dashboard_payload(identity: dict[str, Any]) -> Any:
     from accounts.models import Workspace
     from tracer.views.dashboard import DashboardWidgetViewSet
 
-    workspace = Workspace.objects.select_related("organization").get(
-        id=identity["workspace_id"],
-        organization_id=identity["organization_id"],
-        is_active=True,
+    lookup: dict[str, Any] = {
+        "id": identity["workspace_id"],
+        "is_active": True,
+    }
+    if "organization_id" in identity:
+        lookup["organization_id"] = identity["organization_id"]
+    workspace = Workspace.no_workspace_objects.select_related("organization").get(
+        **lookup
     )
     response = DashboardWidgetViewSet()._execute_ch_query_config(
         dict(identity.get("query_config") or {}),
