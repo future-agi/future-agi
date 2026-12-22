@@ -21938,6 +21938,10 @@ export type DatasetBehaviorRequestApiDatasetConfig = { [key: string]: unknown };
 
 export interface DatasetBehaviorRequestApi {
   dataset_name?: string;
+  /** @maxLength 500 */
+  description?: string;
+  /** @maxItems 20 */
+  tags?: string[];
   column_order?: string[];
   column_config?: DatasetBehaviorRequestApiColumnConfig;
   dataset_config?: DatasetBehaviorRequestApiDatasetConfig;
@@ -53500,6 +53504,7 @@ export interface RunExecutionApi {
   status: string;
   started_at: string;
   completed_at: string;
+  evals_updated_at?: string;
   ordinal: number;
   /** @minLength 1 */
   agent_version: string;

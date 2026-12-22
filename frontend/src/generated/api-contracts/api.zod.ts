@@ -39187,6 +39187,12 @@ export const ModelHubDevelopsEditDatasetBehaviorUpdateParams = zod.object({
   dataset_id: zod.string(),
 });
 
+export const modelHubDevelopsEditDatasetBehaviorUpdateBodyDescriptionMax = 500;
+
+export const modelHubDevelopsEditDatasetBehaviorUpdateBodyTagsItemRegExp =
+  new RegExp("^[a-z0-9][a-z0-9._-]{0,29}$");
+export const modelHubDevelopsEditDatasetBehaviorUpdateBodyTagsMax = 20;
+
 export const modelHubDevelopsEditDatasetBehaviorUpdateBodyColumnOrderDefault =
   [];
 export const modelHubDevelopsEditDatasetBehaviorUpdateBodyColumnConfigDefault =
@@ -39196,6 +39202,19 @@ export const modelHubDevelopsEditDatasetBehaviorUpdateBodyDatasetConfigDefault =
 
 export const ModelHubDevelopsEditDatasetBehaviorUpdateBody = zod.object({
   dataset_name: zod.string().optional(),
+  description: zod
+    .string()
+    .max(modelHubDevelopsEditDatasetBehaviorUpdateBodyDescriptionMax)
+    .optional(),
+  tags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .regex(modelHubDevelopsEditDatasetBehaviorUpdateBodyTagsItemRegExp),
+    )
+    .max(modelHubDevelopsEditDatasetBehaviorUpdateBodyTagsMax)
+    .optional(),
   column_order: zod
     .array(zod.guid())
     .default(modelHubDevelopsEditDatasetBehaviorUpdateBodyColumnOrderDefault),
@@ -109282,6 +109301,7 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
         status: zod.string().min(1),
         started_at: zod.iso.datetime({ offset: true }),
         completed_at: zod.iso.datetime({ offset: true }),
+        evals_updated_at: zod.iso.datetime({ offset: true }).optional(),
         ordinal: zod.number(),
         agent_version: zod.string().min(1),
         environment_version: zod
@@ -152486,6 +152506,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
     status: zod.string().min(1),
     started_at: zod.iso.datetime({ offset: true }),
     completed_at: zod.iso.datetime({ offset: true }),
+    evals_updated_at: zod.iso.datetime({ offset: true }).optional(),
     ordinal: zod.number(),
     agent_version: zod.string().min(1),
     environment_version: zod

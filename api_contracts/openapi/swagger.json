@@ -237742,6 +237742,20 @@
                     "title": "Dataset name",
                     "type": "string"
                 },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]{0,29}$",
+                        "minLength": 1
+                    },
+                    "maxItems": 20
+                },
                 "column_order": {
                     "type": "array",
                     "items": {
@@ -317601,6 +317615,12 @@
                 },
                 "completed_at": {
                     "title": "Completed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "evals_updated_at": {
+                    "title": "Evals updated at",
                     "type": "string",
                     "format": "date-time",
                     "x-nullable": true
