@@ -1280,7 +1280,9 @@ def filter_configs_for_recordings(
     return [cfg for cfg in items if not reads_recording(getattr(cfg, "mapping", None))]
 
 
-def runnable_eval_configs(run_test_id) -> QuerySet[SimulateEvalConfig]:
+def runnable_eval_configs(
+    run_test_id, *, exclude_no_recordings: bool = True
+) -> QuerySet[SimulateEvalConfig]:
     """Configs the evaluator can run, so the platform bills: user-owned configs
     with an explicit input mapping (excludes harness-managed columns, unmapped
     configs, and recording-reading configs on environments that keep no
@@ -1288,7 +1290,7 @@ def runnable_eval_configs(run_test_id) -> QuerySet[SimulateEvalConfig]:
     qs = SimulateEvalConfig.objects.filter(
         run_test_id=run_test_id, deleted=False, harness_managed=False
     ).exclude(Q(mapping__isnull=True) | Q(mapping={}))
-    if hasattr(run_test_id, "resolve_expression"):
+    if not exclude_no_recordings or hasattr(run_test_id, "resolve_expression"):
         return qs
     from simulate.utils.recording_visibility import run_test_recordings_kept
 
