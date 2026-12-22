@@ -553,6 +553,17 @@ class Catalog:
         self.database = catalog_database
 
     def execute(self, sql, params, limit):
+        from tracer.services.clickhouse.v2.attribute_catalog_connection import (
+            _validate_catalog_query,
+        )
+        from tracer.services.clickhouse.v2.property_catalog.connection import (
+            PROPERTY_CATALOG_TABLES,
+        )
+
+        # The statement passes the catalog connection's own checks.
+        _validate_catalog_query(
+            sql, database=self.database, allowed_tables=PROPERTY_CATALOG_TABLES
+        )
         Catalog.asked.append((sql, params, limit))
         if Catalog.error is not None:
             raise Catalog.error
@@ -574,7 +585,7 @@ def test_the_speech_read_is_skipped_when_the_catalog_lists_no_speech_model(
     catalog,
 ):
     project = scoped_project()
-    catalog.rows = [{"keys": 40, "speech": 0}]
+    catalog.rows = [{"key_count": 40, "speech_count": 0}]
     reads = []
 
     def run(query, params):
@@ -601,10 +612,10 @@ def test_the_speech_read_is_skipped_when_the_catalog_lists_no_speech_model(
 @pytest.mark.parametrize(
     "rows, expected",
     [
-        ([{"keys": 40, "speech": 1}], True),
-        ([{"keys": 40, "speech": 0}], False),
+        ([{"key_count": 40, "speech_count": 1}], True),
+        ([{"key_count": 40, "speech_count": 0}], False),
         # The catalog holds no key of the project yet: it says nothing.
-        ([{"keys": 0, "speech": 0}], None),
+        ([{"key_count": 0, "speech_count": 0}], None),
         ([], None),
     ],
 )
@@ -638,6 +649,10 @@ def test_the_speech_read_is_bounded_and_binds_its_attribute_names():
     for bound in (
         "project_id = %(project_id)s",
         "< %(end)s",
+        # Granules are skipped by the bloom filter on mapKeys(attrs_string);
+        # the test itself reads only the key array.
+        "indexHint(has(mapKeys(attrs_string), %(stt_model)s))",
+        "indexHint(has(mapKeys(attrs_string), %(tts_model)s))",
         "has(attrs_string.keys, %(stt_model)s)",
         "max_bytes_to_read = %(read_bytes)s",
         "result_overflow_mode = 'throw'",

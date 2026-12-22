@@ -38,8 +38,9 @@ logger = structlog.get_logger(__name__)
 
 # The part of the lane a ``partial`` set names when its read could not answer.
 SPEECH_PART = "speech"
-# Wall-time cap for the catalog lookup that decides whether to read speech.
-CATALOG_CAP_MS = 2_000
+# Wall-time cap for the catalog lookup that decides whether to read speech:
+# one project's key rows, so a slow catalog costs the events read little.
+CATALOG_CAP_MS = 500
 
 FROM_SPANS = "from span attribute model"
 FROM_STT = "from span attribute gen_ai.voice.stt.model"
@@ -97,7 +98,8 @@ def speech_observed(project) -> bool | None:
         )
         table = observed_table(reader.database, "observed_attribute_keys")
         sql = f"""
-SELECT count() AS keys, countIf(k.attribute_key IN %(speech_keys)s) AS speech
+SELECT count() AS key_count,
+       countIf(k.attribute_key IN %(speech_keys)s) AS speech_count
 FROM {table} AS k
 PREWHERE k.organization_id = %(organization_id)s
   AND k.workspace_id = %(workspace_id)s AND k.project_id = %(project_id)s
@@ -115,9 +117,9 @@ PREWHERE k.organization_id = %(organization_id)s
     except (PropertyCatalogUnavailable, ValueError):
         logger.info("why_speech_catalog_unavailable", project_id=str(project.pk))
         return None
-    if not rows or not rows[0].get("keys"):
+    if not rows or not rows[0].get("key_count"):
         return None
-    return bool(rows[0].get("speech"))
+    return bool(rows[0].get("speech_count"))
 
 
 def _speech_rows(project, start, end, run, partial=None) -> list[dict]:
