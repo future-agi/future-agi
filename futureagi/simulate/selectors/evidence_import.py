@@ -349,8 +349,9 @@ def is_call_simulated(
     provenance with per-call provenance for voice provider Observe projects."""
     if is_simulated(evidence_import):
         return True
-    if source is not None and source.simulated is not None:
-        return source.simulated
+    sim = getattr(source, "simulated", None)
+    if sim is not None:
+        return bool(sim)
     return False
 
 
@@ -372,21 +373,22 @@ def call_simulated_map(
             )
             for case in case_list
         }
+    project = getattr(evidence_import, "project", None)
     if (
         evidence_import.source_kind != EvidenceImport.SourceKind.CALL
-        or evidence_import.project is None
+        or project is None
     ):
         return {case.source_id: False for case in case_list}
     source_ids = list(dict.fromkeys(case.source_id for case in case_list))
     try:
-        found = observe_evidence(evidence_import.project, "call", source_ids)
+        found = observe_evidence(project, "call", source_ids)
     except Exception as exc:  # noqa: BLE001 - review stays readable on CH errors
         logger.warning(
             "evidence_import_call_provenance_failed",
             import_id=str(evidence_import.id),
             error_type=type(exc).__name__,
         )
-        return {sid: False for sid in source_ids}
+        return dict.fromkeys(source_ids, False)
     return {
         sid: bool(ev.simulated) if (ev := found.get(sid)) is not None else False
         for sid in source_ids
@@ -2502,7 +2504,9 @@ def _document_head(
             "a customer did."
         )
     else:
-        provenance_line = f"# These are production {kind}s: each case is regression evidence."
+        provenance_line = (
+            f"# These are production {kind}s: each case is regression evidence."
+        )
     return [
         f"# Evidence import {evidence_import.id}: {kind}s "
         f"from Observe project {evidence_import.project_id}.",

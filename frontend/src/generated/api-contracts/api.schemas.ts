@@ -44792,6 +44792,8 @@ export interface EvidenceImportCaseApi {
   name: string;
   status: EvidenceImportCaseApiStatus;
   reason: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored. */
   source_available: boolean;
   /** The drafted scenario's key, once drafted. */
@@ -55005,6 +55007,8 @@ export interface EvidenceImportCaseDetailApi {
   name: string;
   status: EvidenceImportCaseDetailApiStatus;
   reason: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored. */
   source_available: boolean;
   /** The drafted scenario's key, once drafted. */
@@ -55227,6 +55231,8 @@ export interface EvidenceReviewCaseApi {
   id: string;
   /** @minLength 1 */
   source_id: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id. */
   source_ref: string;
   source_unit?: string;

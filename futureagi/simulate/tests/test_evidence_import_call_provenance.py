@@ -19,7 +19,7 @@ from simulate.models import (
     RunTest,
     TestExecution,
 )
-from simulate.selectors.evidence_import import import_bundle, import_document
+from simulate.selectors.evidence_import import evidence_document, import_bundle
 from simulate.selectors.evidence_review import import_review
 from tracer.models.project import Project
 from tracer.services.clickhouse.v2.span_reader import CHSpan
@@ -170,7 +170,7 @@ class TestVoiceProviderCallProvenance:
         ):
             bundle = import_bundle(imp)
             review = import_review(imp, epoch_blocker=None)
-            doc = import_document(imp)
+            doc = evidence_document(imp, [sim_case.id, prod_case.id])
 
         # Bundle marks each call individually.
         bundle_by_id = {c.source_id: c for c in bundle.cases}
@@ -216,7 +216,7 @@ class TestVoiceProviderCallProvenance:
             source_kind=EvidenceImport.SourceKind.CALL,
             created_by=user,
         )
-        EvidenceImportCase.objects.create(
+        sim_case = EvidenceImportCase.objects.create(
             evidence_import=imp,
             source_id=sim_trace_id,
             position=0,
@@ -245,7 +245,7 @@ class TestVoiceProviderCallProvenance:
             ),
         ):
             review = import_review(imp, epoch_blocker=None)
-            doc = import_document(imp)
+            doc = evidence_document(imp, [sim_case.id])
 
         assert review["simulated"] is True
         assert review["production"] is False
