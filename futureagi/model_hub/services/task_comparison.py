@@ -1,6 +1,7 @@
 """Side-by-side projections of bounded, immutable run evidence."""
 
 import json
+from typing import Any
 
 from model_hub.services.dataset_runs import run_label
 from model_hub.services.results_catalog import (
@@ -34,7 +35,8 @@ def tokens(item):
     return usage.get("total_tokens", usage.get("total"))
 
 
-def trial_payload(trial, item, traces):
+def trial_payload(trial, item):
+    """A trial's persisted projection; its trace steps are added by expand."""
     scores = trial["scores"]
     scored = [s["passed"] for s in scores.values() if type(s["passed"]) is bool]
     outcome = trial["status"]
@@ -78,7 +80,6 @@ def trial_payload(trial, item, traces):
         )
     if trial.get("carried"):
         payload.update(outcome="carried", carried_outcome=outcome)
-    traces.expand(payload, item)
     return payload
 
 
@@ -87,6 +88,8 @@ def task_compare(request, dataset_id, query):
     row_id = example_row_id(dataset, str(query["row"]))
     traces = TaskTraces(request)
     lanes, row, checks = [], None, {}
+    # (read order, payload, item): trial steps are read after every lane.
+    pending: list[tuple[tuple[bool, bool, int], Any, Any]] = []
     for index, rid in enumerate(query["runs"]):
         if rid.startswith("session:"):
             if query["trials"].get(rid, 1) != 1:
@@ -129,6 +132,19 @@ def task_compare(request, dataset_id, query):
                     limit=500,
                 )
             ]
+        payloads: list[Any] = []
+        for position, t in enumerate(trials):
+            item = selected.items.get((rid, row_id, t["trial_number"]))
+            payload = trial_payload(t, item)
+            # The page opens a failing lane on its first failed or errored try.
+            outcome = payload.get("carried_outcome", payload["outcome"])
+            order = (
+                t["trial_number"] != picked,
+                outcome not in ("fail", "error"),
+                position,
+            )
+            pending.append((order, payload, item))
+            payloads.append(payload)
         lanes.append(
             {
                 "run_id": rid,
@@ -145,14 +161,14 @@ def task_compare(request, dataset_id, query):
                 "ran_row": any(t["result_id"] for t in trials),
                 "not_run_reason": None if trials else "Run did not include this row",
                 "selected_trial": picked,
-                "trials": [
-                    trial_payload(
-                        t, selected.items.get((rid, row_id, t["trial_number"])), traces
-                    )
-                    for t in trials
-                ],
+                "trials": payloads,
             }
         )
+    # Every lane's selected trial first, then failed tries, then the rest, taken
+    # across lanes in turn: a spent read budget costs only the trials left their
+    # steps (each keeps a reason), never the page.
+    for _, payload, item in sorted(pending, key=lambda entry: entry[0]):
+        traces.expand(payload, item)
     if row is None:
         from model_hub.models.dataset_versions import DatasetVersionItem
 

@@ -246,4 +246,55 @@ describe("FilterPanel", () => {
       startedBefore: new Date(2026, 9, 20, 11, 30).toISOString(),
     });
   });
+
+  it("keeps typed provider and model values outside suggestions, including when suggestions are empty", async () => {
+    const user = userEvent.setup();
+    const onApply = vi.fn();
+
+    render(
+      <FilterPanel
+        open
+        onClose={vi.fn()}
+        filters={{}}
+        onApply={onApply}
+        managedOffered={false}
+        managedLogged={false}
+      />,
+    );
+
+    await user.type(pickerInput("Model"), "custom-model-v2{Enter}");
+    await user.type(pickerInput("Provider"), "custom-provider{Enter}");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(onApply).toHaveBeenCalledWith({
+      model: "custom-model-v2",
+      provider: "custom-provider",
+    });
+  });
+
+  it("keeps typed provider and model values outside non-empty log suggestions", async () => {
+    const user = userEvent.setup();
+    const onApply = vi.fn();
+
+    render(
+      <FilterPanel
+        open
+        onClose={vi.fn()}
+        filters={{ model: "gpt-4o", provider: "openai" }}
+        onApply={onApply}
+        managedOffered={false}
+        managedLogged={false}
+        providerOptions={["openai", "anthropic"]}
+      />,
+    );
+
+    await user.type(pickerInput("Model"), "mistral-large-custom{Enter}");
+    await user.type(pickerInput("Provider"), "bedrock-custom{Enter}");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(onApply).toHaveBeenCalledWith({
+      model: "gpt-4o,mistral-large-custom",
+      provider: "openai,bedrock-custom",
+    });
+  });
 });

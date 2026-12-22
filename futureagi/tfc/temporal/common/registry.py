@@ -72,6 +72,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.span_tombstones",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
     "tracer.tasks.attachment_recordings",
+    # Offloaded observe media purge (PII redaction on) and prefix sweeps
+    "tracer.tasks.media_purge",
     "tracer.services.feed_escalation",
     # The sweep-lost-insight-runs schedule's activity
     "tfc.temporal.insights.activities",
@@ -101,6 +103,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.hosted_harness_usage",
     "simulate.tasks.hosted_harness_parked",
     "simulate.tasks.hosted_harness_cancel",
+    "simulate.tasks.hosted_harness_submit",
+    "simulate.tasks.live_view_retention",
     "simulate.tasks.hosted_harness_key_retirement",
     "simulate.tasks.harness_bundle_upload",
     "simulate.tasks.agent_scans",
@@ -662,6 +666,7 @@ def _ensure_workflows_registered() -> None:
             EvidenceReproduceWorkflow,
         )
         from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
+            DeferredHostedHarnessCancelWorkflow,
             HostedHarnessGatewayWorkflow,
         )
         from simulate.temporal.workflows.remote_browser_sweeper_workflow import (
@@ -676,6 +681,7 @@ def _ensure_workflows_registered() -> None:
             workflows=[
                 SimulationRunnerWorkflow,
                 HostedHarnessGatewayWorkflow,
+                DeferredHostedHarnessCancelWorkflow,
                 AgentFixWorkflow,
                 AgentFixVerifyWorkflow,
                 AgentFixIssueWorkflow,
@@ -1041,6 +1047,7 @@ def _ensure_activities_registered() -> None:
             acquire_hosted_harness_slot,
             cancel_hosted_harness_attempt,
             cancel_waiting_hosted_harness_job,
+            deferred_cancel_hosted_harness_attempt,
             launch_hosted_harness_job,
             poll_hosted_harness_attempt,
             record_hosted_harness_launch_failure,
@@ -1077,6 +1084,7 @@ def _ensure_activities_registered() -> None:
             poll_hosted_harness_attempt,
             recover_hosted_harness_offline_delivery,
             cancel_hosted_harness_attempt,
+            deferred_cancel_hosted_harness_attempt,
             advance_agent_fix_variations,
             advance_agent_fix_issue,
             close_agent_fix_issue,

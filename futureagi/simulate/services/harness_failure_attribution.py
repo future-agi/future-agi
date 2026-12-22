@@ -1528,13 +1528,39 @@ def _harness_failure_dict(failure: Mapping[str, Any] | None) -> Mapping[str, Any
     return raw_hf if isinstance(raw_hf, Mapping) else {}
 
 
+_BUNDLE_AUTHOR_ERROR_RE = re.compile(r"^BundleAuthorError:")
+
+
+def _is_bundle_author_error(harness_failure: Mapping[str, Any]) -> bool:
+    """Return True when ``harness_failure`` reports an ALK ``BundleAuthorError``
+    as its own exception prefix with no running process recorded (never matching
+    customer stdout/suffixes; billing remains D3-safe because ``evidence_source``
+    stays ``guest`` and ``charge_waived`` stays ``False``)."""
+    if harness_failure.get("process") is not None:
+        return False
+    for field in ("message", "detail"):
+        raw = str(harness_failure.get(field) or "")
+        if not raw:
+            continue
+        cleaned, _ = _strip_agent_suffixes(raw)
+        cleaned = cleaned.split(_UNTRUSTED_RESPONSE, 1)[0].lstrip()
+        if _BUNDLE_AUTHOR_ERROR_RE.match(cleaned):
+            return True
+    return False
+
+
 def agent_domain_failure(failure: Mapping[str, Any] | None) -> bool:
     """Return True when ``details.harness_failure`` explicitly reports
-    ``domain == "agent"``. Never reads top-level ``failure.domain`` (which
-    platform steps use for e.g. ``agent_reading_crashed``) and never trusts
-    ``domain == "harness"``."""
+    ``domain == "agent"`` for an agent-runtime failure (excluding ALK's own
+    ``BundleAuthorError`` authoring errors). Never reads top-level
+    ``failure.domain`` (which platform steps use for e.g.
+    ``agent_reading_crashed``) and never trusts ``domain == "harness"``."""
     harness_failure = _harness_failure_dict(failure)
-    return str(harness_failure.get("domain") or "").strip() == "agent"
+    if str(harness_failure.get("domain") or "").strip() != "agent":
+        return False
+    if _is_bundle_author_error(harness_failure):
+        return False
+    return True
 
 
 # Environment-domain codes that only ever attribute to USER_ACTIONABLE (always

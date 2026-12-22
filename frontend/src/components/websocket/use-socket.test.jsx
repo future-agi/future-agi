@@ -253,11 +253,13 @@ it("backs off while the server cannot complete authentication", async () => {
   await waitFor(1);
   expect(sockets).toHaveLength(4);
 
-  // Once authentication succeeds the backoff starts again from the beginning.
+  // Once authentication succeeds and stays open past the stability window,
+  // the backoff starts again from the beginning.
   act(() => {
     sockets[3].emit("open");
     sockets[3].emit("message", { data: JSON.stringify({ type: "pong" }) });
   });
+  await waitFor(5000);
   act(() => {
     sockets[3].emit("close", { code: 1000 });
   });
@@ -302,12 +304,13 @@ it("keeps retrying unavailable authentication slowly after the reconnect limit",
     "synthetic-token",
   );
 
-  // Once the server authenticates the socket, a later drop backs off from
-  // the start again.
+  // Once the server authenticates the socket and it stays open past the
+  // stability window, a later drop backs off from the start again.
   act(() => {
     sockets.at(-1).emit("open");
     sockets.at(-1).emit("message", { data: JSON.stringify({ type: "pong" }) });
   });
+  await waitFor(5000);
   act(() => {
     sockets.at(-1).emit("close", { code: 1000 });
   });
@@ -407,10 +410,14 @@ it("starts a new backoff when an authenticated socket later closes with 1011", a
   }
   expect(sockets).toHaveLength(4);
 
-  // This socket authenticates and receives frames, then the server closes it.
+  // This socket authenticates, receives frames, and stays open past the
+  // stability window before the server closes it.
   act(() => {
     sockets[3].emit("open");
     sockets[3].emit("message", { data: JSON.stringify({ type: "pong" }) });
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
   });
   act(() => {
     sockets[3].emit("close", { code: 1011 });
@@ -479,4 +486,29 @@ it("shows the reload message on a 4001 account_switched close and stays silent o
   });
 
   expect(enqueueSnackbar).not.toHaveBeenCalled();
+});
+
+it("does not reset reconnect limits when a short-lived socket receives a message before closing", async () => {
+  vi.useFakeTimers();
+  render(tree());
+  await flushSocket();
+
+  for (let i = 0; i < 10; i += 1) {
+    act(() => {
+      sockets.at(-1).emit("open");
+      sockets.at(-1).emit("message", { data: JSON.stringify({ type: "pong" }) });
+      sockets.at(-1).emit("close", { code: 1006 });
+    });
+    await waitFor(30000);
+  }
+
+  // Reconnect budget is exhausted despite each short-lived socket receiving a frame.
+  const countAtLimit = sockets.length;
+  act(() => {
+    sockets.at(-1).emit("open");
+    sockets.at(-1).emit("message", { data: JSON.stringify({ type: "pong" }) });
+    sockets.at(-1).emit("close", { code: 1006 });
+  });
+  await waitFor(120000);
+  expect(sockets).toHaveLength(countAtLimit);
 });

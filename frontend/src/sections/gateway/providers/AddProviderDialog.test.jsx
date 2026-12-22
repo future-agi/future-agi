@@ -411,6 +411,7 @@ describe("AddProviderDialog validation", () => {
     );
     renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
     await screen.findByText("(2 available)");
+    fireEvent.click(screen.getByRole("button", { name: "Update key" }));
     const key = screen.getByLabelText(/API Key/i);
     fireEvent.change(key, { target: { value: "sk-redirect-test" } });
 
@@ -516,12 +517,9 @@ describe("AddProviderDialog validation", () => {
       /^Failed to fetch models from provider\. Save keeps this provider's current models\.$/,
     );
     expect(save).toBeEnabled();
-    // The key field is not in an error state: blank keeps the stored key.
+    // The key field is read-only and not in an error state: saved key is kept.
     const key = screen.getByLabelText(/API Key/i);
-    expect(key).toHaveAttribute(
-      "placeholder",
-      "Leave blank to keep current key",
-    );
+    expect(key).toHaveAttribute("readonly");
     expect(key).toHaveAttribute("aria-invalid", "false");
     expect(
       screen.queryByText(/Enter a new API key, or add model IDs manually/i),
@@ -564,6 +562,7 @@ describe("AddProviderDialog validation", () => {
     );
     renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
     await screen.findByRole("button", { name: "Save changes" });
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     await userEvent.type(screen.getByLabelText(/API Key/i), "sk-still-bad");
     await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
     expect(
@@ -595,6 +594,7 @@ describe("AddProviderDialog validation", () => {
 
     await screen.findByRole("button", { name: "Save changes" });
 
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     await userEvent.type(screen.getByLabelText(/API Key/i), "sk-good");
 
     // The refetch carries the replacement AND saved-provider context.
@@ -697,6 +697,7 @@ describe("AddProviderDialog validation", () => {
       models: ["gpt-4o"],
     });
 
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     const key = screen.getByLabelText(/API Key/i);
     await userEvent.type(key, "sk-bad");
     // The dialog debounces the fetch by 600 ms; the default 1 s wait left
@@ -766,6 +767,7 @@ describe("AddProviderDialog validation", () => {
       models: ["gpt-4o"],
     });
 
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     const key = screen.getByLabelText(/API Key/i);
     await userEvent.type(key, "sk-slow");
     await waitFor(() => expect(pending.length).toBe(1));
@@ -1070,6 +1072,7 @@ describe("AddProviderDialog blank credential payloads", () => {
         api_format: "openai",
         models: ["model-a"],
       });
+      fireEvent.click(screen.getByRole("button", { name: "Update key" }));
       fireEvent.change(screen.getByLabelText(/^API key/), {
         target: { value: blank },
       });
@@ -1105,6 +1108,7 @@ describe("AddProviderDialog blank credential payloads", () => {
           base_url: "https://saved.example.com",
           models: ["model-a"],
         });
+        fireEvent.click(screen.getByRole("button", { name: "Update key" }));
         fireEvent.change(screen.getByLabelText(/^API key/), {
           target: { value: typed },
         });

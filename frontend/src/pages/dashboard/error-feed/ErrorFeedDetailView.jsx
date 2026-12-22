@@ -558,16 +558,22 @@ export default function ErrorFeedDetailView() {
                 flexWrap="wrap"
                 sx={{ pl: shared ? 0 : 4 }}
               >
-                <Tooltip arrow title="Error type">
-                  <Chip
-                    size="small"
-                    label={currentError.error.type
-                      .replace(/Error$/, "")
-                      .replace(/([A-Z])/g, " $1")
-                      .trim()}
-                    sx={{ flexShrink: 0 }}
-                  />
-                </Tooltip>
+                {(() => {
+                  const errorTypeLabel = (currentError.error?.type || "")
+                    .replace(/Error$/, "")
+                    .replace(/([A-Z])/g, " $1")
+                    .trim();
+                  if (!errorTypeLabel) return null;
+                  return (
+                    <Tooltip arrow title="Error type">
+                      <Chip
+                        size="small"
+                        label={errorTypeLabel}
+                        sx={{ flexShrink: 0 }}
+                      />
+                    </Tooltip>
+                  );
+                })()}
                 {currentError.project && (
                   <Box
                     component={

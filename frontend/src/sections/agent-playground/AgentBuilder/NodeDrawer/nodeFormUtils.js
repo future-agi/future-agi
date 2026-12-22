@@ -1,5 +1,5 @@
 import { getRandomId } from "src/utils/getRandomId";
-import { NODE_TYPES } from "../../utils/constants";
+import { DEFAULT_CODE_SNIPPETS, NODE_TYPES } from "../../utils/constants";
 
 /**
  * Normalize responseFormat to always return a string (for dropdown/form use).
@@ -212,6 +212,17 @@ export function getDefaultValues(nodeData) {
     };
   }
 
+  if (nodeData?.type === NODE_TYPES.CODE_EXECUTION) {
+    const language =
+      mergedConfig?.language === "javascript" ? "javascript" : "python";
+    return {
+      ...baseValues,
+      language,
+      code: mergedConfig?.code ?? DEFAULT_CODE_SNIPPETS[language],
+      timeoutSeconds: mergedConfig?.timeout_seconds ?? 30,
+    };
+  }
+
   return baseValues;
 }
 
@@ -395,13 +406,14 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
     };
   }
 
-  // Fallback: merge label and ports
+  // Fallback: merge label, ports, and raw config (e.g. http_request, code_execution)
   return {
     ...existingNode,
     data: {
       ...existingNode?.data,
       label: apiNode.name || existingNode?.data?.label,
       ports: apiNode.ports || existingNode?.data?.ports || [],
+      ...(apiNode.config !== undefined ? { config: apiNode.config } : {}),
     },
   };
 }
