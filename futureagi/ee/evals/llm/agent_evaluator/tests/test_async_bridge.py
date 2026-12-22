@@ -21,31 +21,30 @@ def test_bridge_runs_on_dedicated_non_daemon_thread_in_sync_context():
     )
     caller_tid = threading.get_ident()
     observed: dict[str, object] = {}
-    close_threads: list[str] = []
+    bridge_threads: list[tuple[str, bool]] = []
 
     async def _sample() -> str:
-        current = threading.current_thread()
         observed["tid"] = threading.get_ident()
-        observed["thread_name"] = current.name
-        observed["daemon"] = current.daemon
         observed["marker"] = marker.get()
         return "ok-sync"
 
+    def _record_close() -> None:
+        current = threading.current_thread()
+        bridge_threads.append((current.name, current.daemon))
+
     token = marker.set("sync-propagated")
     try:
-        with patch(
-            "django.db.close_old_connections",
-            side_effect=lambda: close_threads.append(threading.current_thread().name),
-        ):
+        with patch("django.db.close_old_connections", side_effect=_record_close):
             assert _run_async_bridge(_sample) == "ok-sync"
     finally:
         marker.reset(token)
 
     assert observed["tid"] != caller_tid
-    assert observed["thread_name"] == "agent-eval-async-bridge"
-    assert observed["daemon"] is False
     assert observed["marker"] == "sync-propagated"
-    assert close_threads == ["agent-eval-async-bridge", "agent-eval-async-bridge"]
+    assert bridge_threads == [
+        ("agent-eval-async-bridge", False),
+        ("agent-eval-async-bridge", False),
+    ]
 
 
 def test_bridge_isolates_when_event_loop_is_already_running():
@@ -81,23 +80,29 @@ def test_bridge_isolates_when_event_loop_is_already_running():
 
 def test_bridge_isolates_from_outer_loop_under_sync_to_async():
     observed: dict[str, object] = {}
+    close_threads: list[str] = []
 
     async def _inner() -> str:
         observed["loop"] = asyncio.get_running_loop()
-        observed["thread_name"] = threading.current_thread().name
+        observed["tid"] = threading.get_ident()
         return "ok-sync-to-async"
 
-    async def _outer() -> tuple[asyncio.AbstractEventLoop, str]:
+    async def _outer() -> tuple[asyncio.AbstractEventLoop, int, str]:
         outer_loop = asyncio.get_running_loop()
+        outer_tid = threading.get_ident()
         result = await sync_to_async(_run_async_bridge, thread_sensitive=False)(_inner)
-        return outer_loop, result
+        return outer_loop, outer_tid, result
 
-    with patch("django.db.close_old_connections"):
-        outer_loop, result = asyncio.run(_outer())
+    with patch(
+        "django.db.close_old_connections",
+        side_effect=lambda: close_threads.append(threading.current_thread().name),
+    ):
+        outer_loop, outer_tid, result = asyncio.run(_outer())
 
     assert result == "ok-sync-to-async"
-    assert observed["thread_name"] == "agent-eval-async-bridge"
     assert observed["loop"] is not outer_loop
+    assert observed["tid"] != outer_tid
+    assert close_threads == ["agent-eval-async-bridge", "agent-eval-async-bridge"]
 
 
 def test_bridge_propagates_timeout_and_cancels_inner_coroutine():
