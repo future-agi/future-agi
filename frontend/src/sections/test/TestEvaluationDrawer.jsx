@@ -12,6 +12,7 @@ import {
 } from "src/sections/common/EvalPicker";
 import {
   chatEvalColumns,
+  extractMappedRecordingFields,
   getVoiceEvalColumnsForProvider,
 } from "src/components/run-tests/common";
 
@@ -44,16 +45,20 @@ const TestEvaluationDrawer = ({ executionIds, onSuccessOfAdditionOfEvals }) => {
   const [editingEvalItem, setEditingEvalItem] = useState(null);
 
   // Build eval columns: base chat/voice columns + per-scenario column configs.
-  const agentProvider =
-    runTestData?.agent_definition_detail?.provider ??
-    runTestData?.agentDefinitionDetail?.provider ??
+  const agentRecordingContext =
+    runTestData?.agent_definition_detail ??
+    runTestData?.agentDefinitionDetail ??
     null;
 
   const evalColumns = useMemo(() => {
     const base =
       agentType === AGENT_TYPES.CHAT || sourceType === SourceType.PROMPT
         ? chatEvalColumns
-        : getVoiceEvalColumnsForProvider(agentProvider);
+        : getVoiceEvalColumnsForProvider(agentRecordingContext, {
+            preservedFields: extractMappedRecordingFields(
+              editingEvalItem?.config?.mapping ?? editingEvalItem?.mapping,
+            ),
+          });
     const scenariosDetail =
       runTestData?.scenarios_detail ?? runTestData?.scenariosDetail ?? [];
     const scenarioColumns = scenariosDetail.reduce((acc, detail) => {
@@ -71,7 +76,7 @@ const TestEvaluationDrawer = ({ executionIds, onSuccessOfAdditionOfEvals }) => {
       return acc;
     }, []);
     return [...base, ...scenarioColumns];
-  }, [agentProvider, agentType, sourceType, runTestData]);
+  }, [agentRecordingContext, agentType, sourceType, runTestData, editingEvalItem]);
 
   const existingEvals =
     runTestData?.simulate_eval_configs_detail ??

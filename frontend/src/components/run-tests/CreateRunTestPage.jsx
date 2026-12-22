@@ -39,12 +39,13 @@ import { FormSearchSelectFieldState } from "../FromSearchSelectField";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import {
   chatEvalColumns,
+  extractMappedRecordingFields,
   getVersionedEvalName,
   getVoiceEvalColumnsForProvider,
-  isCombinedOnlyRecordingProvider,
   PER_CHANNEL_RECORDING_FIELDS,
   runTestEventFields,
   useAgentDefinitions,
+  usesCombinedOnlyVoiceRecording,
   useSearchedPagination,
 } from "./common";
 import { useNavigate } from "react-router";
@@ -316,17 +317,36 @@ const CreateRunTestPage = ({ open, onClose }) => {
       versions.find((v) => v.id === formData.agentDefinitionVersionId) || null
     );
   }, [selectedAgentDef, formData.agentDefinitionVersionId]);
-  const selectedAgentProvider =
-    selectedAgentVersion?.configuration_snapshot?.provider ||
-    selectedAgentDef?.provider ||
-    null;
+  const selectedAgentRecordingContext = useMemo(
+    () => ({
+      ...(selectedAgentDef || {}),
+      ...(selectedAgentVersion?.configuration_snapshot || {}),
+    }),
+    [selectedAgentDef, selectedAgentVersion],
+  );
+  const preservedRecordingFields = useMemo(
+    () =>
+      extractMappedRecordingFields(
+        editingEvalItem?.config?.mapping ?? editingEvalItem?.mapping,
+      ),
+    [editingEvalItem],
+  );
+  const hidePerChannelRecordings = usesCombinedOnlyVoiceRecording(
+    selectedAgentRecordingContext,
+  );
 
   const baseEvalColumns = useMemo(
     () =>
       formData?.agentType === AGENT_TYPES.CHAT
         ? chatEvalColumns
-        : getVoiceEvalColumnsForProvider(selectedAgentProvider),
-    [formData?.agentType, selectedAgentProvider],
+        : getVoiceEvalColumnsForProvider(selectedAgentRecordingContext, {
+            preservedFields: preservedRecordingFields,
+          }),
+    [
+      formData?.agentType,
+      selectedAgentRecordingContext,
+      preservedRecordingFields,
+    ],
   );
   const evalColumnsWithScenarios = useScenarioColumnConfig(baseEvalColumns, {
     scenariosDetail: data?.data?.columnConfigs ?? [],
@@ -390,18 +410,22 @@ const CreateRunTestPage = ({ open, onClose }) => {
             "call.phone_number",
             "call.recording_url",
             "call.stereo_recording_url",
-          ].filter(
-            (key) =>
-              !isCombinedOnlyRecordingProvider(selectedAgentProvider) ||
-              !PER_CHANNEL_RECORDING_FIELDS.has(key),
-          )),
+          ].filter((key) => {
+            if (!hidePerChannelRecordings) return true;
+            if (!PER_CHANNEL_RECORDING_FIELDS.has(key)) return true;
+            return preservedRecordingFields.includes(key);
+          })),
     ];
     return keys.map((key) => ({
       field: key,
       headerName: key,
       dataType: "text",
     }));
-  }, [formData?.agentType, selectedAgentProvider]);
+  }, [
+    formData?.agentType,
+    hidePerChannelRecordings,
+    preservedRecordingFields,
+  ]);
 
   const evalColumnsToDisplay = useMemo(() => {
     // Dedupe against scenario-column + base columns so a user-named

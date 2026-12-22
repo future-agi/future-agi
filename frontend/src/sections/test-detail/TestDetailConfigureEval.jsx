@@ -10,6 +10,7 @@ import {
 } from "src/sections/common/EvalPicker";
 import {
   chatEvalColumns,
+  extractMappedRecordingFields,
   getVoiceEvalColumnsForProvider,
 } from "src/components/run-tests/common";
 
@@ -53,16 +54,20 @@ const TestDetailConfigureEval = () => {
     return existingEvals.find((e) => e.id === configureEval.id) || null;
   }, [configureEval, existingEvals]);
 
-  const agentProvider =
-    testData?.agent_definition_detail?.provider ??
-    testData?.agentDefinitionDetail?.provider ??
+  const agentRecordingContext =
+    testData?.agent_definition_detail ??
+    testData?.agentDefinitionDetail ??
     null;
 
   const evalColumns = useMemo(() => {
     const base =
       agentType === AGENT_TYPES.CHAT || sourceType === SourceType.PROMPT
         ? chatEvalColumns
-        : getVoiceEvalColumnsForProvider(agentProvider);
+        : getVoiceEvalColumnsForProvider(agentRecordingContext, {
+            preservedFields: extractMappedRecordingFields(
+              editingEvalItem?.config?.mapping ?? editingEvalItem?.mapping,
+            ),
+          });
     const scenariosDetail = testData?.scenarios_detail ?? [];
     const scenarioColumns = scenariosDetail.reduce((acc, detail) => {
       const columnConfig = detail?.dataset_column_config ?? {};
@@ -78,7 +83,7 @@ const TestDetailConfigureEval = () => {
       return acc;
     }, []);
     return [...base, ...scenarioColumns];
-  }, [agentProvider, agentType, sourceType, testData]);
+  }, [agentRecordingContext, agentType, sourceType, testData, editingEvalItem]);
 
   const { mutateAsync: updateEvalAsync } = useMutation({
     mutationFn: ({ evalConfigId, payload }) =>

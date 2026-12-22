@@ -9,6 +9,7 @@ import {
 } from "src/sections/common/EvalPicker";
 import {
   chatEvalColumns,
+  extractMappedRecordingFields,
   getVoiceEvalColumnsForProvider,
 } from "src/components/run-tests/common";
 import {
@@ -109,16 +110,8 @@ export default function AddEvaluationDrawer({
     harnessEnvironmentQuery(envId, { enabled: open }),
   );
   const runTestId = detailQuery.data?.overview?.run?.run_test_id || "";
-  const isVoice = detailQuery.data?.overview?.agent_type === "voice";
-  const agentProvider =
-    detailQuery.data?.overview?.agent_provider ??
-    detailQuery.data?.overview?.provider ??
-    env?.agent_provider ??
-    env?.provider ??
-    null;
-  const sourceColumns = isVoice
-    ? getVoiceEvalColumnsForProvider(agentProvider)
-    : chatEvalColumns;
+  const overview = detailQuery.data?.overview;
+  const isVoice = overview?.agent_type === "voice";
   const runTestQuery = useEnvironmentRunTest(runTestId, {
     enabled: open && Boolean(runTestId),
   });
@@ -133,6 +126,41 @@ export default function AddEvaluationDrawer({
         : null),
     [editingEval, editingEvalId, configs],
   );
+  const agentRecordingContext = useMemo(
+    () => ({
+      provider:
+        overview?.agent_provider ??
+        overview?.provider ??
+        env?.agent_provider ??
+        env?.provider ??
+        null,
+      inbound: overview?.inbound ?? overview?.agent_inbound ?? env?.inbound,
+      is_outbound: overview?.is_outbound ?? env?.is_outbound,
+      call_direction:
+        overview?.call_direction ??
+        overview?.call_type ??
+        env?.call_direction ??
+        env?.call_type,
+      bridge_type: overview?.bridge_type ?? env?.bridge_type,
+      connection_type: overview?.connection_type ?? env?.connection_type,
+      is_web_bridge: overview?.is_web_bridge ?? env?.is_web_bridge,
+      ...(overview?.contact_number !== undefined
+        ? { contact_number: overview.contact_number }
+        : {}),
+      ...(overview?.assistant_id !== undefined
+        ? { assistant_id: overview.assistant_id }
+        : {}),
+    }),
+    [overview, env],
+  );
+  const sourceColumns = useMemo(() => {
+    if (!isVoice) return chatEvalColumns;
+    return getVoiceEvalColumnsForProvider(agentRecordingContext, {
+      preservedFields: extractMappedRecordingFields(
+        editTarget?.config?.mapping ?? editTarget?.mapping,
+      ),
+    });
+  }, [isVoice, agentRecordingContext, editTarget]);
   const addToRunTest = useAddRunTestEval();
   const gradeRun = useAddRunEvaluation();
   const editEval = useEditAppliedEvaluation();
