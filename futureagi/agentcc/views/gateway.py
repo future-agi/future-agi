@@ -52,6 +52,7 @@ from agentcc.mcp_settings import (
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.request_log import AgentccRequestLog
+from agentcc.models.request_metric_bucket import AgentccRequestMetricBucket
 from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
@@ -740,6 +741,24 @@ def _request_logs_in_scope(request, org, since):
         if getattr(workspace, "organization_id", None) not in (None, org.id):
             return queryset.none()
         return queryset.filter(workspace_q(workspace, "workspace", AgentccRequestLog))
+    return queryset
+
+
+def _metric_buckets_in_scope(request, org, since):
+    """24h unstored-request metric buckets ``request`` may read."""
+    queryset = AgentccRequestMetricBucket.no_workspace_objects.filter(
+        organization=org,
+        bucket_start__gte=since,
+    )
+    if reads_no_workspace_rows(request):
+        return queryset.none()
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        if getattr(workspace, "organization_id", None) not in (None, org.id):
+            return queryset.none()
+        return queryset.filter(
+            workspace_q(workspace, "workspace", AgentccRequestMetricBucket)
+        )
     return queryset
 
 
@@ -3113,6 +3132,18 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     )
                 )
                 for row in stats_qs:
+                    stats_by_provider.setdefault(row["provider"], []).append(row)
+                bucket_stats_qs = (
+                    _metric_buckets_in_scope(request, org, since)
+                    .values("provider", "workspace_id")
+                    .annotate(
+                        request_count=Sum("request_count"),
+                        latency_sum=Sum("latency_ms_sum"),
+                        latency_count=Sum("request_count"),
+                        error_count=Sum("error_count"),
+                    )
+                )
+                for row in bucket_stats_qs:
                     stats_by_provider.setdefault(row["provider"], []).append(row)
 
             merged = []
