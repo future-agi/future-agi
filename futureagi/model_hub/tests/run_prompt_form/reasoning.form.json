@@ -1,0 +1,194 @@
+{
+  "created": {
+    "dataset_id": "dataset-1",
+    "name": "Answer 2",
+    "config": {
+      "model": "azure/o3-mini",
+      "run_prompt_config": {
+        "modelName": "azure/o3-mini",
+        "logoUrl": "/icons/settings/azure.png",
+        "providers": "azure",
+        "isAvailable": true,
+        "model_name": "azure/o3-mini",
+        "is_available": true,
+        "logo_url": "/icons/settings/azure.png",
+        "best_for": [
+          "fast reasoning"
+        ],
+        "use_case": null,
+        "cutoff": null,
+        "rate_limits": {
+          "requests_per_minute": 10
+        },
+        "latency": 30,
+        "pricing": {
+          "input_per_1M_tokens": 1.1,
+          "output_per_1M_tokens": 4.4
+        },
+        "type": "chat",
+        "modelType": "",
+        "model_type": "llm",
+        "temperature": null,
+        "booleans": {},
+        "dropdowns": {},
+        "top_p": null,
+        "max_tokens": null,
+        "presence_penalty": null,
+        "frequency_penalty": null,
+        "reasoning": {
+          "sliders": {},
+          "dropdowns": {
+            "reasoningEffort": "medium"
+          },
+          "show_reasoning_process": true
+        }
+      },
+      "voice_input_column": "",
+      "concurrency": 5,
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": ""
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Reply to {{question-column}}"
+            }
+          ]
+        }
+      ],
+      "response_format": "text",
+      "tools": [],
+      "prompt": "",
+      "prompt_version": "",
+      "run_type": "",
+      "output_format": "string"
+    }
+  },
+  "edited": {
+    "column_id": "column-1",
+    "dataset_id": "dataset-1",
+    "name": "Answer 2",
+    "config": {
+      "model": "azure/o3-mini",
+      "run_prompt_config": {
+        "modelName": "azure/o3-mini",
+        "logoUrl": "/icons/settings/azure.png",
+        "providers": "azure",
+        "isAvailable": true,
+        "modelType": "",
+        "outputFormat": "string",
+        "model_type": "llm",
+        "temperature": null,
+        "voice_id": "",
+        "top_p": null,
+        "max_tokens": null,
+        "presence_penalty": null,
+        "frequency_penalty": null,
+        "reasoning": {
+          "sliders": {},
+          "dropdowns": {
+            "reasoningEffort": "medium"
+          },
+          "show_reasoning_process": true
+        }
+      },
+      "voice_input_column": "",
+      "concurrency": 5,
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": ""
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Reply to {{question-column}}"
+            }
+          ]
+        }
+      ],
+      "response_format": "text",
+      "tools": [],
+      "prompt": "",
+      "prompt_version": "",
+      "output_format": "string"
+    },
+    "scope": "changed"
+  },
+  "renamed": {
+    "column_id": "column-1",
+    "dataset_id": "dataset-1",
+    "name": "Renamed answer",
+    "config": {
+      "model": "azure/o3-mini",
+      "run_prompt_config": {
+        "modelName": "azure/o3-mini",
+        "logoUrl": "/icons/settings/azure.png",
+        "providers": "azure",
+        "isAvailable": true,
+        "modelType": "",
+        "outputFormat": "string",
+        "model_type": "llm",
+        "temperature": null,
+        "booleans": {},
+        "dropdowns": {},
+        "voice_id": "",
+        "top_p": null,
+        "max_tokens": null,
+        "presence_penalty": null,
+        "frequency_penalty": null,
+        "reasoning": {
+          "sliders": {},
+          "dropdowns": {
+            "reasoningEffort": "medium"
+          },
+          "show_reasoning_process": true
+        }
+      },
+      "voice_input_column": "",
+      "concurrency": 5,
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": ""
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Reply to {{question-column}}"
+            }
+          ]
+        }
+      ],
+      "response_format": "text",
+      "tools": [],
+      "prompt": "",
+      "prompt_version": "",
+      "output_format": "string"
+    },
+    "scope": "changed"
+  }
+}

@@ -51,6 +51,7 @@ from model_hub.utils.utils import (
     get_data_type_huggingface,
     load_hf_dataset_with_retries,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.utils.dataset_limit import (
     dataset_add_refusal,
     dataset_row_limit_reached_response,
@@ -117,10 +118,10 @@ class GetHuggingFaceDatasetConfigView(APIView):
     def post(self, request, *args, **kwargs):
         try:
             dataset_path = request.validated_data["dataset_path"]
-            organization_id = (
-                getattr(self.request, "organization", None)
-                or self.request.user.organization
-            ).id
+            organization = request_organization(self.request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
+            organization_id = organization.id
 
             if not dataset_path:
                 return self._gm.bad_request(get_error_message("DATASET_PATH_MISSING"))
@@ -247,6 +248,9 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
     )
     def post(self, request, *args, **kwargs):
         try:
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             data = request.validated_data
             new_dataset_name = data.get("name")
             model_type = data.get("model_type")
@@ -275,9 +279,6 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                 validate_dataset_name_unique,
             )
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
             try:
                 validate_dataset_name_unique(new_dataset_name, organization)
             except Exception as validation_err:
@@ -348,12 +349,7 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                             dataset_name,
                             config_name,
                             split,
-                            str(
-                                (
-                                    getattr(request, "organization", None)
-                                    or request.user.organization
-                                ).id
-                            ),
+                            str(organization.id),
                             streaming=False,
                             **({"revision": revision} if revision else {}),
                         )
@@ -477,12 +473,7 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                     dataset_name,
                     config_name,
                     split,
-                    str(
-                        (
-                            getattr(request, "organization", None)
-                            or request.user.organization
-                        ).id
-                    ),
+                    str(organization.id),
                     rows_in_dataset,
                     column_order,
                     rows,

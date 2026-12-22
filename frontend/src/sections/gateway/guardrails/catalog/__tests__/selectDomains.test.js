@@ -45,6 +45,7 @@ describe("select validation follows the runtime domain", () => {
     expect(fields.sort()).toEqual(
       [
         ...openFields.map(([name, key]) => `${name}.${key}`),
+        "pii-detection.remediation",
         "prompt-injection.sensitivity",
         "tool-permissions.mode",
         "mcp-security.validate_inputs",

@@ -7,6 +7,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+// nativeSignedToolCallID is the id the native Gemini adapter writes for the
+// call id "call_0123456789abcdef" and the signature "Zm9vYmFy"
+// (TestPackToolCallIDFormIsSigned in the gemini package pins it).
+const nativeSignedToolCallID = "call_0123456789abcdef-sig-Zm9vYmFy"
+
 // J31-01: a conversation returned by OpenRouter must be accepted for the next
 // turn on both BYOK and opted-in managed routes. Native Gemini still requires
 // the signature representation its own adapter can restore.
@@ -33,6 +38,11 @@ func TestW2B3OpenRouterToolHistory(t *testing.T) {
 		{"openrouter other extra content", `{"id":"call_weather","extra_content":{"other":{"thought_signature":"opaque"}}}`, `null`, true, false},
 		{"openrouter native marker alone is not translated", `{"id":"call_weather::sig::c2ln","type":"function"}`, `null`, true, false},
 		{"native marker", `{"id":"call_weather::sig::c2ln","type":"function"}`, `null`, false, true},
+		// The id form the native adapter writes today (packToolCallID; its
+		// gemini test pins this exact id for this call and signature).
+		{"native signed id", `{"id":"` + nativeSignedToolCallID + `","type":"function"}`, `null`, false, true},
+		{"openrouter native signed id alone is not translated", `{"id":"` + nativeSignedToolCallID + `","type":"function"}`, `null`, true, false},
+		{"native look-alike id is unsigned", `{"id":"toolu_01-sig-abcd","type":"function"}`, `null`, false, false},
 		{"native cannot restore extra content", signedCall, `null`, false, false},
 		{"native cannot restore reasoning details", call, encrypted, false, false},
 	}
