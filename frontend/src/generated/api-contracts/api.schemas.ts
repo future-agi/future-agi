@@ -5574,10 +5574,6 @@ export type GatewayConfigPatchRequestApiModelMap = {
   [key: string]: { [key: string]: unknown };
 };
 
-export type GatewayConfigPatchRequestApiManagedModels = {
-  [key: string]: { [key: string]: unknown };
-};
-
 export interface GatewayConfigPatchRequestApi {
   guardrails?: GatewayConfigPatchRequestApiGuardrails;
   routing?: GatewayConfigPatchRequestApiRouting;
@@ -5594,7 +5590,6 @@ export interface GatewayConfigPatchRequestApi {
   audit?: GatewayConfigPatchRequestApiAudit;
   model_database?: GatewayConfigPatchRequestApiModelDatabase;
   model_map?: GatewayConfigPatchRequestApiModelMap;
-  managed_models?: GatewayConfigPatchRequestApiManagedModels;
   /** @maxLength 500 */
   change_description?: string;
 }

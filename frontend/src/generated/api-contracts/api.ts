@@ -14033,11 +14033,6 @@ export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse404 = {
   status: 404;
 };
 
-export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse429 = {
-  data: AgentPlaygroundErrorResponseApi;
-  status: 429;
-};
-
 export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse500 = {
   data: AgentPlaygroundErrorResponseApi;
   status: 500;
@@ -14050,7 +14045,7 @@ export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse503 = {
 
 export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 429 | 500 | 503>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500 | 503>;
 };
 
 export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseSuccess =
@@ -14060,7 +14055,6 @@ export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseSuccess =
 export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseError = (
   | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse400
   | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse404
-  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse429
   | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse500
   | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse503
   | agentPlaygroundGraphsVersionsNodesTestRunCreateResponseDefault
@@ -14082,7 +14076,6 @@ export const getAgentPlaygroundGraphsVersionsNodesTestRunCreateUrl = (
 
 /**
  * Runs a code node's saved code once with sample inputs. Nothing is stored.
-Viewers cannot test-run; runs are rate limited and capped per organization.
  * @summary POST /agent-playground/graphs/{pk}/versions/{version_id}/nodes/{node_id}/test-run/
  */
 export const agentPlaygroundGraphsVersionsNodesTestRunCreate = async (

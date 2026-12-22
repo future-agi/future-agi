@@ -4316,7 +4316,6 @@ export const AgentPlaygroundGraphsVersionsNodesPossibleEdgeMappingsResponse =
 
 /**
  * Runs a code node's saved code once with sample inputs. Nothing is stored.
-Viewers cannot test-run; runs are rate limited and capped per organization.
  * @summary POST /agent-playground/graphs/{pk}/versions/{version_id}/nodes/{node_id}/test-run/
  */
 export const AgentPlaygroundGraphsVersionsNodesTestRunCreateParams = zod.object(
@@ -9463,9 +9462,6 @@ export const AgentccGatewaysUpdateConfigBody = zod.object({
     .optional(),
   model_database: zod.record(zod.string(), zod.looseObject({})).optional(),
   model_map: zod
-    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
-    .optional(),
-  managed_models: zod
     .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
     .optional(),
   change_description: zod
