@@ -1066,6 +1066,25 @@ CODE_EXECUTOR_LOCAL_FALLBACK = os.getenv(
 AGENT_PLAYGROUND_CODE_NODE_ENABLED = os.getenv(
     "AGENT_PLAYGROUND_CODE_NODE_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+# Organizations that may use code nodes while the flag above is on:
+# comma-separated organization IDs, or "*" for every organization.
+# Empty: no organization.
+AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset(
+    org_id.strip()
+    for org_id in os.getenv("AGENT_PLAYGROUND_CODE_NODE_ORG_IDS", "").split(",")
+    if org_id.strip()
+)
+# Code node test runs: request budgets (DRF-style rates) and how many may run
+# at once per organization.
+CODE_NODE_TEST_RUN_ORG_THROTTLE_RATE = os.getenv(
+    "CODE_NODE_TEST_RUN_ORG_THROTTLE_RATE", "60/min"
+)
+CODE_NODE_TEST_RUN_USER_THROTTLE_RATE = os.getenv(
+    "CODE_NODE_TEST_RUN_USER_THROTTLE_RATE", "20/min"
+)
+CODE_NODE_TEST_RUN_ORG_CONCURRENCY = max(
+    1, int(os.getenv("CODE_NODE_TEST_RUN_ORG_CONCURRENCY", "3") or "3")
+)
 
 # How Jev evaluators reach TypeSafe, always on the org's own key. "gateway"
 # (default) sends them to the AgentCC gateway's /v1/systemone on

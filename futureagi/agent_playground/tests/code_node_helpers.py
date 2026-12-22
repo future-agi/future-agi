@@ -19,6 +19,7 @@ def code_on(settings):
     """Code nodes on, on a self-hosted install that opted into the local
     fallback: code nodes must still never use it."""
     settings.AGENT_PLAYGROUND_CODE_NODE_ENABLED = True
+    settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({"*"})
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
     return settings
