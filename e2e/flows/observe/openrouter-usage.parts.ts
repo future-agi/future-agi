@@ -51,11 +51,11 @@ export type OpenRouterFixtures = { page: Page; actor: TestActor; probe: StatePro
 export type OpenRouterPart = 'list' | 'sort-tokens' | 'sort-cost' | 'details' | 'session';
 
 export const runOpenRouterScenario = async ({ page, actor, probe }: OpenRouterFixtures, testInfo: TestInfo, part: OpenRouterPart) => {
-  // A: SPAN_VISIBLE 15s; B: unfiltered list/grid check, initial
+  // A: SPAN_VISIBLE 15s; B: unfiltered grid boot and list/grid check, initial
   // navigation/filter/resize/next/back plus four sorts * three page actions
-  // <= 18 UI_READY; C: 7 detail inspections; D: 3 navigations. Each part runs
-  // a share of these, so the old 1,800s bound (15 + (18+7+3)*60 + 105s
-  // headroom) holds for every part. No retries.
+  // <= 19 UI_READY; C: 7 detail inspections; D: 3 navigations. Each part runs
+  // a share of these (at most 7 UI_READY steps plus unstepped navigation), far
+  // inside the old 1,800s bound (15 + (18+7+3)*60 + 105s headroom). No retries.
   test.setTimeout(1_800_000);
   page.setDefaultTimeout(UI_READY);
   const req = await request.newContext();
@@ -326,58 +326,68 @@ export const runOpenRouterScenario = async ({ page, actor, probe }: OpenRouterFi
       return q.project_id === projectId && q.cursor === undefined && (q.page_number ?? 0) === 0
         && !JSON.parse(q.filters || '[]').some((f: any) => f.column_id === 'total_tokens');
     };
-    if (part === 'list') await test.step('B: unfiltered list API and grid hold every primary trace', async () => {
-      const deadline = Date.now() + UI_READY;
-      // Each phase keeps `reserve` ms of the step for the phases after it, so
-      // a slow phase fails with its own message rather than the step timeout.
-      const left = (reserve: number) => Math.max(1_000, deadline - reserve - Date.now());
+    if (part === 'list') {
       const roots: Response[] = [];
       const recordRoot = (response: Response) => { if (unfilteredRoot(response.request())) roots.push(response); };
       page.on('response', recordRoot);
       try {
-        await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces`, { waitUntil: 'domcontentloaded', timeout: left(25_000) });
-        await expect.poll(() => roots.length, { timeout: left(25_000), message: 'Browser unfiltered root list request' }).toBeGreaterThan(0);
-        const root = wire(roots[0].request());
-        // Replay the browser's own query through the actor API across every
-        // chunk. Walk errors are returned as data, next to the last complete
-        // comparison, so the poll keeps polling and a timed-out attempt still
-        // reports which cases were missing.
-        let lastListed: ReturnType<typeof coverage> | undefined;
-        const listed = async () => {
+        // Page boot is its own UI_READY step, like the sort parts' 'open the
+        // traces grid', so a slow shell boot cannot eat the parity walk's reserve.
+        await test.step('B: open the traces grid and capture the unfiltered root', async () => {
+          const deadline = Date.now() + UI_READY;
+          const left = (reserve: number) => Math.max(1_000, deadline - reserve - Date.now());
+          await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces`, { waitUntil: 'domcontentloaded', timeout: left(2_000) });
+          await expect.poll(() => roots.length, { timeout: left(2_000), message: 'Browser unfiltered root list request' }).toBeGreaterThan(0);
+        }, { timeout: UI_READY });
+        // The step clock starts once the root has arrived, so the replay parity
+        // poll, grid read and reload fallback keep their full reserves.
+        await test.step('B: unfiltered list API and grid hold every primary trace', async () => {
+          const deadline = Date.now() + UI_READY;
+          // Each phase keeps `reserve` ms of the step for the phases after it, so
+          // a slow phase fails with its own message rather than the step timeout.
+          const left = (reserve: number) => Math.max(1_000, deadline - reserve - Date.now());
+          const root = wire(roots[0].request());
+          // Replay the browser's own query through the actor API across every
+          // chunk. Walk errors are returned as data, next to the last complete
+          // comparison, so the poll keeps polling and a timed-out attempt still
+          // reports which cases were missing.
+          let lastListed: ReturnType<typeof coverage> | undefined;
+          const listed = async () => {
+            try {
+              const walk = createWalk(root, query => actor.api.post<TracePage>(LIST, query));
+              do { await walk.readPage(deadline); }
+              while (!walk.accumulator.terminal || walk.accumulator.bufferedCount > 0);
+              lastListed = coverage(ids(walk.accumulator.allRows));
+              return lastListed;
+            } catch (error) {
+              return { ...lastListed, error: String(error) };
+            }
+          };
+          await expect.poll(listed, { timeout: left(20_000), message: 'Unfiltered list API (browser root query replayed) must return exactly the primary traces' })
+            .toEqual(exactPrimary);
+          // Step A already waited for spans FINAL, so the initial load usually has
+          // every primary trace rendered. Only reload if the first mount raced
+          // ingestion and still needs a fresh read now that the list API is complete.
+          let gridReady = false;
           try {
-            const walk = createWalk(root, query => actor.api.post<TracePage>(LIST, query));
-            do { await walk.readPage(deadline); }
-            while (!walk.accumulator.terminal || walk.accumulator.bufferedCount > 0);
-            lastListed = coverage(ids(walk.accumulator.allRows));
-            return lastListed;
-          } catch (error) {
-            return { ...lastListed, error: String(error) };
+            await expect.poll(async () => coverage(await collectGridRowIds(page)), { timeout: Math.min(4_000, left(15_000)) })
+              .toEqual(exactPrimary);
+            gridReady = true;
+          } catch {
+            gridReady = false;
           }
-        };
-        await expect.poll(listed, { timeout: left(20_000), message: 'Unfiltered list API (browser root query replayed) must return exactly the primary traces' })
-          .toEqual(exactPrimary);
-        // Step A already waited for spans FINAL, so the initial load usually has
-        // every primary trace rendered. Only reload if the first mount raced
-        // ingestion and still needs a fresh read now that the list API is complete.
-        let gridReady = false;
-        try {
-          await expect.poll(async () => coverage(await collectGridRowIds(page)), { timeout: Math.min(4_000, left(15_000)) })
-            .toEqual(exactPrimary);
-          gridReady = true;
-        } catch {
-          gridReady = false;
-        }
-        if (!gridReady) {
-          const reloadFrom = roots.length;
-          await page.reload({ waitUntil: 'domcontentloaded', timeout: left(15_000) });
-          await expect.poll(() => roots.length, { timeout: left(12_000), message: 'Browser unfiltered root list request after reload' }).toBeGreaterThan(reloadFrom);
-          // The grid paints only its viewport plus rowBuffer; read it by scrolling
-          // the body so the row count does not depend on the grid's height.
-          await expect.poll(async () => coverage(await collectGridRowIds(page)), { timeout: left(2_000), message: 'Traces grid, read through its virtualised body, must show exactly the primary traces' })
-            .toEqual(exactPrimary);
-        }
+          if (!gridReady) {
+            const reloadFrom = roots.length;
+            await page.reload({ waitUntil: 'domcontentloaded', timeout: left(15_000) });
+            await expect.poll(() => roots.length, { timeout: left(12_000), message: 'Browser unfiltered root list request after reload' }).toBeGreaterThan(reloadFrom);
+            // The grid paints only its viewport plus rowBuffer; read it by scrolling
+            // the body so the row count does not depend on the grid's height.
+            await expect.poll(async () => coverage(await collectGridRowIds(page)), { timeout: left(2_000), message: 'Traces grid, read through its virtualised body, must show exactly the primary traces' })
+              .toEqual(exactPrimary);
+          }
+        }, { timeout: UI_READY });
       } finally { page.off('response', recordRoot); }
-    }, { timeout: UI_READY });
+    }
     const filterStep = () => test.step('B: actual Total Tokens greater than 20 filter', async () => {
       await page.getByRole('button', { name: 'Filter', exact: true }).click();
       await page.getByRole('button', { name: 'Property', exact: true }).click();
