@@ -5475,8 +5475,9 @@ def _prepare_scenario_sync(
                         all_branches_metadata.append(result["branch_metadata"])
                 except UsageCheckUnavailable:
                     # The check could not run, which says nothing about this branch:
-                    # do not drop it. Stop the branches not yet started and fail the
-                    # attempt so it is retried.
+                    # do not drop it. Stop the branches not yet started and leave;
+                    # setup has run by now, so the outer handler returns FAILED
+                    # and the attempt is not retried.
                     for pending in futures:
                         pending.cancel()
                     raise

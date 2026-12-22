@@ -366,7 +366,7 @@ async def test_replays_a_history_recorded_before_the_cleanup_step(fixture):
 
 
 # ---------------------------------------------------------------------------
-# Preparing a graph scenario: an outage is not a failed branch
+# Preparing a graph scenario: an outage is not a failed branch, and no retry
 # ---------------------------------------------------------------------------
 
 
@@ -416,13 +416,17 @@ class TestPreparingAScenario:
 
         return process
 
-    def test_an_outage_in_one_branch_fails_the_attempt_so_it_is_retried(
+    def test_an_outage_in_one_branch_comes_back_failed_and_is_not_retried(
         self, monkeypatch, pipeline, scenario
     ):
+        """Setup has generated the graph by then, so a retry would generate it again."""
         monkeypatch.setattr(activities, "_process_single_branch_sync", self._branch(1))
 
-        with pytest.raises(UsageCheckUnavailable):
-            activities._prepare_scenario_sync(str(scenario.id), {})
+        result = activities._prepare_scenario_sync(str(scenario.id), {})
+
+        assert result["status"] == "FAILED"
+        assert "the usage check could not run" in result["error"]
+        assert "selected_metadata" not in result
 
     def test_a_branch_that_fails_for_its_own_reason_is_still_dropped(
         self, monkeypatch, pipeline, scenario
