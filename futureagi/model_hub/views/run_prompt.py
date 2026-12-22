@@ -1759,7 +1759,7 @@ class LitellmAPIView(CreateAPIView):
 
             organization = _request_organization(request)
             if organization is None:
-                return self._gm.forbidden("Organization context is required.")
+                raise PermissionError("Organization context is required.")
             run_prompt = RunPrompt(
                 model=validated_data.get("model"),
                 organization_id=organization.id,
@@ -2643,7 +2643,7 @@ class AddRunPromptColumnView(APIView):
             # Get dataset and enforce organization isolation
             organization = _request_organization(request)
             if organization is None:
-                return self._gm.forbidden("Organization context is required.")
+                return self._gm.forbidden_response("Organization context is required.")
             try:
                 dataset = Dataset.objects.get(id=dataset_id)
             except Dataset.DoesNotExist:
@@ -3274,7 +3274,7 @@ class RetrieveRunPromptOptionsView(APIView):
         try:
             organization = _request_organization(request)
             if organization is None:
-                return self._gm.forbidden("Organization context is required.")
+                return self._gm.forbidden_response("Organization context is required.")
             organization_id = getattr(organization, "id", organization)
             workspace = getattr(request, "workspace", None)
             workspace_id = getattr(workspace, "id", None)
@@ -3438,6 +3438,7 @@ class DatasetRunPromptStatsView(APIView):
 
 
 class LiteLLMModelListView(APIView):
+    _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -3491,6 +3492,8 @@ class LiteLLMModelListView(APIView):
             return paginator.get_paginated_response(
                 DecisionModelGroupSerializer(page, many=True).data
             )
+        if organization is None:
+            return self._gm.forbidden_response("Organization context is required.")
         one_time_model_providers_update()
         exclude_providers = query.get("exclude_providers", [])
 
@@ -3691,7 +3694,7 @@ class LiteLLMModelVoicesView(APIView):
             # Get the organization from the request
             organization = _request_organization(request)
             if organization is None:
-                return self._gm.forbidden("Organization context is required.")
+                return self._gm.forbidden_response("Organization context is required.")
 
             # Initialize model manager to get model details
             model_manager = LiteLLMModelManager(
@@ -3820,7 +3823,7 @@ class RunPromptForRowsView(APIView):
             # Enforce organization isolation - verify all run_prompts belong to user's org
             user_org = _request_organization(request)
             if user_org is None:
-                return self._gm.forbidden("Organization context is required.")
+                return self._gm.forbidden_response("Organization context is required.")
             user_org_id = user_org.id if hasattr(user_org, "id") else user_org
             run_prompters = list(
                 RunPrompter.objects.filter(id__in=run_prompt_ids, deleted=False)
