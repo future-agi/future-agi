@@ -827,18 +827,12 @@ def _finalize_task_sync(task_id: str) -> dict:
             }
         task.status = EvalTaskStatus.COMPLETED
         task.failure_reason = None
+        finalize_fields = ["status", "failure_reason", "end_time", "updated_at"]
         if task.start_time is None:
             task.start_time = task.created_at
+            finalize_fields.append("start_time")
         task.end_time = timezone.now()
-        task.save(
-            update_fields=[
-                "status",
-                "failure_reason",
-                "start_time",
-                "end_time",
-                "updated_at",
-            ]
-        )
+        task.save(update_fields=finalize_fields)
         _prewarm_instant_summary(task_id)
         return {
             "task_id": str(task_id),

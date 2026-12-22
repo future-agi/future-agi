@@ -77,6 +77,7 @@ def test_finalize_task_sync_backfills_start_time_and_stamps_end_time(
         "tracer.selectors.eval_tasks.progress.has_undrained_work", lambda _t: False
     )
     monkeypatch.setattr(activities, "_prewarm_instant_summary", lambda _tid: None)
+    monkeypatch.setattr(activities, "close_old_connections", lambda: None)
 
     outcome = activities._finalize_task_sync(str(eval_task.id))
 
