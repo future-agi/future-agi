@@ -229,6 +229,15 @@ func (p *phonePass) find(index int) (int, int, phoneResult) {
 		if cut := phonenumbers.SECOND_NUMBER_START_PATTERN.FindStringIndex(candidate); cut != nil {
 			candidate = candidate[:cut[0]]
 		}
+		// An earlier region pass already emitted this exact span. When the
+		// candidate has no inner-split separator, extractInnerMatch cannot
+		// produce any sub-match, and when remaining tries exceed the rest of
+		// the text this candidate cannot exhaust the try limit.
+		candEnd := start + len(candidate)
+		if _, already := p.found[[2]int{start, candEnd}]; already && !phoneHasInnerSplit(candidate) && p.tries > len(p.text)-candEnd {
+			index = candEnd
+			continue
+		}
 		if s, e, r := p.extractMatch(candidate, start); r != phoneNone {
 			return s, e, r
 		}
@@ -265,6 +274,19 @@ func (s *phoneScan) candidateAfter(index int) (int, int, bool) {
 
 func phoneCanStart(r rune) bool {
 	return unicode.IsDigit(r) || strings.ContainsRune(phoneLeadChars, r)
+}
+
+// phoneHasInnerSplit reports whether s contains any character that one of
+// phoneInnerREs can split on.
+func phoneHasInnerSplit(s string) bool {
+	for _, r := range s {
+		if r == '/' || r == '(' || r == '-' || r == '.' ||
+			(r >= '\u2012' && r <= '\u2015') || r == '\uff0d' ||
+			(r >= 0x1c && r <= 0x1f) || unicode.IsSpace(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // extractMatch is _extract_match: the filters, then the whole candidate,
@@ -375,8 +397,7 @@ func (p *phonePass) verify(candidate string) bool {
 		return v
 	}
 	number, err := phonenumbers.ParseAndKeepRawInput(phoneParseInput(candidate), p.region)
-	// Not the library's IsNationalPrefixPresentIfRequired: it never fails
-	// (see phone_national_prefix.go).
+	// Use our national-prefix check (see phone_national_prefix.go).
 	v := err == nil &&
 		phonenumbers.IsValidNumber(number) &&
 		phonenumbers.ContainsOnlyValidXChars(number, candidate) &&

@@ -6,8 +6,7 @@ import (
 	"github.com/nyaruka/phonenumbers"
 )
 
-// The whole rule must be the first group, optionally in brackets. The
-// library's own pattern matches anywhere in the rule, which is the defect.
+// The whole rule must be the first group, optionally in brackets.
 func TestPhoneFirstGroupOnly(t *testing.T) {
 	for _, tc := range []struct {
 		rule string
@@ -28,8 +27,8 @@ func TestPhoneFirstGroupOnly(t *testing.T) {
 			t.Errorf("phoneFirstGroupOnly(%q) = %v, want %v", tc.rule, got, tc.want)
 		}
 	}
-	if !phonenumbers.FIRST_GROUP_ONLY_PREFIX_PATTERN.MatchString("0$1") {
-		t.Error("the library's first-group pattern no longer accepts 0$1; recheck whether the port is still needed")
+	if phonenumbers.FIRST_GROUP_ONLY_PREFIX_PATTERN.MatchString("0$1") {
+		t.Error("the library's first-group pattern accepted 0$1")
 	}
 }
 
@@ -177,10 +176,10 @@ func TestPhoneNationalPrefixShippedMetadata(t *testing.T) {
 			if got := phoneNationalPrefixPresentIfRequired(number); got != want {
 				t.Fatalf("national prefix check = %v, want %v", got, want)
 			}
-			// The library's check accepts every one of these numbers: the
-			// defect the port replaces.
-			if !want && !phonenumbers.IsNationalPrefixPresentIfRequired(number) {
-				t.Error("the library's check now rejects this number; recheck whether the port is still needed")
+			// Since phonenumbers v1.8.1, the library's own check also rejects
+			// numbers missing a required national prefix.
+			if !want && phonenumbers.IsNationalPrefixPresentIfRequired(number) {
+				t.Error("the library's check accepted a number missing its required national prefix")
 			}
 		})
 	}

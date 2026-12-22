@@ -229,14 +229,13 @@ func TestPhoneTrimEnd(t *testing.T) {
 	}
 }
 
-// The parity matcher's VALID check uses our national-prefix check, not the
-// library's (which never fails): a German national number written without
-// its 0 is refused for the DE pass, and the same number with the 0 is
-// accepted.
+// The parity matcher's VALID check requires a mandatory national prefix:
+// a German national number written without its 0 is refused for the DE pass,
+// and the same number with the 0 is accepted.
 func TestPhoneParityVerifyNeedsTheNationalPrefix(t *testing.T) {
 	without, err := phonenumbers.ParseAndKeepRawInput("30 123456", "DE")
-	if err != nil || !phonenumbers.IsValidNumber(without) || !phonenumbers.IsNationalPrefixPresentIfRequired(without) {
-		t.Fatal("assumption: the shipped metadata parses this as valid and the library's check accepts it")
+	if err != nil || !phonenumbers.IsValidNumber(without) {
+		t.Fatal("assumption: the shipped metadata parses this as valid")
 	}
 	pass := &phonePass{phoneScan: &phoneScan{}, region: "DE"}
 	if pass.verify("30 123456") {

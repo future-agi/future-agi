@@ -1191,6 +1191,7 @@ func TestPIIUnknownActionRedacts(t *testing.T) {
 // counter is a superset phone shape, while the parity matcher needs numbers
 // that are valid in a default region.
 func TestPIIFullSizeBenignBatch(t *testing.T) {
+	t.Parallel()
 	t.Run("superset", func(t *testing.T) {
 		t.Parallel()
 		checkPIIFullSizeBenignBatch(t, piiscrub.PhoneSuperset)
@@ -1594,6 +1595,7 @@ func TestPIIReleasedReserveAcrossProjects(t *testing.T) {
 }
 
 func TestPIIScanOrderCountsScannedNumbers(t *testing.T) {
+	t.Parallel()
 	// Each integer is a distinct 11-digit leaf that the walk scans as text.
 	// It costs one phone candidate and no other, so the large project needs
 	// 75,000 candidates in 825,000 scanned bytes, against 17 for the contact.
