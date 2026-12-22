@@ -9,9 +9,8 @@ Bucket resolution rules:
   ``UPLOAD_BUCKET_NAME`` (case-insensitive).
 - Unset on bundled MinIO (``STORAGE_BUNDLED=true``, ``STORAGE_BACKEND=minio``):
   defaults to ``futureagi-private`` (or ``<upload_bucket>-private`` if equal).
-- Unset on external GCS (``STORAGE_BACKEND=gcs``): 1-release deprecation
-  fallback to ``UPLOAD_BUCKET_NAME`` with a loud ERROR log once per process
-  (``ALLOW_INSECURE_GCS_SINGLE_BUCKET=true`` keeps its own break-glass log).
+- Unset on external GCS (``STORAGE_BACKEND=gcs``): fails closed unless
+  ``ALLOW_INSECURE_GCS_SINGLE_BUCKET=true`` (logs loud ERROR once per process).
 - Unset on external S3/MinIO: 1-release deprecation fallback to
   ``UPLOAD_BUCKET_NAME`` with a loud ERROR log once per process.
 
@@ -111,8 +110,8 @@ def resolve_private_bucket(*, log_deprecation: bool = True) -> str:
     """Resolve the active bucket for private objects.
 
     Raises ``PrivateStorageConfigurationError`` when ``PRIVATE_STORAGE_BUCKET``
-    matches ``UPLOAD_BUCKET_NAME``. Unset on an external store (S3, MinIO or
-    GCS), it falls back to ``UPLOAD_BUCKET_NAME`` for one release with an error.
+    matches ``UPLOAD_BUCKET_NAME`` or when ``STORAGE_BACKEND=gcs`` leaves
+    ``PRIVATE_STORAGE_BUCKET`` unset without ``ALLOW_INSECURE_GCS_SINGLE_BUCKET=true``.
     """
     upload_bucket = upload_bucket_name()
     configured = configured_private_bucket()
@@ -134,25 +133,13 @@ def resolve_private_bucket(*, log_deprecation: bool = True) -> str:
 
     if backend == "gcs":
         if not _allow_insecure_gcs_single_bucket():
-            # Earlier releases kept these prefixes in the upload bucket, so an
-            # upgraded install keeps working for one release; the error says why
-            # it must move.
-            if log_deprecation and "gcs_bucket_unset" not in _logged_warnings:
-                _logged_warnings.add("gcs_bucket_unset")
-                logger.error(
-                    "private_storage_bucket_unset_deprecated",
-                    backend=backend,
-                    bucket=upload_bucket,
-                    detail=(
-                        "PRIVATE_STORAGE_BUCKET is unset with STORAGE_BACKEND=gcs; "
-                        "private objects share UPLOAD_BUCKET_NAME for one release. "
-                        "GCS cannot deny allUsers by prefix on a public upload "
-                        "bucket: provision a private bucket with uniform "
-                        "bucket-level access and public access prevention, and set "
-                        "PRIVATE_STORAGE_BUCKET."
-                    ),
-                )
-            return upload_bucket
+            raise PrivateStorageConfigurationError(
+                "PRIVATE_STORAGE_BUCKET is required when STORAGE_BACKEND=gcs. "
+                "GCS cannot deny allUsers by prefix on a public upload bucket; "
+                "provision a private bucket with uniform bucket-level access and "
+                "public access prevention, or set ALLOW_INSECURE_GCS_SINGLE_BUCKET=true "
+                "only as a temporary break-glass override."
+            )
         if log_deprecation and "gcs_insecure_single_bucket" not in _logged_warnings:
             _logged_warnings.add("gcs_insecure_single_bucket")
             logger.error(
@@ -446,9 +433,9 @@ def presign_private_object(
 def check_private_storage_on_startup() -> None:
     """Validate private-storage config and ensure bundled private bucket on startup.
 
-    Rejects a ``PRIVATE_STORAGE_BUCKET`` equal to ``UPLOAD_BUCKET_NAME``, emits
-    the deprecation error once on external S3/MinIO/GCS when unset, and ensures
-    the bundled MinIO private bucket exists with no anonymous access.
+    Enforces fail-closed GCS configuration when ``PRIVATE_STORAGE_BUCKET`` is
+    unset, emits the deprecation error once on external S3/MinIO when unset,
+    and ensures the bundled MinIO private bucket exists with no anonymous access.
     """
     bucket = resolve_private_bucket(log_deprecation=True)
     if storage_client.STORAGE_BUNDLED and storage_client.STORAGE_BACKEND == "minio":

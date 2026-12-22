@@ -34,14 +34,6 @@ WARNING  Bundled datastores run as single replicas with no backups, for evaluati
          Point them at your own services for anything you would mind losing
          (examples/external.yaml).
 {{- end }}
-{{- if and (eq $v.objectStorage.mode "external") (eq $v.objectStorage.backend "gcs") (not ($v.objectStorage.privateBucket | toString | trim)) }}
-
-WARNING  objectStorage.privateBucket is not set: agent code, harness archives,
-         knowledge-base documents, Falcon attachments and RL logs share the GCS
-         upload bucket {{ $v.objectStorage.bucket }} for this release. GCS cannot deny anonymous
-         reads by prefix; provision a private bucket and set objectStorage.privateBucket
-         (UPGRADING.md).
-{{- end }}
 
 1. Check that every pod is ready
 
