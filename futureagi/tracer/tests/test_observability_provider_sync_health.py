@@ -205,7 +205,7 @@ def test_fetch_logs_skips_scheduled_poll_in_backoff_but_allows_manual_run(monkey
     )
 
     monkeypatch.setattr(
-        "tracer.services.collector_ingest.collector_grants_enabled",
+        "tracer.services.collector_ingest.provider_import_poll_enabled",
         lambda: True,
     )
     monkeypatch.setattr(
@@ -265,7 +265,7 @@ def test_fetch_logs_records_sync_errors_for_vapi_auth_config_and_missing_key(
     recorded_successes: list[uuid.UUID] = []
 
     monkeypatch.setattr(
-        "tracer.services.collector_ingest.collector_grants_enabled",
+        "tracer.services.collector_ingest.provider_import_poll_enabled",
         lambda: True,
     )
     monkeypatch.setattr(
@@ -502,7 +502,7 @@ def test_fetch_logs_does_not_record_success_on_none_outcome_and_clears_on_manual
         _last_key_validation_error=None,
     )
     monkeypatch.setattr(
-        "tracer.services.collector_ingest.collector_grants_enabled",
+        "tracer.services.collector_ingest.provider_import_poll_enabled",
         lambda: True,
     )
     monkeypatch.setattr(
@@ -583,7 +583,7 @@ def test_set_enabled_clears_sync_backoff_and_serializer_keeps_fields_read_only()
 
 def test_retell_backoff_skip_does_not_record_sync_success(monkeypatch) -> None:
     monkeypatch.setattr(
-        "tracer.services.collector_ingest.collector_grants_enabled",
+        "tracer.services.collector_ingest.provider_import_poll_enabled",
         lambda: True,
     )
     provider_id = uuid.uuid4()
@@ -639,7 +639,7 @@ def test_retell_backoff_skip_does_not_record_sync_success(monkeypatch) -> None:
 
 def test_manual_sync_records_key_validation_error_instead_of_ok(monkeypatch) -> None:
     monkeypatch.setattr(
-        "tracer.services.collector_ingest.collector_grants_enabled",
+        "tracer.services.collector_ingest.provider_import_poll_enabled",
         lambda: True,
     )
     provider_id = uuid.uuid4()
@@ -744,7 +744,7 @@ def test_retell_window_restart_vs_stuck_branches_sync_health(
 ) -> None:
     now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
     monkeypatch.setattr(
-        "tracer.services.collector_ingest.collector_grants_enabled", lambda: True
+        "tracer.services.collector_ingest.provider_import_poll_enabled", lambda: True
     )
     monkeypatch.setattr(
         provider_utils, "_is_sync_health_in_backoff", lambda *_a, **_kw: False
