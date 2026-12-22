@@ -202,8 +202,6 @@ class TestAgentccAPIKeyAtomicRotate:
         assert response.status_code == status.HTTP_404_NOT_FOUND
         mock_bridge.provision_key.assert_not_called()
         assert (
-            AgentccAPIKey.no_workspace_objects.filter(
-                organization=organization
-            ).count()
+            AgentccAPIKey.no_workspace_objects.filter(organization=organization).count()
             == 0
         )
