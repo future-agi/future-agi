@@ -205,11 +205,11 @@ export default function PoliciesTab({ gatewayId }) {
                   <Stack direction="row" alignItems="center" spacing={1}>
                     <Switch
                       size="small"
-                      aria-label={
-                        guardrailsOff
+                      inputProps={{
+                        "aria-label": guardrailsOff
                           ? `Saved active ${policy.name}`
-                          : `Active ${policy.name}`
-                      }
+                          : `Active ${policy.name}`,
+                      }}
                       checked={policy.is_active}
                       disabled={update.isPending}
                       onChange={() => toggle(policy)}
