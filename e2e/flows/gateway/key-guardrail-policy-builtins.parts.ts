@@ -79,10 +79,20 @@ export async function withGateway<T>(
       assertionMessage: string,
       requestIds: Record<string, string>,
     ) => {
-      const res = await gateway.post('/v1/chat/completions', {
-        headers: { Authorization: `Bearer ${key.key}` },
-        data: { model: `${PROVIDER}/gpt-4o-mini`, messages: [{ role: 'user', content }] },
-      });
+      let res!: Awaited<ReturnType<typeof gateway.post>>;
+      // Newly created family keys propagate on the gateway's key-sync tick, which
+      // can lag behind policy push (returning 401 briefly). Poll only while 401 so
+      // real policy or server errors fail immediately.
+      await expect.poll(async () => {
+        res = await gateway.post('/v1/chat/completions', {
+          headers: { Authorization: `Bearer ${key.key}` },
+          data: { model: `${PROVIDER}/gpt-4o-mini`, messages: [{ role: 'user', content }] },
+        });
+        return res.status();
+      }, {
+        ...PUSH_POLL,
+        message: `${label}: wait for gateway key sync to accept newly created family key`,
+      }).not.toBe(401);
       expect(res.status(), await res.text()).toBe(200);
       expect((await res.json()).choices[0].message.content, assertionMessage).toBe(`echo: ${content}`);
       expect(res.headers()[TRIGGERED_HEADER]).toBeUndefined();
