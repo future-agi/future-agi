@@ -60,9 +60,9 @@ describe("isAllowedLinkHref", () => {
 describe("safeUrlTransform", () => {
   it("keeps relative, http(s) and mailto URLs", () => {
     expect(safeUrlTransform("/a", "href", { tagName: "a" })).toBe("/a");
-    expect(safeUrlTransform("https://x.example", "href", { tagName: "a" })).toBe(
-      "https://x.example",
-    );
+    expect(
+      safeUrlTransform("https://x.example", "href", { tagName: "a" }),
+    ).toBe("https://x.example");
     expect(safeUrlTransform("mailto:a@example.com", "href", {})).toBe(
       "mailto:a@example.com",
     );
@@ -137,7 +137,9 @@ describe("SafeMarkdown", () => {
 
   it("renders a raster data image", () => {
     const { container } = render(
-      <SafeMarkdown>{"![dot](data:image/png;base64,iVBORw0KGgo=)"}</SafeMarkdown>,
+      <SafeMarkdown>
+        {"![dot](data:image/png;base64,iVBORw0KGgo=)"}
+      </SafeMarkdown>,
     );
 
     expect(container.querySelector("img")).toHaveAttribute(
@@ -198,5 +200,30 @@ describe("SafeMarkdown", () => {
       "src",
       "data:image/png;base64,iVBORw0KGgo=",
     );
+  });
+
+  it("blocks external links from replay, drops external titles, and strips userinfo", () => {
+    const { container } = render(
+      <SafeMarkdown>
+        {'[docs](https://alice:secret@docs.example/page "External title")'}
+      </SafeMarkdown>,
+    );
+
+    const anchor = container.querySelector("a");
+    expect(anchor).toHaveAttribute("data-sentry-block", "");
+    expect(anchor).toHaveClass("ph-no-capture");
+    expect(anchor).toHaveAttribute("href", "https://docs.example/page");
+    expect(anchor).not.toHaveAttribute("title");
+  });
+
+  it("keeps clean same-origin links unblocked in replay", () => {
+    const { container } = render(
+      <SafeMarkdown>{'[home](/dashboard/observe "Overview")'}</SafeMarkdown>,
+    );
+
+    const anchor = container.querySelector("a");
+    expect(anchor).not.toHaveAttribute("data-sentry-block");
+    expect(anchor).not.toHaveClass("ph-no-capture");
+    expect(anchor).toHaveAttribute("title", "Overview");
   });
 });

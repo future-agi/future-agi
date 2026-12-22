@@ -1,0 +1,8 @@
+Generate evaluation test cases from scratch for the requested topic.
+
+Topic: {topic}
+Target language: {language}
+Requested item count: {count}
+
+Return a JSON array of objects, each with keys "input" (string user prompt) and "expected" (string ideal answer).
+Respond with valid JSON only.

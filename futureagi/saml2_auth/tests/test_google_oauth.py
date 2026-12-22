@@ -172,9 +172,14 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
             ):
                 self.send_raw(state["profile_status"], state["profile_body"])
             elif urlparse(self.path).path in ("/userinfo", "/user", "/me"):
+                import zlib
+
                 self.send_json(
                     state["profile_status"],
                     {
+                        "id": state.get(
+                            "github_id", zlib.crc32(str(state["email"]).encode()) + 1
+                        ),
                         "name": PROFILE,
                         "displayName": PROFILE,
                         "email": state["email"],

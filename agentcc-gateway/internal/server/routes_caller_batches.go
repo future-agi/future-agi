@@ -37,9 +37,8 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 	}
 
 	idempotencyKey := r.Header.Get(batchIdempotencyKeyHeader)
-	if idempotencyKey != "" && !validIdempotencyKey(idempotencyKey) {
-		models.WriteError(w, models.ErrBadRequest("invalid_idempotency_key",
-			batchIdempotencyKeyHeader+" must be 1 to 128 letters, digits or the characters : _ . -"))
+	if idempotencyKey != "" && !validBatchIdempotencyKey(idempotencyKey) {
+		models.WriteError(w, models.ErrBadRequest("invalid_idempotency_key", batchIdempotencyKeyRule))
 		return
 	}
 
@@ -51,7 +50,7 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 		MaxConcurrency int                             `json:"max_concurrency"`
 	}
 	if err := json.NewDecoder(limited).Decode(&body); err != nil {
-		models.WriteError(w, bodyReadRefusal(err, "invalid_request", "invalid JSON: "+err.Error()))
+		models.WriteError(w, bodyReadRefusal(err, "invalid_request", "invalid JSON: "+models.DescribeJSONError(err)))
 		return
 	}
 	if len(body.Requests) == 0 {
@@ -154,7 +153,7 @@ func (s *Server) getCallerBatchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, err := s.batchProcessor.GetForKey(batchID, id.OrgID, id.KeyID)
-	if writeBatchLookupError(w, err) {
+	if writeCallerBatchLookupError(w, err) {
 		return
 	}
 	resp := batchGetResponse(b)
@@ -178,11 +177,21 @@ func (s *Server) cancelCallerBatchHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 	b, err := s.batchProcessor.CancelForKey(batchID, id.OrgID, id.KeyID)
-	if writeBatchLookupError(w, err) {
+	if writeCallerBatchLookupError(w, err) {
 		return
 	}
 	resp := batchCancelResponse(b)
 	resp["object"] = "batch"
 	resp["id"] = b.ID
 	writeBatchJSON(w, resp)
+}
+
+// writeCallerBatchLookupError is writeBatchLookupError with the /v1 error
+// object for a batch that does not exist, or that is another key's.
+func writeCallerBatchLookupError(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, batch.ErrNotFound) {
+		models.WriteError(w, models.ErrNotFound("batch_not_found", "batch not found"))
+		return true
+	}
+	return writeBatchLookupError(w, err)
 }

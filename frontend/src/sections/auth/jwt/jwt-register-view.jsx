@@ -45,6 +45,7 @@ import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
+import { signupFailure } from "src/utils/authOutcomeEvents";
 import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import {
   useDeploymentMode,
@@ -403,6 +404,10 @@ export default function JwtRegisterView() {
   const workEmailRejected = errors.email?.message === WORK_EMAIL_SERVER_MESSAGE;
 
   const handleSignup = async (data) => {
+    let method = "email";
+    if (onboarding_gcp_token) method = "gcp_marketplace";
+    else if (onboarding_token) method = "aws_marketplace";
+    trackEvent(Events.signupSubmitted, { method });
     persistReturnTo();
     setErrorMsg("");
     setRecaptchaFailed(false);
@@ -415,6 +420,10 @@ export default function JwtRegisterView() {
       try {
         token = await getRecaptchaToken("signup");
       } catch (err) {
+        trackEvent(Events.signupFailed, {
+          reason_code: "recaptcha_failed",
+          status_code: 0,
+        });
         setLoading(false);
         setRecaptchaFailed(true);
         trackSignupFailed(SIGNUP_FAILURE.recaptchaFailed);
@@ -540,6 +549,7 @@ export default function JwtRegisterView() {
       }
       setLoading(false);
     } catch (error) {
+      trackEvent(Events.signupFailed, signupFailure(error));
       clearPendingAuthMethod();
       setLoading(false);
       if (
