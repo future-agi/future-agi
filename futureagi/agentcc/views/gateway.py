@@ -52,6 +52,7 @@ from agentcc.mcp_settings import (
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.request_log import AgentccRequestLog
+from agentcc.models.request_metric_bucket import AgentccRequestMetricBucket
 from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
@@ -744,6 +745,50 @@ def _request_logs_in_scope(request, org, since):
             return queryset.none()
         return queryset.filter(workspace_q(workspace, "workspace", AgentccRequestLog))
     return queryset
+
+
+def _metric_buckets_in_scope(request, org, since):
+    """24h unstored-request metric buckets ``request`` may read."""
+    queryset = AgentccRequestMetricBucket.no_workspace_objects.filter(
+        organization=org,
+        deleted=False,
+        bucket_start__gte=since,
+    )
+    if reads_no_workspace_rows(request):
+        return queryset.none()
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        if getattr(workspace, "organization_id", None) not in (None, org.id):
+            return queryset.none()
+        return queryset.filter(
+            workspace_q(workspace, "workspace", AgentccRequestMetricBucket)
+        )
+    return queryset
+
+
+def _provider_bucket_stats_rows(request, org, since) -> list[dict[str, Any]]:
+    """Aggregate 24h unstored metric buckets into provider summary rows."""
+    # Alias names must not shadow AgentccRequestMetricBucket fields.
+    rows = (
+        _metric_buckets_in_scope(request, org, since)
+        .values("provider", "workspace_id")
+        .annotate(
+            bucket_request_count=Sum("request_count"),
+            bucket_latency_sum=Sum("latency_ms_sum"),
+            bucket_error_count=Sum("error_count"),
+        )
+    )
+    return [
+        {
+            "provider": row["provider"],
+            "workspace_id": row["workspace_id"],
+            "request_count": row["bucket_request_count"] or 0,
+            "latency_sum": row["bucket_latency_sum"] or 0,
+            "latency_count": row["bucket_request_count"] or 0,
+            "error_count": row["bucket_error_count"] or 0,
+        }
+        for row in rows
+    ]
 
 
 def _default_workspace_ids_for_org(org) -> set[Any]:
@@ -3124,6 +3169,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     )
                 )
                 for row in stats_qs:
+                    stats_by_provider.setdefault(row["provider"], []).append(row)
+                for row in _provider_bucket_stats_rows(request, org, since):
                     stats_by_provider.setdefault(row["provider"], []).append(row)
 
             merged = []

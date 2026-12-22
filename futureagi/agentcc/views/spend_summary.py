@@ -1,5 +1,6 @@
 import hashlib
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import structlog
 from django.db.models import DecimalField, OuterRef, Subquery, Sum, TextField, Value
@@ -11,7 +12,11 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication
-from agentcc.models import AgentccAPIKey, AgentccRequestLog
+from agentcc.models import (
+    AgentccAPIKey,
+    AgentccRequestLog,
+    AgentccRequestMetricBucket,
+)
 from agentcc.permissions import IsAdminToken
 from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
@@ -167,12 +172,17 @@ class SpendSummaryView(APIView):
                 deleted=False,
                 cache_hit=False,
             )
+            buckets = AgentccRequestMetricBucket.no_workspace_objects.filter(
+                bucket_start__gte=start,
+                deleted=False,
+            )
             scope_kind = None
             if not getattr(request, "_spend_summary_admin", False):
                 org_id = getattr(request, "_spend_summary_org_id", None)
                 if org_id is None:
                     return self._gm.forbidden_response("Organization required")
                 logs = logs.filter(organization_id=org_id)
+                buckets = buckets.filter(organization_id=org_id)
                 scope_kind = getattr(request, "_spend_summary_scope", None)
                 if scope_kind == "api_key":
                     org_api_key = getattr(request, "_spend_summary_org_api_key", None)
@@ -182,35 +192,43 @@ class SpendSummaryView(APIView):
                     logs = (
                         logs.filter(api_key_id__in=key_ids) if key_ids else logs.none()
                     )
+                    buckets = (
+                        buckets.filter(api_key_id__in=key_ids)
+                        if key_ids
+                        else buckets.none()
+                    )
                 elif scope_kind == "member":
                     caller_user_id = getattr(request, "_spend_summary_user_id", None)
                     if not caller_user_id:
                         return self._gm.forbidden_response("User required")
                     logs = logs.filter(user_id=caller_user_id)
+                    # Unstored metric buckets carry no user_id, so member-scoped
+                    # callers only read their own stored request logs.
+                    buckets = buckets.none()
                 elif scope_kind != "org_admin":
                     return self._gm.forbidden_response("Insufficient permissions")
 
             cost_sum = Coalesce(Sum("cost"), Value(0), output_field=DecimalField())
 
-            # Per-org total spend
-            org_rows = (
-                logs.values("organization_id")
-                .annotate(total=cost_sum)
-                .filter(total__gt=0)
-            )
+            org_totals: dict[str, Decimal] = {}
+            per_key_totals: dict[str, dict[str, Decimal]] = {}
+            per_user_totals: dict[str, dict[str, Decimal]] = {}
+            per_model_totals: dict[str, dict[str, Decimal]] = {}
 
-            result = {}
-            for row in org_rows:
-                org_str = str(row["organization_id"])
-                result[org_str] = {
-                    "total_spend": float(row["total"]),
-                    "per_key": {},
-                    "per_user": {},
-                    "per_model": {},
-                }
+            for qs in (logs, buckets):
+                for row in (
+                    qs.values("organization_id")
+                    .annotate(total=cost_sum)
+                    .filter(total__gt=0)
+                ):
+                    org_str = str(row["organization_id"])
+                    org_totals[org_str] = org_totals.get(
+                        org_str, Decimal("0")
+                    ) + Decimal(row["total"])
 
             # The gateway charges the name at request time, even if the key is
-            # later renamed. For ID-only logs, resolve the name within the org.
+            # later renamed. For ID-only logs and unstored buckets, resolve the
+            # name within the org.
             stored_name = (
                 AgentccAPIKey.no_workspace_objects.filter(
                     organization_id=OuterRef("organization_id"),
@@ -233,8 +251,32 @@ class SpendSummaryView(APIView):
                 .filter(total__gt=0)
             ):
                 org_str = str(row["organization_id"])
-                if org_str in result and row["key_name"]:
-                    result[org_str]["per_key"][row["key_name"]] = float(row["total"])
+                if org_str in org_totals and row["key_name"]:
+                    org_keys = per_key_totals.setdefault(org_str, {})
+                    org_keys[row["key_name"]] = org_keys.get(
+                        row["key_name"], Decimal("0")
+                    ) + Decimal(row["total"])
+
+            for row in (
+                buckets.exclude(api_key_id="")
+                .annotate(
+                    key_name=Coalesce(
+                        Subquery(stored_name),
+                        Value(""),
+                        output_field=TextField(),
+                    ),
+                )
+                .values("organization_id", "key_name")
+                .exclude(key_name="")
+                .annotate(total=cost_sum)
+                .filter(total__gt=0)
+            ):
+                org_str = str(row["organization_id"])
+                if org_str in org_totals and row["key_name"]:
+                    org_keys = per_key_totals.setdefault(org_str, {})
+                    org_keys[row["key_name"]] = org_keys.get(
+                        row["key_name"], Decimal("0")
+                    ) + Decimal(row["total"])
 
             # Per-org, per-user spend (omitted for API-key-pair callers, which
             # are scoped strictly to their own key's spend).
@@ -247,22 +289,42 @@ class SpendSummaryView(APIView):
                     .filter(total__gt=0)
                 ):
                     org_str = str(row["organization_id"])
-                    if org_str in result:
-                        result[org_str]["per_user"][row["user_id"]] = float(
-                            row["total"]
-                        )
+                    if org_str in org_totals:
+                        org_users = per_user_totals.setdefault(org_str, {})
+                        org_users[row["user_id"]] = Decimal(row["total"])
 
             # Per-org, per-model spend
-            for row in (
-                logs.exclude(model__isnull=True)
-                .exclude(model="")
-                .values("organization_id", "model")
-                .annotate(total=cost_sum)
-                .filter(total__gt=0)
-            ):
-                org_str = str(row["organization_id"])
-                if org_str in result:
-                    result[org_str]["per_model"][row["model"]] = float(row["total"])
+            for qs in (logs, buckets):
+                for row in (
+                    qs.exclude(model__isnull=True)
+                    .exclude(model="")
+                    .values("organization_id", "model")
+                    .annotate(total=cost_sum)
+                    .filter(total__gt=0)
+                ):
+                    org_str = str(row["organization_id"])
+                    if org_str in org_totals:
+                        org_models = per_model_totals.setdefault(org_str, {})
+                        org_models[row["model"]] = org_models.get(
+                            row["model"], Decimal("0")
+                        ) + Decimal(row["total"])
+
+            result = {
+                org_str: {
+                    "total_spend": float(total),
+                    "per_key": {
+                        k: float(v) for k, v in per_key_totals.get(org_str, {}).items()
+                    },
+                    "per_user": {
+                        u: float(v) for u, v in per_user_totals.get(org_str, {}).items()
+                    },
+                    "per_model": {
+                        m: float(v)
+                        for m, v in per_model_totals.get(org_str, {}).items()
+                    },
+                }
+                for org_str, total in org_totals.items()
+            }
 
             return self._gm.success_response(
                 {
