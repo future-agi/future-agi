@@ -407,6 +407,28 @@ def _signals(reading: dict) -> dict:
     }
 
 
+def _fact_metrics(numbers: dict | None, text_metrics: dict | None) -> dict:
+    """A fact's numbers: topics-2's for the unit, else the unit text's mapped
+    to the same keys (as the drain does). The unit text's own metrics also
+    carry one source trace id per trace of the unit: those are never stored
+    (a long session's would outgrow the fact's window index row)."""
+    if numbers:
+        return dict(numbers)
+    raw = dict(text_metrics or {})
+    duration_s = raw.get("duration_s")
+    return {
+        "cost_usd": raw.get("cost"),
+        "latency_ms": raw.get("latency_ms"),
+        "tokens": raw.get("tokens"),
+        "error_count": raw.get("errors"),
+        "traces": raw.get("traces"),
+        "turns": raw.get("turns"),
+        "duration_ms": duration_s * 1000
+        if isinstance(duration_s, int | float)
+        else None,
+    }
+
+
 def _unit_data(project_id, unit: str, unit_ids: list[str], window) -> tuple:
     """(attrs, metrics, evals) per unit, through topics-2's ``unit_data``;
     empty where it is absent or can't be read."""
@@ -759,7 +781,7 @@ def _write_facts(
             fields = {"lens_readings": lens_readings, "embeddings": embeddings}
         else:
             started = _parse_time(reading.get("started_at")) or now
-            unit_metrics = dict(metrics.get(unit_id) or reading.get("metrics") or {})
+            unit_metrics = _fact_metrics(metrics.get(unit_id), reading.get("metrics"))
             duration = unit_metrics.get("duration_ms")
             last_seen = (
                 started + timedelta(milliseconds=float(duration))
