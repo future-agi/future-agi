@@ -2213,15 +2213,12 @@ def test_connected_code_agent_refuses_mismatched_modality_with_auto_or_empty_con
 
 
 def _ingest_voice_receipt(environment):
-    from simulate.models import (
-        CallExecution,
-        HostedHarnessExecution,
-        HostedHarnessScenario,
-    )
+    from simulate.models import CallExecution, HostedHarnessScenario
     from simulate.services.canonical_json import canonical_digest
     from simulate.services.hosted_harness import begin_scenarios
     from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 
+    environment.refresh_from_db()
     attempt = environment.attempts.order_by("-attempt_number").first()
     registrations = list(
         HostedHarnessScenario.no_workspace_objects.filter(job=environment)
@@ -2233,14 +2230,13 @@ def _ingest_voice_receipt(environment):
             "scenario_keys": [item.scenario_key for item in registrations],
         },
     )
-    execution = (
-        HostedHarnessExecution.no_workspace_objects.select_related(
-            "source_scenario", "call_execution"
-        )
+    registration = (
+        HostedHarnessScenario.no_workspace_objects.select_related("call_execution")
         .filter(job=environment)
         .first()
     )
-    call = CallExecution.no_workspace_objects.get(id=execution.call_execution_id)
+    assert registration is not None and registration.call_execution_id is not None
+    call = CallExecution.no_workspace_objects.get(id=registration.call_execution_id)
     meta = dict(call.call_metadata or {})
     meta["call_channel"] = "chat"
     CallExecution.no_workspace_objects.filter(id=call.id).update(call_metadata=meta)
@@ -2253,13 +2249,14 @@ def _ingest_voice_receipt(environment):
         "job_id": str(attempt.job_id),
         "attempt_id": str(attempt.id),
         "attempt_number": attempt.attempt_number,
-        "scenario_key": execution.execution_key,
-        "scenario_id": str(execution.source_scenario.scenario_id),
+        "scenario_key": registration.scenario_key,
+        "scenario_id": str(registration.scenario_id),
         "scenario_attempt": 1,
         "world_index": None,
         "status": "completed",
         "sub_goals": [],
         "evaluations": [],
+        "artifacts": [],
         "call": {
             "started_at": "2026-12-22T06:00:00Z",
             "ended_at": "2026-12-22T06:00:10Z",
@@ -2274,7 +2271,7 @@ def _ingest_voice_receipt(environment):
     with (
         patch("simulate.services.harness_usage.replay_harness_usage"),
         patch("simulate.services.hosted_harness_ingestion.dispatch_worker_read"),
-        patch("simulate.services.hosted_harness_ingestion._dispatch_csat_once"),
+        patch("simulate.services.alk_simulate_ingestion._dispatch_csat_once"),
     ):
         ingest_result_receipt(attempt, body, replay_usage=False)
     return CallExecution.no_workspace_objects.get(id=call.id)
