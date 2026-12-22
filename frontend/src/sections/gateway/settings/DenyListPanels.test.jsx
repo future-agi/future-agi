@@ -55,16 +55,14 @@ const STORED = {
   },
 };
 
-const renderPanels = (props = {}) =>
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <DenyListPanels {...props} />
-    </QueryClientProvider>,
-  );
+const panels = (props = {}) => (
+  <QueryClientProvider
+    client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+  >
+    <DenyListPanels {...props} />
+  </QueryClientProvider>
+);
+const renderPanels = (props) => render(panels(props));
 
 const panel = (key) => screen.getByTestId(`deny-list-${key}`);
 
@@ -290,6 +288,95 @@ describe("Deny list panels", () => {
     expect(
       screen.getByTestId("deny-chip-tool_policy.deny-shell"),
     ).not.toHaveAttribute("data-highlighted");
+  });
+
+  describe("when someone else changes the list during an edit", () => {
+    const listed = (version, deny) => ({
+      ...STORED,
+      version,
+      tool_policy: { ...STORED.tool_policy, deny },
+    });
+    const tools = () => within(panel("tool_policy.deny"));
+    const chips = () =>
+      tools()
+        .queryAllByTestId(/^deny-chip-/)
+        .map((chip) => chip.textContent);
+    const type = async (user, entry, text) => {
+      await user.click(tools().getByRole("button", { name: `Edit ${entry}` }));
+      const field = tools().getByLabelText(/^Edit /);
+      await user.clear(field);
+      await user.type(field, text);
+    };
+    const sent = () => axios.post.mock.lastCall[1];
+
+    beforeEach(() => {
+      h.config = listed(3, ["shell", "fs_write", "send_mail"]);
+    });
+
+    it("saves an edit against the list it was opened on", async () => {
+      const user = userEvent.setup();
+      renderPanels();
+      await user.click(tools().getByRole("button", { name: "Edit fs_write" }));
+      h.config = listed(4, ["fs_write", "send_mail"]);
+      await user.type(tools().getByLabelText(/^Edit /), "_all");
+      await user.click(tools().getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({
+        tool_policy: { deny: ["shell", "fs_write_all", "send_mail"] },
+        expected_version: 3,
+      });
+    });
+
+    it("saves a removal against the list it was opened on", async () => {
+      const user = userEvent.setup();
+      const { rerender } = renderPanels();
+      await user.click(
+        tools().getByRole("button", { name: "Remove fs_write" }),
+      );
+      h.config = listed(4, ["fs_write", "send_mail", "delete_row"]);
+      rerender(panels());
+      await user.click(screen.getByRole("button", { name: "Remove" }));
+
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({
+        tool_policy: { deny: ["shell", "send_mail"] },
+        expected_version: 3,
+      });
+    });
+
+    it("closes a refused edit, and a second try changes the right entry", async () => {
+      const user = userEvent.setup();
+      renderPanels();
+      axios.post.mockImplementationOnce(async () => {
+        h.config = listed(4, ["fs_write", "send_mail"]);
+        throw Object.assign(new Error("refused"), { statusCode: 409 });
+      });
+      await type(user, "fs_write", "fs_all");
+      await user.click(tools().getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(tools().queryByLabelText(/^Edit tool/)).toBeNull(),
+      );
+      expect(chips()).toEqual(["fs_write", "send_mail"]);
+
+      await type(user, "fs_write", "fs_all");
+      await user.click(tools().getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
+      expect(sent()).toEqual({
+        tool_policy: { deny: ["fs_all", "send_mail"] },
+        expected_version: 4,
+      });
+    });
+
+    it("keeps an edit open when the save failed for another reason", async () => {
+      const user = userEvent.setup();
+      renderPanels();
+      axios.post.mockRejectedValueOnce({ statusCode: 400, result: "Bad" });
+      await type(user, "fs_write", "fs_all");
+      await user.click(tools().getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+      expect(tools().getByLabelText(/^Edit /)).toHaveValue("fs_all");
+    });
   });
 
   it("scrolls the highlighted list into view", () => {

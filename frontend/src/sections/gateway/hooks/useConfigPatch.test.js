@@ -4,8 +4,9 @@ import {
   MutationCache,
   QueryClient,
   QueryClientProvider,
+  useQuery,
 } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import {
   buildConfigPatch,
   configWarningMessage,
@@ -776,7 +777,7 @@ describe("useConfigPatch", () => {
 
   it("says why a save on changed settings was refused, and reads them again", async () => {
     const refusal =
-      "These settings changed after you opened them, so nothing was saved. Reload the page, then make your change again.";
+      "Someone else changed these settings after you opened them, so your change was not saved. Open the settings again to see the new values, then make your change.";
     post.mockRejectedValue({ statusCode: 409, result: refusal });
     const invalidate = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useConfigPatch(), { wrapper });
@@ -799,6 +800,50 @@ describe("useConfigPatch", () => {
       "agentcc-org-config",
     );
   });
+
+  it.each([
+    ["saved", () => post.mockResolvedValue({ data: { result: {} } })],
+    [
+      "refused",
+      () => post.mockRejectedValue({ statusCode: 409, result: "Changed" }),
+    ],
+  ])(
+    "settles a %s save only once the org config was read again",
+    async (_, answer) => {
+      answer();
+      let finishRead;
+      const read = vi
+        .fn()
+        .mockResolvedValueOnce({ version: 9 })
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            finishRead = () => resolve({ version: 10 });
+          }),
+        );
+      const { result } = renderHook(
+        () => ({
+          org: useQuery({ queryKey: ["agentcc-org-config"], queryFn: read }),
+          save: useConfigPatch(),
+        }),
+        { wrapper },
+      );
+      await waitFor(() => expect(result.current.org.data?.version).toBe(9));
+
+      act(() =>
+        result.current.save.mutate({
+          gatewayId: "gw-1",
+          patch: { cache: { enabled: true } },
+          saved: { version: 9 },
+        }),
+      );
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      expect(result.current.save.isPending).toBe(true);
+
+      await act(async () => finishRead());
+      await waitFor(() => expect(result.current.save.isPending).toBe(false));
+      expect(result.current.org.data.version).toBe(10);
+    },
+  );
 
   it("does not post an empty patch, which update-config rejects", async () => {
     const { result } = renderHook(() => useConfigPatch(), { wrapper });

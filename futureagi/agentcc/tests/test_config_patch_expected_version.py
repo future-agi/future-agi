@@ -7,7 +7,7 @@ import pytest
 from agentcc.models.org_config import AgentccOrgConfig
 
 URL = "/agentcc/gateways/default/update-config/"
-CHANGED = "changed after you opened them"
+CHANGED = "Someone else changed these settings after you opened them"
 
 pytestmark = [pytest.mark.integration, pytest.mark.api]
 

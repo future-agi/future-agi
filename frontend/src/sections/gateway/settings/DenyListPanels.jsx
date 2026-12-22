@@ -17,7 +17,7 @@ import { atFieldSx } from "../components/frame/fieldRow";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
 import { useGatewayContext } from "../context/useGatewayContext";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
-import { useConfigPatch } from "../hooks/useConfigPatch";
+import { isConfigConflict, useConfigPatch } from "../hooks/useConfigPatch";
 import { useOrgConfig } from "../providers/hooks/useOrgConfig";
 import { NamedInRefusalChip, REFUSAL_HIGHLIGHT_SX } from "./RefusalHighlight";
 import { SettingsPanel } from "./ui";
@@ -86,12 +86,14 @@ ToolPolicyState.propTypes = { toolPolicy: PropTypes.object };
 function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
   const { gatewayId } = useGatewayContext();
   const meta = DENY_LISTS[listKey];
-  const entries = denyListEntries(config, listKey);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState(null);
+  // An open edit or removal keeps the config it was opened from: a newer read
+  // can hold another entry at the same place in the list.
   const [editing, setEditing] = useState(null);
   const [editError, setEditError] = useState(null);
   const [removing, setRemoving] = useState(null);
+  const entries = denyListEntries(editing?.config ?? config, listKey);
   const ref = useRef(null);
 
   useEffect(() => {
@@ -100,25 +102,23 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
     }
   }, [focused]);
 
-  const commit = (next, onDone) =>
+  const commit = (from, next, callbacks) =>
     save.mutate(
-      {
-        gatewayId,
-        patch: denyListPatch(config, listKey, next),
-        saved: config,
-      },
-      { onSuccess: onDone },
+      { gatewayId, patch: denyListPatch(from, listKey, next), saved: from },
+      callbacks,
     );
 
   const add = () => {
     const { value, error: problem } = validateDenyEntry(
       draft,
-      entries,
+      denyListEntries(config, listKey),
       listKey,
     );
     setError(problem);
     if (problem) return;
-    commit([...entries, value], () => setDraft(""));
+    commit(config, [...denyListEntries(config, listKey), value], {
+      onSuccess: () => setDraft(""),
+    });
   };
 
   const saveEdit = () => {
@@ -131,17 +131,21 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
     setEditError(problem);
     if (problem) return;
     commit(
+      editing.config,
       entries.map((entry, i) => (i === editing.index ? value : entry)),
-      () => setEditing(null),
+      {
+        onSuccess: () => setEditing(null),
+        onError: (err) => isConfigConflict(err) && setEditing(null),
+      },
     );
   };
 
   const remove = () => {
-    const entry = removing;
+    const { entry, config: from } = removing;
     setRemoving(null);
     commit(
-      entries.filter((e) => e !== entry),
-      () => {},
+      from,
+      denyListEntries(from, listKey).filter((e) => e !== entry),
     );
   };
 
@@ -181,7 +185,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                     value={editing.text}
                     onChange={(event) => {
                       setEditError(null);
-                      setEditing({ index, text: event.target.value });
+                      setEditing({ ...editing, text: event.target.value });
                     }}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
@@ -240,7 +244,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                         disabled={save.isPending}
                         onClick={() => {
                           setEditError(null);
-                          setEditing({ index, text: entry });
+                          setEditing({ index, text: entry, config });
                         }}
                       >
                         <Icon icon="solar:pen-linear" width={14} />
@@ -249,7 +253,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                         size="small"
                         aria-label={`Remove ${entry}`}
                         disabled={save.isPending}
-                        onClick={() => setRemoving(entry)}
+                        onClick={() => setRemoving({ entry, config })}
                       >
                         <Icon icon="solar:trash-bin-trash-linear" width={14} />
                       </IconButton>
@@ -297,7 +301,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
         )}
         <ConfirmDialog
           open={removing !== null}
-          title={`Remove ${removing ?? "entry"}?`}
+          title={`Remove ${removing?.entry ?? "entry"}?`}
           message="The list is saved right away."
           confirmLabel="Remove"
           confirmColor="error"

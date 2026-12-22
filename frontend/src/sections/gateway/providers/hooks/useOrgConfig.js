@@ -170,7 +170,10 @@ export function useOrgConfig() {
   return useQuery({
     queryKey: ["agentcc-org-config"],
     queryFn: async () => {
-      const { data } = await axios.get(endpoints.gateway.orgConfig.active);
+      // A save settles only once this read has: it must not wait forever.
+      const { data } = await axios.get(endpoints.gateway.orgConfig.active, {
+        timeout: 30000,
+      });
       return data.result;
     },
     staleTime: 60000,

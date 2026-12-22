@@ -1,5 +1,6 @@
 /* eslint-disable react/prop-types */
 import React, { useState, useEffect, useId, useMemo, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { isEqual } from "lodash";
 import {
   Alert,
@@ -33,6 +34,7 @@ import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import {
   buildConfigPatch,
   guardrailsForSave,
+  ORG_CONFIG_QUERY_KEY,
   useConfigPatch,
 } from "../hooks/useConfigPatch";
 import {
@@ -215,7 +217,11 @@ const ScopedOrgConfigEditor = ({
   const alertErrorId = useId();
   const [applyBusy, setApplyBusy] = useState(false);
   const [receipt, setReceipt] = useState(savedReceipt);
+  const queryClient = useQueryClient();
   const [savedVersion, setSavedVersion] = useState(null);
+  // Sections whose values here are from an older version than savedVersion,
+  // each with that version.
+  const [olderBases, setOlderBases] = useState({});
   const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
   const [changeNote, setChangeNote] = useState("");
   const savedSnapshot = useRef(null);
@@ -286,6 +292,7 @@ const ScopedOrgConfigEditor = ({
             ? initialConfig?.version
             : null,
       );
+      setOlderBases(useRetained ? retained.olderBases : {});
       setTab(editorTabId(defaultTab));
     }
 
@@ -347,6 +354,25 @@ const ScopedOrgConfigEditor = ({
     applyBusy ||
     JSON.stringify(budgetsForSave) !== JSON.stringify(saved.budgets) ||
     JSON.stringify(draft.routing) !== JSON.stringify(saved.routing);
+  // After a write of `written` made `version`, those sections are based on it.
+  // Another section is too when `config`, the read of that version, still holds
+  // what the draft was opened from. If not, someone else changed it: it keeps
+  // its older version, so a save of it is refused instead of undoing that.
+  const moveBase = (version, written, config) => {
+    const read =
+      version != null && config?.version === version
+        ? readSections(config)
+        : null;
+    const older = Object.fromEntries(
+      SECTION_KEYS.filter(
+        (key) =>
+          !written.includes(key) && !(read && isEqual(read[key], saved[key])),
+      ).map((key) => [key, olderBases[key] ?? savedVersion]),
+    );
+    setOlderBases(older);
+    setSavedVersion(version);
+    return older;
+  };
   const admissionApplied = (config) => {
     const current = readSections(config);
     const rebase = (value) => ({
@@ -357,7 +383,7 @@ const ScopedOrgConfigEditor = ({
     setSaved(rebase);
     setDraft(rebase);
     setAlertEntry(null);
-    setSavedVersion(config?.version ?? null);
+    moveBase(config?.version ?? null, ["budgets", "routing"], config);
     savedSnapshot.current = null;
     // Newer than the page read current now (not when the change started),
     // and outranked by the page's next read.
@@ -420,7 +446,13 @@ const ScopedOrgConfigEditor = ({
       {
         gatewayId,
         patch,
-        saved: { ...saved, version: savedVersion },
+        saved: {
+          ...saved,
+          version:
+            Object.keys(patch)
+              .map((key) => olderBases[key])
+              .find(Boolean) ?? savedVersion,
+        },
         changeDescription: changeNote,
       },
       {
@@ -469,9 +501,14 @@ const ScopedOrgConfigEditor = ({
           const remaining = rebaseDraft(latestDraft.current);
           setSaved(stored);
           setDraft(rebaseDraft);
-          setSavedVersion(version);
+          const older = moveBase(
+            version,
+            Object.keys(patch),
+            queryClient.getQueryData([ORG_CONFIG_QUERY_KEY]),
+          );
           savedSnapshot.current = {
             version,
+            olderBases: older,
             sections: stored,
             baseConfig: initialConfig,
             baseReadAt: initialConfigUpdatedAt,

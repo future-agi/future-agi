@@ -1188,6 +1188,40 @@ describe("stored and applied config receipts", () => {
     });
   });
 
+  it.each([
+    ["is refused when someone else changed it", { fail_open: true }, 5],
+    ["is based on that save when nobody did", {}, 6],
+  ])(
+    "after a save of one section, a save of another %s",
+    async (_, guardrails, expected_version) => {
+      post.mockResolvedValueOnce({
+        data: { result: { version: 6, gateway_synced: false } },
+      });
+      client.setQueryData(["agentcc-org-config"], {
+        ...STORED_CONFIG,
+        guardrails,
+      });
+      render(editor());
+      await saveEdit();
+      await screen.findByText(/Saved, not applied/);
+
+      await userEvent.click(screen.getByRole("tab", { name: "Guardrails" }));
+      await userEvent.click(
+        screen.getByRole("button", { name: "Disable moderation" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save and activate" }),
+      );
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      expect(post.mock.calls[0][1].expected_version).toBe(5);
+      expect(Object.keys(post.mock.calls[1][1])).toEqual([
+        "guardrails",
+        "expected_version",
+      ]);
+      expect(post.mock.calls[1][1].expected_version).toBe(expected_version);
+    },
+  );
+
   it("does not let a read-only member retry apply", async () => {
     post.mockResolvedValueOnce({
       data: { result: { version: 6, gateway_synced: false } },

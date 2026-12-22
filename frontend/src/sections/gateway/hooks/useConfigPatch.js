@@ -427,15 +427,24 @@ export function postConfigPatch(gatewayId, config, action) {
 }
 
 // Re-reads everything a config write stales. Returned from onSuccess so the
-// mutation settles only after the gateway config has been re-read.
+// mutation settles only after the gateway config and the org config have been
+// re-read: a next save made from the org config of before this one would send
+// its version, and be refused for the user's own change.
 export function refreshAfterConfigSave(queryClient, ...alsoStaleKeys) {
-  return refreshGatewayConfig(
-    queryClient,
-    [ORG_CONFIG_QUERY_KEY],
-    [ORG_CONFIG_HISTORY_QUERY_KEY],
-    ...alsoStaleKeys,
-  );
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: [ORG_CONFIG_QUERY_KEY] }),
+    refreshGatewayConfig(
+      queryClient,
+      [ORG_CONFIG_HISTORY_QUERY_KEY],
+      ...alsoStaleKeys,
+    ),
+  ]);
 }
+
+// A save refused because a section it changes is no longer as it was read. The
+// page closes the edit, which was made from the old values.
+export const isConfigConflict = (err) =>
+  (err?.response?.status ?? err?.statusCode) === 409;
 
 // A config write's `warnings[]` entry as a sentence. The server sends either
 // a message or a code, e.g. {code: "managed_models_change", from, to}.
@@ -518,8 +527,9 @@ export function useConfigPatch({
       enqueueSnackbar(saveErrorMessage(err, "Failed to save config"), {
         variant: "error",
       });
-      if ((err?.response?.status ?? err?.statusCode) === 409)
-        refreshAfterConfigSave(queryClient);
+      return isConfigConflict(err)
+        ? refreshAfterConfigSave(queryClient)
+        : undefined;
     },
     meta: { errorHandled: true },
   });
