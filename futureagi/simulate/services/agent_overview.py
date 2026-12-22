@@ -369,7 +369,7 @@ def public_benchmark_placeholder_ids(
 
 
 def _owned_environment_rows(
-    agent_ids: list[UUID],
+    agents: Sequence[AgentDefinition],
 ) -> tuple[
     dict[UUID, list[tuple[Any, ...]]],
     dict[UUID, bool],
@@ -379,6 +379,7 @@ def _owned_environment_rows(
     Avoids ``OR`` across two ``LEFT OUTER JOIN``s on ``simulate_hosted_harness_job``, which
     otherwise forces a sequential scan of every job in the workspace per agent.
     """
+    agent_ids = [agent.id for agent in agents]
     if not agent_ids:
         return {}, {}
     av_to_agent = dict(
@@ -392,10 +393,11 @@ def _owned_environment_rows(
         ).values_list("id", "agent_definition_id")
     )
     agent_ids_by_scope: dict[tuple[Any, Any], list[UUID]] = {}
-    for agent_id, org_id, workspace_id in AgentDefinition._base_manager.filter(
-        id__in=agent_ids, deleted=False
-    ).values_list("id", "organization_id", "workspace_id"):
-        agent_ids_by_scope.setdefault((org_id, workspace_id), []).append(agent_id)
+    for agent in agents:
+        if not agent.deleted:
+            agent_ids_by_scope.setdefault(
+                (agent.organization_id, agent.workspace_id), []
+            ).append(agent.id)
     branch = Q()
     if av_to_agent:
         branch |= Q(run_test_id__isnull=True, agent_version_id__in=list(av_to_agent))
@@ -547,7 +549,7 @@ def hydrate_agent_rows(
         .distinct("agent_definition_id")
         .values_list("agent_definition_id", "source_kind")
     )
-    env_rows_by_owner, tested_by_owner = _owned_environment_rows(agent_ids)
+    env_rows_by_owner, tested_by_owner = _owned_environment_rows(agent_list)
 
     refs: dict[UUID, list[dict[str, str]]] = {}
     listed_envs_by_agent: dict[UUID, list[tuple[UUID, str, Any]]] = {}
@@ -642,7 +644,7 @@ def environment_refs(
     if not agents:
         return {}
     ws_id = workspace.id if workspace is not None else None
-    env_rows_by_owner, _ = _owned_environment_rows([agent.id for agent in agents])
+    env_rows_by_owner, _ = _owned_environment_rows(agents)
     refs: dict[UUID, list[dict[str, str]]] = {}
     for owner, owner_rows in env_rows_by_owner.items():
         entries: list[dict[str, str]] = []
