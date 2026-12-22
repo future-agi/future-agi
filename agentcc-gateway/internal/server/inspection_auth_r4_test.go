@@ -52,7 +52,7 @@ func TestInspectionR4CatalogAuthorizationHTTP(t *testing.T) {
 			for _, scheme := range []string{"Bearer", "bearer", "BEARER", "bEaReR", "Token", "token"} {
 				t.Run(fmt.Sprintf("selected=%v/%s/%s", selected, path, scheme), func(t *testing.T) {
 					status, body := inspectionR3HTTP(t, gateway, "GET", path, "", map[string]string{"Authorization": scheme + " sk-agentcc-runtime-a"})
-					if scheme != "Bearer" {
+					if !strings.EqualFold(scheme, "Bearer") {
 						if status != http.StatusUnauthorized || up.served() != 0 {
 							t.Fatalf("status=%d want=401 provider_calls=%d body=%s", status, up.served(), body)
 						}
@@ -72,10 +72,10 @@ func TestInspectionR4CatalogAuthorizationHTTP(t *testing.T) {
 			}{
 				{"missing", nil, 401, false},
 				{"invalid", map[string]string{"Authorization": "bearer invalid"}, 401, false},
-				// Admission tries every candidate. Catalogue visibility separately
-				// uses dev's exact Bearer lookup, otherwise x-api-key.
-				{"invalid-priority-fallback", map[string]string{"Authorization": "bearer invalid", "x-api-key": "sk-agentcc-runtime-a"}, 200, true},
-				{"valid-priority", map[string]string{"Authorization": "bearer sk-agentcc-runtime-a", "x-api-key": "invalid"}, 401, false},
+				// A Bearer key in any letter case is the request's key, before
+				// x-api-key.
+				{"invalid-priority", map[string]string{"Authorization": "bearer invalid", "x-api-key": "sk-agentcc-runtime-a"}, 401, false},
+				{"valid-priority", map[string]string{"Authorization": "bearer sk-agentcc-runtime-a", "x-api-key": "invalid"}, 200, true},
 				{"exact-invalid-priority", map[string]string{"Authorization": "Bearer invalid", "x-api-key": "sk-agentcc-runtime-a"}, 401, false},
 				{"exact-valid-priority", map[string]string{"Authorization": "Bearer sk-agentcc-runtime-a", "x-api-key": "invalid"}, 200, true},
 				{"api-key", map[string]string{"x-api-key": "sk-agentcc-runtime-a"}, 200, true},
@@ -96,8 +96,8 @@ func TestInspectionR4CatalogAuthorizationHTTP(t *testing.T) {
 				})
 			}
 		}
-		// Exact Bearer keeps the BYOK catalogue despite an internal x-api-key.
-		// Non-exact/Token headers instead select that x-api-key for visibility,
+		// Bearer keeps the BYOK catalogue despite an internal x-api-key.
+		// A Token header instead selects that x-api-key for visibility,
 		// as dev does; the middleware principal above remains independently bound.
 		srv.handlers.keyStore.Get("cfg_1").KeyType = "byok"
 		srv.TenantStore.Set("org-runtime", &tenant.OrgConfig{Guardrails: cfg, Providers: map[string]*tenant.ProviderConfig{
@@ -105,7 +105,7 @@ func TestInspectionR4CatalogAuthorizationHTTP(t *testing.T) {
 		}})
 		for _, scheme := range []string{"Bearer", "bearer", "bEaReR", "Token"} {
 			headers := map[string]string{"Authorization": scheme + " sk-agentcc-runtime-a", "x-api-key": "sk-agentcc-runtime-b"}
-			globalVisible := scheme != "Bearer"
+			globalVisible := scheme == "Token"
 			status, body := inspectionR3HTTP(t, gateway, "GET", "/v1/models", "", headers)
 			if status != 200 || !strings.Contains(body, "org-only-model") || strings.Contains(body, "gpt-5.5") != globalVisible {
 				t.Fatalf("scheme=%s global_visible=%t status=%d body=%s", scheme, globalVisible, status, body)
