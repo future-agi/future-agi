@@ -113,6 +113,7 @@ from agentcc.serializers.org_config import (
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    privacy_patterns_error,
     validate_inline_key_policies,
 )
 from agentcc.serializers.provider_credential import (
@@ -1536,6 +1537,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = reason or alert_rule_windows_error(value)
                     elif field == "budgets":
                         reason = budget_keys_validation_error(org, value)
+                    elif field == "privacy":
+                        reason = privacy_patterns_error(value)
                     elif field == "ip_acl":
                         reason = ip_acl_error(value)
                     elif field == "mcp":
