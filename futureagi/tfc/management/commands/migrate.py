@@ -27,8 +27,8 @@ def preferred_migration_database() -> str:
     When PgBouncer sits in front of Postgres, ``PG_DIRECT_HOST`` registers the
     unpooled ``default_direct`` alias with a connection-level ``lock_timeout``
     (``PG_MIGRATION_LOCK_TIMEOUT_MS``, default 20000 ms) so both atomic DDL and
-    non-atomic ``CREATE INDEX CONCURRENTLY`` migrations bypass PgBouncer and
-    never stall live traffic behind unbounded lock waits.
+    non-atomic concurrent index migrations bypass PgBouncer and never stall
+    live traffic behind unbounded lock waits.
     """
     if (
         os.environ.get("PG_DIRECT_HOST", "").strip()
