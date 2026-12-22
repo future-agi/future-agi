@@ -723,6 +723,7 @@ def _set_task_status_sync(
             "failure_reason": failure_reason
             if status == EvalTaskStatus.FAILED
             else None,
+            "updated_at": now,
         }
         if status == EvalTaskStatus.RUNNING:
             # Continuous start_time is its acceptance/activation floor, not
