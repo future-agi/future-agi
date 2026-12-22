@@ -34,13 +34,17 @@ from simulate.models import (
     RunTest,
 )
 from simulate.selectors.agent_environments import (
+    LIST_OWNER,
     LISTED,
     OWNER,
+    UNVERSIONED_BUILD,
     deduplicate_environment_rows,
     environment_jobs,
     in_scope,
     listed_environment_jobs,
-    owned_by,
+    listed_under_any,
+    listed_under_outer_agent,
+    metadata_uuid,
     pending_adaptation_parent,
 )
 from simulate.selectors.runs import user_executions
@@ -82,34 +86,38 @@ def _environment_jobs(
     return (
         deduplicate_environment_rows(listed_environment_jobs())
         .filter(in_scope(workspace))
-        .annotate(_owner=OWNER)
+        .annotate(_owner=LIST_OWNER)
     )
 
 
 def _environments(
     workspace: Any,
 ) -> "QuerySet[WithAnnotations[HostedHarnessJob, _JobOwner]]":
-    return _environment_jobs(workspace).filter(owned_by(OuterRef("pk")))
+    return listed_under_outer_agent(_environment_jobs(workspace))
 
 
 def _in_environment_exists(workspace: Any) -> Q:
-    """Index-friendly EXISTS split for ``owned_by(OuterRef('pk'))`` on listed workspace jobs.
+    """Index-friendly EXISTS split for ``listed_under_outer_agent`` on listed workspace jobs.
 
-    Splitting the two ``OR`` branches into separate ``EXISTS`` predicates lets PostgreSQL use
+    Splitting the ``OR`` branches into separate ``EXISTS`` predicates lets PostgreSQL use
     the ``run_test.agent_definition_id`` and ``agent_version.agent_definition_id`` indexes
     instead of sequentially scanning ``simulate_hosted_harness_job`` for every outer agent row.
     """
     listed_ws = deduplicate_environment_rows(listed_environment_jobs()).filter(
         in_scope(workspace)
     )
-    return Exists(
-        listed_ws.filter(
-            run_test__deleted=False, run_test__agent_definition_id=OuterRef("pk")
+    return (
+        Exists(
+            listed_ws.filter(
+                run_test__deleted=False, run_test__agent_definition_id=OuterRef("pk")
+            )
         )
-    ) | Exists(
-        listed_ws.filter(
-            run_test__isnull=True, agent_version__agent_definition_id=OuterRef("pk")
+        | Exists(
+            listed_ws.filter(
+                run_test__isnull=True, agent_version__agent_definition_id=OuterRef("pk")
+            )
         )
+        | Exists(listed_under_outer_agent(listed_ws).filter(UNVERSIONED_BUILD))
     )
 
 
@@ -383,16 +391,28 @@ def _owned_environment_rows(
             agent_definition_id__in=agent_ids, deleted=False
         ).values_list("id", "agent_definition_id")
     )
+    agent_ids_by_scope: dict[tuple[Any, Any], list[UUID]] = {}
+    for agent_id, org_id, workspace_id in AgentDefinition._base_manager.filter(
+        id__in=agent_ids, deleted=False
+    ).values_list("id", "organization_id", "workspace_id"):
+        agent_ids_by_scope.setdefault((org_id, workspace_id), []).append(agent_id)
     branch = Q()
     if av_to_agent:
         branch |= Q(run_test_id__isnull=True, agent_version_id__in=list(av_to_agent))
     if rt_to_agent:
         branch |= Q(run_test_id__in=list(rt_to_agent))
+    for (org_id, workspace_id), scoped_ids in agent_ids_by_scope.items():
+        branch |= UNVERSIONED_BUILD & Q(
+            organization_id=org_id,
+            workspace_id=workspace_id,
+            _metadata_agent__in=scoped_ids,
+        )
     if not branch:
         return {}, {}
 
     rows = (
         environment_jobs()
+        .annotate(_metadata_agent=metadata_uuid("agent_definition_id"))
         .filter(branch)
         .annotate(
             _is_listed=Case(
@@ -418,20 +438,23 @@ def _owned_environment_rows(
             "_ref_name",
             "_ref_repository",
             "_ref_source_kind",
+            "_metadata_agent",
         )
     )
     by_owner: dict[UUID, list[tuple[Any, ...]]] = {}
     tested: dict[UUID, bool] = {}
     for row in rows:
         run_test_id, agent_version_id = row[3], row[4]
-        owner = (
-            av_to_agent.get(agent_version_id)
-            if run_test_id is None
-            else rt_to_agent.get(run_test_id)
-        )
+        if run_test_id is not None:
+            owner = rt_to_agent.get(run_test_id)
+        elif agent_version_id is not None:
+            owner = av_to_agent.get(agent_version_id)
+        else:
+            owner = row[11]
         if owner is None:
             continue
-        tested[owner] = True
+        if run_test_id is not None or agent_version_id is not None:
+            tested[owner] = True
         by_owner.setdefault(owner, []).append(row)
     return by_owner, tested
 
@@ -551,7 +574,7 @@ def hydrate_agent_rows(
         listed_tuples: list[tuple[UUID, str, Any]] = []
         env_refs: list[dict[str, str]] = []
         for row in in_ws_listed:
-            job_id, name, _, _, _, suite_ver_id, _, ref_an, ref_n, ref_repo, _ = row
+            job_id, name, _, _, _, suite_ver_id, _, ref_an, ref_n, ref_repo, _, _ = row
             resolved_name = _environment_name(job_id, name, ref_an, ref_n, ref_repo)
             listed_tuples.append((job_id, resolved_name, suite_ver_id))
             if len(env_refs) < ENVIRONMENTS_PER_ROW:
@@ -627,7 +650,7 @@ def environment_refs(
                 continue
             if not (row[2] is None if ws_id is None else row[2] == ws_id):
                 continue
-            job_id, name, _, _, _, _, _, ref_an, ref_n, ref_repo, _ = row
+            job_id, name, _, _, _, _, _, ref_an, ref_n, ref_repo, _, _ = row
             entries.append(
                 {
                     "id": str(job_id),
@@ -650,9 +673,9 @@ def agent_must_pass_summary(
     """Total must-pass scenarios across ``agent``'s visible environments."""
     if listed_environments is None:
         environments = list(
-            listed_environment_jobs()
-            .filter(in_scope(workspace))
-            .filter(owned_by(agent.id))
+            listed_under_any(
+                listed_environment_jobs().filter(in_scope(workspace)), [agent.id]
+            )
             .only("id", "name", "payload", "suite_version_id")
             .order_by("created_at", "id")
         )

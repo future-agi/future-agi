@@ -6,24 +6,28 @@ agent's.
 """
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, TypeVar
 
 from django.db.models import (
     Case,
     Exists,
     F,
+    Func,
     OuterRef,
     Q,
     QuerySet,
     TextField,
+    UUIDField,
     Value,
     When,
 )
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce
 
-from simulate.models import HostedHarnessJob
+from simulate.models import AgentDefinition, HostedHarnessJob
 from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
+
+_Jobs = TypeVar("_Jobs", bound=QuerySet[Any])
 
 # Automatic adaptations are the pending run until the worker records an execution.
 # They remain visible on failure; inspection and browser lifetime do not own dispatch.
@@ -56,6 +60,40 @@ OWNER = Case(
 )
 
 
+def metadata_uuid(path: str) -> Cast:
+    # PostgreSQL substring returns NULL on a miss. Never cast unchecked JSON
+    # or cast the indexed UUID on the other side of the lookup to text.
+    return Cast(
+        Func(
+            KT(f"payload__metadata__{path}"),
+            Value(
+                r"^(?:urn:uuid:)?[{]?([0-9a-fA-F]{8}(?:-?[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12})[}]?$"
+            ),
+            function="SUBSTRING",
+            output_field=TextField(),
+        ),
+        UUIDField(),
+    )
+
+
+def workspace_scope(field: Any) -> Coalesce:
+    return Coalesce(Cast(field, TextField()), Value(""), output_field=TextField())
+
+
+UNVERSIONED_BUILD = Q(run_test__isnull=True, agent_version__isnull=True)
+LIST_OWNER = Case(
+    When(
+        run_test__isnull=True,
+        then=Coalesce(
+            F("agent_version__agent_definition_id"),
+            metadata_uuid("agent_definition_id"),
+        ),
+    ),
+    When(run_test__deleted=False, then=F("run_test__agent_definition_id")),
+    default=None,
+)
+
+
 def in_scope(workspace: Any) -> Q:
     """The tenant scope a request sees: exactly its workspace, or no workspace when it has none."""
     if workspace is None and withholds_workspace_rows():
@@ -75,6 +113,49 @@ def owned_by_any(agent_ids: Iterable[Any]) -> Q:
     ids = list(agent_ids)
     return Q(run_test__isnull=True, agent_version__agent_definition_id__in=ids) | Q(
         run_test__deleted=False, run_test__agent_definition_id__in=ids
+    )
+
+
+def _with_metadata_agent(queryset: _Jobs) -> _Jobs:
+    return queryset.alias(
+        list_metadata_agent=metadata_uuid("agent_definition_id"),
+        list_workspace_scope=workspace_scope("workspace_id"),
+    )
+
+
+def listed_under_any(queryset: _Jobs, agent_ids: Iterable[Any]) -> _Jobs:
+    """The rows of ``queryset`` the list shows under any of ``agent_ids``: ``owned_by_any``,
+    and a build with no test and no version whose metadata names a live one of them in its
+    own organization and workspace."""
+    ids = list(agent_ids)
+    if not ids:
+        return queryset.none()
+    named = AgentDefinition.no_workspace_objects.alias(
+        scope=workspace_scope("workspace_id")
+    ).filter(
+        pk__in=ids,
+        pk=OuterRef("list_metadata_agent"),
+        deleted=False,
+        organization_id=OuterRef("organization_id"),
+        scope=OuterRef("list_workspace_scope"),
+    )
+    return _with_metadata_agent(queryset).filter(
+        owned_by_any(ids) | (UNVERSIONED_BUILD & Exists(named))
+    )
+
+
+def listed_under_outer_agent(queryset: _Jobs) -> _Jobs:
+    """``listed_under_any`` for the agent row an outer query correlates on."""
+    return _with_metadata_agent(queryset).filter(
+        owned_by(OuterRef("pk"))
+        | (
+            UNVERSIONED_BUILD
+            & Q(
+                list_metadata_agent=OuterRef("pk"),
+                organization_id=OuterRef("organization_id"),
+                list_workspace_scope=workspace_scope(OuterRef("workspace_id")),
+            )
+        )
     )
 
 
