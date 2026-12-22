@@ -846,9 +846,13 @@ def _gateway_api_format(instance):
     """The API format the gateway uses for ``instance`` (override.go).
 
     When ``api_format`` is blank, the gateway infers it from ``provider_name``
-    via ``inferAPIFormat``, defaulting to ``"openai"``.
+    and ``base_url`` via ``EffectiveAPIFormat``, defaulting to ``"openai"``.
+    A Cohere ``/compatibility/v1`` URL always resolves to ``"openai"``.
     """
     api_format = _normalized_api_format(instance.api_format)
+    base_url = getattr(instance, "base_url", None) or ""
+    if _is_cohere_compatibility_url(base_url) and api_format.lower() in ("", "cohere"):
+        return "openai"
     if api_format:
         return api_format
     provider_name = getattr(instance, "provider_name", None) or ""

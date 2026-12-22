@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1348,7 +1349,18 @@ func logPromptBlocked(model, blockReason string, stream bool) {
 
 func parseGeminiError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp geminiErrorResponse
-	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+	parsed := false
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var arr []geminiErrorResponse
+		if err := json.Unmarshal(trimmed, &arr); err == nil && len(arr) > 0 && arr[0].Error.Message != "" {
+			errResp = arr[0]
+			parsed = true
+		}
+	} else if err := json.Unmarshal(trimmed, &errResp); err == nil && errResp.Error.Message != "" {
+		parsed = true
+	}
+	if parsed {
 		// An answer with no RPC status is coded by its HTTP status:
 		// "provider_" alone names nothing.
 		code := "provider_" + privacy.RedactCredentials(errResp.Error.Status, common.ProviderRedacted)

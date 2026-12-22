@@ -219,7 +219,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.handleCompletionStream(ctx, w, rc, provider)
-	} else if native, ok := provider.(nativeTextCompletionProvider); ok {
+	} else if native, ok := supportsNativeTextCompletion(provider); ok {
 		rc.GuardrailInspectionOnly = true
 		// The cache key is built from ToChatRequest, which drops echo and
 		// best_of (logprobs and suffix get their own partitions), so a cached
@@ -249,6 +249,17 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 type nativeTextCompletionProvider interface {
 	providers.Provider
 	TextCompletion(ctx context.Context, req *models.CompletionRequest) (*models.CompletionResponse, error)
+}
+
+func supportsNativeTextCompletion(p providers.Provider) (nativeTextCompletionProvider, bool) {
+	native, ok := p.(nativeTextCompletionProvider)
+	if !ok {
+		return nil, false
+	}
+	if check, ok := p.(interface{ SupportsNativeTextCompletion() bool }); ok && !check.SupportsNativeTextCompletion() {
+		return nil, false
+	}
+	return native, true
 }
 
 // isLegacyCompletionModel returns true for models that only expose the

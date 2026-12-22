@@ -222,10 +222,7 @@ func (h *Handlers) judgeForComputerUseBindings(rc *models.RequestContext, orgCfg
 func (h *Handlers) deprecationHost(orgCfg *tenant.OrgConfig, providerID string) string {
 	host, configured := h.providerHosts[providerID]
 	if pc := orgProviderConfig(orgCfg, providerID); pc != nil && (!configured || pc.BaseURL != "" || pc.ServiceAccountJSON != "") {
-		format := pc.APIFormat
-		if format == "" {
-			format = inferOrgAPIFormat(providerID)
-		}
+		format := providers.EffectiveAPIFormat(providerID, pc.APIFormat, pc.BaseURL)
 		return modeldb.DeprecationHost(format, pc.BaseURL)
 	}
 	return host
