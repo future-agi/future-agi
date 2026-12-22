@@ -51,6 +51,7 @@ func orgAdmissionEstimator(
 		}
 		managed := rc.Metadata["billing_mode"] == models.BillingModeManaged
 		lookup, bps := prices, markup
+		var tiered func(promptTokens, completionTokens int) (float64, bool)
 		if !managed {
 			price := byokPrice(rc, a.Kind, a.Provider, model)
 			switch price.Basis {
@@ -61,6 +62,7 @@ func orgAdmissionEstimator(
 			case costplugin.AfterTheCall:
 				return estimate(budgetplugin.Unestimated, 0)
 			}
+			tiered = price.Tiered
 			lookup, bps = func(string, string, string) (models.PriceCard, bool) { return price.Card, true }, 0
 		}
 		if req == nil {
@@ -87,7 +89,17 @@ func orgAdmissionEstimator(
 		e := admission.WorstCaseOf(rc, &sized, a.Provider, model, lookup, bps, output)
 		switch {
 		case e.Priced:
-			return estimate(budgetplugin.Estimated, billing.MicrosToUSD(e.Micros))
+			usd := billing.MicrosToUSD(e.Micros)
+			if tiered != nil {
+				answers := 1
+				if sized.N != nil {
+					answers = max(*sized.N, 1)
+				}
+				if long, ok := tiered(billing.EstimateInputTokens(&sized), billing.OutputCap(&sized, output)*answers); ok {
+					usd = max(usd, long)
+				}
+			}
+			return estimate(budgetplugin.Estimated, usd)
 		case managed && e.Unpriced:
 			return estimate(budgetplugin.Unpriced, 0)
 		}

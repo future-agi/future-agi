@@ -225,6 +225,29 @@ func TestOrgAdmissionEstimatorCapsTheOutput(t *testing.T) {
 	}
 }
 
+// A prompt past the length where a model's rates go up is held at the higher
+// ones, as it is charged.
+func TestOrgAdmissionEstimatorUsesTheRatesOfALongPrompt(t *testing.T) {
+	const model = "gemini-2.5-pro" // dearer above 200,000 prompt tokens
+	db := modeldb.New(modeldb.BundledModels, nil)
+	call := func(words int) *models.RequestContext {
+		rc := estimateRC(model, "gemini", models.BillingModeBYOK, "chat")
+		content, _ := json.Marshal(strings.Repeat("word", words)) // a token each
+		rc.Request.Messages = []models.Message{{Role: "user", Content: content}}
+		return rc
+	}
+	for _, tokens := range []int{1000, 150_000, 300_000} {
+		want, ok := db.CalculateProviderCostAt(model, "gemini", "", tokens, 1000, modeldb.CostOptions{}, modeldb.Now())
+		if got := realEstimator(nil)(call(tokens)); !ok || math.Abs(got.USD-want) > want*0.01 {
+			t.Errorf("%d prompt tokens: estimate = %+v, want the $%.4f it is charged", tokens, got, want)
+		}
+	}
+	short, long := realEstimator(nil)(call(150_000)).USD, realEstimator(nil)(call(300_000)).USD
+	if long < 3*short {
+		t.Errorf("twice the prompt is held at $%.4f after $%.4f: the higher rates are not used", long, short)
+	}
+}
+
 // A file in the body counts as the tokens it is read as, not as its bytes.
 func TestOrgAdmissionEstimatorCountsMediaByTheTokenizersRule(t *testing.T) {
 	const model = "claude-sonnet-4-5"

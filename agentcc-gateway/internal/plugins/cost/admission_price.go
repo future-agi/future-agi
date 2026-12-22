@@ -29,6 +29,10 @@ type Admission struct {
 	// Card is set for PerToken; ExplicitFree on a model stated to be free, by
 	// the catalogue or by the org.
 	Card models.PriceCard
+	// Tiered, when set, is the cost of a call of that size where the model's
+	// rates depend on the prompt's length, which Card's do not show; ok is
+	// false when Card prices it.
+	Tiered func(promptTokens, completionTokens int) (usd float64, ok bool)
 	// USD is set for WholeCall.
 	USD float64
 }
@@ -67,7 +71,15 @@ func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKi
 			card = free
 		}
 	}
-	return Admission{Basis: PerToken, Card: card}
+	priced := Admission{Basis: PerToken, Card: card}
+	if e := rc.EndpointType; e != "decision" && e != "embedding" { // as priceAttempt
+		priced.Tiered = func(promptTokens, completionTokens int) (float64, bool) {
+			usage := &models.Usage{PromptTokens: promptTokens, CompletionTokens: completionTokens}
+			usd, ok, _ := p.priceBYOKModelDBOrOrg(ahead, a, usage, card, source)
+			return usd, ok
+		}
+	}
+	return priced
 }
 
 // admissionUnits is AdmissionPrice for an endpoint charged by its own unit
