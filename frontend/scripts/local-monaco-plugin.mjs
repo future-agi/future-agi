@@ -39,17 +39,37 @@ function isVersionAtLeast(actual, minimum) {
   return true;
 }
 
-export function loadInstalledDomPurify() {
-  let manifestPath;
+function resolvePackageRoot(pkgName) {
+  let entryPath;
   try {
-    manifestPath = require.resolve("dompurify/package.json");
-  } catch {
+    entryPath = require.resolve(pkgName);
+  } catch (error) {
     throw new Error(
-      "Local Monaco asset generation requires a lockfile-pinned dompurify dependency.",
+      `Local Monaco asset generation requires a lockfile-pinned ${pkgName} dependency (${error?.message || error}).`,
+      { cause: error },
     );
   }
-  const packageRoot = path.dirname(manifestPath);
-  const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  let dir = path.dirname(entryPath);
+  while (true) {
+    const manifestPath = path.join(dir, "package.json");
+    if (fs.existsSync(manifestPath)) {
+      const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      if (pkg.name === pkgName) {
+        return { packageRoot: dir, pkg };
+      }
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      throw new Error(
+        `Could not locate package.json for resolved ${pkgName} entry: ${entryPath}`,
+      );
+    }
+    dir = parent;
+  }
+}
+
+export function loadInstalledDomPurify() {
+  const { packageRoot, pkg } = resolvePackageRoot("dompurify");
   const parsed = parseSemver(pkg.version);
   if (!isVersionAtLeast(parsed, MIN_DOMPURIFY_VERSION)) {
     throw new Error(
