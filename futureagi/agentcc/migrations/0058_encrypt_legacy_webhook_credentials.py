@@ -13,8 +13,6 @@ already reads version 1 rows from the encrypted columns.
 
 from django.db import migrations
 
-# PENDING REVIEW: reviewer and review are filled in from the PR's review
-# discussion; the update-safety gate refuses this file until they are.
 UPDATE_SAFETY = {
     "schema_version": 1,
     "risk_classes": ["data_migration"],
@@ -36,8 +34,8 @@ UPDATE_SAFETY = {
         "no-op; the previous release reads version 1 rows. Rehearsed on 20,000 "
         "synthetic rows: 49 s, rerun 0.02 s."
     ),
-    "reviewer": "PENDING",
-    "review": "PENDING",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/14639#discussion_r5012096024",
     "large_volume_rehearsal": True,
 }
 
