@@ -19,7 +19,6 @@ from urllib.parse import urlsplit
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
 
-from omega_hub.models import Publisher
 from simulate.models import (
     EnvHubVersion,
     HarnessAgentBinding,
@@ -27,7 +26,6 @@ from simulate.models import (
     HarnessCatalogueInterest,
     HarnessEnvironmentRelease,
 )
-from simulate.models.env_hub import EnvHubEntryStatus, EnvHubVisibility
 from simulate.selectors.env_hub import DEFERRED_LIST_FIELDS, public_versions
 from simulate.services.env_hub.publishing import (
     OFFICIAL_PUBLISHER_HANDLE,
@@ -256,6 +254,8 @@ class _HubReleaseMetadata:
     agent_type: str | None = None
     task_type: str | None = None
     category: str | None = None
+    license_spdx: str | None = None
+    license_notice: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,10 +331,15 @@ def _hub_metadata_for_version(
     )
     task_type = raw_task_type if raw_task_type in TASK_TYPE_LABELS else None
 
+    license_spdx = (hub_version.license_spdx or "").strip() or None
+    license_notice = (hub_version.license_notice or "").strip()
+
     return _HubReleaseMetadata(
         agent_type=agent_type,
         task_type=task_type,
         category=category,
+        license_spdx=license_spdx,
+        license_notice=license_notice,
     )
 
 
@@ -398,93 +403,12 @@ def _hub_versions_for_releases(
         if is_official and hub_version.entry.latest_version_id == hub_version.id:
             by_official_name.setdefault(hub_version.entry.name, hub_version)
 
-    lookup = _HubVersionLookup(
+    return _HubVersionLookup(
         by_release_id=by_release_id,
         by_official_digest=by_official_digest,
         by_digest=by_digest,
         by_official_name=by_official_name,
     )
-
-    unresolved_system_releases = [
-        item
-        for item in releases
-        if bool(item.get("system")) and _resolve_hub_version(item, lookup) is None
-    ]
-    if not unresolved_system_releases:
-        return lookup
-
-    fallback_release_ids = [
-        item["id"] for item in unresolved_system_releases if item.get("id")
-    ]
-    fallback_digests = [
-        str(item["digest"])
-        for item in unresolved_system_releases
-        if item.get("digest")
-    ]
-    fallback_official_names = [
-        hub_name
-        for item in unresolved_system_releases
-        if (hub_name := _official_hub_name_or_none(str(item.get("name") or "")))
-        is not None
-    ]
-
-    fallback_filter = Q()
-    if fallback_release_ids:
-        fallback_filter |= Q(environment_release_id__in=fallback_release_ids)
-    if fallback_digests:
-        fallback_filter |= Q(environment_digest__in=fallback_digests)
-    if fallback_official_names:
-        fallback_filter |= Q(entry__name__in=fallback_official_names)
-    if not fallback_filter:
-        return lookup
-
-    fallback_versions = (
-        EnvHubVersion.no_workspace_objects.select_related(
-            "entry", "entry__publisher"
-        )
-        .defer(*DEFERRED_LIST_FIELDS)
-        .filter(
-            fallback_filter,
-            deleted=False,
-            yanked_at__isnull=True,
-            published_at__isnull=True,
-            entry__deleted=False,
-            entry__visibility=EnvHubVisibility.PUBLIC,
-            entry__status=EnvHubEntryStatus.LISTED,
-            entry__publisher__handle=OFFICIAL_PUBLISHER_HANDLE,
-            entry__publisher__tier=Publisher.Tier.OFFICIAL,
-            entry__publisher__deleted=False,
-            entry__publisher__suspended_at__isnull=True,
-            entry__publisher__erased_at__isnull=True,
-        )
-        .order_by("-semver_key", "-updated_at", "-id")
-    )
-
-    unresolved_release_id_strs = {
-        str(release_id) for release_id in fallback_release_ids
-    }
-    unresolved_digest_set = set(fallback_digests)
-    unresolved_official_name_set = set(fallback_official_names)
-    for hub_version in fallback_versions:
-        if (
-            hub_version.environment_release_id is not None
-            and str(hub_version.environment_release_id)
-            in unresolved_release_id_strs
-        ):
-            by_release_id.setdefault(
-                str(hub_version.environment_release_id), hub_version
-            )
-        if (
-            hub_version.environment_digest
-            and hub_version.environment_digest in unresolved_digest_set
-        ):
-            by_official_digest.setdefault(
-                hub_version.environment_digest, hub_version
-            )
-        if hub_version.entry.name in unresolved_official_name_set:
-            by_official_name.setdefault(hub_version.entry.name, hub_version)
-
-    return lookup
 
 
 def _resolve_hub_version(
@@ -935,6 +859,8 @@ def _serialize_release_entry(
         "task_type_label": TASK_TYPE_LABELS[task_type] if task_type else None,
         "category": category,
         "category_label": CATEGORY_LABELS[category] if category else None,
+        "license_spdx": hub_metadata.license_spdx,
+        "license_notice": hub_metadata.license_notice,
         "support_status": support_status,
         "support_label": SUPPORT_LABELS[support_status],
         "support_note": support_note,
@@ -989,6 +915,8 @@ def _serialize_external_entry(
         "task_type_label": None,
         "category": None,
         "category_label": None,
+        "license_spdx": None,
+        "license_notice": "",
         "support_status": support_status,
         "support_label": SUPPORT_LABELS[support_status],
         "support_note": _EXTERNAL_LINK_SUPPORT_NOTE,

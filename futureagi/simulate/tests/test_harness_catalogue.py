@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -254,6 +255,7 @@ def _create_hub_version(
     published: bool = True,
     yanked: bool = False,
     license_spdx: str = "Apache-2.0",
+    license_notice: str = "Copyright Future AGI. Licensed under Apache-2.0.",
 ) -> EnvHubVersion:
     now = timezone.now()
     resolved_title = (
@@ -286,7 +288,7 @@ def _create_hub_version(
         packaging_kind=EnvHubPackaging.RELEASE_PAIR,
         runtime_kind="postgres_world",
         license_spdx=license_spdx,
-        license_notice="Copyright Future AGI. Licensed under Apache-2.0.",
+        license_notice=license_notice,
         data_licenses=[],
         commercial_safe=True,
         byo_only=False,
@@ -462,6 +464,11 @@ class TestCatalogueListingAndFilters:
         assert banking["task_type"] == "transactions_billing"
         assert banking["category"] == "banking"
         assert banking["agent_type"] == "chat"
+        assert banking["license_spdx"] == "Apache-2.0"
+        assert (
+            banking["license_notice"]
+            == "Copyright Future AGI. Licensed under Apache-2.0."
+        )
         assert banking["tasks_count"] == 10
         assert banking["splits"] == []
         assert banking["split_counts"] == {}
@@ -480,6 +487,8 @@ class TestCatalogueListingAndFilters:
         assert flight["split_counts"] == {"train": 160, "validation": 20, "test": 40}
         assert flight["rl_access"] == "rl_ready"
         assert flight["tasks_count"] == 220
+        assert flight["license_spdx"] is None
+        assert flight["license_notice"] == ""
 
         # Public benchmark ready vs checks_pending
         tau = by_key["public_benchmark:tau_bench_retail"]
@@ -707,6 +716,8 @@ class TestAddOpenEnvironmentLink:
         assert entry["agent_type"] is None
         assert entry["task_type"] is None
         assert entry["category"] is None
+        assert entry["license_spdx"] is None
+        assert entry["license_notice"] == ""
         assert entry["rl_access"] == "not_runnable"
         assert entry["release_version"] is None
         assert entry["release_status"] == "unreleased"
@@ -746,15 +757,21 @@ class TestAddOpenEnvironmentLink:
         assert or_entry["can_run"] is False
         assert or_entry["tasks_count"] is None
         assert or_entry["splits"] == []
+        assert or_entry["license_spdx"] is None
+        assert or_entry["license_notice"] == ""
 
         # Both entries show up in GET catalogue
         listing = client.get(CATALOGUE_URL, {"source": "open_environments"})
         assert listing.status_code == status.HTTP_200_OK
+        assert HarnessCatalogueListResponseSerializer(data=listing.data).is_valid()
         keys = {item["entry_key"] for item in listing.data["results"]}
         assert keys == {
             "ext:github/example-org/sample-env",
             "ext:openreward/environments/billing-desk",
         }
+        for listed_external in listing.data["results"]:
+            assert listed_external["license_spdx"] is None
+            assert listed_external["license_notice"] == ""
 
     @pytest.mark.parametrize(
         "bad_url",
@@ -1144,12 +1161,71 @@ def _forbid_official_manifest_read(*_args, **_kwargs):
     raise AssertionError("harness_catalogue must not read env_hub_official.json")
 
 
+def _assert_hub_queries_only_read_published_public_versions(
+    captured_queries: list[dict[str, str]],
+    *,
+    expected_hub_query_count: int = 1,
+) -> None:
+    hub_queries: list[str] = []
+    for query in captured_queries:
+        sql = query["sql"]
+        sql_lower = sql.lower()
+        assert not SQL_WRITE_PATTERN.search(sql), (
+            f"list_catalogue executed write SQL: {sql}"
+        )
+        if "simulate_env_hub_version" in sql_lower:
+            hub_queries.append(sql)
+            assert "preview" not in sql_lower, (
+                f"Hub query selected deferred preview column: {sql}"
+            )
+            assert "certification_report" not in sql_lower, (
+                f"Hub query selected deferred certification_report column: {sql}"
+            )
+            assert '"published_at" is not null' in sql_lower, (
+                f"Hub query did not require published_at IS NOT NULL: {sql}"
+            )
+            assert '"published_at" is null' not in sql_lower, (
+                f"Hub query unexpectedly read unpublished rows: {sql}"
+            )
+            assert "'public'" in sql_lower, (
+                f"Hub query did not filter PUBLIC visibility: {sql}"
+            )
+            assert "'listed'" in sql_lower, (
+                f"Hub query did not filter LISTED status: {sql}"
+            )
+    assert len(hub_queries) == expected_hub_query_count
+
+
 @pytest.mark.django_db
 class TestCatalogueHubMetadataAndParity:
     def test_known_ready_metadata_constant_is_deleted(self):
         assert not hasattr(harness_catalogue, "KNOWN_READY_METADATA")
         assert not hasattr(harness_catalogue, "load_official_manifest")
         assert not hasattr(harness_catalogue, "_official_catalogue_by_hub_name")
+
+    def test_harness_catalogue_reads_hub_strictly_through_public_versions(self):
+        source = Path(harness_catalogue.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+
+        direct_hub_model_attrs = [
+            f"{node.value.id}.{node.attr}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in {"EnvHubVersion", "EnvHubEntry"}
+        ]
+        assert direct_hub_model_attrs == []
+
+        calls_public_versions = any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "public_versions"
+            for node in ast.walk(tree)
+        )
+        assert calls_public_versions is True
+        assert not hasattr(harness_catalogue, "Publisher")
+        assert not hasattr(harness_catalogue, "EnvHubEntryStatus")
+        assert not hasattr(harness_catalogue, "EnvHubVisibility")
 
     def test_nine_ready_entries_parity_matches_pre_deletion_contract(
         self, organization, workspace, tmp_path, monkeypatch
@@ -1192,8 +1268,12 @@ class TestCatalogueHubMetadataAndParity:
             assert hub_row.license_spdx == "Apache-2.0"
             assert hub_row.environment_release_id == created_releases[release_name].id
 
-        service_payload = harness_catalogue.list_catalogue(
-            organization, workspace, workspace.created_by
+        with CaptureQueriesContext(connection) as service_capture:
+            service_payload = harness_catalogue.list_catalogue(
+                organization, workspace, workspace.created_by
+            )
+        _assert_hub_queries_only_read_published_public_versions(
+            service_capture.captured_queries, expected_hub_query_count=1
         )
         api_response = client.get(CATALOGUE_URL)
         assert api_response.status_code == status.HTTP_200_OK, api_response.data
@@ -1211,6 +1291,7 @@ class TestCatalogueHubMetadataAndParity:
             }
             for release_name, expected in EXPECTED_READY_PARITY.items():
                 entry = by_key[f"futureagi:{release_name}"]
+                hub_row = published_by_name[expected["hub_name"]]
                 assert entry["id"] == str(created_releases[release_name].id)
                 assert entry["source_kind"] == "futureagi"
                 assert entry["source_label"] == "Future AGI"
@@ -1221,6 +1302,9 @@ class TestCatalogueHubMetadataAndParity:
                 assert entry["task_type_label"] == expected["task_type_label"]
                 assert entry["category"] == expected["category"]
                 assert entry["category_label"] == expected["category_label"]
+                assert entry["license_spdx"] == "Apache-2.0"
+                assert entry["license_notice"] == hub_row.license_notice
+                assert entry["license_notice"] != ""
                 assert entry["support_status"] == "ready_to_run"
                 assert entry["can_run"] is True
                 assert entry["release_status"] == "locked"
@@ -1266,46 +1350,13 @@ class TestCatalogueHubMetadataAndParity:
             "futureagi:retail"
         ]
 
-    def test_nine_ready_entries_parity_with_shipped_unconfirmed_manifest(
+    def test_unpublished_official_seeded_rows_are_strictly_excluded_from_catalogue(
         self, organization, workspace, monkeypatch
     ):
         client = _member_client(organization, workspace)
-        ready_names = list(EXPECTED_READY_PARITY)
         created_releases: dict[str, HarnessEnvironmentRelease] = {}
 
-        first_name = ready_names[0]
-        first_env, _ = _create_release(
-            first_name,
-            scenario_count=11,
-            version="1.0.0",
-            include_catalogue=False,
-        )
-        created_releases[first_name] = first_env
-
-        first_seed = seed_official()
-        assert first_seed.published == []
-        assert public_versions().count() == 0
-
-        with monkeypatch.context() as scoped_patch:
-            scoped_patch.setattr(
-                env_hub_publishing,
-                "load_official_manifest",
-                _forbid_official_manifest_read,
-            )
-            harness_catalogue.list_catalogue(
-                organization, workspace, workspace.created_by
-            )
-            with CaptureQueriesContext(connection) as single_capture:
-                single_result = harness_catalogue.list_catalogue(
-                    organization, workspace, workspace.created_by
-                )
-        assert single_result["total"] == 1
-        first_expected = EXPECTED_READY_PARITY[first_name]
-        assert single_result["results"][0]["agent_type"] == first_expected["agent_type"]
-        assert single_result["results"][0]["task_type"] == first_expected["task_type"]
-        assert single_result["results"][0]["category"] == first_expected["category"]
-
-        for index, release_name in enumerate(ready_names[1:], start=2):
+        for index, release_name in enumerate(EXPECTED_READY_PARITY, start=1):
             environment, _ = _create_release(
                 release_name,
                 scenario_count=10 + index,
@@ -1317,6 +1368,17 @@ class TestCatalogueHubMetadataAndParity:
         seed_result = seed_official()
         assert seed_result.published == []
         assert public_versions().count() == 0
+        assert (
+            EnvHubVersion.no_workspace_objects.filter(
+                published_at__isnull=True,
+                entry__publisher__handle=OFFICIAL_PUBLISHER_HANDLE,
+                entry__name__in=[
+                    expected["hub_name"]
+                    for expected in EXPECTED_READY_PARITY.values()
+                ],
+            ).count()
+            == 9
+        )
 
         monkeypatch.setattr(
             env_hub_publishing,
@@ -1329,25 +1391,9 @@ class TestCatalogueHubMetadataAndParity:
                 organization, workspace, workspace.created_by
             )
 
-        assert len(nine_capture.captured_queries) == len(single_capture.captured_queries)
-        hub_queries = [
-            query["sql"]
-            for query in nine_capture.captured_queries
-            if "simulate_env_hub_version" in query["sql"].lower()
-        ]
-        assert len(hub_queries) == 2
-        for query in nine_capture.captured_queries:
-            sql = query["sql"]
-            assert not SQL_WRITE_PATTERN.search(sql), (
-                f"list_catalogue executed write SQL: {sql}"
-            )
-            if "simulate_env_hub_version" in sql.lower():
-                assert "preview" not in sql.lower(), (
-                    f"Hub query selected deferred preview column: {sql}"
-                )
-                assert "certification_report" not in sql.lower(), (
-                    f"Hub query selected deferred certification_report column: {sql}"
-                )
+        _assert_hub_queries_only_read_published_public_versions(
+            nine_capture.captured_queries, expected_hub_query_count=1
+        )
 
         api_response = client.get(CATALOGUE_URL)
         assert api_response.status_code == status.HTTP_200_OK, api_response.data
@@ -1363,49 +1409,17 @@ class TestCatalogueHubMetadataAndParity:
             assert set(by_key) == {
                 f"futureagi:{release_name}" for release_name in EXPECTED_READY_PARITY
             }
-            for release_name, expected in EXPECTED_READY_PARITY.items():
+            for release_name in EXPECTED_READY_PARITY:
                 entry = by_key[f"futureagi:{release_name}"]
                 assert entry["id"] == str(created_releases[release_name].id)
-                assert entry["agent_type"] == expected["agent_type"]
-                assert entry["agent_type_label"] == expected["agent_type_label"]
-                assert entry["task_type"] == expected["task_type"]
-                assert entry["task_type_label"] == expected["task_type_label"]
-                assert entry["category"] == expected["category"]
-                assert entry["category_label"] == expected["category_label"]
+                assert entry["agent_type"] == "chat"
+                assert entry["task_type"] is None
+                assert entry["category"] == "general"
+                assert entry["license_spdx"] is None
+                assert entry["license_notice"] == ""
                 assert entry["support_status"] == "ready_to_run"
                 assert entry["can_run"] is True
                 assert entry["system"] is True
-
-        facets = {
-            facet_key: {opt["value"]: opt["count"] for opt in options}
-            for facet_key, options in api_response.data["facets"].items()
-        }
-        assert facets["agent_type"] == {"voice": 2, "chat": 7}
-        assert facets["task_type"] == {
-            "customer_support": 1,
-            "scheduling": 2,
-            "transactions_billing": 2,
-            "knowledge_search": 1,
-            "hr_it_ops": 2,
-            "sales_crm": 1,
-        }
-        assert facets["category"] == {
-            "banking": 1,
-            "healthcare": 1,
-            "retail": 1,
-            "hr": 1,
-            "it_ops": 1,
-            "sales": 1,
-            "saas": 1,
-            "knowledge": 1,
-            "general": 1,
-        }
-
-        voice_resp = client.get(CATALOGUE_URL, {"agent_type": "voice"})
-        assert {item["entry_key"] for item in voice_resp.data["results"]} == {
-            "futureagi:clinic_scheduling",
-            "futureagi:service_scheduling",
-        }
 
     def test_published_official_version_strictly_wins_over_higher_semver_unpublished_official(
         self, organization, workspace, monkeypatch
@@ -1429,6 +1443,8 @@ class TestCatalogueHubMetadataAndParity:
             suite_release=banking_suite,
             version="1.0.0",
             published=True,
+            license_spdx="Apache-2.0",
+            license_notice="Published banking Apache-2.0 notice.",
         )
         _create_hub_version(
             publisher=official_pub,
@@ -1439,6 +1455,8 @@ class TestCatalogueHubMetadataAndParity:
             suite_release=banking_suite,
             version="2.0.0",
             published=False,
+            license_spdx="MIT",
+            license_notice="UNPUBLISHED_BANKING_NOTICE",
         )
 
         harness_catalogue.list_catalogue(
@@ -1448,16 +1466,15 @@ class TestCatalogueHubMetadataAndParity:
             published_only = harness_catalogue.list_catalogue(
                 organization, workspace, workspace.created_by
             )
-        hub_queries = [
-            query["sql"]
-            for query in published_only_capture.captured_queries
-            if "simulate_env_hub_version" in query["sql"].lower()
-        ]
-        assert len(hub_queries) == 1
+        _assert_hub_queries_only_read_published_public_versions(
+            published_only_capture.captured_queries, expected_hub_query_count=1
+        )
         banking_item = published_only["results"][0]
         assert banking_item["agent_type"] == "chat"
         assert banking_item["task_type"] == "transactions_billing"
         assert banking_item["category"] == "banking"
+        assert banking_item["license_spdx"] == "Apache-2.0"
+        assert banking_item["license_notice"] == "Published banking Apache-2.0 notice."
 
         retail_env, retail_suite = _create_release(
             "retail", scenario_count=6, include_catalogue=False
@@ -1472,6 +1489,8 @@ class TestCatalogueHubMetadataAndParity:
             environment_digest="",
             version="1.0.0",
             published=True,
+            license_spdx="Apache-2.0",
+            license_notice="Published retail Apache-2.0 notice.",
         )
         _create_hub_version(
             publisher=official_pub,
@@ -1482,6 +1501,8 @@ class TestCatalogueHubMetadataAndParity:
             suite_release=retail_suite,
             version="2.0.0",
             published=False,
+            license_spdx="MIT",
+            license_notice="UNPUBLISHED_RETAIL_NOTICE",
         )
 
         clinic_env, clinic_suite = _create_release(
@@ -1496,24 +1517,42 @@ class TestCatalogueHubMetadataAndParity:
             suite_release=clinic_suite,
             version="1.0.0",
             published=False,
+            license_spdx="Apache-2.0",
+            license_notice="UNPUBLISHED_CLINIC_NOTICE",
         )
 
-        mixed_payload = harness_catalogue.list_catalogue(
-            organization, workspace, workspace.created_by
+        with CaptureQueriesContext(connection) as mixed_capture:
+            mixed_payload = harness_catalogue.list_catalogue(
+                organization, workspace, workspace.created_by
+            )
+        _assert_hub_queries_only_read_published_public_versions(
+            mixed_capture.captured_queries, expected_hub_query_count=1
         )
         by_key = {item["entry_key"]: item for item in mixed_payload["results"]}
 
         assert by_key["futureagi:banking"]["agent_type"] == "chat"
         assert by_key["futureagi:banking"]["task_type"] == "transactions_billing"
         assert by_key["futureagi:banking"]["category"] == "banking"
+        assert by_key["futureagi:banking"]["license_spdx"] == "Apache-2.0"
+        assert (
+            by_key["futureagi:banking"]["license_notice"]
+            == "Published banking Apache-2.0 notice."
+        )
 
         assert by_key["futureagi:retail"]["agent_type"] == "chat"
         assert by_key["futureagi:retail"]["task_type"] == "customer_support"
         assert by_key["futureagi:retail"]["category"] == "retail"
+        assert by_key["futureagi:retail"]["license_spdx"] == "Apache-2.0"
+        assert (
+            by_key["futureagi:retail"]["license_notice"]
+            == "Published retail Apache-2.0 notice."
+        )
 
-        assert by_key["futureagi:clinic_scheduling"]["agent_type"] == "voice"
-        assert by_key["futureagi:clinic_scheduling"]["task_type"] == "scheduling"
-        assert by_key["futureagi:clinic_scheduling"]["category"] == "healthcare"
+        assert by_key["futureagi:clinic_scheduling"]["agent_type"] == "chat"
+        assert by_key["futureagi:clinic_scheduling"]["task_type"] is None
+        assert by_key["futureagi:clinic_scheduling"]["category"] == "general"
+        assert by_key["futureagi:clinic_scheduling"]["license_spdx"] is None
+        assert by_key["futureagi:clinic_scheduling"]["license_notice"] == ""
 
     def test_serialize_release_entry_reads_live_hub_row_and_has_no_static_fallback(
         self, organization, workspace, monkeypatch
@@ -1535,6 +1574,8 @@ class TestCatalogueHubMetadataAndParity:
         assert entry_without_hub["agent_type"] == "chat"
         assert entry_without_hub["task_type"] is None
         assert entry_without_hub["category"] == "general"
+        assert entry_without_hub["license_spdx"] is None
+        assert entry_without_hub["license_notice"] == ""
 
         hub_version = _create_hub_version(
             publisher=ensure_official_publisher(),
@@ -1551,10 +1592,25 @@ class TestCatalogueHubMetadataAndParity:
         assert entry_with_hub["agent_type"] == "voice"
         assert entry_with_hub["task_type"] == "scheduling"
         assert entry_with_hub["category"] == "healthcare"
+        assert entry_with_hub["license_spdx"] == "Apache-2.0"
+        assert (
+            entry_with_hub["license_notice"]
+            == "Copyright Future AGI. Licensed under Apache-2.0."
+        )
 
         hub_version.domain = "sales"
         hub_version.modalities = ["text", "coding"]
-        hub_version.save(update_fields=["domain", "modalities", "updated_at"])
+        hub_version.license_spdx = "MIT"
+        hub_version.license_notice = "Copyright Retail Example. Licensed under MIT."
+        hub_version.save(
+            update_fields=[
+                "domain",
+                "modalities",
+                "license_spdx",
+                "license_notice",
+                "updated_at",
+            ]
+        )
 
         sales_coding = harness_catalogue.list_catalogue(
             organization, workspace, workspace.created_by
@@ -1562,6 +1618,19 @@ class TestCatalogueHubMetadataAndParity:
         assert sales_coding["agent_type"] == "coding"
         assert sales_coding["task_type"] == "sales_crm"
         assert sales_coding["category"] == "sales"
+        assert sales_coding["license_spdx"] == "MIT"
+        assert (
+            sales_coding["license_notice"]
+            == "Copyright Retail Example. Licensed under MIT."
+        )
+
+        hub_version.license_notice = ""
+        hub_version.save(update_fields=["license_notice", "updated_at"])
+        empty_notice = harness_catalogue.list_catalogue(
+            organization, workspace, workspace.created_by
+        )["results"][0]
+        assert empty_notice["license_spdx"] == "MIT"
+        assert empty_notice["license_notice"] == ""
 
         hub_version.domain = "travel"
         hub_version.save(update_fields=["domain", "updated_at"])
@@ -1626,6 +1695,8 @@ class TestCatalogueHubMetadataAndParity:
             summary="Auto policy claims intake",
             environment_release=claims_env,
             suite_release=claims_suite,
+            license_spdx="MIT",
+            license_notice="Copyright Acme Labs. Licensed under MIT.",
         )
 
         freight_env, freight_suite = _create_release(
@@ -1643,6 +1714,8 @@ class TestCatalogueHubMetadataAndParity:
             summary="Warehouse shipment dispatch",
             environment_release=freight_env,
             suite_release=freight_suite,
+            license_spdx="BSD-3-Clause",
+            license_notice="",
         )
 
         legal_env, legal_suite = _create_release(
@@ -1706,11 +1779,15 @@ class TestCatalogueHubMetadataAndParity:
         assert claims_item["agent_type"] == "voice"
         assert claims_item["task_type"] == "claims_intake"
         assert claims_item["category"] == "insurance"
+        assert claims_item["license_spdx"] == "MIT"
+        assert claims_item["license_notice"] == "Copyright Acme Labs. Licensed under MIT."
 
         freight_item = by_id[str(freight_env.id)]
         assert freight_item["agent_type"] == "chat"
         assert freight_item["task_type"] == "operations_logistics"
         assert freight_item["category"] == "logistics"
+        assert freight_item["license_spdx"] == "BSD-3-Clause"
+        assert freight_item["license_notice"] == ""
 
         legal_item = by_id[str(legal_env.id)]
         assert legal_item["agent_type"] == "chat"
@@ -1787,7 +1864,7 @@ class TestCatalogueHubMetadataAndParity:
         )
 
         # Yanked, removed, quarantined, unlisted, suspended, erased, and private
-        # official/community rows must all be excluded from both primary and fallback paths.
+        # official/community rows must all be excluded.
         yanked_env, yanked_suite = _create_release(
             "clinic_scheduling", scenario_count=5, include_catalogue=False
         )
@@ -1818,17 +1895,17 @@ class TestCatalogueHubMetadataAndParity:
             (
                 "hr",
                 "hr-operations",
-                {"entry_status": EnvHubEntryStatus.REMOVED, "published": False},
+                {"entry_status": EnvHubEntryStatus.REMOVED, "published": True},
             ),
             (
                 "internal_it",
                 "internal-it",
-                {"entry_status": EnvHubEntryStatus.QUARANTINED, "published": False},
+                {"entry_status": EnvHubEntryStatus.QUARANTINED, "published": True},
             ),
             (
                 "internal_knowledge",
                 "internal-knowledge",
-                {"entry_status": EnvHubEntryStatus.UNLISTED, "published": False},
+                {"entry_status": EnvHubEntryStatus.UNLISTED, "published": True},
             ),
             (
                 "private_official_env",
@@ -1836,7 +1913,7 @@ class TestCatalogueHubMetadataAndParity:
                 {
                     "visibility": EnvHubVisibility.PRIVATE,
                     "owner_org": other_org,
-                    "published": False,
+                    "published": True,
                 },
             ),
         ]
@@ -1918,7 +1995,7 @@ class TestCatalogueHubMetadataAndParity:
             version="2.0.0",
         )
 
-        # Unpublished official row resolves for its system release while forcing the fallback path.
+        # Unpublished official row must also be strictly excluded from catalogue reads.
         service_sys_env, service_sys_suite = _create_release(
             "service_scheduling", scenario_count=6, include_catalogue=False
         )
@@ -1979,21 +2056,24 @@ class TestCatalogueHubMetadataAndParity:
             "sales_intake",
             "erased_publisher_env",
             "saas_subscriptions",
+            "service_scheduling",
         ):
             item = by_key[f"futureagi:{non_public_name}"]
             assert item["agent_type"] == "chat"
             assert item["task_type"] is None
             assert item["category"] == "general"
+            assert item["license_spdx"] is None
+            assert item["license_notice"] == ""
 
         retail_item = by_key["futureagi:retail"]
         assert retail_item["agent_type"] == "chat"
         assert retail_item["task_type"] == "customer_support"
         assert retail_item["category"] == "retail"
-
-        service_sys_item = by_key["futureagi:service_scheduling"]
-        assert service_sys_item["agent_type"] == "voice"
-        assert service_sys_item["task_type"] == "scheduling"
-        assert service_sys_item["category"] == "general"
+        assert retail_item["license_spdx"] == "Apache-2.0"
+        assert (
+            retail_item["license_notice"]
+            == "Copyright Future AGI. Licensed under Apache-2.0."
+        )
 
         for org_env in (
             unpublished_community_org_env,
@@ -2006,8 +2086,10 @@ class TestCatalogueHubMetadataAndParity:
             assert org_item["agent_type"] == "chat"
             assert org_item["task_type"] is None
             assert org_item["category"] == "general"
+            assert org_item["license_spdx"] is None
+            assert org_item["license_notice"] == ""
 
-    def test_unpublished_official_fallback_requires_active_official_publisher_and_live_rows(
+    def test_official_hub_visibility_requires_published_active_publisher_and_live_rows(
         self, organization, workspace
     ):
         official_pub = ensure_official_publisher()
@@ -2030,10 +2112,27 @@ class TestCatalogueHubMetadataAndParity:
             )
             return payload["results"][0]
 
-        baseline = _clinic_entry()
-        assert baseline["agent_type"] == "voice"
-        assert baseline["task_type"] == "scheduling"
-        assert baseline["category"] == "healthcare"
+        unpublished = _clinic_entry()
+        assert unpublished["agent_type"] == "chat"
+        assert unpublished["task_type"] is None
+        assert unpublished["category"] == "general"
+        assert unpublished["license_spdx"] is None
+        assert unpublished["license_notice"] == ""
+
+        hub_version.published_at = timezone.now()
+        hub_version.save(update_fields=["published_at", "updated_at"])
+        hub_version.entry.latest_version = hub_version
+        hub_version.entry.save(update_fields=["latest_version", "updated_at"])
+
+        published = _clinic_entry()
+        assert published["agent_type"] == "voice"
+        assert published["task_type"] == "scheduling"
+        assert published["category"] == "healthcare"
+        assert published["license_spdx"] == "Apache-2.0"
+        assert (
+            published["license_notice"]
+            == "Copyright Future AGI. Licensed under Apache-2.0."
+        )
 
         official_pub.suspended_at = timezone.now()
         official_pub.save(update_fields=["suspended_at", "updated_at"])
@@ -2041,23 +2140,21 @@ class TestCatalogueHubMetadataAndParity:
         assert suspended["agent_type"] == "chat"
         assert suspended["task_type"] is None
         assert suspended["category"] == "general"
+        assert suspended["license_spdx"] is None
+        assert suspended["license_notice"] == ""
 
         official_pub.suspended_at = None
-        official_pub.tier = Publisher.Tier.COMMUNITY
-        official_pub.save(update_fields=["suspended_at", "tier", "updated_at"])
-        non_official_tier = _clinic_entry()
-        assert non_official_tier["agent_type"] == "chat"
-        assert non_official_tier["task_type"] is None
-        assert non_official_tier["category"] == "general"
-
-        official_pub.tier = Publisher.Tier.OFFICIAL
         official_pub.owner_org = None
         official_pub.erased_at = timezone.now()
-        official_pub.save(update_fields=["tier", "owner_org", "erased_at", "updated_at"])
+        official_pub.save(
+            update_fields=["suspended_at", "owner_org", "erased_at", "updated_at"]
+        )
         erased = _clinic_entry()
         assert erased["agent_type"] == "chat"
         assert erased["task_type"] is None
         assert erased["category"] == "general"
+        assert erased["license_spdx"] is None
+        assert erased["license_notice"] == ""
 
         official_pub.owner_org = organization
         official_pub.erased_at = None
@@ -2069,6 +2166,8 @@ class TestCatalogueHubMetadataAndParity:
         assert deleted_version["agent_type"] == "chat"
         assert deleted_version["task_type"] is None
         assert deleted_version["category"] == "general"
+        assert deleted_version["license_spdx"] is None
+        assert deleted_version["license_notice"] == ""
 
         hub_version.deleted = False
         hub_version.save(update_fields=["deleted", "updated_at"])
@@ -2078,6 +2177,8 @@ class TestCatalogueHubMetadataAndParity:
         assert deleted_entry["agent_type"] == "chat"
         assert deleted_entry["task_type"] is None
         assert deleted_entry["category"] == "general"
+        assert deleted_entry["license_spdx"] is None
+        assert deleted_entry["license_notice"] == ""
 
     def test_list_catalogue_hub_reads_avoid_n_plus_one_defer_heavy_fields_and_never_write(
         self, organization, workspace, tmp_path
@@ -2108,22 +2209,6 @@ class TestCatalogueHubMetadataAndParity:
 
         # Constant query count regardless of number of releases (zero N+1) and no fallback query.
         assert len(nine_capture.captured_queries) == len(single_capture.captured_queries)
-        hub_queries = [
-            query["sql"]
-            for query in nine_capture.captured_queries
-            if "simulate_env_hub_version" in query["sql"].lower()
-        ]
-        assert len(hub_queries) == 1
-
-        for query in nine_capture.captured_queries:
-            sql = query["sql"]
-            assert not SQL_WRITE_PATTERN.search(sql), (
-                f"list_catalogue executed write SQL: {sql}"
-            )
-            if "simulate_env_hub_version" in sql.lower():
-                assert "preview" not in sql.lower(), (
-                    f"Hub query selected deferred preview column: {sql}"
-                )
-                assert "certification_report" not in sql.lower(), (
-                    f"Hub query selected deferred certification_report column: {sql}"
-                )
+        _assert_hub_queries_only_read_published_public_versions(
+            nine_capture.captured_queries, expected_hub_query_count=1
+        )
