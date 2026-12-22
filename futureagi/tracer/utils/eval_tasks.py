@@ -614,19 +614,11 @@ def process_eval_task(eval_task_id: str):
 
                 eval_task.status = EvalTaskStatus.COMPLETED
                 eval_task.failure_reason = None
-                if eval_task.start_time is None:
-                    eval_task.start_time = eval_task.created_at
                 eval_task.end_time = timezone.now()
                 eval_task_logger.status = EvalTaskStatus.COMPLETED
                 eval_task_logger.save()
                 eval_task.save(
-                    update_fields=[
-                        "status",
-                        "failure_reason",
-                        "start_time",
-                        "end_time",
-                        "updated_at",
-                    ]
+                    update_fields=["status", "failure_reason", "end_time", "updated_at"]
                 )
                 properties = get_mixpanel_properties(
                     org=eval_task.project.organization,
