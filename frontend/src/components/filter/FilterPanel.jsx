@@ -132,6 +132,12 @@ FilterPanel.propTypes = {
     label: PropTypes.string.isRequired,
     fromSearch: PropTypes.func.isRequired,
   }),
+  filterCombinator: PropTypes.oneOf(["and", "or"]),
+  onFilterCombinatorChange: PropTypes.func,
+  supportsOrCombinator: PropTypes.bool,
+  orDisabledReason: PropTypes.string,
+  alwaysAndFields: PropTypes.arrayOf(PropTypes.string),
+  alwaysAndReason: PropTypes.string,
 };
 
 export default FilterPanel;

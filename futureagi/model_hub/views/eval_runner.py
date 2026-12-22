@@ -3207,6 +3207,7 @@ class EvaluationRunner:
         # Emptiness rules live in the shared validator so dataset,
         # playground, tracing, and SDK paths apply the same logic.
         from model_hub.utils.eval_input_validation import (
+            allow_empty_optional_keys,
             is_empty_value,
             validate_eval_inputs,
         )
@@ -3218,6 +3219,11 @@ class EvaluationRunner:
         # applied this row-level guard. For custom evals the shared
         # validator below still enforces the all-empty safety net.
         keys_to_check = list(set(required_keys) | set(optional_keys))
+        optional_key_set = (
+            set(optional_keys or [])
+            if effective_config and allow_empty_optional_keys(effective_config)
+            else set()
+        )
         if keys_to_check and not is_user_custom_eval:
             for key in keys_to_check:
                 mapping_config = (
@@ -3232,9 +3238,13 @@ class EvaluationRunner:
                         raise EvalConfigError(
                             f"Invalid mapping for '{key}'. Please check your input mapping."
                         )
+                    if key in optional_key_set:
+                        continue
                     raise EvalConfigError(
                         f"No input received for '{key}'. Please check your input."
                     )
+                if key in optional_key_set:
+                    continue
                 # Map back from key to row value via the ordered lists.
                 value = mapping[required_field.index(key)]
                 if is_empty_value(value):

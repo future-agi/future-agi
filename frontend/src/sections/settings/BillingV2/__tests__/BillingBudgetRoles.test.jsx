@@ -210,10 +210,10 @@ describe.each([
   it("can create, edit and delete a budget with exact input text", async () => {
     mount(<BudgetManager />);
     fireEvent.click(await screen.findByRole("button", { name: "Add Budget" }));
-    fireEvent.change(screen.getByLabelText("Budget Name"), {
+    fireEvent.change(screen.getByLabelText(/^Budget Name/), {
       target: { value: "New ceiling" },
     });
-    fireEvent.change(screen.getByLabelText("Threshold"), {
+    fireEvent.change(screen.getByLabelText(/^Threshold/), {
       target: { value: "0.000001" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Create Budget" }));
@@ -225,7 +225,7 @@ describe.each([
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.click(screen.getByTitle("Edit budget"));
-    fireEvent.change(screen.getByLabelText("Threshold"), {
+    fireEvent.change(screen.getByLabelText(/^Threshold/), {
       target: { value: "0.000002" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));

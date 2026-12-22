@@ -4,6 +4,7 @@ import { FilterPanel } from "src/components/filter";
 import { TYPED_EVAL_TYPES } from "src/sections/common/EvalTypes/typedEvalTypes";
 import { typedTabsOf } from "../types/typedViews";
 import {
+  EVAL_ALWAYS_AND_FIELDS,
   EVAL_FILTER_FIELDS,
   filtersToRows,
   rowsToFilters,
@@ -16,6 +17,10 @@ const EvalFilterPanel = ({
   onApply,
   currentFilters,
   lockedFilters,
+  filterCombinator = "and",
+  onFilterCombinatorChange,
+  supportsOrCombinator = false,
+  orDisabledReason,
 }) => {
   const fields = useMemo(() => {
     const locked = Object.keys(lockedFilters || {});
@@ -53,6 +58,12 @@ const EvalFilterPanel = ({
       value={value}
       onChange={handleChange}
       showAi
+      filterCombinator={filterCombinator}
+      onFilterCombinatorChange={onFilterCombinatorChange}
+      supportsOrCombinator={supportsOrCombinator}
+      orDisabledReason={orDisabledReason}
+      alwaysAndFields={EVAL_ALWAYS_AND_FIELDS}
+      alwaysAndReason="Owner and Name filters always apply with AND"
     />
   );
 };
@@ -64,6 +75,10 @@ EvalFilterPanel.propTypes = {
   onApply: PropTypes.func.isRequired,
   currentFilters: PropTypes.object,
   lockedFilters: PropTypes.object,
+  filterCombinator: PropTypes.oneOf(["and", "or"]),
+  onFilterCombinatorChange: PropTypes.func,
+  supportsOrCombinator: PropTypes.bool,
+  orDisabledReason: PropTypes.string,
 };
 
 export default EvalFilterPanel;
