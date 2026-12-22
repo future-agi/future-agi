@@ -1497,18 +1497,10 @@ const EvalDetailPage = () => {
           {evalData?.name && (
             <Button
               variant="outlined"
+              color="inherit"
               size="small"
-              startIcon={<Iconify icon="solar:bell-bing-bold" width={15} />}
+              startIcon={<Iconify icon="solar:bell-bing-bold" width={16} />}
               onClick={() => navigate(buildEvalAlertCreateUrl(evalData.name))}
-              sx={{
-                borderColor: "divider",
-                color: "text.primary",
-                textTransform: "none",
-                "&:hover": {
-                  borderColor: "text.secondary",
-                  bgcolor: "action.hover",
-                },
-              }}
             >
               Create alert
             </Button>

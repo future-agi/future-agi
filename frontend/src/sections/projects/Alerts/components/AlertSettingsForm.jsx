@@ -126,6 +126,7 @@ export default function AlertSettingsForm({
     selectedProject,
     alertType,
     prefillMetric,
+    setPrefillMetric,
     handleChangeAlertType,
     handleCloseCreateAlert,
     openSheetView,
@@ -249,11 +250,13 @@ export default function AlertSettingsForm({
     const matched = matchPrefillEvaluation(expandedEvaluations, prefillMetric);
     if (matched?.id) {
       setValue("metric", matched.id, { shouldValidate: true });
+      setPrefillMetric?.("");
     }
   }, [
     openSheetView,
     metricType,
     prefillMetric,
+    setPrefillMetric,
     metric,
     expandedEvaluations,
     setValue,

@@ -146,7 +146,10 @@ export default function AlertsView() {
           open={openSelectProjectModal}
           onChange={handleProjectChange}
           value={selectedProject}
-          onClose={handleCloseProjectModal}
+          onClose={() => {
+            setPrefillMetric("");
+            handleCloseProjectModal();
+          }}
           onAction={() => {
             setCurrentTab(prefillMetric ? 1 : 0);
             setTimeout(() => {

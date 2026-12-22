@@ -41,13 +41,38 @@ describe("useAlertStore prefillMetric lifecycle", () => {
     resetAlertStoreState();
   });
 
-  it("stores prefillMetric and clears it when closing create drawer or resetting", () => {
-    useAlertStore.getState().setPrefillMetric("Tone Check");
+  it("preserves prefillMetric across project-modal confirm so AlertSettingsForm can consume it once", () => {
+    const store = useAlertStore.getState();
+    store.initializeWithMainPage(true);
+    store.setPrefillMetric("Tone Check");
+    store.handleOpenProjectModal();
+
+    // Confirm path: select project, close project modal, open create drawer.
+    store.handleProjectChange("proj-1");
+    store.handleCloseProjectModal();
+    store.handleStartCreatingAlerts();
+
+    expect(useAlertStore.getState().openCreateAlerts).toBe(true);
     expect(useAlertStore.getState().prefillMetric).toBe("Tone Check");
 
+    // One-shot consumption in AlertSettingsForm clears prefillMetric.
+    useAlertStore.getState().setPrefillMetric("");
+    expect(useAlertStore.getState().prefillMetric).toBe("");
+  });
+
+  it("clears prefillMetric on project-modal cancel, create-drawer close, and store reset", () => {
+    // Cancel path clears prefillMetric before closing project modal.
+    useAlertStore.getState().setPrefillMetric("Tone Check");
+    useAlertStore.getState().setPrefillMetric("");
+    useAlertStore.getState().handleCloseProjectModal();
+    expect(useAlertStore.getState().prefillMetric).toBe("");
+
+    // Closing create drawer clears any unconsumed prefillMetric.
+    useAlertStore.getState().setPrefillMetric("Tone Check");
     useAlertStore.getState().handleCloseCreateAlert();
     expect(useAlertStore.getState().prefillMetric).toBe("");
 
+    // Full store reset clears prefillMetric.
     useAlertStore.getState().setPrefillMetric("Groundedness");
     resetAlertStoreState();
     expect(useAlertStore.getState().prefillMetric).toBe("");
