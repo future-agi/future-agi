@@ -48,8 +48,8 @@ test('GW-E2E-060: A gateway key gets an expiry in Edit key, keeps it after a rel
   const gatewayExpiry = async () => {
     const response = await gateway.get('/v1/key', { headers: { Authorization: `Bearer ${created.key}` } });
     if (response.status() !== 200) return `status ${response.status()}`;
-    const { expires_at: expiresAt } = (await response.json()) as { expires_at?: string | null };
-    return expiresAt ? Date.parse(expiresAt) : null;
+    const { data } = (await response.json()) as { data: { id: string; expires_at?: string | null } };
+    return data.expires_at ? Date.parse(data.expires_at) : null;
   };
 
   try {
