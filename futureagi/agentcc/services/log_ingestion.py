@@ -1,3 +1,4 @@
+import calendar
 import json
 import math
 import re
@@ -23,6 +24,16 @@ logger = structlog.get_logger(__name__)
 
 # The codes the gateway sets on a request a budget refused.
 BUDGET_ERROR_CODES = frozenset({"budget_exceeded", "org_budget_exceeded"})
+# The refusal metadata the gateway's budget plugin stamps (stampRefusal): the
+# level that refused, its period and the period's start.
+_BUDGET_PERIODS = ("daily", "weekly", "monthly", "total")
+# key: is the legacy display-name bucket; key_id: is the stable-key bucket.
+# agent: names the administrative binding, never a caller-supplied run scope.
+_BUDGET_LEVEL_PREFIXES = ("team:", "user:", "key:", "tag:", "agent:", "key_id:")
+MAX_BUDGET_LEVEL_LEN = 256
+# A period start later than the request itself (beyond clock skew) is not the
+# request's period; the entry falls back to the per-day key.
+_BUDGET_PERIOD_SKEW = timedelta(days=1)
 
 # Internal retention/control metadata keys that callers must never be able to
 # inject via x-agentcc-metadata or request body metadata.
@@ -76,6 +87,139 @@ def _event_types(entry):
     if entry.get("error_code") in BUDGET_ERROR_CODES:
         events.append("budget.exceeded")
     return events
+
+
+def _metadata_text(metadata, name):
+    value = metadata.get(name)
+    if value is None or isinstance(value, bool | dict | list):
+        return None
+    return str(value) or None
+
+
+def _entry_time(entry):
+    """The entry's own time in UTC (its timestamp, else its start, else now)."""
+    return _entry_priced_at(entry) or timezone.now().astimezone(UTC)
+
+
+def _utc_text(dt):
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _budget_refusal(entry):
+    """The refusal's level and period, or None when absent or malformed.
+
+    Returns {level, period, period_start (datetime, UTC)}.
+    """
+    metadata = entry.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    level = _metadata_text(metadata, "budget_exceeded_level")
+    start = _parse_datetime(_metadata_text(metadata, "budget_period_start"))
+    if not level or len(level) > MAX_BUDGET_LEVEL_LEN:
+        return None
+    if not isinstance(start, datetime):
+        return None
+    if level != "org" and not (
+        level.startswith(_BUDGET_LEVEL_PREFIXES) and level.split(":", 1)[1]
+    ):
+        return None
+    start = (start if start.tzinfo else start.replace(tzinfo=UTC)).astimezone(UTC)
+    if start > _entry_time(entry) + _BUDGET_PERIOD_SKEW:
+        return None
+    period = _metadata_text(metadata, "budget_period")
+    return {
+        "level": level,
+        "period": period if period in _BUDGET_PERIODS else None,
+        "period_start": start,
+    }
+
+
+def _budget_dedupe_key(entry):
+    """What a budget.exceeded is sent once per, within a webhook.
+
+    The refused level and its period start when the refusal carries them,
+    else the error code and the entry's UTC day.
+    """
+    refusal = _budget_refusal(entry)
+    if refusal is not None:
+        return "|".join(("level", refusal["level"], _utc_text(refusal["period_start"])))
+    return "|".join(
+        (
+            "code",
+            str(entry.get("error_code") or ""),
+            _entry_time(entry).date().isoformat(),
+        )
+    )
+
+
+def _budget_key_expiry(entry):
+    """When the key's budget period is over (None: it never ends)."""
+    refusal = _budget_refusal(entry)
+    if refusal is None:
+        day = _entry_time(entry).replace(hour=0, minute=0, second=0, microsecond=0)
+        return day + timedelta(days=1)
+    start = refusal["period_start"]
+    if refusal["period"] == "total":
+        return None
+    if refusal["period"] == "daily":
+        return start + timedelta(days=1)
+    if refusal["period"] == "weekly":
+        return start + timedelta(days=7)
+    if refusal["period"] == "monthly":
+        year, month = divmod(start.month, 12)
+        year, month = start.year + year, month + 1
+        return start.replace(
+            year=year,
+            month=month,
+            day=min(start.day, calendar.monthrange(year, month)[1]),
+        )
+    # No period named: kept for the longest calendar period, a month.
+    return start + timedelta(days=31)
+
+
+def _claim_webhook_budget_keys(candidates):
+    """The ids (``id()``) of the budget.exceeded events to write.
+
+    ``candidates``: (webhook, entry, event) for each budget refusal a
+    webhook's filters route to it, in batch order. Each webhook receives one
+    budget.exceeded per budget level and period; the keys it already received
+    are kept on its row (budget_event_keys) until their period is over, so a
+    burst of refused requests, in one batch or across batches, sends one
+    event, not one per request. Runs inside the caller's transaction: the
+    webhook rows stay locked until the events are written, so concurrent
+    ingests of one org never both claim a key.
+    """
+    from agentcc.models.webhook import AgentccWebhook
+    from agentcc.services.alert_dispatcher import claim_budget_key
+
+    by_webhook: dict = {}
+    for webhook, entry, event in candidates:
+        by_webhook.setdefault(webhook.id, []).append((entry, event))
+
+    now = timezone.now()
+    claimed = set()
+    locked = (
+        AgentccWebhook.no_workspace_objects.select_for_update()
+        .filter(id__in=list(by_webhook))
+        .order_by("id")
+    )
+    for webhook in locked:
+        budget_keys = webhook.budget_event_keys
+        changed = False
+        for entry, event in by_webhook[webhook.id]:
+            budget_keys, new = claim_budget_key(
+                budget_keys,
+                _budget_dedupe_key(entry),
+                _budget_key_expiry(entry),
+                now,
+            )
+            if new:
+                claimed.add(id(event))
+                changed = True
+        if changed:
+            AgentccWebhook.no_workspace_objects.filter(id=webhook.id).update(
+                budget_event_keys=budget_keys
+            )
+    return claimed
 
 
 class _EntryKeys:
@@ -138,6 +282,9 @@ def _dispatch_webhook_events(org, logs, keys=None):
 
     keys = keys or _EntryKeys(org, logs)
     events_to_create = []
+    # (webhook, entry, event) for each budget.exceeded built below; only the
+    # ones whose budget key is new to their webhook are written.
+    budget_candidates = []
     for entry in logs:
         if not isinstance(entry, dict):
             continue
@@ -193,11 +340,26 @@ def _dispatch_webhook_events(org, logs, keys=None):
                         status=AgentccWebhookEvent.PENDING,
                     )
                 )
+                if event_type == "budget.exceeded":
+                    budget_candidates.append((webhook, entry, events_to_create[-1]))
+
+    # A webhook's budget keys are claimed and its events written in one
+    # transaction, so a failed write never spends a key without an event.
+    # Delivery runs outside it, never under the webhook row locks.
+    with transaction.atomic():
+        if budget_candidates:
+            claimed = _claim_webhook_budget_keys(budget_candidates)
+            events_to_create = [
+                event
+                for event in events_to_create
+                if event.event_type != "budget.exceeded" or id(event) in claimed
+            ]
+        if events_to_create:
+            AgentccWebhookEvent.no_workspace_objects.bulk_create(
+                events_to_create, ignore_conflicts=True
+            )
 
     if events_to_create:
-        AgentccWebhookEvent.no_workspace_objects.bulk_create(
-            events_to_create, ignore_conflicts=True
-        )
         logger.info(
             "webhook_events_enqueued",
             org_id=str(org.id),
