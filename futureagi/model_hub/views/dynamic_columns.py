@@ -3163,9 +3163,9 @@ def extract_json_async(
     failed_cells = 0
 
     if is_rerun:
-        source_cells = list(source_cells)
+        rerun_source_cells = list(source_cells)
         prepare_source_rerun_cells(
-            [cell.row_id for cell in source_cells],
+            [cell.row_id for cell in rerun_source_cells],
             dataset_id,
             new_column_id,
             selected_row_ids=row_ids,
@@ -3181,7 +3181,7 @@ def extract_json_async(
             # Submit all cells for processing
             future_to_cell = {
                 executor.submit(wrapped_process_cell, cell, json_key): cell
-                for cell in source_cells
+                for cell in rerun_source_cells
             }
 
             # Process results as they complete
@@ -3291,9 +3291,9 @@ def execute_python_code_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     if is_rerun:
-        rows = list(rows)
+        rerun_rows = list(rows)
         give_every_rerun_row_a_cell(
-            [row.id for row in rows],
+            [row.id for row in rerun_rows],
             dataset_id,
             new_column_id,
         )
@@ -3307,7 +3307,7 @@ def execute_python_code_async(
         with ThreadPoolExecutor(max_workers=concurrency) as executor:
             future_to_row = {
                 executor.submit(wrapped_execute_python_code, row, code): row
-                for row in rows
+                for row in rerun_rows
             }
 
             for future in as_completed(future_to_row):
@@ -3439,9 +3439,9 @@ def conditional_column_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     if is_rerun:
-        rows = list(rows)
+        rerun_rows = list(rows)
         give_every_rerun_row_a_cell(
-            [row.id for row in rows],
+            [row.id for row in rerun_rows],
             dataset_id,
             new_column_id,
         )
@@ -3457,7 +3457,7 @@ def conditional_column_async(
                 executor.submit(
                     wrapped_process_row, row, config, organization_id, new_column_id
                 ): row
-                for row in rows
+                for row in rerun_rows
             }
 
             for future in as_completed(future_to_row):

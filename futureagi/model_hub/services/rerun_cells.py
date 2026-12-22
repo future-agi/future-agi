@@ -10,6 +10,7 @@ cell, or None as an ERROR cell with the reason.
 
 import json
 from collections.abc import Iterable
+from uuid import UUID
 
 from model_hub.models.choices import CellStatus
 from model_hub.models.develop_dataset import Cell
@@ -21,11 +22,11 @@ MISSING_SOURCE_ERROR = "Source cell is missing for this row."
 
 
 def prepare_source_rerun_cells(
-    row_ids: Iterable[object],
-    dataset_id: object,
-    new_column_id: object,
+    row_ids: Iterable[UUID | str],
+    dataset_id: UUID | str,
+    new_column_id: UUID | str,
     *,
-    selected_row_ids: Iterable[object] | None = None,
+    selected_row_ids: Iterable[UUID | str] | None = None,
 ) -> None:
     """Prepare source rows and finalize missing sources within a rerun's scope.
 
@@ -60,9 +61,9 @@ def prepare_source_rerun_cells(
 
 
 def give_every_rerun_row_a_cell(
-    row_ids: Iterable[object],
-    dataset_id: object,
-    new_column_id: object,
+    row_ids: Iterable[UUID | str],
+    dataset_id: UUID | str,
+    new_column_id: UUID | str,
 ) -> None:
     """Create a cleared ``new_column_id`` cell for each row in ``row_ids``
     that has none.
