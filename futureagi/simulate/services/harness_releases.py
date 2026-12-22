@@ -71,6 +71,7 @@ from simulate.services.hosted_harness import (
     canonical_json_bytes,
     create_hosted_job,
     next_run_cycle,
+    still_stopping_error,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.hosted_runner import TARGET_API_KEY_ENV
@@ -3877,11 +3878,9 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
                 )
             return locked, False
         if _parked_attempt_stopping(locked):
-            raise _error(
-                "customization_still_stopping",
+            raise still_stopping_error(
+                "customization",
                 "This copy is still stopping. Try again in a moment.",
-                409,
-                retryable=True,
             )
         payload = dict(locked.payload)
         metadata = dict(payload.get("metadata") or {})

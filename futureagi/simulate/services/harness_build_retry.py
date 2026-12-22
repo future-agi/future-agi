@@ -33,7 +33,11 @@ from simulate.services.harness_design_review import (
 )
 from simulate.services.harness_held_builds import ended_at_hold
 from simulate.services.harness_reviewed_builds import sourced
-from simulate.services.hosted_harness import HostedHarnessError, next_run_cycle
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    next_run_cycle,
+    still_stopping_error,
+)
 
 if TYPE_CHECKING:
     from accounts.models.user import User
@@ -217,11 +221,9 @@ def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
             retryable=True,
         ) from exc
     if workflow_running:
-        raise HostedHarnessError(
-            "build_still_stopping",
+        raise still_stopping_error(
+            "build",
             "This build is still stopping; try again in a moment",
-            status_code=409,
-            retryable=True,
         )
 
 
@@ -304,11 +306,9 @@ def _require_retryable_job(
             status_code=409,
         )
     if parked_build_attempt_stopping(job):
-        raise HostedHarnessError(
-            "build_still_stopping",
+        raise still_stopping_error(
+            "build",
             "The previous build attempt is still stopping. Try again in a moment.",
-            status_code=409,
-            retryable=True,
         )
     if _read_for_good(job):
         raise HostedHarnessError(
@@ -743,11 +743,9 @@ def resume_parked_build(
                 status_code=409,
             )
         if _parked_attempt_stopping(locked):
-            raise HostedHarnessError(
-                "build_still_stopping",
+            raise still_stopping_error(
+                "build",
                 "This build is still pausing. Try again in a moment.",
-                status_code=409,
-                retryable=True,
             )
 
         previous_payload = dict(locked.payload or {})
