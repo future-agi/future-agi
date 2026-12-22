@@ -451,6 +451,7 @@ class TestIntegrationsReencryptLifecycle:
             AgentccMCPVendorCleanup,
             AgentccMCPVendorConnection,
         )
+        from agentcc.models.org_config import AgentccOrgConfig
         from agentcc.models.provider_credential import AgentccProviderCredential
         from agentcc.models.siem import AgentccSIEMDestination
         from agentcc.models.webhook import AgentccWebhook
@@ -510,6 +511,9 @@ class TestIntegrationsReencryptLifecycle:
         assert reencrypt.ENC_JSON_COLUMNS == (
             (ApiKey, "config_json"),
             (CustomAIModel, "key_config"),
+        )
+        assert reencrypt.ORG_CONFIG_SECRET_COLUMNS == (
+            (AgentccOrgConfig, ("cache", "a2a", "audit", "alerting", "mcp")),
         )
         discovered = reencrypt.discover_columns()
         discovered_pairs = {(m, c) for m, cols in discovered for c in cols}
@@ -1267,6 +1271,7 @@ class TestEncryptedTokenFieldReencrypt:
         monkeypatch.setattr(reencrypt, "discover_delivery_columns", lambda: ())
         monkeypatch.setattr(reencrypt, "JSON_KEY_COLUMNS", ())
         monkeypatch.setattr(reencrypt, "ENC_JSON_COLUMNS", ())
+        monkeypatch.setattr(reencrypt, "ORG_CONFIG_SECRET_COLUMNS", ())
         monkeypatch.setattr(
             reencrypt, "TOKEN_COLUMNS", ((AgentDefinition, ("api_key",)),)
         )
@@ -1355,6 +1360,7 @@ class TestEncryptedTokenFieldReencrypt:
         monkeypatch.setattr(reencrypt, "discover_delivery_columns", lambda: ())
         monkeypatch.setattr(reencrypt, "JSON_KEY_COLUMNS", ())
         monkeypatch.setattr(reencrypt, "ENC_JSON_COLUMNS", ())
+        monkeypatch.setattr(reencrypt, "ORG_CONFIG_SECRET_COLUMNS", ())
         monkeypatch.setattr(
             reencrypt, "TOKEN_COLUMNS", ((AgentDefinition, ("api_key",)),)
         )

@@ -359,6 +359,22 @@ with `FI_UPGRADE_RECONCILE_PHASE=post-rollout` (`SERVICE_TYPE=bootstrap`,
 encrypting any legacy plaintext monitor delivery credentials (`enc:v1:`) once
 all pods can read encrypted rows.
 
+Gateway org configs can also hold secrets in clear (cache backend, A2A agent,
+audit sink and alert channel credentials). No upgrade step encrypts them.
+`python manage.py agentcc_encrypt_org_config_secrets` counts them in every
+config version, and `--apply` encrypts them. Run `--apply` only after every pod
+runs a release that has this command and you no longer plan to roll back: an
+earlier release sends the encrypted values to the gateway as they are, which
+breaks those integrations until you move forward again or enter each secret
+again.
+
+Encrypted org-config secrets, including those a config save encrypts, can be
+read only with the integration encryption keys. When you rotate those keys, keep
+the old key configured until `python manage.py integrations_reencrypt` reports
+0 remaining and 0 undecryptable and lists the `agentcc_org_config` columns among
+the columns it checked. Releases without `agentcc_encrypt_org_config_secrets`
+do not list or move them: with such a release, do not remove the old key.
+
 When upgrading from `v1.67.0` or earlier (`v1.68.0`+ reads `enc:v1:`), use
 `--wait`: `--wait` (and Argo CD / Flux health gating before `PostSync`) starts
 the Job after the updated pods are ready; old pods may still be finishing

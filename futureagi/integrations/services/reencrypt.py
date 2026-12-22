@@ -44,6 +44,9 @@ Covers every store sharing this key set across installed apps:
   - any other installed ``EncryptedTokenField`` or ``SealedSecretKeyField`` column
 - ``enc::``-prefixed secrets stored inside ``JSONField`` trees:
   - ``model_hub.ApiKey.config_json`` and ``model_hub.CustomAIModel.key_config``
+  - ``agentcc.AgentccOrgConfig.cache``, ``a2a``, ``audit``, ``alerting`` and
+    ``mcp``, in every config version (active, inactive and soft-deleted): the
+    leaves ``agentcc.services.org_config_secrets.iter_secret_slots`` names
 - ``enc:v1:``-prefixed ``EncryptedDeliverySecretField`` columns (including
   the ``EncryptedDeliveryField`` URL subclass):
   - ``tracer.UserAlertMonitor.slack_webhook_url``, ``webhook_url``,
@@ -88,9 +91,17 @@ from agentcc.models.mcp_vendor import (
     AgentccMCPVendorCleanup,
     AgentccMCPVendorConnection,
 )
+from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.siem import AgentccSIEMDestination
 from agentcc.models.webhook import AgentccWebhook
+from agentcc.services.org_config_secrets import (
+    CLEAR,
+    SECRET_SECTIONS,
+    UNREADABLE,
+    iter_secret_slots,
+    stored_kind,
+)
 from integrations.models import IntegrationConnection
 from integrations.services.credentials import (
     CredentialManager,
@@ -203,6 +214,14 @@ JSON_KEY_COLUMNS: tuple[tuple[type[models.Model], str, tuple[str, ...]], ...] = 
 ENC_JSON_COLUMNS: tuple[tuple[type[models.Model], str], ...] = (
     (ApiKey, "config_json"),
     (CustomAIModel, "key_config"),
+)
+
+# JSONField sections of a gateway org config whose secret leaves are stored as
+# ``enc::`` Fernet tokens. Only the leaves ``iter_secret_slots`` names are
+# secrets, and one can hold a clear value that merely starts with ``enc::``,
+# so the walk over every string that ENC_JSON_COLUMNS gets does not fit them.
+ORG_CONFIG_SECRET_COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
+    (AgentccOrgConfig, SECRET_SECTIONS),
 )
 
 CHUNK = 500
@@ -734,6 +753,94 @@ def _rotate_enc_json_columns(
     return migrated, skipped
 
 
+def _org_config_tokens(sections: dict):
+    """Yield ``(slot, section, raw)`` for each secret leaf of an org config's
+    ``sections`` stored as ciphertext. ``raw`` is its Fernet token, or None when
+    no configured key opens it. A value in clear is not yielded, even one that
+    starts with ``enc::``."""
+    for slot in iter_secret_slots(sections):
+        kind = stored_kind(slot.value)
+        if kind == CLEAR:
+            continue
+        section = slot.pointer.split("/")[1]
+        if kind == UNREADABLE:
+            yield slot, section, None
+        else:
+            yield slot, section, slot.value[len(ENC_PREFIX) :].encode("utf-8")
+
+
+def _count_org_config_columns(
+    chunk: int,
+    remaining: dict[str, int],
+    undecryptable: dict[str, int],
+    *,
+    using: str | None = None,
+) -> None:
+    for model, cols in ORG_CONFIG_SECRET_COLUMNS:
+        alias = using or router.db_for_read(model)
+        rem_counts = dict.fromkeys(cols, 0)
+        undec_counts = dict.fromkeys(cols, 0)
+        rows = (
+            model._base_manager.using(alias)
+            .values_list(*cols)
+            .iterator(chunk_size=chunk)
+        )
+        for row in rows:
+            sections = dict(zip(cols, row, strict=True))
+            for _slot, col, raw in _org_config_tokens(sections):
+                if raw is None:
+                    undec_counts[col] += 1
+                elif not CredentialManager.on_newest_key(raw):
+                    rem_counts[col] += 1
+        for col in cols:
+            key_name = f"{model._meta.db_table}.{col}"
+            remaining[key_name] = rem_counts[col]
+            undecryptable[key_name] = undec_counts[col]
+
+
+def _rotate_org_config_columns(
+    chunk: int, *, using: str | None = None
+) -> tuple[int, int]:
+    """Rotate the secret leaves of every stored org-config version.
+
+    Leaves and versions that hold one ciphertext hold one again after the pass:
+    a read-back mask is a fingerprint of the ciphertext, and a save looks up
+    every leaf that shares it.
+    """
+    migrated = 0
+    skipped = 0
+    for model, cols in ORG_CONFIG_SECRET_COLUMNS:
+        alias = using or router.db_for_write(model)
+        rotated: dict[bytes, str] = {}
+        after = None
+        while True:
+            with transaction.atomic(using=alias):
+                rows = _rows(model, cols, after, chunk, using=alias)
+                if not rows:
+                    break
+                for row in rows:
+                    sections = {col: getattr(row, col) for col in cols}
+                    changed: set[str] = set()
+                    for slot, col, raw in _org_config_tokens(sections):
+                        if raw is None:
+                            continue
+                        if CredentialManager.on_newest_key(raw):
+                            skipped += 1
+                            continue
+                        if raw not in rotated:
+                            token = CredentialManager.rotate_credentials(raw)
+                            rotated[raw] = ENC_PREFIX + token.decode("ascii")
+                        slot.set(rotated[raw])
+                        changed.add(col)
+                        migrated += 1
+                    if changed:
+                        model._base_manager.using(alias).filter(pk=row.pk).update(
+                            **{col: sections[col] for col in sorted(changed)}
+                        )
+                after = rows[-1].pk
+    return migrated, skipped
+
+
 def count_status(
     chunk: int = CHUNK, columns=None, *, using: str | None = None
 ) -> dict[str, dict[str, int]]:
@@ -784,6 +891,7 @@ def count_status(
         )
         _count_json_key_columns(chunk, remaining, undecryptable, using=using)
         _count_enc_json_columns(chunk, remaining, undecryptable, using=using)
+        _count_org_config_columns(chunk, remaining, undecryptable, using=using)
     remaining["total"] = sum(remaining.values())
     undecryptable["total"] = sum(undecryptable.values())
     return {"remaining": remaining, "undecryptable": undecryptable}
@@ -806,8 +914,8 @@ def run(
     """Re-encrypt stored credentials under the newest key.
 
     Covers BinaryField, ``enc::`` TextField, ``enc::`` EncryptedTokenField,
-    ``enc:v1:`` EncryptedDeliveryField, and ``enc:v1:`` JSONField secret
-    columns. Resumable and idempotent:
+    ``enc:v1:`` EncryptedDeliveryField, ``enc::`` and ``enc:v1:`` JSONField
+    secrets, and gateway org-config secret leaves. Resumable and idempotent:
     processes rows in primary-key order in atomic chunks with
     ``SELECT ... FOR UPDATE SKIP LOCKED`` (when supported), skips empty/
     disconnected/plaintext values and values already encrypted under the newest
@@ -877,6 +985,11 @@ def run(
             )
             migrated += enc_json_migrated
             skipped += enc_json_skipped
+            org_config_migrated, org_config_skipped = _rotate_org_config_columns(
+                chunk, using=using
+            )
+            migrated += org_config_migrated
+            skipped += org_config_skipped
     status = count_status(chunk=chunk, columns=columns, using=using)
     remaining = status["remaining"]["total"]
     undecryptable = status["undecryptable"]["total"]

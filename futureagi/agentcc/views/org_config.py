@@ -77,6 +77,7 @@ from agentcc.services.org_config_secrets import (
     credentials_changed,
     mask_mcp_diff_pair,
     mask_org_config_secrets,
+    refuse_ciphertext,
     refuse_control_characters,
     restore_mcp_secrets,
     restore_org_config_secrets,
@@ -279,6 +280,7 @@ class AgentccOrgConfigViewSet(
             # Checked as sent, before stored credentials are put back in.
             for section in MASKED_SECTIONS:
                 refuse_control_characters(section, data.get(section))
+                refuse_ciphertext(section, data.get(section))
 
             # Route guardrail credentials through AgentccGuardrailPolicy for encryption.
             # Keep only the policy links the active config already holds.

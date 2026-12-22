@@ -2061,11 +2061,22 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
             meta["config_id"] = str(config_id)
         payload["meta"] = meta
     if key_policies:
-        return _transport_key_configs(org_id, payload, key_policies)
-    return GatewayOrgConfig.model_validate(payload).model_dump(
-        by_alias=True,
-        exclude_none=True,
+        dumped = _transport_key_configs(org_id, payload, key_policies)
+    else:
+        dumped = GatewayOrgConfig.model_validate(payload).model_dump(
+            by_alias=True,
+            exclude_none=True,
+        )
+    # A stored version can hold its cache, a2a, audit and alerting secrets as
+    # ciphertext, which the gateway cannot read. Decrypt them in the dump, a
+    # copy: ``payload`` still shares its sections with ``config``, which a
+    # caller may save after this. Imported here: that module imports this one.
+    from agentcc.services.org_config_secrets import (
+        INLINE_SECTIONS,
+        decrypt_payload_secrets,
     )
+
+    return decrypt_payload_secrets(dumped, org_id=org_id, sections=INLINE_SECTIONS)
 
 
 class OrgPayloadUnbuildable(ValueError):
