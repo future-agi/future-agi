@@ -327,7 +327,10 @@ class TestScopedEditBilling:
     def test_saving_a_new_column_unedited_bills_nothing(
         self, auth_client, data, billing
     ):
-        """The create and edit forms spell the same picker settings differently."""
+        """The create form saves the picked model row; the edit form rebuilds it."""
+        listed = auth_client.get("/model-hub/api/models_list/", {"name": "gpt-4"})
+        assert listed.status_code == 200, listed.content
+        row = listed.json()["results"][0]
         messages = [
             {"role": "user", "content": [{"type": "text", "text": "{{Question}}"}]}
         ]
@@ -339,14 +342,14 @@ class TestScopedEditBilling:
             "concurrency": 1,
         }
         picked = {
-            "model_name": "gpt-4",
-            "providers": "openai",
-            "logoUrl": "https://example.com/logo.svg",
-            "isAvailable": True,
+            **row,
+            "modelName": row["model_name"],
+            "isAvailable": row["is_available"],
+            "logoUrl": row["logo_url"],
+            "voice_id": "",
             "model_type": "llm",
             "temperature": 1,
             "max_tokens": 200,
-            "template_format": "mustache",
         }
         created = auth_client.post(
             ADD_URL,
@@ -380,12 +383,12 @@ class TestScopedEditBilling:
                     "run_prompt_config": {
                         "modelName": "gpt-4",
                         "providers": stored["providers"],
-                        "isAvailable": False,
+                        "isAvailable": stored["isAvailable"],
+                        "logoUrl": stored["logoUrl"],
                         "voice_id": "",
                         "model_type": stored["model_type"],
                         "temperature": stored["temperature"],
                         "max_tokens": stored["max_tokens"],
-                        "template_format": stored["template_format"],
                     },
                 },
             },

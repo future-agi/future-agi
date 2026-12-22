@@ -22,18 +22,35 @@ from model_hub.models.generated_input_snapshot import GeneratedInputSnapshot
 from model_hub.models.run_prompt import RunPrompter
 
 # Prompt settings the runner never reads: derived variables are extracted from
-# finished outputs, and the rest describe the model picker's choice (the model
-# itself is hashed from the prompt). The create and edit forms spell these
-# differently, so hashing them would mark unchanged rows as changed.
+# finished outputs, and the rest is the model list row the picker copies in (the
+# model itself is hashed from the prompt). The create form saves the whole row,
+# the edit form rebuilds a few keys of it, and prices or availability move, so
+# hashing them would mark unchanged rows as changed.
 NON_EXECUTION_PROMPT_SETTINGS = frozenset(
     {
         "derived_variables",
+        "best_for",
+        "credentialMode",
+        "credential_mode",
+        "cutoff",
         "isAvailable",
+        "is_available",
+        "label",
+        "latency",
         "logoUrl",
+        "logo_url",
+        "mode",
         "modelName",
         "model_name",
         "model_type",
+        "payer",
+        "pricing",
+        "provider",
         "providers",
+        "rate_limits",
+        "type",
+        "use_case",
+        "value",
     }
 )
 
