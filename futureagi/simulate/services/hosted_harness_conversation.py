@@ -3250,6 +3250,14 @@ def conversation_runs(
 ) -> dict[str, Any]:
     """The environment's Runs, newest first, or one Run's per-call results.
 
+    The list's pass_rate comes from the v3 call classifier
+    (``run_outcome_summaries``); the detail's per-row ``outcome`` follows the
+    receipt rules (``receipt_outcome_expressions``), so the two can differ.
+
+    The detail lists receipts only. A cancelled call that never sealed has no
+    receipt, so it has no row, though ``receipt_outcome_counts`` still counts it
+    under ``by_status["cancelled"]``.
+
     A Run's failure and each call's receipt failure read as the job read
     (``serialize_job``) shows them to ``audience``.
     """

@@ -7305,6 +7305,9 @@ class HostedHarnessProvider:
             max_credits=inherited_max_credits,
             apply_policy=True,
             clamp_to_policy=True,
+            # The same seed draws the same personas and variations again. The
+            # environment's own seed is not a Run's: started from there, a new one is drawn.
+            seed=job.seed if job.environment_id is not None else None,
         )
 
         if environment_values and credentials_agent is None:
