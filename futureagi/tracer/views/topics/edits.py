@@ -14,7 +14,10 @@ points at the topic it went into, so reads show its sessions there.
 Adding a topic, splitting one, and removing a topic that was still sorting
 queue a re-sort of the lens's sessions (``TopicResortWorkflow``); a build
 without it refuses those changes with a 409. Each change can be undone for
-24 hours, unless a newer change touched the same topics.
+24 hours, unless a newer change touched the same topics. An added topic
+notes where each session it took was (the ones it was made from and the ones
+its sorting moved in); undoing the add, or removing the topic while it
+sorts, puts each of them back there, subtopic and placer included.
 
 The hourly alert sweep mutes the alerts of hidden and merged topics. A topic
 shown again (unhide, unmerge, or undoing a hide, merge or split) turns those
@@ -33,6 +36,7 @@ from typing import Any, cast
 
 import structlog
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -47,6 +51,8 @@ from tracer.models.topics import (
     TopicEdit,
     TopicOrigin,
     TopicStatus,
+    TopicTaxonomySource,
+    TopicTaxonomyVersion,
 )
 from tracer.serializers.topics import (
     TopicEditsResponseSerializer,
@@ -90,6 +96,7 @@ UNDO_EXPIRED = "undo_expired"
 ALREADY_UNDONE = "already_undone"
 UNDO_STALE = "undo_stale"
 EDITS_SHOWN = 100
+HIDDEN_SHOWN = 100
 UNDO_WINDOW = timedelta(hours=24)
 SORT_WINDOW = timedelta(days=30)
 MAX_SORT_TOTAL = 20000
@@ -100,6 +107,16 @@ NOT_UNDOABLE_OPS = ("undo", "accept", "ignore")
 MERGED_OK_OPS = ("unmerge", "undo")
 # Changes whose undo shows their topics again (a split's source among them).
 SHOWN_BY_UNDO_OPS = ("hide", "merge", "split")
+# A topic first seen this soon after the setup was in the first topic list.
+FIRST_LIST_SLACK = timedelta(days=1)
+OTHER_TOPIC = "Other"
+
+
+def _sorting_progress(progress) -> bool:
+    """Whether a topic's sort progress says it is sorting now."""
+    if not isinstance(progress, dict):
+        return False
+    return bool(progress.get("started_at")) and not progress.get("finished_at")
 
 
 def _edit_item(edit: TopicEdit) -> dict:
@@ -113,6 +130,58 @@ def _edit_item(edit: TopicEdit) -> dict:
     }
 
 
+def _version_at(version: TopicTaxonomyVersion):
+    return version.frozen_at or version.created_at
+
+
+def _list_versions(project, lens: str, current: int) -> dict:
+    """When the lens's current taxonomy version was made, and its first
+    topic list (the setup version the current list grew from): when Topics
+    made it and how many topics it found, for the history's first entry.
+    A topic first seen within a day of the setup was found by it; one the
+    nightly run found later was not."""
+    versions = TopicTaxonomyVersion.objects.filter(project=project, lens=lens)
+    newest = versions.filter(version=current).first() if current else None
+    setups = versions.filter(source=TopicTaxonomySource.SETUP)
+    setup = setups.order_by("-version").first()
+    first = None
+    if setup is not None:
+        at = _version_at(setup)
+        found = Topic.objects.filter(
+            project=project,
+            lens=lens,
+            parent__isnull=True,
+            origin=TopicOrigin.DISCOVERED,
+        ).exclude(name__iexact=OTHER_TOPIC)
+        if at is not None:
+            found = found.filter(
+                Q(first_seen_at__isnull=True)
+                | Q(first_seen_at__lte=at + FIRST_LIST_SLACK)
+            )
+        config = TopicConfig.objects.filter(project=project).first()
+        first = {
+            "version": setup.version,
+            "at": at,
+            "topics": found.count(),
+            "units": topic_alerts.unit_words(project, config)[1],
+        }
+    return {
+        "current_at": _version_at(newest) if newest is not None else None,
+        "first": first,
+    }
+
+
+def _list_started(project, lens: str):
+    """When the lens's current topic list was made: its newest setup
+    version's row was written then (its ``frozen_at`` may be set earlier,
+    to the day Topics was turned on). None without one."""
+    setups = TopicTaxonomyVersion.objects.filter(
+        project=project, lens=lens, source=TopicTaxonomySource.SETUP
+    )
+    setup = setups.order_by("-version").first()
+    return setup.created_at if setup is not None else None
+
+
 class _Refused(Exception):
     def __init__(self, response):
         super().__init__()
@@ -122,14 +191,18 @@ class _Refused(Exception):
 @dataclass
 class _Done:
     """What a change did: its edit's payload, the topics it made or acted
-    on, the topics to sort again (none when nothing needs sorting), and the
-    topics shown again, whose alerts a hide or merge muted."""
+    on, the topics to sort again (none when nothing needs sorting), the
+    topics shown again, whose alerts a hide or merge muted, and the topics a
+    hide or merge takes off the list, whose alerts stop watching now (with
+    the reason) rather than reading Healthy until the next sweep."""
 
     payload: dict
     topic_ids: list[str]
     version: int
     resort_ids: list[str] = field(default_factory=list)
     restore: list[str] = field(default_factory=list)
+    mute: list[str] = field(default_factory=list)
+    mute_reason: str = ""
 
 
 def _conflict(gm, message: str, code: str):
@@ -169,6 +242,24 @@ def _sorting(topic) -> bool:
     """A topic whose sessions are still being sorted in."""
     progress = topic.sort_progress if isinstance(topic.sort_progress, dict) else {}
     return bool(progress.get("started_at")) and not progress.get("finished_at")
+
+
+def _unsorted(topic) -> bool:
+    """A person's topic whose sort finished with nothing to seed it from, so
+    it holds no session ("Couldn't sort", ``analytics._unsorted``)."""
+    progress = topic.sort_progress if isinstance(topic.sort_progress, dict) else {}
+    person = (topic.origin or TopicOrigin.DISCOVERED) != TopicOrigin.DISCOVERED
+    return (
+        person
+        and bool(progress.get("finished_at"))
+        and progress.get("error") == "no_seed"
+    )
+
+
+def _adds(topic) -> bool:
+    """A topic a person added (not a part of a split topic): it keeps a note
+    of the sessions it took."""
+    return topic.origin == TopicOrigin.USER and not _ref(topic).get("split_from")
 
 
 def _names(topics) -> dict[str, str]:
@@ -274,18 +365,24 @@ class _Change:
                 self.gm, "Topics in this grouping come from its list.", LIST_LENS
             )
 
-    def sort_progress(self) -> dict:
+    def sort_progress(self, held_by=None) -> dict:
         """A new topic's progress: nothing sorted yet of the lens's last 30
-        days."""
+        days, or of what the topic ``held_by`` holds of them (a split's
+        parts sort only the units of the topic split into them)."""
         from tracer.services.topics import store
 
-        unit = getattr(self.config, "unit", None) or "sessions"
-        facts = store.facts(
-            self.project, unit=unit, window=(self.now - SORT_WINDOW, self.now)
-        )
+        window = (self.now - SORT_WINDOW, self.now)
+        if held_by is not None:
+            rows = store.assignments(
+                self.project, self.lens, window=window, topic_ids=[str(held_by.id)]
+            )
+            total = max(_count(rows), 1)
+        else:
+            unit = getattr(self.config, "unit", None) or "sessions"
+            total = _count(store.facts(self.project, unit=unit, window=window))
         return {
             "done": 0,
-            "total": min(_count(facts), MAX_SORT_TOTAL),
+            "total": min(total, MAX_SORT_TOTAL),
             "started_at": self.now.isoformat(),
             "finished_at": None,
         }
@@ -297,18 +394,73 @@ class _Change:
         return list(store.facts(self.project, unit=unit, unit_ids=set(unit_ids)))
 
     def place(self, facts, topic_id, version: int) -> None:
-        """A person's placement of ``facts`` in a topic (None for Other)."""
+        """A person's placement of ``facts`` in a topic (None for Other), in
+        one write however many there are (a move from the map can carry
+        thousands)."""
         from tracer.services.topics import store
 
-        for fact in facts:
-            store.assign(
-                self.project,
-                self.lens,
-                fact,
-                str(topic_id) if topic_id else None,
-                assigned_by="human",
-                taxonomy_version=version,
+        store.assign_many(
+            self.project,
+            self.lens,
+            facts,
+            str(topic_id) if topic_id else None,
+            assigned_by="human",
+            taxonomy_version=version,
+        )
+
+    def seed(self, topic, unit_ids, version: int) -> int:
+        """Places the sessions ``unit_ids`` in an added ``topic`` as a
+        person's, and notes where each was, so undoing the add or removing
+        the topic gives it back. Returns how many sessions were found."""
+        from tracer.services.topics import store
+
+        facts = self.facts(unit_ids) if unit_ids else []
+        if not facts:
+            return 0
+        found = [str(fact.unit_id) for fact in facts]
+        before = store.placed_now(
+            store.assignments(self.project, self.lens, unit_ids=set(found))
+        )
+        self.place(facts, topic.id, version)
+        unplaced = (None, None, store.UNPLACED, None)
+        moves = {unit_id: before.get(unit_id, unplaced) for unit_id in found}
+        topic.origin_ref = store.note_took(topic.origin_ref, moves, self.now)
+        self._save(topic, "origin_ref")
+        return len(facts)
+
+    def give_back(self, topics) -> int:
+        """Puts every session an added topic still holds of those it took
+        back where it was (its topic, subtopic, placer and distance), and
+        drops the topic's note of them. Returns how many."""
+        from tracer.services.topics import store
+
+        returned = 0
+        for topic in topics:
+            ref = _ref(topic)
+            note = ref.pop(store.TOOK, None)
+            if not isinstance(note, dict):
+                continue
+            returned += store.give_back(
+                self.project, self.lens, topic.id, note, self.next_version(), self.now
             )
+            topic.origin_ref = ref
+            self._save(topic, "origin_ref")
+        return returned
+
+    def refill(self, topics, removed) -> None:
+        """An added topic removed while it sorted comes back sorting again,
+        with the sessions it was made from (its sessions went back when it
+        was removed)."""
+        for topic in topics:
+            ref = _ref(topic)
+            if str(topic.id) not in removed or not _adds(topic):
+                continue
+            seed = ref.get("seed")
+            if not isinstance(seed, dict):
+                seed = {}
+            self.seed(topic, seed.get("unit_ids") or [], self.next_version())
+            topic.sort_progress = self.sort_progress()
+            self._save(topic, "sort_progress")
 
     def new_topic(self, **fields) -> Topic:
         return Topic.objects.create(
@@ -344,9 +496,20 @@ class _Change:
 
     def hide(self) -> _Done:
         topics = self.lock(self.data["topic_ids"])
-        # A topic still sorting in was never filled: hiding removes it, and
-        # its sessions go back to their topics.
-        removed = [str(t.id) for t in topics if _sorting(t)]
+        # A topic still sorting in was never filled, and one a person added
+        # is theirs to take back, sorted or not: hiding removes it, and the
+        # sessions it holds go back to their topics, to be sorted again. A
+        # person's topic that finished with nothing to seed it ("Couldn't
+        # sort") holds nothing: hiding removes it too, with nothing to give
+        # back or sort again.
+        unsorted = {str(t.id) for t in topics if _unsorted(t)}
+        removed = [
+            str(t.id)
+            for t in topics
+            if _sorting(t) or _adds(t) or str(t.id) in unsorted
+        ]
+        resort = [tid for tid in removed if tid not in unsorted]
+        self.give_back([t for t in topics if str(t.id) in removed])
         payload: dict[str, Any] = {
             "topic_ids": [str(t.id) for t in topics],
             "names": _names(topics),
@@ -358,7 +521,14 @@ class _Change:
             if str(topic.id) in removed:
                 topic.origin_ref = {**_ref(topic), "removed": True}
             self._save(topic, "status", "origin_ref")
-        return _Done(payload, payload["topic_ids"], self.next_version(), removed)
+        return _Done(
+            payload,
+            payload["topic_ids"],
+            self.next_version(),
+            resort,
+            mute=list(payload["topic_ids"]),
+            mute_reason="topic_hidden",
+        )
 
     def unhide(self) -> _Done:
         topics = self.lock(self.data["topic_ids"])
@@ -373,6 +543,7 @@ class _Change:
             topic.status = TopicStatus.ACTIVE
             topic.origin_ref = ref
             self._save(topic, "status", "origin_ref")
+        self.refill(topics, removed)
         payload: dict[str, Any] = {
             "topic_ids": [str(t.id) for t in topics],
             "names": _names(topics),
@@ -403,7 +574,13 @@ class _Change:
             topic.merged_into = target
             self._save(topic, "status", "merged_into")
         affected = [*payload["topic_ids"], str(target.id)]
-        return _Done(payload, affected, self.next_version())
+        return _Done(
+            payload,
+            affected,
+            self.next_version(),
+            mute=list(payload["topic_ids"]),
+            mute_reason="topic_merged",
+        )
 
     def _status_before_merge(self, topic_id: str) -> str:
         merge = (
@@ -477,12 +654,10 @@ class _Change:
             origin_ref={"seed": {"unit_ids": unit_ids}} if unit_ids else {},
             sort_progress=self.sort_progress(),
         )
-        facts = self.facts(unit_ids) if unit_ids else []
-        self.place(facts, topic.id, version)
         payload = {
             "topic_ids": [str(topic.id)],
             "names": {str(topic.id): topic.name},
-            "unit_ids_count": len(facts),
+            "unit_ids_count": self.seed(topic, unit_ids, version),
         }
         return _Done(payload, [str(topic.id)], version, [str(topic.id)])
 
@@ -504,7 +679,9 @@ class _Change:
         }
         lens_topic_ids = None
         version = self.next_version()
-        progress = self.sort_progress()
+        # The parts sort only what the source holds: that is the progress
+        # denominator from the first write, as the re-sort counts it.
+        progress = self.sort_progress(held_by=source)
         made, shown = [], []
         for part in parts:
             name = " ".join(part["name"].split())
@@ -553,9 +730,11 @@ class _Change:
             "from_status": {str(source.id): source.status},
             "parts": shown,
         }
-        source.status = TopicStatus.HIDDEN
+        # The source stays on the list, sorting, while its sessions sort into
+        # the parts; the re-sort hides it once every part has finished.
+        source.sort_progress = dict(progress)
         source.origin_ref = {**_ref(source), "split_into": [str(t.id) for t in made]}
-        self._save(source, "status", "origin_ref")
+        self._save(source, "sort_progress", "origin_ref")
         made_ids = [str(t.id) for t in made]
         return _Done(payload, made_ids, version, [*made_ids, str(source.id)])
 
@@ -570,6 +749,15 @@ class _Change:
         target = None
         if into:
             target = self.open_target(into, "Choose a topic of this grouping.")
+        # Dots picked on the map (the end of the map's window): each moves
+        # every unit it stands for, not only its own.
+        map_end = self.data.get("map_end")
+        if map_end is not None and unit_ids:
+            from tracer.services.topics import map_read
+
+            unit_ids = map_read.represented_units(
+                self.project, self.lens, unit_ids, end=map_end
+            )
         facts = self.facts(unit_ids)
         if not facts:
             raise _Refused(self.gm.not_found("These sessions aren't sorted yet."))
@@ -683,11 +871,22 @@ class _Change:
         payload = target.payload or {}
         inverse = getattr(self, f"_undo_{target.op}")
         applied, resort_ids = inverse(payload)
+        kept = self._undoes_newest(target, resort_ids)
         version = (
             self.current_version()
-            if target.op in KEEP_VERSION_OPS
+            if target.op in KEEP_VERSION_OPS or kept
             else self.next_version()
         )
+        if kept:
+            # A split suggestion is kept per topic and version: one read
+            # since the change no longer fits the list the undo restored.
+            from django.core.cache import cache
+
+            from tracer.views.topics.edit_tools import split_cache_key
+
+            cache.delete_many(
+                [split_cache_key(key, version) for key in _touched(payload)]
+            )
         record = {"edit_id": str(target.id), "op": target.op, "applied": applied}
         # Undoing a hide, merge or split shows its topics again (a split's
         # source); those back on the list get their alerts back.
@@ -699,6 +898,25 @@ class _Change:
         return _Done(
             record, sorted(_touched(payload)), version, resort_ids, restore=restore
         )
+
+    def _undoes_newest(self, target: TopicEdit, resort_ids) -> bool:
+        """Whether undoing ``target`` keeps the lens's version: the change
+        made the newest version, its undo sorts nothing again, and no topic
+        of the lens is sorting. The list is then back as it was, so a
+        change and its undo count as one version rather than two. A
+        re-sort stops when the version moves under it, so an undo that a
+        running or new re-sort must notice still makes a new one."""
+        if resort_ids or not target.taxonomy_version:
+            return False
+        if target.taxonomy_version != self.current_version():
+            return False
+        # Only topics on the list count: a hidden or removed one (the parts
+        # of an undone split) is sorted by nothing the version could stop.
+        topics = Topic.objects.filter(
+            project=self.project, lens=self.lens, status__in=OPEN_TOPICS
+        )
+        progress = topics.values_list("sort_progress", flat=True)
+        return not any(_sorting_progress(p) for p in progress)
 
     def _undo_rename(self, payload):
         (topic,) = self.lock(payload.get("topic_ids") or [])
@@ -720,11 +938,13 @@ class _Change:
             topic.status = before.get(str(topic.id)) or TopicStatus.ACTIVE
             topic.origin_ref = ref
             self._save(topic, "status", "origin_ref")
+        self.refill(topics, removed)
         return {"topic_ids": [str(t.id) for t in topics], "status": before}, removed
 
     def _undo_unhide(self, payload):
         topics = self.lock(payload.get("topic_ids") or [])
         removed = [str(i) for i in payload.get("removed") or []]
+        self.give_back([t for t in topics if str(t.id) in removed])
         for topic in topics:
             topic.status = TopicStatus.HIDDEN
             if str(topic.id) in removed:
@@ -763,12 +983,27 @@ class _Change:
         for topic in topics:
             topic.status = TopicStatus.HIDDEN
             topic.origin_ref = {**_ref(topic), "removed": True}
-            self._save(topic, "status", "origin_ref")
+            fields = ["status", "origin_ref"]
+            # A removed topic sorts nothing more: its sort ends here, so it
+            # never reads as sorting.
+            if _sorting(topic):
+                topic.sort_progress = {
+                    **topic.sort_progress,
+                    "finished_at": self.now.isoformat(),
+                }
+                fields.append("sort_progress")
+            self._save(topic, *fields)
         return [str(t.id) for t in topics]
 
     def _undo_add(self, payload):
-        removed = self._remove(self.lock(payload.get("topic_ids") or []))
-        return {"removed": removed}, removed
+        topics = self.lock(payload.get("topic_ids") or [])
+        # Every session the topic took goes straight back where it was. The
+        # re-sort only drops the topic's centroid and sends a session it took
+        # with no note (an add from before notes were kept) to the nearest
+        # kept topic.
+        returned = self.give_back(topics)
+        removed = self._remove(topics)
+        return {"removed": removed, "returned": returned}, removed
 
     def _undo_split(self, payload):
         (source,) = self.lock(payload.get("topic_ids") or [])
@@ -777,15 +1012,47 @@ class _Change:
             for part in payload.get("parts") or []
             if isinstance(part, dict) and part.get("topic_id")
         ]
+        # The parts' sessions go straight back to the source, rather than
+        # through a re-sort of the whole lens, which could not seed a source
+        # without a centroid and left every topic sorting.
+        returned = self._return_to(source, parts) if parts else 0
         removed = self._remove(self.lock(parts)) if parts else []
         ref = _ref(source)
         ref.pop("split_into", None)
         before = payload.get("from_status") or {}
         source.status = before.get(str(source.id)) or TopicStatus.ACTIVE
         source.origin_ref = ref
-        self._save(source, "status", "origin_ref")
-        applied = {"topic_ids": [str(source.id)], "removed": removed}
-        return applied, [str(source.id), *removed]
+        progress = (
+            source.sort_progress if isinstance(source.sort_progress, dict) else {}
+        )
+        fields = ["status", "origin_ref"]
+        if progress.get("started_at") and not progress.get("finished_at"):
+            source.sort_progress = {**progress, "finished_at": self.now.isoformat()}
+            fields.append("sort_progress")
+        self._save(source, *fields)
+        applied = {
+            "topic_ids": [str(source.id)],
+            "removed": removed,
+            "returned": returned,
+        }
+        # Re-sorting drops the removed parts' centroids; the source keeps its
+        # sessions and its centroid, so it is not sorted again.
+        return applied, removed
+
+    def _return_to(self, source, part_ids) -> int:
+        """Puts every session the split's parts hold back in ``source``, with
+        the sub-topic it had there (a part keeps it), and a person's own
+        placements as theirs. Returns how many."""
+        from tracer.models.topics import TopicAssignment
+
+        rows = TopicAssignment.no_workspace_objects.filter(
+            project=self.project, lens=self.lens, topic_id__in=part_ids
+        )
+        return rows.update(
+            topic_id=source.id,
+            taxonomy_version=self.current_version(),
+            updated_at=self.now,
+        )
 
     def _undo_move_session(self, payload):
         before = payload.get("from") or {}
@@ -833,15 +1100,34 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
         if project is None:
             return self._gm.not_found("Project not found")
         lens = data["lens"]
-        edits = (
-            TopicEdit.objects.filter(project=project, lens=lens)
-            .select_related("actor")
-            .order_by("-at", "-id")[:EDITS_SHOWN]
+        version = current_version(project, lens)
+        listed = _list_versions(project, lens, version)
+        edits = TopicEdit.objects.filter(project=project, lens=lens)
+        started = _list_started(project, lens)
+        if started is not None:
+            # Only the current list's changes: a list made again (a reseed)
+            # starts over, and its older changes would fill the window.
+            edits = edits.filter(at__gte=started)
+        edits = edits.select_related("actor").order_by("-at", "-id")[:EDITS_SHOWN]
+        # Hidden topics are found again here (Edit topics), each with Show it.
+        # A removed one (a topic a person added) is gone: Undo in its toast
+        # brings it back. Containment keeps rows with no "removed" key.
+        hidden = (
+            Topic.objects.filter(
+                project=project,
+                lens=lens,
+                status=TopicStatus.HIDDEN,
+                parent__isnull=True,
+            )
+            .exclude(origin_ref__contains={"removed": True})
+            .order_by("name")[:HIDDEN_SHOWN]
         )
         return self._gm.success_response(
             {
-                "version": current_version(project, lens),
+                "version": version,
+                **listed,
                 "edits": [_edit_item(edit) for edit in edits],
+                "hidden": [{"id": str(t.id), "name": t.name} for t in hidden],
             }
         )
 
@@ -888,6 +1174,12 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
                     # Only mutes the sweep made for a hidden or merged topic
                     # are lifted; a mute a person chose stays.
                     topic_alerts.restore_for_topics(project, done.restore)
+                if done.mute:
+                    # A hidden or merged topic's alerts stop watching now,
+                    # and Show it or Unmerge turns them back on.
+                    topic_alerts.disable_for_topics(
+                        project, done.mute, done.mute_reason, skip_muted=True
+                    )
                 edit = TopicEdit.objects.create(
                     project=project,
                     lens=change.lens,
@@ -928,5 +1220,12 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
                 "resort": "queued" if done.resort_ids else "none",
                 "topic_ids": done.topic_ids,
                 "undo": None if op == "undo" else {"op": "undo", "edit_id": edit.id},
+                # How many units a move placed (a dot from the map moves
+                # every unit it stands for).
+                "moved": (
+                    len(done.payload.get("unit_ids") or [])
+                    if op == "move_session"
+                    else None
+                ),
             }
         )

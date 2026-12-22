@@ -28,6 +28,9 @@ from tracer.tests.test_topics_explore_2_hurt import fake_stats as fake_stats
 from tracer.tests.test_topics_explore_2_hurt import fakes as fakes
 
 END = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
+# A sweep pass early in the hour: the landing's window ends at END, the
+# next whole hour, and the next hour is not read ahead yet.
+EARLY = END - timedelta(minutes=50)
 RESULT = {
     "title": "Who is hit hardest",
     "scope_tag": "What users want · Resolution rate",
@@ -164,7 +167,7 @@ def test_no_copy_gives_none_without_reading_the_topics(cache, digest):
 def test_a_copy_serves_a_request_ending_30_s_later(cache, digest):
     p = project()
     kept = keep(p)
-    key = hurt_snapshot.key(p.id, "want", "resolution_rate", 7)
+    key = hurt_snapshot.key(p.id, "want", "resolution_rate", 7, END)
     assert cache.timeouts[key] == hurt_snapshot.TTL_S
     assert kept["end"] == END.isoformat()
     served = look(p)
@@ -511,12 +514,43 @@ def test_warm_passes_its_budget_and_the_7_day_window(warm, clock):
     assert call["deadline"] == clock.now + hurt_snapshot.WARM_DEADLINE_S
 
 
+def test_warm_reads_the_window_the_landing_reads(warm, cache, digest):
+    """The landing's window ends on the next whole hour: a pass at 11:10
+    reads the 7 days to 12:00, so a landing read at 11:30 is served."""
+    p = project()
+    assert warm_at(cache, p, config(["want"]), EARLY) == 1
+    (call,) = warm.calls
+    assert call["window"] == (END - timedelta(days=7), END)
+    cache.clock = EARLY + timedelta(minutes=20)
+    served = look(p, end=END)
+    assert served is not None
+    # Worked out at 11:10, for a window that ends at 12:00.
+    assert served["extra"]["as_of"] == EARLY.isoformat()
+
+
+def test_near_the_hour_the_next_hours_copy_is_kept_beside_it(warm, cache, digest):
+    p = project()
+    soon = END - timedelta(minutes=5)
+    assert hurt_snapshot.windows_ahead(soon, 7) == [
+        (END - timedelta(days=7), END),
+        (END + timedelta(hours=1) - timedelta(days=7), END + timedelta(hours=1)),
+    ]
+    assert warm_at(cache, p, config(["want"]), soon) == 2
+    # The hour's copy still serves; the next hour's waits for 12:00.
+    assert look(p, end=END) is not None
+    assert look(p, end=END + timedelta(hours=1)) is not None
+    assert len(snapshots(cache)) == 2
+    # On the hour itself, only that hour's window.
+    assert hurt_snapshot.windows_ahead(END, 7) == [(END - timedelta(days=7), END)]
+
+
 def test_warm_skips_a_fresh_copy_unless_forced(warm, cache, digest):
+    # Every pass below reads the one window ending at END's hour.
     p = project()
     lenses = config(["want", "short"])
-    assert warm_at(cache, p, lenses, END) == 2
+    assert warm_at(cache, p, lenses, EARLY) == 2
     warm.calls.clear()
-    later = END + timedelta(minutes=4)
+    later = EARLY + timedelta(minutes=4)
     assert warm_at(cache, p, lenses, later) == 0
     assert warm.calls == []
     assert warm_at(cache, p, lenses, later, force=True) == 2
@@ -571,16 +605,16 @@ def test_an_unkept_read_is_not_tried_again_within_refresh_s(warm, cache, outcome
     warm.fail = outcome.get("fail", set())
     p = project()
     lenses = config(["want"])
-    assert warm_at(cache, p, lenses, END) == 0
+    assert warm_at(cache, p, lenses, EARLY) == 0
     # The sweep's passes over the next REFRESH_S read nothing again.
     for seconds in (90, 180, hurt_snapshot.REFRESH_S - 1):
-        assert warm_at(cache, p, lenses, END + timedelta(seconds=seconds)) == 0
+        assert warm_at(cache, p, lenses, EARLY + timedelta(seconds=seconds)) == 0
     assert len(warm.calls) == 1
     assert snapshots(cache) == []
     # Then it is tried again; a forced warm tries it whatever the stamp.
-    warm_at(cache, p, lenses, END + timedelta(seconds=hurt_snapshot.REFRESH_S))
+    warm_at(cache, p, lenses, EARLY + timedelta(seconds=hurt_snapshot.REFRESH_S))
     assert len(warm.calls) == 2
-    soon = END + timedelta(seconds=hurt_snapshot.REFRESH_S + 1)
+    soon = EARLY + timedelta(seconds=hurt_snapshot.REFRESH_S + 1)
     warm_at(cache, p, lenses, soon, force=True)
     assert len(warm.calls) == 3
 
@@ -623,11 +657,11 @@ def test_no_read_starts_with_too_little_time_left(warm, cache, clock):
     warm.tick = runs_to_the_deadline
     p = project()
     lenses = config(["want", "short"])
-    assert hurt_snapshot.warm_project(p, lenses, END) == 1
+    assert warm_at(cache, p, lenses, EARLY) == 1
     assert targets(warm.calls) == [("want", "resolution_rate")]
     # The read that never started was not stamped: the next warm reads it.
     warm.tick = None
-    assert warm_at(cache, p, lenses, END + timedelta(seconds=90)) == 1
+    assert warm_at(cache, p, lenses, EARLY + timedelta(seconds=90)) == 1
     assert targets(warm.calls) == [
         ("want", "resolution_rate"),
         ("short", "ended_badly"),

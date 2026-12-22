@@ -9,6 +9,9 @@ read through ``unit_data.evals_for_units``. Nothing calls a model.
 
 from __future__ import annotations
 
+import hashlib
+import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import structlog
@@ -51,6 +54,11 @@ CHIP_MISSED = "eval_missed"
 CHIP_BOTH_LOW = "both_low"
 CHIP_HANDOFF = "handoff_expected"
 FIELDS = ("n", "resolved", "scored", "passed", "score_sum")
+OTHER_NAME = "other"
+# The project's figures a topic page's chart is judged against, kept for
+# the next topic of the same window.
+PROJECT_KEPT_S = 120
+PROJECT_PREFIX = "topics:explore:evals:project"
 
 
 def norm_score(value) -> float | None:
@@ -129,14 +137,43 @@ def chip_for(*, handoff: bool, ud: float, ed: float, n: int, scored: int) -> str
     return None
 
 
+def is_other(name) -> bool:
+    """The catch-all topic ("Other", any case). It is not a kind of request,
+    so it never gets a chip and never leads the card."""
+    return str(name or "").strip().casefold() == OTHER_NAME
+
+
 def sort_key(item: dict):
-    """Hand-offs last, misses first, then the biggest gap (explore.js:1434)."""
+    """Other and hand-offs last, misses first, then the biggest gap
+    (explore.js:1434)."""
     return (
+        is_other(item["name"]),
         item["chip"] == CHIP_HANDOFF,
         item["chip"] != CHIP_MISSED,
         -(item["gap"] if item["gap"] is not None else -1e9),
         item["name"].lower(),
     )
+
+
+def topic_answer(item: dict) -> dict:
+    """A topic page's answer for its one topic, as the design words it: an
+    expected hand-off, the two numbers when the eval missed what users got,
+    else that the eval tracks outcomes. The page adds the release users
+    stepped down on, which it reads with the chart's markers."""
+    if item.get("chip") == CHIP_HANDOFF:
+        return answer(["Hand-off expected · eval drawn faded"])
+    if item.get("chip") == CHIP_MISSED:
+        return answer(
+            [
+                "Resolved ",
+                strong(pct(item.get("outcome_rate"))),
+                " · eval ",
+                strong(pct(item.get("eval_rate"))),
+            ],
+            value=item.get("gap"),
+            tone="bad",
+        )
+    return answer(["No gap · eval tracks outcomes"], tone="good")
 
 
 def shape_evals(
@@ -153,10 +190,12 @@ def shape_evals(
     lens_label: str,
     eval_changed: dict | None = None,
     total: int | None = None,
+    topic_scoped: bool = False,
 ) -> dict:
     """The evals result. ``per_topic`` and ``project_totals`` hold {n,
     resolved, scored, eval_rate}; ``eval_rate`` is the pass rate or the mean
-    score (0–1). Pure."""
+    score (0–1). ``topic_scoped`` (a topic page's chart) answers for that
+    one topic in the design's words. Pure."""
     day_list = [iso(d) for d in days]
     extra = {
         "evals": [
@@ -206,6 +245,19 @@ def shape_evals(
         outcome_rate = (row.get("resolved") or 0) / n
         ud = outcome_rate - (res_proj or 0)
         ed = row["eval_rate"] - eval_proj
+        # The catch-all Other is not a kind of request: no chip, never the
+        # lead (sort_key).
+        chip = (
+            None
+            if is_other(topic.get("name"))
+            else chip_for(
+                handoff=bool(topic.get("expected_handoff")),
+                ud=ud,
+                ed=ed,
+                n=n,
+                scored=row.get("scored") or 0,
+            )
+        )
         items.append(
             {
                 "topic_id": tid,
@@ -219,13 +271,7 @@ def shape_evals(
                 "scored": row.get("scored") or 0,
                 "series": series.get(tid)
                 or [{"date": d, "outcome": None, "eval": None} for d in day_list],
-                "chip": chip_for(
-                    handoff=bool(topic.get("expected_handoff")),
-                    ud=ud,
-                    ed=ed,
-                    n=n,
-                    scored=row.get("scored") or 0,
-                ),
+                "chip": chip,
                 "eval_changed": eval_changed,
             }
         )
@@ -233,7 +279,14 @@ def shape_evals(
     missed = [i for i in items if i["chip"] == CHIP_MISSED]
     extra["more_tracking"] = sum(1 for i in items[1:] if i["chip"] != CHIP_MISSED)
 
-    if missed:
+    if topic_scoped:
+        answer_ = (
+            topic_answer(items[0])
+            if items
+            else answer([strong(label), " · no results for this topic"])
+        )
+        state = "ok" if items else "weak"
+    elif missed:
         lead = missed[0]
         parts = [
             strong(lead["name"]),
@@ -369,7 +422,7 @@ def eval_changed_for(project, start, end, eval_id) -> dict | None:
 
 
 def _live_series(
-    store, project, rl, days, end, unit_ids, index, option
+    store, project, rl, days, end, unit_ids, index, option, topic_ids=None
 ) -> dict[str, list[dict]]:
     from django.db.models.functions import TruncDate
 
@@ -378,6 +431,7 @@ def _live_series(
             project,
             rl,
             window=(day_start(days[0]), end),
+            topic_ids=topic_ids,
             unit_ids=unit_ids,
             include_other=False,
         )
@@ -415,6 +469,42 @@ def _series_from(per_day: dict, days: list, option: dict) -> list[dict]:
     return out
 
 
+def _kept_for_topics(topic_id, body: dict, read: Callable[[], dict]) -> dict:
+    """``read()``, kept PROJECT_KEPT_S under ``body`` when a topic page asks
+    (``topic_id``): the project's figures every topic is judged against are
+    the same for each topic of one window, so the next topic's chart reads
+    only its own rows. The project's own card reads them afresh."""
+    if not topic_id:
+        return read()
+    from django.core.cache import cache
+
+    digest = hashlib.sha1(
+        json.dumps(body, sort_keys=True, default=str).encode(),
+        usedforsecurity=False,
+    ).hexdigest()
+    key = f"{PROJECT_PREFIX}:{digest}"
+    try:
+        kept = cache.get(key)
+    except Exception:  # noqa: BLE001 - without the cache the figures are read
+        kept = None
+    if isinstance(kept, dict):
+        return kept
+    found = read()
+    try:
+        cache.set(key, found, PROJECT_KEPT_S)
+    except Exception:  # noqa: BLE001 - keeping them is only a saving
+        logger.info("topics_explore_evals_not_kept")
+    return found
+
+
+def _units_digest(unit_ids) -> str | None:
+    if unit_ids is None:
+        return None
+    return hashlib.sha1(
+        "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
+    ).hexdigest()
+
+
 def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
     from tracer.services.topics import store
 
@@ -423,7 +513,19 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
     options = eval_options(project)
     end = as_utc(window[1])
     days = series_days(window)
-    scored = _scored_per_option(store, project, unit, window, unit_ids, options)
+    # The project's scope, as the kept figures are named.
+    scope = {
+        "project": str(project.id),
+        "unit": unit,
+        "window": [str(window[0]), str(window[1])],
+        "units": _units_digest(unit_ids),
+        "options": [[o["id"], o["output"]] for o in options],
+    }
+    scored = _kept_for_topics(
+        topic_id,
+        {**scope, "read": "scored"},
+        lambda: _scored_per_option(store, project, unit, window, unit_ids, options),
+    )
     eval_id, default_id = choose_eval(options, scored, (params or {}).get("eval_id"))
     option = next((o for o in options if o["id"] == eval_id), None)
     index = topic_index(project, rl)
@@ -441,9 +543,19 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
             row_lens_id=rl,
             lens_label=lens_label,
         )
+    only = live_id(index, topic_id) if topic_id else None
+    # A topic page reads its own topic's rows and days only (with every
+    # topic merged into it); the project's totals stay whole, as its chip
+    # is judged against them.
+    narrowed = [only or str(topic_id)] if topic_id else None
     rows = (
         store.assignments(
-            project, rl, window=window, unit_ids=unit_ids, include_other=False
+            project,
+            rl,
+            window=window,
+            topic_ids=narrowed,
+            unit_ids=unit_ids,
+            include_other=False,
         )
         .order_by()
         .values("topic_id")
@@ -452,19 +564,25 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
     per_topic = fold(rows, index, FIELDS)
     for row in per_topic.values():
         row["eval_rate"] = _rate_of(row, option)
-    totals = (
-        store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
-        .order_by()
-        .aggregate(**_eval_counts("", option))
-    )
-    totals = {k: totals.get(k) or 0 for k in FIELDS}
+
+    def read_totals() -> dict:
+        found = (
+            store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
+            .order_by()
+            .aggregate(**_eval_counts("", option))
+        )
+        return {k: found.get(k) or 0 for k in FIELDS}
+
+    kept_totals = {**scope, "read": "totals", "eval": eval_id}
+    totals = dict(_kept_for_topics(topic_id, kept_totals, read_totals))
     totals["eval_rate"] = _rate_of(totals, option)
-    only = live_id(index, topic_id) if topic_id else None
     if topic_id:
         per_topic = {
             tid: row for tid, row in per_topic.items() if tid == (only or str(topic_id))
         }
-    series = _live_series(store, project, rl, days, end, unit_ids, index, option)
+    series = _live_series(
+        store, project, rl, days, end, unit_ids, index, option, topic_ids=narrowed
+    )
     changed = eval_changed_for(project, day_start(days[0]), end, eval_id)
     return shape_evals(
         per_topic=per_topic,
@@ -479,6 +597,7 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
         lens_label=lens_label,
         eval_changed=changed,
         total=totals["n"],
+        topic_scoped=bool(topic_id),
     )
 
 
@@ -603,6 +722,7 @@ def _bridge(project, rl, lens_label, unit_ids, topic_id, params) -> dict:
         row_lens_id=rl,
         lens_label=lens_label,
         total=totals["n"],
+        topic_scoped=bool(topic_id),
     )
     out["extra"]["sample"] = {"n": len(facts), "run_id": str(run.id)}
     return out

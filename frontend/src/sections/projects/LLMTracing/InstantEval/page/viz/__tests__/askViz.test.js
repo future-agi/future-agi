@@ -16,6 +16,8 @@ import {
 } from "../askPivot";
 import { matchesFilter, summarizeRecords, tally } from "../askSummary";
 import {
+  SHOWN_GAP,
+  SURE_ROWS,
   benjaminiHochberg,
   buildGroups,
   findPatterns,
@@ -145,10 +147,15 @@ describe("answerState", () => {
   });
 });
 
+// Columns enough for a week an hour a column.
+const HOURLY_WEEK = 200;
+
 describe("timeline binning", () => {
-  it("picks columns to fit about 90: a day in 15 minutes, a week in 2 hours, a month in 8", () => {
+  // A week was 2-hour columns; the design (and the summary's bars) read it in
+  // 3-hour columns.
+  it("picks columns to fit 96 at most: a day in 15 minutes, a week in 3 hours, a month in 8", () => {
     expect(chooseBinMs(DAY)).toBe(15 * 60 * 1000);
-    expect(chooseBinMs(7 * DAY)).toBe(2 * HOUR);
+    expect(chooseBinMs(7 * DAY)).toBe(3 * HOUR);
     expect(chooseBinMs(30 * DAY)).toBe(8 * HOUR);
     expect(chooseBinMs(0)).toBe(60 * 1000);
     expect(binText(2 * HOUR)).toBe("2-hour columns");
@@ -162,19 +169,19 @@ describe("timeline binning", () => {
       question: QUESTIONS[0],
       window: run.window,
     });
-    expect(timeline.binMs).toBe(2 * HOUR);
-    // Six full days and today up to 6 PM, in 2-hour columns.
-    expect(timeline.columns).toHaveLength(6 * 12 + 9);
+    expect(timeline.binMs).toBe(3 * HOUR);
+    // Six full days and today up to 6 PM, in 3-hour columns.
+    expect(timeline.columns).toHaveLength(6 * 8 + 6);
     const placed = timeline.columns.reduce((sum, c) => sum + c.items.length, 0);
     expect(placed).toBe(run.records.length);
     expect(new Date(timeline.columns[0].start).getHours()).toBe(0);
-    // Empty night columns stay as gaps.
+    // Empty night columns (midnight to 6 AM, two a day) stay as gaps.
     expect(
       timeline.columns.filter((c) => !c.items.length).length,
-    ).toBeGreaterThan(20);
+    ).toBeGreaterThanOrEqual(14);
     expect(timeline.dayTicks).toHaveLength(7);
     expect(timeline.dayTicks.map((t) => t.at)).toEqual([
-      0, 12, 24, 36, 48, 60, 72,
+      0, 8, 16, 24, 32, 40, 48,
     ]);
   });
 
@@ -224,11 +231,14 @@ describe("timeline binning", () => {
     expect(new Set(states)).toEqual(
       new Set(["answered", "reading", "waiting"]),
     );
+    // Hourly columns, so the outage's own hours are columns of their own (a
+    // week reads in 3-hour columns otherwise).
     const done = buildTimeline({
       records: run.records,
       configId: RESOLVED,
       question: QUESTIONS[0],
       window: run.window,
+      maxColumns: HOURLY_WEEK,
     });
     const outage = done.columns.find(
       (column) =>
@@ -239,28 +249,30 @@ describe("timeline binning", () => {
   });
 
   it("selects a dragged range of columns and names it", () => {
+    // Hourly columns: the drag spans the outage's 2 PM to 5 PM.
     const timeline = buildTimeline({
       records: run.records,
       configId: RESOLVED,
       question: QUESTIONS[0],
       window: run.window,
+      maxColumns: HOURLY_WEEK,
     });
     const day = new Date(run.outage.day).getTime();
     const from = timeline.columns.findIndex((c) => c.start === day + 14 * HOUR);
     const { count, filter, label } = selectColumns(
       timeline.columns,
-      from + 1,
+      from + 2,
       from,
     );
     const expected = run.records
       .filter((r) => {
         const ms = new Date(r.time).getTime();
-        return ms >= day + 14 * HOUR && ms < day + 18 * HOUR;
+        return ms >= day + 14 * HOUR && ms < day + 17 * HOUR;
       })
       .map((r) => r.id);
     expect(filter).toEqual({
       time_from: new Date(day + 14 * HOUR).toISOString(),
-      time_to: new Date(day + 18 * HOUR).toISOString(),
+      time_to: new Date(day + 17 * HOUR).toISOString(),
     });
     expect(count).toBe(expected.length);
     const ids = run.records
@@ -268,8 +280,8 @@ describe("timeline binning", () => {
       .map((r) => r.id);
     expect(new Set(ids)).toEqual(new Set(expected));
     run.outage.ids.forEach((id) => expect(ids).toContain(id));
-    expect(label).toBe(`${rangeText(day + 14 * HOUR, day + 18 * HOUR)}`);
-    expect(label).toMatch(/, 2 PM – 6 PM$/);
+    expect(label).toBe(`${rangeText(day + 14 * HOUR, day + 17 * HOUR)}`);
+    expect(label).toMatch(/, 2 PM – 5 PM$/);
     expect(rangeText(day, day + 2 * DAY)).toMatch(/^\w+ \d+ – \w+ \d+$/);
   });
 });
@@ -316,6 +328,29 @@ describe("findPatterns", () => {
     records: run.records,
     questions: QUESTIONS,
     focus: { configId: RESOLVED, answer: null },
+  });
+
+  it("counts the groups too small to tell once each, by the names people use", () => {
+    const named = new Set([
+      "day",
+      "weekday",
+      "weekpart",
+      "tod",
+      "model",
+      "turns",
+      "error",
+      "question",
+    ]);
+    expect(Array.isArray(result.chance)).toBe(true);
+    result.chance.forEach((group) => {
+      expect(named.has(group.dimension)).toBe(true);
+      expect(group.n).toBeGreaterThan(0);
+    });
+    const places = result.chance.map((group) => group.where);
+    expect(new Set(places).size).toBe(places.length);
+    // None of them is a callout already shown.
+    const shown = new Set(result.patterns.map((p) => p.key));
+    expect(result.chance.some((group) => shown.has(group.key))).toBe(false);
   });
 
   it("finds the outage afternoon among the strongest, with its counts", () => {
@@ -385,6 +420,126 @@ describe("findPatterns", () => {
     expect(same.counted).toBeLessThan(same.tested);
   });
 
+  it("names a topic or an attribute that leans to an answer, and filters by it", () => {
+    const summary = summarizeRecords({
+      records: run.records,
+      questions: QUESTIONS,
+    });
+    const no = run.records.filter(
+      (record) => answerState(record, RESOLVED).answer === "No",
+    ).length;
+    expect(no).toBeGreaterThan(40);
+    const entry = (key, label, k, extra = {}) => ({
+      key,
+      label,
+      n: 24,
+      errors: 0,
+      failed: 0,
+      pending: 0,
+      counts: { [RESOLVED]: { No: k, Yes: 24 - k } },
+      ...extra,
+    });
+    const withTopics = {
+      ...summary,
+      groups: {
+        ...summary.groups,
+        topic: [entry("topic-1", "Refund status", 23)],
+        attr: [
+          entry("channel|voice", "voice", 22, {
+            attr: "channel",
+            attr_label: "Channel",
+            value: "voice",
+          }),
+        ],
+      },
+    };
+    const found = findPatterns({
+      summary: withTopics,
+      questions: QUESTIONS,
+      focus: { configId: RESOLVED, answer: "No" },
+      topics: true,
+    });
+    // Observe (no `topics`) leaves them out.
+    const observe = findPatterns({
+      summary: withTopics,
+      questions: QUESTIONS,
+      focus: { configId: RESOLVED, answer: "No" },
+    });
+    expect(
+      [...observe.patterns, ...observe.more].some((p) =>
+        ["topic", "attr"].includes(p.dimension),
+      ),
+    ).toBe(false);
+    const all = [...found.patterns, ...found.more];
+    const topic = all.find((p) => p.dimension === "topic");
+    expect(topic.where).toBe("where topic is Refund status");
+    expect(topic.filter).toEqual({ group: "topic:topic-1" });
+    expect(topic.text).toMatch(/^“No” where topic is Refund status: 23 of 24/);
+    const attr = all.find((p) => p.dimension === "attr");
+    expect(attr.where).toBe("where channel is voice");
+    expect(attr.filter).toEqual({ group: "attr:channel|voice" });
+  });
+
+  // The design lists a group only when its share is 15 points or more from
+  // the whole run's on 30 rows or more; one as far off on fewer rows is too
+  // few to tell, and a smaller gap is no finding.
+  it("holds the hub's callouts to the design's floor", () => {
+    const summary = summarizeRecords({
+      records: run.records,
+      questions: QUESTIONS,
+    });
+    const entry = (key, label, n, k) => ({
+      key,
+      label,
+      n,
+      errors: 0,
+      failed: 0,
+      pending: 0,
+      counts: { [RESOLVED]: { No: k, Yes: n - k } },
+    });
+    const withTopics = {
+      ...summary,
+      groups: {
+        ...summary.groups,
+        topic: [
+          // Far off and large: listed.
+          entry("topic-big", "Refund status", 60, 58),
+          // Far off but small: too few to tell.
+          entry("topic-small", "Gift cards", 12, 12),
+        ],
+      },
+    };
+    const found = findPatterns({
+      summary: withTopics,
+      questions: QUESTIONS,
+      focus: { configId: RESOLVED, answer: "No" },
+      topics: true,
+      floor: true,
+    });
+    const listed = [...found.patterns, ...found.more];
+    expect(listed.length).toBeGreaterThan(0);
+    listed.forEach((pattern) => {
+      expect(pattern.n).toBeGreaterThanOrEqual(SURE_ROWS);
+      expect(
+        Math.abs(pattern.rate - pattern.overallRate),
+      ).toBeGreaterThanOrEqual(SHOWN_GAP);
+    });
+    expect(listed.some((p) => p.where.includes("Refund status"))).toBe(true);
+    expect(listed.some((p) => p.where.includes("Gift cards"))).toBe(false);
+    expect(found.chance.some((c) => c.where.includes("Gift cards"))).toBe(true);
+    expect(found.unclear).toBe(found.chance.length);
+    // Without the floor, the small group can stand out on its own.
+    const loose = findPatterns({
+      summary: withTopics,
+      questions: QUESTIONS,
+      focus: { configId: RESOLVED, answer: "No" },
+      topics: true,
+    });
+    expect(
+      [...loose.patterns, ...loose.more].some((p) => p.n < SURE_ROWS),
+    ).toBe(true);
+  });
+
   it("finds the customer who never gets an answer", () => {
     const user = result.patterns.find((p) => p.where.includes(REPEAT_USER));
     expect(user).toBeTruthy();
@@ -427,6 +582,34 @@ describe("heatmap pivots", () => {
   const pad = (n) => String(n).padStart(2, "0");
   const dayKey = (date) =>
     `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+
+  // A window starting mid-day padded an empty first row ("Sat, Dec 12 –").
+  it("drops empty days at the window's edges but keeps a quiet day inside", () => {
+    const days = [
+      ...new Set(run.records.map((r) => dayKey(new Date(r.time)))),
+    ].sort();
+    const [firstDay, , middleDay] = days;
+    const lastDay = days[days.length - 1];
+    const kept = run.records.filter((r) => {
+      const day = dayKey(new Date(r.time));
+      return day !== firstDay && day !== lastDay && day !== middleDay;
+    });
+    const grid = buildTimeGrid({
+      summary: summarizeRecords({
+        records: kept,
+        questions: QUESTIONS,
+        window: run.window,
+      }),
+      question: QUESTIONS[0],
+      window: run.window,
+    });
+    const keys = grid.rows.map((row) => row.key);
+    expect(keys).not.toContain(firstDay);
+    expect(keys).not.toContain(lastDay);
+    expect(keys[0]).toBe(days[1]);
+    expect(keys[keys.length - 1]).toBe(days[days.length - 2]);
+    expect(keys).toContain(middleDay);
+  });
 
   it("lays out Day × Hour with the outage cells full of No", () => {
     const grid = buildTimeGrid({

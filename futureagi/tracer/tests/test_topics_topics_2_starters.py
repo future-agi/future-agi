@@ -153,6 +153,17 @@ def test_each_starter_uses_its_id_queue_and_policy(
     assert started == expected
 
 
+def test_a_grouping_switched_back_on_ends_the_sort_still_running(client):
+    """Its sort starts over on the 30 days up to the switch-on: one still
+    running pages the old window, so it ends rather than being joined."""
+    workflow_id = starters.start_lens_backfill(PID, ORG, "c1", restart=True)
+
+    (started,) = client.started
+    assert started["id"] == workflow_id == f"topics-lens-{PID}-c1"
+    assert started["name"] == "TopicLensBackfillWorkflow"
+    assert started["id_conflict_policy"] == WorkflowIDConflictPolicy.TERMINATE_EXISTING
+
+
 def test_ids_are_sent_as_strings(client):
     topic = uuid.uuid4()
     starters.start_resort(uuid.UUID(PID), uuid.UUID(ORG), "want", [topic], None)

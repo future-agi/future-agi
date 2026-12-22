@@ -1,5 +1,6 @@
 import structlog
 from django.http import Http404
+from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import action
@@ -27,7 +28,7 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeyUpdateSerializer,
     AgentccAPIKeyWithWarningSerializer,
 )
-from agentcc.services import auth_bridge
+from agentcc.services import auth_bridge, ee_agent_key_policy
 from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError
@@ -46,7 +47,7 @@ logger = structlog.get_logger(__name__)
 # Fields that decide what a key may reach. Only an organization Owner or Admin
 # changes them, also on a key that belongs to the caller.
 ADMIN_ONLY_KEY_FIELDS = frozenset(
-    {"allowed_models", "allowed_providers", "metadata_enforcement"}
+    {"allowed_models", "allowed_providers", "metadata_enforcement", "expires_at"}
 )
 
 
@@ -222,6 +223,19 @@ class AgentccAPIKeyViewSet(
             )
         return None
 
+    def _refuse_expiry_change(self, api_key, expires_at):
+        """Return a 400 response when ``api_key`` may not take ``expires_at``."""
+        # The gateway dropped the key when it expired, and may have recorded it
+        # as revoked for good, so a new expiry could not bring it back.
+        if api_key.expires_at is not None and api_key.expires_at <= timezone.now():
+            return self._gm.bad_request(
+                "This key has expired, so its expiry cannot be changed. "
+                "Create a new key."
+            )
+        if ee_agent_key_policy.extends_agent_key(api_key, expires_at):
+            return self._gm.bad_request(ee_agent_key_policy.EXPIRY_FIXED)
+        return None
+
     def update(self, request, *args, **kwargs):
         return self.partial_update(request, *args, **kwargs)
 
@@ -242,9 +256,20 @@ class AgentccAPIKeyViewSet(
             ):
                 return refusal
 
-            api_key = auth_bridge.update_key(api_key, **serializer.validated_data)
+            data = serializer.validated_data
+            if "expires_at" in data and (
+                refusal := self._refuse_expiry_change(api_key, data["expires_at"])
+            ):
+                return refusal
+
+            # Read first: update_key changes api_key in place.
+            before = {field: getattr(api_key, field) for field in data}
+            api_key = auth_bridge.update_key(api_key, **data)
+            changed = sorted(
+                field for field in data if getattr(api_key, field) != before[field]
+            )
             org = getattr(request, "organization", None) or api_key.organization
-            if org is not None:
+            if org is not None and changed:
                 from accounts.models.audit_log import AuditAction, AuditScope
                 from tfc.utils.audit import log_audit
 
@@ -253,10 +278,9 @@ class AgentccAPIKeyViewSet(
                     action=AuditAction.GATEWAY_KEY_UPDATED,
                     scope=AuditScope.ORGANIZATION,
                     target_id=api_key.id,
-                    changes={
-                        "updated_fields": sorted(serializer.validated_data.keys())
-                    },
+                    changes={"updated_fields": changed},
                     metadata={
+                        "key_name": api_key.name,
                         "key_prefix": api_key.key_prefix,
                         "gateway_key_id": api_key.gateway_key_id,
                     },
@@ -285,6 +309,23 @@ class AgentccAPIKeyViewSet(
         except GatewayClientError as e:
             logger.exception("api_key_destroy_gateway_error", error=str(e))
             return self._gm.bad_request(f"Gateway error: {e}")
+
+        from accounts.models.audit_log import AuditAction, AuditScope
+        from tfc.utils.audit import log_audit
+
+        log_audit(
+            organization=api_key.organization,
+            action=AuditAction.GATEWAY_KEY_REVOKED,
+            scope=AuditScope.ORGANIZATION,
+            target_id=api_key.id,
+            changes={"deleted": True},
+            metadata={
+                "key_name": api_key.name,
+                "key_prefix": api_key.key_prefix,
+                "gateway_key_id": api_key.gateway_key_id,
+            },
+            actor=request.user,
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["post"])
@@ -306,6 +347,7 @@ class AgentccAPIKeyViewSet(
                     target_id=api_key.id,
                     changes={"status": api_key.status},
                     metadata={
+                        "key_name": api_key.name,
                         "key_prefix": api_key.key_prefix,
                         "gateway_key_id": api_key.gateway_key_id,
                         "gateway_failed": gateway_failed,
@@ -463,6 +505,7 @@ class AgentccAPIKeyViewSet(
                 )
             },
             metadata={
+                "key_name": api_key.name,
                 "key_prefix": api_key.key_prefix,
                 "previous_key_prefix": api_key.previous_key_prefix,
                 "gateway_key_id": api_key.gateway_key_id,

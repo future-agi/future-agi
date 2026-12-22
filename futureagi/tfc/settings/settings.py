@@ -948,6 +948,31 @@ TOPICS_MAP = TOPICS_LIVE and os.environ.get("TOPICS_MAP", "on").strip().lower() 
 # read from the environment: only the E2E settings module can turn it on.
 TOPICS_FAULT_SWITCH = False
 
+
+def _topics_reader_connections(environ) -> int:
+    """How many extra database connections one process's Topics reads may
+    hold together to read their parts at once
+    (tracer.services.topics.analytics.prefetch); past it a read reads its
+    parts one after another, and 0 always does. Unset, the web workers
+    (GRANIAN_WORKERS, one by default) share 32 between them, far inside
+    Postgres's connections."""
+    try:
+        workers = max(1, int(str(environ.get("GRANIAN_WORKERS") or "1").strip()))
+    except ValueError:
+        workers = 1
+    from tfc.utils.env import env_int
+
+    return env_int(
+        "TOPICS_READER_CONNECTIONS",
+        max(2, 32 // workers),
+        env=environ,
+        minimum=0,
+        maximum=256,
+    )
+
+
+TOPICS_READER_CONNECTIONS = _topics_reader_connections(os.environ)
+
 # The Insights hub on a self-hosted install: the reads only the hub makes
 # (recent Instant eval questions across projects) answer 404 unless this is
 # on. The web app has its own switch, VITE_INSIGHTS_HUB; set both. A

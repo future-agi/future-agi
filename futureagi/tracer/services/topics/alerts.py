@@ -52,15 +52,19 @@ KINDS = (
     "volume_jump",
     "new_topic",
     "measure_drop_points",
+    # A falls-short topic's goal is fewer units a day: tell me when it is
+    # back under N a day (fires on above -> under).
+    "volume_below",
 )
 MEASURE_KINDS = ("measure_below", "measure_above", "measure_drop_points")
 # Kinds that need a topic; drop and jump may also watch the whole project.
-TOPIC_ONLY_KINDS = ("measure_below", "measure_above")
+TOPIC_ONLY_KINDS = ("measure_below", "measure_above", "volume_below")
 KIND_TO_METRIC = {
     "measure_below": TOPIC_MEASURE,
     "measure_above": TOPIC_MEASURE,
     "measure_drop_points": TOPIC_MEASURE,
     "volume_jump": TOPIC_VOLUME,
+    "volume_below": TOPIC_VOLUME,
     "new_topic": TOPIC_NEW,
 }
 KIND_TO_OPERATOR = {
@@ -68,10 +72,11 @@ KIND_TO_OPERATOR = {
     "measure_drop_points": "less_than",
     "measure_above": "greater_than",
     "volume_jump": "greater_than",
+    "volume_below": "less_than",
     "new_topic": "greater_than",
 }
 # E10 `alert` picks the first of these when a topic has several.
-ALERT_ORDER = ("measure_below", "measure_above", "volume_jump")
+ALERT_ORDER = ("measure_below", "measure_above", "volume_below", "volume_jump")
 
 DEFAULT_MEASURE = "resolution_rate"
 WINDOW = timedelta(hours=24)
@@ -86,8 +91,8 @@ FREQUENCY_MIN = 60
 TOPIC_EVENTS = ("topic_hidden", "topic_merged", "topic_gone")
 BUILTIN_LENS_NAMES = {
     "want": "What users want",
-    "short": "Where it falls short",
-    "feel": "How it feels",
+    "short": "Where AI falls short",
+    "feel": "How users feel",
     "did": "What the AI did",
 }
 MEASURE_LABELS = {
@@ -172,6 +177,19 @@ def lens_name(config, lens: str) -> str:
     return BUILTIN_LENS_NAMES.get(lens, lens)
 
 
+def above_word(measure_id: str | None) -> str:
+    """How an above-the-line alert reads: "back above" for a measure where
+    higher is better (resolution climbs back to its goal), "rises above" for
+    one where higher is worse (ended badly crossing its line is bad news)."""
+    try:
+        from tracer.services.topics import measures
+
+        higher = measures.higher_is_better(measure_id or DEFAULT_MEASURE)
+    except (ImportError, ValueError):
+        higher = True
+    return "back above" if higher else "rises above"
+
+
 def alert_name(
     kind,
     *,
@@ -185,11 +203,16 @@ def alert_name(
     label = measure_label(measure).lower()
     where = f"Topic · {topic_name}" if topic_name else "Topics"
     if kind == "measure_below":
-        return f"{where} · {label} below {pct(threshold)}"
+        # Below the line is the drop on a rate where higher is better, and
+        # the way back to the goal on one where higher is worse.
+        below = "below" if above_word(measure) == "back above" else "back below"
+        return f"{where} · {label} {below} {pct(threshold)}"
     if kind == "measure_above":
-        return f"{where} · {label} back above {pct(threshold)}"
+        return f"{where} · {label} {above_word(measure)} {pct(threshold)}"
     if kind == "volume_jump":
         return f"{where} · {unit_many} up {whole(threshold)}% in a day"
+    if kind == "volume_below":
+        return f"{where} · back under {whole(threshold)} {unit_many} a day"
     if kind == "measure_drop_points":
         return f"{where} · {label} drops {round(float(threshold) * 100)} points"
     return f"Topics · new topic in {lens_label or 'this grouping'}"
@@ -218,6 +241,8 @@ def threshold_problem(kind: str, threshold) -> str | None:
         return "A measure threshold is a share from 0 to 1."
     if kind == "volume_jump" and not 1 <= value <= 1000:
         return "Growth is a percent from 1 to 1000."
+    if kind == "volume_below" and value < 1:
+        return "A count a day is at least 1."
     if value < 0:
         return "A threshold can't be negative."
     return None
@@ -324,13 +349,15 @@ def _live_value(monitor, kind, now) -> float | None:
         if not daily:
             return None
         return (today - daily) / daily * 100
+    if kind == "volume_below":
+        return float(unit_count(project, topic_id, lens, window))
     return None
 
 
 def fires_now(kind, value: float | None, threshold: float | None) -> bool:
     if value is None or threshold is None:
         return False
-    if kind == "measure_below":
+    if kind in ("measure_below", "volume_below"):
         return value < threshold
     if kind in ("measure_above", "volume_jump"):
         return value > threshold
@@ -476,6 +503,10 @@ def save_alert(
     metric = str(topic.id) if topic is not None else ""
     lens = topic.lens if topic is not None else lens
     measure = measure or DEFAULT_MEASURE
+    if kind == "volume_below":
+        # A count a day watches the topic's volume, not a rate: store it so,
+        # whatever measure the page was showing when it was saved.
+        measure = TOPIC_VOLUME
     threshold = 0.0 if kind == "new_topic" else float(threshold)
     auto = not name
     label = name or alert_name(
@@ -597,17 +628,24 @@ def _log_event(logs, entry) -> list:
     return [*(logs or []), entry][-LOG_KEEP:]
 
 
-def disable_for_topics(project, topic_ids, reason: str) -> int:
+def disable_for_topics(
+    project, topic_ids, reason: str, *, skip_muted: bool = False
+) -> int:
     """Mutes the alerts of hidden or merged topics, each with a log entry
-    naming why. Offered to the hide and merge edits."""
+    naming why. Offered to the hide and merge edits, which pass
+    ``skip_muted``: an alert a person muted keeps no topic event, so showing
+    the topic again leaves it muted."""
     ids = [str(t) for t in topic_ids or [] if t]
     if not ids:
         return 0
     now = timezone.now().isoformat()
     count = 0
-    for monitor in UserAlertMonitor.no_workspace_objects.filter(
+    monitors = UserAlertMonitor.no_workspace_objects.filter(
         project=project, metric_type__in=TOPIC_METRIC_TYPES, metric__in=ids
-    ):
+    )
+    if skip_muted:
+        monitors = monitors.filter(is_mute=False)
+    for monitor in monitors:
         UserAlertMonitor.no_workspace_objects.filter(id=monitor.id).update(
             is_mute=True, logs=_log_event(monitor.logs, {"event": reason, "at": now})
         )
@@ -702,6 +740,61 @@ def _fire(monitor, message, *, now, window_start, value, threshold) -> None:
         logger.exception("topic_alert_send_failed", monitor_id=str(monitor.id))
 
 
+EVAL_MEASURE_PREFIX = "eval:"
+EXPECTED_READ = 50
+
+
+def _same_number(request, topic_id, measure_id: str) -> bool:
+    """Whether an explanation's request measured what a topic alert reads:
+    this topic's measure, or the eval this measure is (``eval:<id>``), whose
+    marked change every chart of that eval shares."""
+    metric = (request or {}).get("metric") or {}
+    if metric.get("type") == "topic_measure":
+        return (
+            metric.get("id") == measure_id
+            and topic_id is not None
+            and str(metric.get("topic_id") or "").lower() == str(topic_id).lower()
+        )
+    evaluated = measure_id.removeprefix(EVAL_MEASURE_PREFIX)
+    if metric.get("type") == "eval_metric" and evaluated != measure_id:
+        return str(metric.get("id") or "").lower() == evaluated.lower()
+    return False
+
+
+def expected_step(project, topic_id, measure_id, since, until) -> bool:
+    """Whether a change marked as expected from an explanation of this same
+    number (``_same_number``) lands in ``[since, until)``. Marks are few: at
+    most ``EXPECTED_READ`` in the window are read, then their explanations
+    in one query."""
+    from tracer.models.why import EXPECTED, ChangeMarker, WhyExplanation
+
+    marks = ChangeMarker.no_workspace_objects.filter(
+        project_id=project.pk, kind=EXPECTED, at__gte=since, at__lt=until
+    ).values_list("metadata", flat=True)[:EXPECTED_READ]
+    ids = {
+        _uuid((metadata or {}).get("explanation_id"))
+        for metadata in marks
+        if isinstance(metadata, dict)
+    }
+    ids.discard(None)
+    if not ids:
+        return False
+    requests = WhyExplanation.no_workspace_objects.filter(
+        project_id=project.pk, id__in=ids
+    ).values_list("request", flat=True)
+    return any(_same_number(r, topic_id, measure_id) for r in requests)
+
+
+def eval_expected_step(project, eval_config_id, since, until) -> bool:
+    """Whether the eval's own change, marked as expected from an explanation
+    of that eval, lands in ``[since, until)``: Observe's eval monitors skip
+    that step as topic alerts on the eval's measure do."""
+    if not eval_config_id:
+        return False
+    measure = f"{EVAL_MEASURE_PREFIX}{eval_config_id}"
+    return expected_step(project, None, measure, since, until)
+
+
 def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
     """Evaluates one topic monitor for the hourly sweep and sends its alert
     through the Observe senders (at most one message a day per monitor)."""
@@ -763,6 +856,9 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         value = current_value(project, topic_id, lens, measure_id, window)
         if value is None:
             return None
+        # A level against a fixed line, not a step against the days before:
+        # a change marked as expected does not mute it (the drop alert and
+        # Observe's percentage-change eval monitors skip the step).
         if kind == "measure_below":
             if not value < threshold:
                 return None
@@ -777,8 +873,13 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
             _append(monitor, {"state": state, "value": value, "at": now.isoformat()})
             if not (previous and previous.get("state") == "below" and state == "above"):
                 return None
+            crossed = (
+                "is back above"
+                if above_word(measure_id) == "back above"
+                else "rose above"
+            )
             message = (
-                f"{where}: {label} is back above {fmt_value(measure_id, threshold)} "
+                f"{where}: {label} {crossed} {fmt_value(measure_id, threshold)} "
                 f"at {fmt_value(measure_id, value)} over the last 24 hours. "
                 f"{n:,} {many}.\n{link}"
             )
@@ -795,6 +896,10 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         n = unit_count(project, topic_id, lens, window)
         n_before = unit_count(project, topic_id, lens, base)
         if n < MIN_UNITS or n_before < MIN_UNITS:
+            return None
+        # A step someone marked as expected in the days the drop compares is
+        # not a drop to send: it skips that step until it leaves them.
+        if expected_step(project, topic_id, measure_id, base[0], now):
             return None
         value = current_value(project, topic_id, lens, measure_id, window)
         before = current_value(project, topic_id, lens, measure_id, base)
@@ -815,6 +920,27 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
             now=now,
             window_start=window_start,
             value=drop,
+            threshold=threshold,
+        )
+
+    if kind == "volume_below":
+        # Fires once, when the day's count comes back under the goal.
+        today = unit_count(project, topic_id, lens, window)
+        state = "under" if today < threshold else "over"
+        previous = _last_state(monitor.logs)
+        _append(monitor, {"state": state, "value": today, "at": now.isoformat()})
+        if not (previous and previous.get("state") == "over" and state == "under"):
+            return None
+        message = (
+            f"{where} is back under {whole(threshold)} {many} a day: "
+            f"{today:,} in the last 24 hours.\n{link}"
+        )
+        return _fire(
+            monitor,
+            message,
+            now=now,
+            window_start=window_start,
+            value=float(today),
             threshold=threshold,
         )
 
