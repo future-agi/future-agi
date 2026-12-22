@@ -3496,28 +3496,80 @@ def _align_counts(ref: list[str], hyp: list[str]) -> tuple[int, int, int, int]:
     return hits, substitutions, deletions, insertions
 
 
+_ASR_HW_KATAKANA_VOICED = {
+    "ｶﾞ": "ガ",
+    "ｷﾞ": "ギ",
+    "ｸﾞ": "グ",
+    "ｹﾞ": "ゲ",
+    "ｺﾞ": "ゴ",
+    "ｻﾞ": "ザ",
+    "ｼﾞ": "ジ",
+    "ｽﾞ": "ズ",
+    "ｾﾞ": "ゼ",
+    "ｿﾞ": "ゾ",
+    "ﾀﾞ": "ダ",
+    "ﾁﾞ": "ヂ",
+    "ﾂﾞ": "ヅ",
+    "ﾃﾞ": "デ",
+    "ﾄﾞ": "ド",
+    "ﾊﾞ": "バ",
+    "ﾋﾞ": "ビ",
+    "ﾌﾞ": "ブ",
+    "ﾍﾞ": "ベ",
+    "ﾎﾞ": "ボ",
+    "ﾊﾟ": "パ",
+    "ﾋﾟ": "ピ",
+    "ﾌﾟ": "プ",
+    "ﾍﾟ": "ペ",
+    "ﾎﾟ": "ポ",
+    "ｳﾞ": "ヴ",
+    "ﾜﾞ": "ヷ",
+    "ｦﾞ": "ヺ",
+}
+_ASR_HW_KATAKANA_VOICED_RE = re.compile("|".join(_ASR_HW_KATAKANA_VOICED))
 _ASR_FULLWIDTH_TRANS = str.maketrans(
-    {**{c: chr(c - 0xFEE0) for c in range(0xFF01, 0xFF5F)}, 0x3000: " "}
+    {
+        **{c: chr(c - 0xFEE0) for c in range(0xFF01, 0xFF5F)},
+        **dict(
+            zip(
+                "ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟ",
+                "ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテト"
+                "ナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン゛゜",
+                strict=True,
+            )
+        ),
+        0x3000: " ",
+    }
 )
 _ASR_PUNCT_RE = re.compile(
     r"[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e"
-    r"\u2000-\u206f\u3001-\u303f\ufe10-\ufe1f\ufe30-\ufe6f\uff00-\uffef]"
+    r"\u2000-\u206f\u3001-\u3004\u3008-\u3020\u303d-\u303f"
+    r"\ufe10-\ufe1f\ufe30-\ufe6f\uff00-\uff65\uffe0-\uffef]"
 )
 _ASR_CJK_TOKEN_RE = re.compile(
-    r"[\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff"
-    r"\uac00-\ud7af\uf900-\ufaff]|[^\s\u3040-\u30ff\u31f0-\u31ff"
+    r"[\u3005-\u3007\u3031-\u3035\u303b\u3040-\u30ff\u31f0-\u31ff"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]"
+    r"|[^\s\u3005-\u3007\u3031-\u3035\u303b\u3040-\u30ff\u31f0-\u31ff"
     r"\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]+"
 )
 
 
 def _tokenize_asr_text(text, *, normalize=False, tokenize=None, default_mode="word"):
+    if normalize is None or normalize == "":
+        normalize = False
     if not isinstance(normalize, bool):
         raise ValueError("normalize must be a boolean")
-    mode = default_mode if tokenize is None else str(tokenize).strip().lower()
+    if tokenize is None or (isinstance(tokenize, str) and not tokenize.strip()):
+        mode = default_mode
+    else:
+        mode = str(tokenize).strip().lower()
     if mode not in ("auto", "word", "char"):
         raise ValueError(f"Unsupported tokenize mode: {tokenize!r}")
     s = str(text if text is not None else "")
     if normalize:
+        s = _ASR_HW_KATAKANA_VOICED_RE.sub(
+            lambda m: _ASR_HW_KATAKANA_VOICED[m.group(0)], s
+        )
         s = s.translate(_ASR_FULLWIDTH_TRANS).casefold()
         s = re.sub(r"['\u2018\u2019\u02bc]", "", s)
         s = _ASR_PUNCT_RE.sub(" ", s)
@@ -3602,7 +3654,7 @@ def calculate_character_error_rate(reference, hypothesis, **kwargs):
             "reason": f"CER: 100%+ ({len(hyp_chars)} insertions, empty reference)",
         }
 
-    distance = _levenshtein_distance_list(ref_chars, hyp_chars)
+    distance = Levenshtein.distance(ref_chars, hyp_chars)
     cer = distance / len(ref_chars)
     score = max(0.0, 1.0 - cer)
     return {
