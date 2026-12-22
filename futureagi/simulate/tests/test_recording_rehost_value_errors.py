@@ -42,6 +42,9 @@ def test_sync_rehost_succeeds_for_mov_container_alias():
         request=httpx.Request("GET", URL),
     )
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(storage, "_existing_rehosted_audio", return_value=None),
         patch.object(storage, "safe_fetch", return_value=response),
         patch("tfc.utils.storage.detect_audio_format", return_value="mov"),
@@ -67,6 +70,9 @@ def test_sync_rehost_succeeds_for_mov_container_alias():
 def test_sync_rehost_skips_empty_body_at_warning_level():
     response = httpx.Response(200, content=b"", request=httpx.Request("GET", URL))
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(storage, "_existing_rehosted_audio", return_value=None),
         patch.object(storage, "safe_fetch", return_value=response),
         patch("tfc.utils.storage.detect_audio_format") as detect,
@@ -96,6 +102,9 @@ def test_sync_rehost_skips_unsupported_format_at_warning_level():
         request=httpx.Request("GET", URL),
     )
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(storage, "_existing_rehosted_audio", return_value=None),
         patch.object(storage, "safe_fetch", return_value=response),
         patch("tfc.utils.storage.detect_audio_format", return_value="tty"),
@@ -119,6 +128,9 @@ def test_sync_rehost_skips_unsupported_format_at_warning_level():
 
 def test_sync_rehost_skips_oversized_body_at_warning_level():
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(storage, "_existing_rehosted_audio", return_value=None),
         patch.object(storage, "safe_fetch", side_effect=BodyTooLarge("too big")),
         capture_logs() as logs,
@@ -155,6 +167,9 @@ def test_sync_rehost_ignores_whitespace_only_audio_url():
 
 async def test_async_rehost_skips_empty_body_at_warning_level():
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(storage, "_existing_rehosted_audio", return_value=None),
         patch("tfc.utils.ssrf_guard.assert_url_host_public"),
         patch.object(storage, "download_audio_from_url_async", return_value=b""),

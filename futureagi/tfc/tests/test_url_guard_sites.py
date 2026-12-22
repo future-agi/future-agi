@@ -160,6 +160,9 @@ def test_sync_audio_rehost_refuses_private_addresses_without_connecting(blocked_
     storage_client = Mock()
     storage_client.stat_object.side_effect = Exception("not found")
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch("requests.get") as mock_requests_get,
         patch(
             "simulate.temporal.utils.async_storage._is_fagi_storage_url",
@@ -191,6 +194,9 @@ def test_sync_audio_rehost_uses_safe_fetch_and_handles_body_too_large():
     storage_client.stat_object.side_effect = Exception("not found")
     wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt "
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch(
             "simulate.temporal.utils.async_storage._is_fagi_storage_url",
             return_value=False,
@@ -233,6 +239,9 @@ def test_sync_audio_rehost_uses_safe_fetch_and_handles_body_too_large():
     mock_upload.assert_called_once()
 
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch(
             "simulate.temporal.utils.async_storage._is_fagi_storage_url",
             return_value=False,
@@ -392,6 +401,9 @@ async def test_async_audio_rehost_wires_storage_endpoint_refusal():
     wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt "
     with (
         patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
+        patch(
             "simulate.temporal.utils.async_storage._is_fagi_storage_url",
             return_value=False,
         ),
@@ -436,6 +448,9 @@ def test_voice_and_sync_rehost_refuse_configured_storage_endpoint_without_connec
     storage_client.stat_object.side_effect = Exception("not found")
 
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch(
             "tfc.utils.storage_client._storage_endpoint_addresses",
             return_value={(__import__("ipaddress").ip_address(storage_ip), 9000)},

@@ -3,8 +3,9 @@ and recording rehost admission wiring."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import httpx
@@ -14,16 +15,16 @@ from model_hub.models.choices import StatusType
 from simulate.serializers.response.scenarios import ScenarioDetailResponseSerializer
 from simulate.services.scenario_failure import (
     FAILURE_REASON_KEY,
-    GENERIC_FAILURE,
+    UNEXPECTED_ERROR,
     apply_failure_reason,
     scenario_failure_reason,
 )
 from simulate.temporal.utils import async_storage as storage
 from simulate.temporal.utils.rehost_admission import RecordingRehostRefused
 from simulate.utils.ended_reason import (
-    ENDED_REASON_SOURCE_KEY,
     SHARED_LINK_ENDED,
     EndedReasonSource,
+    set_ended_reason,
 )
 from tracer.views.shared_link import _resolve_shared_call_execution
 
@@ -37,8 +38,13 @@ class TestSharedCallExecutionSanitization:
     ):
         call = SimpleNamespace(
             id=uuid4(),
-            ended_reason="Upstream 500: provider internal stack trace",
-            call_metadata={ENDED_REASON_SOURCE_KEY: EndedReasonSource.PROVIDER.value},
+            ended_reason=None,
+            call_metadata={},
+        )
+        set_ended_reason(
+            call,
+            "Upstream 500: provider internal stack trace",
+            EndedReasonSource.PROVIDER_ERROR,
         )
         link = SimpleNamespace(
             resource_id=str(call.id),
@@ -72,9 +78,10 @@ class TestSharedCallExecutionSanitization:
         fixed_reason = "The call could not start because of an error. Re-run it."
         call = SimpleNamespace(
             id=uuid4(),
-            ended_reason=fixed_reason,
-            call_metadata={ENDED_REASON_SOURCE_KEY: EndedReasonSource.FIXED.value},
+            ended_reason=None,
+            call_metadata={},
         )
+        set_ended_reason(call, fixed_reason, EndedReasonSource.FIXED)
         link = SimpleNamespace(
             resource_id=str(call.id),
             organization=SimpleNamespace(id=uuid4()),
@@ -100,18 +107,19 @@ class TestSharedCallExecutionSanitization:
 class TestScenarioFailureReasonWiring:
     def test_apply_failure_reason_sets_metadata_and_serializer_exposes_it(self):
         scenario = SimpleNamespace(
+            id=uuid4(),
             status=StatusType.FAILED.value,
             metadata={},
         )
         assert apply_failure_reason(scenario, RuntimeError("internal boom")) is True
-        assert scenario.metadata[FAILURE_REASON_KEY] == GENERIC_FAILURE
-        assert scenario_failure_reason(scenario) == GENERIC_FAILURE
+        assert scenario.metadata[FAILURE_REASON_KEY] == UNEXPECTED_ERROR
+        assert scenario_failure_reason(scenario) == UNEXPECTED_ERROR
 
         # Existing failure_reason is preserved on subsequent calls.
         assert apply_failure_reason(scenario, ValueError("second")) is False
-        assert scenario.metadata[FAILURE_REASON_KEY] == GENERIC_FAILURE
+        assert scenario.metadata[FAILURE_REASON_KEY] == UNEXPECTED_ERROR
 
-        now = "2026-12-22T00:00:00Z"
+        now = datetime(2026, 12, 22, tzinfo=UTC)
         data = ScenarioDetailResponseSerializer(
             {
                 "id": str(uuid4()),
@@ -135,7 +143,7 @@ class TestScenarioFailureReasonWiring:
                 "dataset_column_config": None,
             }
         ).data
-        assert data["failure_reason"] == GENERIC_FAILURE
+        assert data["failure_reason"] == UNEXPECTED_ERROR
 
 
 @pytest.mark.unit
@@ -196,7 +204,11 @@ class TestRecordingRehostAdmissionWiring:
             ) as mock_admit,
             patch.object(storage, "_existing_rehosted_audio", return_value=None),
             patch("tfc.utils.ssrf_guard.assert_url_host_public"),
-            patch.object(storage, "download_audio_from_url_async", return_value=audio),
+            patch.object(
+                storage,
+                "download_audio_from_url_async",
+                new=AsyncMock(return_value=audio),
+            ),
             patch.object(storage, "_detected_audio_extension", return_value="wav"),
             patch(
                 "tfc.utils.storage.upload_audio_to_s3",
@@ -237,7 +249,11 @@ class TestRecordingRehostAdmissionWiring:
             ),
             patch.object(storage, "_existing_rehosted_audio", return_value=None),
             patch("tfc.utils.ssrf_guard.assert_url_host_public"),
-            patch.object(storage, "download_audio_from_url_async", return_value=audio),
+            patch.object(
+                storage,
+                "download_audio_from_url_async",
+                new=AsyncMock(return_value=audio),
+            ),
             patch.object(storage, "_detected_audio_extension", return_value="wav"),
             patch("tfc.utils.storage.upload_audio_to_s3") as mock_upload,
         ):

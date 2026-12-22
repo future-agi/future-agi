@@ -15,6 +15,9 @@ URL = "https://recordings.invalid/audio?signature=synthetic-private"
 def test_sync_signed_url_failure_keeps_fallback_and_one_error():
     response = httpx.Response(403, request=httpx.Request("GET", URL))
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(storage, "_existing_rehosted_audio", return_value=None),
         patch.object(storage, "safe_fetch", return_value=response),
         capture_logs() as logs,
@@ -46,6 +49,9 @@ async def test_authenticated_async_failure_preserves_status(status):
         )
 
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(storage, "_existing_rehosted_audio", return_value=None),
         patch.object(VapiRecordingService, "download_artifact_async", fail),
         capture_logs() as logs,
@@ -66,6 +72,9 @@ async def test_authenticated_async_failure_preserves_status(status):
 
 def test_transport_error_has_no_invented_status_or_freeform_provider():
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(storage, "_existing_rehosted_audio", return_value=None),
         patch.object(storage, "safe_fetch", side_effect=httpx.ReadTimeout(URL)),
         capture_logs() as logs,
@@ -89,6 +98,9 @@ async def test_vapi_warning_does_not_log_redirect_signature(is_async):
     client_type = httpx.AsyncClient if is_async else httpx.Client
     client = client_type(transport=httpx.MockTransport(artifact), follow_redirects=True)
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(httpx, client_type.__name__, return_value=client),
         patch.object(storage, "_existing_rehosted_audio", return_value=None),
         capture_logs() as logs,
