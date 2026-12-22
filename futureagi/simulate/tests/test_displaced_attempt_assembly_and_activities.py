@@ -37,7 +37,7 @@ from simulate.tests.test_connected_source_lifecycle import _connector_payload
 from simulate.tests.test_harness_designs import _archive
 from simulate.tests.test_rerun_calls_in_run import BASE_URL
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def _make_job_and_attempt(user, workspace, settings, *, key: str):
@@ -59,6 +59,7 @@ def _make_pending_bundle(job: HostedHarnessJob) -> HarnessAssembledBundle:
         agent_name=f"bundle-agent-{uuid4().hex[:8]}",
         organization=job.organization,
         workspace=job.workspace,
+        inbound=False,
     )
     agent_ver = AgentVersion.no_workspace_objects.create(
         agent_definition=agent_def,
