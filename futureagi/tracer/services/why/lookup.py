@@ -55,6 +55,9 @@ MAX_QUERIES = 50
 MAX_SERIES = 6
 LOOKUP_CACHE_S = 600
 SUMMARY_CACHE_S = 300
+# A summary whose events read left a part of a lane unchecked may count too
+# few changes, so it is kept only this long before the part is tried again.
+UNCHECKED_CACHE_S = 60
 # Saved explanations a lookup reads: the newest of the last 30 days.
 SAVED_SINCE = timedelta(days=30)
 SAVED_LIMIT = 200
@@ -893,6 +896,22 @@ def _moved(
     return moved
 
 
+def _listed_moved(
+    project, start: datetime, end: datetime, listed: list[dict], now: datetime, key: str
+) -> dict:
+    """``_moved`` for the changes listed, cached for SUMMARY_CACHE_S under the
+    summary's ``key`` and those changes, so a new list never reads an older
+    list's moves."""
+    ids = {event["id"] for event in listed}
+    digest = hashlib.sha256(json.dumps(sorted(ids)).encode()).hexdigest()
+    key = f"{key}:moved:{digest}"
+    moved = cache.get(key)
+    if not isinstance(moved, dict):
+        moved = _moved(project, start, end, ids, now)
+        cache.set(key, moved, SUMMARY_CACHE_S)
+    return moved
+
+
 def _number(value) -> bool:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return False
@@ -1059,27 +1078,27 @@ def changes_summary(
     group say one number. Each listed event's ``moved`` says whether an
     explanation named it, or it fits the overall move by timing.
 
-    The events read is cached for SUMMARY_CACHE_S by the window's hours;
-    ``seen_at`` and ``include_events`` apply after. A read out of budget, or
-    no analytics cluster at all, raises as ``events.collect`` does."""
+    The events read is cached by the window's hours for SUMMARY_CACHE_S, or
+    for UNCHECKED_CACHE_S when it left a part of a lane unchecked;
+    ``seen_at`` and ``include_events`` apply after. Which listed events moved
+    a number is read only with ``include_events`` (``_listed_moved``): the
+    counts do not use it. A read out of budget, or no analytics cluster at
+    all, raises as ``events.collect`` does."""
     start, end = _utc(start), _utc(end)
     if start is None or end is None:
         raise ValueError("A window needs a start and an end.")
     now = lanes.utc(now) if now is not None else datetime.now(UTC)
-    key = f"why-changes:v1:{project.pk}:{_iso(_hour_floor(start))}:{_iso(_hour_floor(end))}"
-    kept = cache.get(key)
-    if not isinstance(kept, dict):
+    key = f"why-changes:v2:{project.pk}:{_iso(_hour_floor(start))}:{_iso(_hour_floor(end))}"
+    listed = cache.get(key)
+    if not isinstance(listed, list):
         read = events.collect(project, start, end)
         if any(row.get("state") == lanes.UNAVAILABLE for row in _rows(read, "sources")):
             # A lane that could not be read would make the count too low: it
             # answers as a read out of budget, and nothing is cached.
             raise ReadDeadlineExceeded("A change lane could not be read.")
         listed = _listed(read.get("events") or [], start, end)
-        moved = _moved(project, start, end, {event["id"] for event in listed}, now)
-        kept = {"events": listed, "moved": moved}
-        cache.set(key, kept, SUMMARY_CACHE_S)
-    listed = kept.get("events") or []
-    moved = kept.get("moved") or {}
+        whole = not read.get("unchecked")
+        cache.set(key, listed, SUMMARY_CACHE_S if whole else UNCHECKED_CACHE_S)
     changes = len(listed)
     # Read apart from the cached events, so a run that just finished counts.
     # The numbers that moved in the same days as the changes counted.
@@ -1101,6 +1120,7 @@ def changes_summary(
         "tooltip": f"{text} detected · {moved_count} moved your numbers",
     }
     if include_events:
+        moved = _listed_moved(project, start, end, listed, now, key)
         newest = sorted(listed, key=lambda event: event["at"], reverse=True)
         summary["events"] = [
             {
