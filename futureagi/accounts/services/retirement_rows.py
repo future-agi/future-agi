@@ -66,7 +66,11 @@ def journal(service, row, action, prior, applied, *, confirmed=False):
 def retire_fa_rows(*, dry_run=False):
     rows = OrgApiKey._base_manager.filter(
         type__in=RETIRED_KEY_TYPES, deleted=False
-    ).filter(Q(retired_reason__isnull=True) | Q(retired_reason=RETIREMENT_REASON))
+    ).filter(
+        Q(retired_reason__isnull=True)
+        | Q(retired_reason="")
+        | Q(retired_reason=RETIREMENT_REASON)
+    )
     count = rows.count()
     if dry_run:
         return count
@@ -90,7 +94,7 @@ def retire_fa_rows(*, dry_run=False):
                 prior = {
                     "enabled": key.prior_enabled,
                     "retired_at": None,
-                    "retired_reason": None,
+                    "retired_reason": "",
                     "prior_enabled": None,
                 }
             else:
@@ -145,6 +149,7 @@ def reverse_rows(*, dry_run=False):
         "superseded": 0,
         "irreversible": 0,
         "config_repush_owed": 0,
+        "gateway_reissue_required": 0,
     }
     manifests = RetirementManifest.objects.filter(reverted_at__isnull=True).order_by(
         "pk"
@@ -201,6 +206,12 @@ def reverse_rows(*, dry_run=False):
                 # Config JSON is not changed or saved here. The old image must
                 # re-push this revision after restart; never copy credentials.
                 counts["config_repush_owed"] += 1
+            elif is_gateway:
+                # Gateway revocations are persisted in Redis with no expiry or
+                # removal path, so flipping the DB row back to active would still
+                # refuse callers after a restart. Keep the key revoked and report
+                # that a new key must be issued instead.
+                counts["gateway_reissue_required"] += 1
             else:
                 counts["restored"] += 1
                 if not dry_run:

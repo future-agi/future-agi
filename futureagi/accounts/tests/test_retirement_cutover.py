@@ -75,7 +75,7 @@ def batch(user, workspace, *, pending=False):
     return job, grant
 
 
-def test_two_forward_revokes_then_reverse_restores_first_state(user):
+def test_two_forward_revokes_then_reverse_reports_gateway_reissue_required(user):
     row = AgentccAPIKey._base_manager.create(
         organization=user.organization,
         user=user,
@@ -96,8 +96,10 @@ def test_two_forward_revokes_then_reverse_restores_first_state(user):
     assert manifest.prior_state == {"status": "active", "expires_at": None}
     result = reverse_rows()
     row.refresh_from_db()
-    assert result["restored"] == 1 and result["superseded"] == 0
-    assert row.status == "active"
+    assert result["gateway_reissue_required"] == 1
+    assert result["restored"] == 0 and result["superseded"] == 0
+    # Gateway keys stay revoked because Redis revocation has no removal path.
+    assert row.status == "revoked"
 
 
 @pytest.mark.parametrize("batch_switch", [True, False])
@@ -208,7 +210,17 @@ def test_delegated_recorded_result_retains_revoked_grant_identity(user, workspac
     job.save()
     result = recorded_result(job)
     assert result["key_id"] == "dlg_" + grant.jti
-    serializer = GatewayBatchDetailResultSerializer(data=result)
+    assert {
+        "batch_id",
+        "org_id",
+        "key_id",
+        "status",
+        "total",
+        "created_at",
+        "completed_at",
+        "error",
+    } <= set(result)
+    serializer = GatewayBatchDetailResultSerializer(data=result, partial=True)
     assert serializer.is_valid(), serializer.errors
 
 

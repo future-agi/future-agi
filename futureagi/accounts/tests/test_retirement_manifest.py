@@ -64,7 +64,7 @@ def test_fa_forward_reverse_repeat_is_exact_and_dry_run_is_readonly(user):
     assert reverse_rows()["restored"] == 1
     row.refresh_from_db()
     disabled.refresh_from_db()
-    assert row.enabled is True and row.retired_reason is None
+    assert row.enabled is True and row.retired_reason in (None, "")
     assert disabled.enabled is False and disabled.deleted is True
     assert reverse_rows()["restored"] == 0
     with patch("accounts.services.retirement_rows.publish_key_revocation"):
@@ -166,4 +166,11 @@ def test_publish_retired_key_revocations_replays_and_flags_mcp_reconnect(
     conn.refresh_from_db()
     assert conn.is_active is False
     assert conn.reconnect_required is True
+    from accounts.models.retirement_manifest import RetirementManifest
+    from accounts.services.retirement_reconnect import unjournaled_connections
+
+    assert unjournaled_connections() == 0
+    assert RetirementManifest.objects.filter(
+        service="mcp", object_id=str(conn.pk), action="reconnect", confirmed=True
+    ).exists()
     assert "Published revocation for 1 retired keys" in out.getvalue()
