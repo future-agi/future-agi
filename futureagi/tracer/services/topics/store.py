@@ -252,6 +252,7 @@ def upsert_fact(project, unit: str, unit_id: str, **fields) -> TopicSessionFact:
                 )
                 now = timezone.now()
                 if fact is not None:
+                    began = fact.started_at
                     for name, value in values.items():
                         setattr(fact, name, value)
                     changed = set(values)
@@ -262,6 +263,13 @@ def upsert_fact(project, unit: str, unit_id: str, **fields) -> TopicSessionFact:
                             fact.read_at = now
                             changed.add("read_at")
                     fact.save(update_fields=sorted(changed | {"updated_at"}))
+                    if fact.started_at != began:
+                        # Every grouping's row carries its fact's start, also
+                        # one this read does not sort again (a person's, or
+                        # a grouping with no topic of its vector).
+                        TopicAssignment._base_manager.filter(
+                            project_id=pid, fact_id=fact.pk, deleted=False
+                        ).update(started_at=fact.started_at, updated_at=now)
                     return fact
                 create = dict(values)
                 create.setdefault("reads", 1)

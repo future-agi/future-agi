@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { cohortCacheParams } from "./liveCohort";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -41,6 +41,31 @@ export function sortingPoll(kind, state) {
   const sorting = (state?.data?.topics ?? []).some((topic) => topic?.sorting);
   return sorting && (state?.dataUpdateCount ?? 0) < SORTING_POLLS
     ? SORTING_POLL_MS
+    : false;
+}
+
+// How often a map being drawn, or drawn again, is asked for, and how many
+// times at most (about two minutes).
+export const MAP_POLL_MS = 5000;
+const MAP_POLLS = 24;
+// The answers that take a map off the page even while a newer one is asked
+// for: the reader may no longer see it.
+const refused = new Set([401, 402, 403, 404, 409]);
+
+/**
+ * How often a map read polls: while its grouping sorts or its first layout
+ * is made, and while the server says it answered with its last build and is
+ * making the next (`meta.refreshing`), so the newer map comes without a
+ * reload. False otherwise.
+ */
+export function mapPoll(state) {
+  const meta = state?.data?.meta;
+  const drawing =
+    meta?.state === "sorting" ||
+    (meta?.state === "no_layout" && meta?.layout_queued) ||
+    meta?.refreshing === true;
+  return drawing && !state?.error && (state?.dataUpdateCount ?? 0) < MAP_POLLS
+    ? MAP_POLL_MS
     : false;
 }
 
@@ -95,11 +120,28 @@ export function prefetchLiveRead(client, kind, params) {
 // aggregates are not evidence for the newly selected scope.
 export function useLiveRead(kind, params, enabled = true) {
   const { project_id: project } = params;
+  const client = useQueryClient();
+  const queryKey = liveReadKey(kind, params);
   // The dashboard clock already advances active windows. Poll only while the server computes a map for this exact scope.
   const staticRead = ["measures", "pricing"].includes(kind);
   return useQuery({
-    queryKey: liveReadKey(kind, params),
-    queryFn: ({ signal }) => readLiveTopics(kind, params, signal),
+    queryKey,
+    queryFn: async ({ signal }) => {
+      try {
+        return await readLiveTopics(kind, params, signal);
+      } catch (error) {
+        // A map on the page, asked for again only to get a newer one, stays
+        // as it is when that read fails.
+        const drawn = kind === "map" ? client.getQueryData(queryKey) : null;
+        if (
+          !drawn?.meta?.refreshing ||
+          signal?.aborted ||
+          refused.has(errorStatus(error))
+        )
+          throw error;
+        return { ...drawn, meta: { ...drawn.meta, refreshing: false } };
+      }
+    },
     enabled: Boolean(enabled && project),
     staleTime: (query) => {
       if (staticRead) return 60_000;
@@ -113,14 +155,7 @@ export function useLiveRead(kind, params, enabled = true) {
       kind !== "map" && n < 1 && !terminal.has(errorStatus(error)),
     refetchInterval: (query) => {
       if (staticRead || query.state.error) return false;
-      if (
-        kind === "map" &&
-        (query.state.data?.meta?.state === "sorting" ||
-          (query.state.data?.meta?.state === "no_layout" &&
-            query.state.data?.meta?.layout_queued)) &&
-        query.state.dataUpdateCount < 24
-      )
-        return 5000;
+      if (kind === "map") return mapPoll(query.state);
       return sortingPoll(kind, query.state);
     },
     meta: { errorHandled: true },

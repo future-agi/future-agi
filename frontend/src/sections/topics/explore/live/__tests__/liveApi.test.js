@@ -15,7 +15,13 @@ vi.mock("../../api/configApi", () => ({
 vi.mock("../liveCohort", () => ({ cohortCacheParams: (params) => params }));
 
 import axios from "src/utils/axios";
-import { SORTING_POLL_MS, sortingPoll, useLiveRead } from "../liveApi";
+import {
+  MAP_POLL_MS,
+  SORTING_POLL_MS,
+  mapPoll,
+  sortingPoll,
+  useLiveRead,
+} from "../liveApi";
 
 function wrapper({ children }) {
   const client = new QueryClient();
@@ -84,6 +90,80 @@ describe("the Topics list while a topic sorts in", () => {
     expect(sortingPoll("changes", state(sorting))).toBe(false);
     expect(sortingPoll("overview", state(sorting, 1, new Error()))).toBe(false);
     expect(sortingPoll("overview", state(sorting, 60))).toBe(false);
+  });
+});
+
+// A map past its time is served at once while the next one is built: the
+// page asks again until that one answers, without a reload.
+describe("a map served while a newer one is built", () => {
+  const map = (meta) => ({
+    data: { status: true, result: { meta: { state: "ok", ...meta } } },
+  });
+  const read = () =>
+    renderHook(() => useLiveRead("map", { project_id: "p1", lens: "want" }), {
+      wrapper,
+    });
+
+  it("is asked for again only while the server says one is coming", () => {
+    const state = (meta, dataUpdateCount = 1, error = null) => ({
+      data: { meta: { state: "ok", ...meta } },
+      dataUpdateCount,
+      error,
+    });
+    expect(mapPoll(state({ refreshing: true }))).toBe(MAP_POLL_MS);
+    expect(mapPoll(state({ refreshing: false }))).toBe(false);
+    expect(mapPoll(state({}))).toBe(false);
+    expect(mapPoll(state({ refreshing: true }, 24))).toBe(false);
+    expect(mapPoll(state({ refreshing: true }, 1, new Error()))).toBe(false);
+    // As before: a grouping still sorting, and a first layout on its way.
+    expect(mapPoll(state({ state: "sorting" }))).toBe(MAP_POLL_MS);
+    expect(mapPoll(state({ state: "no_layout", layout_queued: true }))).toBe(
+      MAP_POLL_MS,
+    );
+    expect(mapPoll(state({ state: "no_layout" }))).toBe(false);
+  });
+
+  it("takes the newer map on the page", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(axios.get)
+        .mockResolvedValueOnce(map({ refreshing: true, total: 6 }))
+        .mockResolvedValue(map({ refreshing: false, total: 7 }));
+      const { result } = read();
+      await waitFor(() => expect(result.current.data?.meta.total).toBe(6));
+      await vi.advanceTimersByTimeAsync(MAP_POLL_MS);
+      await waitFor(() => expect(result.current.data.meta.total).toBe(7));
+      await vi.advanceTimersByTimeAsync(3 * MAP_POLL_MS);
+      expect(axios.get).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the map on the page when asking again fails", async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(map({ refreshing: true, total: 6 }))
+      .mockRejectedValueOnce({ response: { status: 502 } });
+    const { result } = read();
+    await waitFor(() => expect(result.current.data?.meta.total).toBe(6));
+    expect(result.current.isError).toBe(false);
+    await result.current.refetch();
+    await waitFor(() =>
+      expect(result.current.data.meta.refreshing).toBe(false),
+    );
+    expect(result.current.isError).toBe(false);
+    expect(result.current.data.meta.total).toBe(6);
+  });
+
+  it("still says so when the reader may no longer see it", async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(map({ refreshing: true, total: 6 }))
+      .mockRejectedValueOnce({ response: { status: 403 } });
+    const { result } = read();
+    await waitFor(() => expect(result.current.data?.meta.total).toBe(6));
+    expect(result.current.isError).toBe(false);
+    await result.current.refetch();
+    await waitFor(() => expect(result.current.isError).toBe(true));
   });
 });
 

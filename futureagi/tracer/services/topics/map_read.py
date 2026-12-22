@@ -27,10 +27,11 @@ import contextvars
 import hashlib
 import math
 import threading
+import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from django.core.cache import cache
@@ -125,12 +126,16 @@ WARM_REBUILD_S = 900
 WARM_STAMP = "warm-build"
 # A build is kept this long, and is fresh while its stamp lasts
 # (CACHE_SECONDS, or WARM_TTL_S for a warm's). Once lapsed it is still
-# served (its key holds the hour, the topics and the open suggestions, so
-# only units read since are missing) while one rebuild runs in the
-# background; the rebuild's slot is freed after REBUILD_SLOT_S should its
-# process die.
+# served (its key holds the hour, the topics and the open suggestions, so it
+# is out of date only by the sessions read or removed since) while one
+# rebuild runs in the background, and says so (``meta.refreshing``) so its
+# reader asks again; the rebuild's slot is freed after REBUILD_SLOT_S should
+# its process die.
 KEPT_S = 3600
 FRESH_STAMP = "fresh"
+# The stored build's shape: a server that reads another shape must not find
+# this one under its key, nor this server that one.
+BUILDS_PREFIX = "topics-map:v2"
 # This week's units by topic and subtopic, kept with a build for a topic
 # page's subtopics (``_focus``) and taken off every answer (``map_model``).
 SUBTOPIC_COUNTS = "_subtopic_counts"
@@ -138,7 +143,11 @@ SUBTOPIC_COUNTS = "_subtopic_counts"
 # (``_pair_counts``), kept with a build for a topic page's counted parts
 # (``_focus``) and taken off every answer.
 PAIR_COUNTS = "_pair_counts"
-PRIVATE_KEYS = frozenset({SUBTOPIC_COUNTS, PAIR_COUNTS})
+# Which build this is, as its fresh stamp names it, and the exact end of its
+# window (its key holds the hour alone).
+BUILD_ID = "_build"
+BUILT_TO = "_built_to"
+PRIVATE_KEYS = frozenset({SUBTOPIC_COUNTS, PAIR_COUNTS, BUILD_ID, BUILT_TO})
 REBUILD_STAMP = "rebuild"
 REBUILD_SLOT_S = 300
 # Background rebuilds at once in one process (``_start_rebuild``); a lapsed
@@ -185,6 +194,7 @@ POINT_FIELDS = (
     "topic_id",
     "sub_topic_id",
     "started_at",
+    "fact__started_at",
     "fact__outcome",
     "fact__feeling",
     "fact__summary",
@@ -474,13 +484,22 @@ def _cache_key(project, lens, layout_version, end) -> str:
     ``_thin``)."""
     return ":".join(
         [
-            "topics-map",
+            BUILDS_PREFIX,
             str(project.id),
             lens,
             str(layout_version),
             end.strftime("%Y-%m-%dT%H"),
         ]
     )
+
+
+def _build_key(project, lens, layout, end) -> str:
+    """Where that build is kept as the grouping is now. A suggestion added,
+    merged or ignored is no longer an island, and a renamed, hidden or merged
+    topic reads as it is now: a read after an edit or a decision is never
+    served the map from before it."""
+    edits = f"{_open_suggestions(project, lens)}:{_topics_changed(project, lens)}"
+    return f"{_cache_key(project, lens, layout.layout_version, end)}:{edits}"
 
 
 def _topics_changed(project, lens: str) -> str:
@@ -538,6 +557,9 @@ def _meta(project, lens: str, unit: str, days: list[str]) -> dict:
         "state": "ok",
         "sorting_pct": None,
         "layout_queued": False,
+        # Served from a build past its time while the next one is built:
+        # asked again in a few seconds, it is there (``_hour_build``).
+        "refreshing": False,
         # Why there is no map, when the read knows: "no_vectors" when no unit
         # in the 14 days carries an embedding for the lens.
         "reason": None,
@@ -619,7 +641,9 @@ def _week_counts(
     (``topic_asg_window_cover_idx``), with the units counted by fact. A
     unit counts when its fact is live and started in the window and so does
     its assignment; the dots are drawn from the same units
-    (``store.with_fact_scope`` on the ranked read)."""
+    (``store.with_fact_scope`` on the ranked read). It counts in this week
+    when both started in it, as the paired counts take it (``_pair_counts``),
+    so a group's size and its links are of the same units."""
     from django.db.models import FilteredRelation
 
     from tracer.services.topics import store
@@ -633,8 +657,8 @@ def _week_counts(
     )
     if lens == "short":
         held &= Q(assignments__topic__isnull=False)
-    this = Q(held__started_at__gte=this_start)
-    last = Q(held__started_at__lt=this_start)
+    this = Q(held__started_at__gte=this_start, started_at__gte=this_start)
+    last = Q(held__started_at__lt=this_start) | Q(started_at__lt=this_start)
     aggregates = {
         "this": Count("held__fact_id", filter=this),
         "last": Count("held__fact_id", filter=last),
@@ -863,8 +887,13 @@ def _sample_all(
         .annotate(
             order_hash=MD5("unit_id"),
             cluster=Case(*whens, default=Value(None), output_field=CharField()),
+            # This week's units as ``_week_counts`` counts them.
             week=Case(
-                When(started_at__gte=this_start, then=Value("this")),
+                When(
+                    started_at__gte=this_start,
+                    fact__started_at__gte=this_start,
+                    then=Value("this"),
+                ),
                 default=Value("last"),
                 output_field=CharField(),
             ),
@@ -1524,12 +1553,10 @@ def _hour_build(
     build rests on the same newest read and is younger than WARM_REBUILD_S
     (``_warm_kept``). Once the build has lapsed, a read is served the last
     one of the same key (``KEPT_S``) while one rebuild runs in the
-    background (``_revalidate``); ``rebuild`` is that rebuild."""
-    # A suggestion added, merged or ignored is no longer an island, and a
-    # renamed, hidden or merged topic reads as it is now: a read after an
-    # edit or a decision is never served the map from before it.
-    fresh = f"{_open_suggestions(project, lens)}:{_topics_changed(project, lens)}"
-    key = f"{_cache_key(project, lens, layout.layout_version, end)}:{fresh}"
+    background (``_revalidate``); ``rebuild`` is that rebuild. A build an
+    edit, a decision or a new layout overtook while it ran is not kept: its
+    key is never read again, and the one that replaced it stays."""
+    key = _build_key(project, lens, layout, end)
     read: str | None = None
     if warm:
         # Read before the build: sessions read meanwhile leave a stamp
@@ -1539,12 +1566,21 @@ def _hour_build(
         if kept is not None:
             return kept
     result: dict | None = None if warm or rebuild else cache.get(key)
-    if result is not None and not _fresh(key):
-        # Lapsed. The same key holds the same hour, topics and suggestions,
-        # so only units read since are missing from it: served as it is
-        # while one rebuild runs.
-        _revalidate(project, config, lens, unit, layout, end, key)
-        return result
+    if result is not None:
+        stamp = _fresh_stamp(key, result)
+        if stamp == result.get(BUILD_ID):
+            return result
+        if result.get(BUILT_TO) == end.isoformat():
+            # Lapsed. The same key holds the same hour, topics and
+            # suggestions, so only units read or removed since are wrong in
+            # it: served as it is while one rebuild runs. A stamp of another
+            # build is of one stored this moment: nothing to start.
+            if stamp is None:
+                _revalidate(project, config, lens, unit, layout, end, key)
+            return {**result, "meta": {**result["meta"], "refreshing": True}}
+        # Lapsed, and of a window that ended earlier or later in the hour:
+        # this read's own is built here, as once the build was gone.
+        result = None
     if result is None:
         result = _build(
             project,
@@ -1564,11 +1600,23 @@ def _hour_build(
         # a drawable map is kept, and one with a topic still sorting in only
         # briefly, so its sorted dots follow soon after.
         if result["meta"]["state"] == "ok":
+            newest = latest_layout(project, lens)
+            if newest is None or _build_key(project, lens, newest, end) != key:
+                logger.info(
+                    "topics_map_build_overtaken",
+                    project_id=str(project.id),
+                    lens=lens,
+                )
+                return result
             sorting = any(c["flags"].get("sorting") for c in result["clusters"])
             ttl = 60 if sorting else (WARM_TTL_S if warm else CACHE_SECONDS)
-            # Kept for KEPT_S, fresh for ttl (its stamp): one copy serves both.
+            result[BUILD_ID] = uuid.uuid4().hex
+            result[BUILT_TO] = end.isoformat()
+            # Kept for KEPT_S, fresh for ttl (its stamp): one copy serves
+            # both. The stamp goes first, so no read finds the build without
+            # it and rebuilds what was just built.
+            _mark_fresh(key, ttl, result[BUILD_ID])
             cache.set(key, result, timeout=60 if sorting else KEPT_S)
-            _mark_fresh(key, ttl)
             if not _supersede(project, lens, key, end):
                 _keep_only(key, ttl)
             if warm and not sorting:
@@ -1579,19 +1627,20 @@ def _hour_build(
     return result
 
 
-def _fresh(key: str) -> bool:
-    """Whether the build of ``key`` is still within its time (CACHE_SECONDS,
-    or WARM_TTL_S for a warm's). A cache that can't tell counts as fresh."""
+def _fresh_stamp(key: str, result: dict) -> str | None:
+    """The build of ``key`` still within its time (CACHE_SECONDS, or
+    WARM_TTL_S for a warm's), by its BUILD_ID; None once it has lapsed. A
+    cache that can't tell counts ``result``, the build it gave, as fresh."""
     try:
-        return cache.get(f"{key}:{FRESH_STAMP}") is not None
+        return cast(str | None, cache.get(f"{key}:{FRESH_STAMP}"))
     except Exception:  # noqa: BLE001 - the build is served as it is
         logger.warning("topics_map_fresh_stamp_unreadable", exc_info=True)
-        return True
+        return cast(str | None, result.get(BUILD_ID))
 
 
-def _mark_fresh(key: str, ttl: int) -> None:
+def _mark_fresh(key: str, ttl: int, build_id: str) -> None:
     try:
-        cache.set(f"{key}:{FRESH_STAMP}", 1, timeout=ttl)
+        cache.set(f"{key}:{FRESH_STAMP}", build_id, timeout=ttl)
     except Exception:  # noqa: BLE001 - the next read only builds again
         logger.warning("topics_map_fresh_stamp_unwritable", exc_info=True)
 
@@ -2407,6 +2456,9 @@ def _build(
         if sub and getattr(by_id.get(sub), "parent_id", None) is not None:
             if str(by_id[sub].parent_id) not in members.get(own_topic or "", []):
                 sub = None
+        # The earlier of its two starts, so its day is in the week it counts
+        # in (``_week_counts``).
+        started = min(row["started_at"], row["fact__started_at"])
         point = {
             "id": unit_id,
             "x": round(float(position["x"]), 3),
@@ -2416,10 +2468,10 @@ def _build(
             "topic_id": own_topic,
             "outcome": OUTCOME_BUCKET.get(row.get("fact__outcome") or "", "unclear"),
             "feeling": row.get("fact__feeling") or "",
-            "day": _day_index(row["started_at"], day0),
+            "day": _day_index(started, day0),
             # Its own date: the day it falls in runs from the read's hour,
             # so it can hold the end of the date before.
-            "date": _date_of(row["started_at"]),
+            "date": _date_of(started),
             "placed": _recent(position, row.get("fact__read_at"), layout),
             # Without skill file-read evidence (nonspan_attributes).
             "attrs": dict(nonspan_attributes(row.get("fact__attrs") or {})),
@@ -2995,10 +3047,11 @@ def _pair_counts(project, lens: str, window, paired_lenses) -> list[list]:
     has no row for it.
 
     One grouped statement: the grouping's assignments of the week, of the
-    units the week counts count (a live fact started in it,
+    units the week counts count (a live fact started in it too,
     ``store.with_fact_scope``), joined on the unit's fact to the paired
     groupings' of the same week (a unit's assignments all carry its fact's
-    start). Every side is read from an index alone (the assignments'
+    start, ``store.upsert_fact`` moves them with it). Every side is read
+    from an index alone (the assignments'
     ``topic_asg_window_cover_idx``, the facts' narrow window index), never
     the rows; a unit holds at most one live assignment per grouping. Where
     it falls short counts only units with a shortfall."""

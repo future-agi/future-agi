@@ -536,6 +536,183 @@ def test_a_lapsed_build_is_served_while_one_rebuild_runs(
     assert len(started) == 2
 
 
+def test_a_lapsed_build_says_a_newer_one_is_coming(
+    live_project, no_map_lobes, monkeypatch
+):
+    """The reader of a lapsed build is told so, and asks again: the read
+    after the rebuild has the new map and says nothing."""
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    started: list = []
+    monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
+
+    def refreshing():
+        return maps.model_for(live_project)["meta"]["refreshing"]
+
+    # Built by this read, then read within its time.
+    assert refreshing() is False
+    assert refreshing() is False
+    _lapse(live_project)
+    assert refreshing() is True
+    # Another reader while it is rebuilt is told too.
+    assert refreshing() is True
+    # The kept build itself says nothing: only the answers given from it do.
+    assert cache.get(_key(live_project))["meta"]["refreshing"] is False
+    started[0]()
+    assert refreshing() is False
+    assert len(started) == 1
+
+
+def test_a_read_between_a_builds_two_writes_starts_no_rebuild(
+    live_project, no_map_lobes, monkeypatch
+):
+    """A build's fresh stamp is stored before the build: a read that lands
+    between the two never finds a build with no stamp, and never rebuilds
+    what was just built."""
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    key = _key(live_project)
+    started: list = []
+    monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
+    between = []
+    real_set = cache.set
+
+    def stored(name, value, *args, **kwargs):
+        real_set(name, value, *args, **kwargs)
+        # What another read finds after each of the two writes.
+        if name in (key, f"{key}:{map_read.FRESH_STAMP}"):
+            held = cache.get(key)
+            stamp = cache.get(f"{key}:{map_read.FRESH_STAMP}")
+            between.append((held is not None, stamp is not None))
+
+    monkeypatch.setattr(cache, "set", stored)
+    maps.model_for(live_project)
+    assert between == [(False, True), (True, True)]
+
+    # Built again over a lapsed one: between the writes the build found is
+    # the old one, under the new one's stamp. It is served as lapsed (the
+    # new one is there in a moment), and nothing more is started.
+    monkeypatch.setattr(cache, "set", real_set)
+    _lapse(live_project)
+    cache.set(f"{key}:{map_read.FRESH_STAMP}", "the-new-build", 60)
+    assert maps.model_for(live_project)["meta"]["refreshing"] is True
+    assert started == []
+
+
+def test_a_lapsed_build_of_another_window_is_not_served(
+    live_project, no_map_lobes, monkeypatch
+):
+    """The key holds the hour alone: a read whose window ends later in the
+    hour is given that hour's build while it is fresh, and once it has
+    lapsed builds its own rather than one that ends too soon."""
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    started: list = []
+    monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
+    built = []
+    real_build = map_read._build
+
+    def noted(*args):
+        built.append(args[8])
+        return real_build(*args)
+
+    monkeypatch.setattr(map_read, "_build", noted)
+
+    def read(end):
+        return map_read.map_model(
+            live_project,
+            "want",
+            window=(end - timedelta(days=7), end),
+            unit_ids=None,
+            topic_id=None,
+            max_points=6000,
+            compare=False,
+        )["meta"]["refreshing"]
+
+    later = NOW + timedelta(minutes=35)
+    assert read(NOW) is False
+    assert read(later) is False
+    assert built == [NOW]
+    _lapse(live_project)
+    assert read(later) is False
+    assert built == [NOW, later]
+    assert started == []
+
+
+def test_a_build_overtaken_by_an_edit_leaves_the_newer_one(
+    live_project, no_map_lobes, monkeypatch
+):
+    """An edit lands while a build runs, and a read after it builds and keeps
+    the map as edited. The older build, finishing last, neither takes its
+    place nor drops it."""
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    before = _key(live_project)
+    real_build = map_read._build
+    built = []
+
+    def overtaken(*args):
+        built.append(1)
+        result = real_build(*args)
+        if len(built) == 1:
+            refunds.name = "Refunds and returns"
+            refunds.save()
+            # The read after the edit builds and keeps its own.
+            assert _name(maps.model_for(live_project)) == "Refunds and returns"
+        return result
+
+    def _name(result):
+        cluster = next(c for c in result["clusters"] if c["id"] == str(refunds.id))
+        return cluster["name"]
+
+    monkeypatch.setattr(map_read, "_build", overtaken)
+    # The older read still gets the map it asked for.
+    assert _name(maps.model_for(live_project)) == "Refund status"
+    after = _key(live_project)
+    assert after != before
+    assert cache.get(before) is None
+    assert cache.get(f"{before}:{map_read.FRESH_STAMP}") is None
+    assert cache.get(after) is not None
+    assert len(built) == 2
+    # The next read is served the newer build.
+    assert _name(maps.model_for(live_project)) == "Refunds and returns"
+    assert len(built) == 2
+
+
+def test_a_build_overtaken_by_a_new_layout_leaves_the_newer_one(
+    live_project, no_map_lobes, monkeypatch
+):
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    key = _key(live_project)
+    real_build = map_read._build
+
+    def overtaken(*args):
+        result = real_build(*args)
+        newer = maps.layout(live_project, "want", version="v2")
+        newer.computed_at = NOW
+        newer.save()
+        return result
+
+    monkeypatch.setattr(map_read, "_build", overtaken)
+    maps.model_for(live_project)
+    assert cache.get(key) is None
+    assert cache.get(f"{map_read.NEWEST_BUILDS}:{live_project.id}:want") is None
+
+
+def test_a_build_is_kept_apart_from_the_shape_before_it(live_project):
+    """Servers of the release before keep their builds under
+    ``topics-map:<project>``: neither reads the other's."""
+    key = map_read._cache_key(live_project, "want", "v1", NOW)
+    assert not key.startswith(f"topics-map:{live_project.id}")
+    assert key.startswith("topics-map:v2:")
+
+
 def test_a_read_after_an_edit_never_gets_the_last_build(
     live_project, no_map_lobes, monkeypatch
 ):
@@ -770,6 +947,38 @@ def test_dots_and_links_are_of_the_units_the_counts_count(live_project, no_map_l
     assert map_read._pair_counts(live_project, "want", window, ("did",)) == [
         [str(refunds.id), None, "did", str(looked.id), 6]
     ]
+
+
+def test_a_groups_size_and_links_take_the_same_units_of_the_week(
+    live_project, no_map_lobes
+):
+    """A session that turns out to have begun last week, while its place in
+    the grouping still says this week, is last week's everywhere: in the
+    group's sizes, on its dot and in its links, whose shares would otherwise
+    count it under Other."""
+    from tracer.models.topics import TopicSessionFact
+
+    refunds = topic(live_project, "Refund status")
+    looked = topic(live_project, "Looked up the order", lens="did")
+    maps.layout(live_project, "want")
+    made = maps.group(live_project, "want", refunds, 8, prefix="r")
+    for f in made:
+        maps.assign(live_project, "did", f, looked)
+    drifted = made[0]
+    TopicSessionFact._base_manager.filter(id=drifted.id).update(
+        started_at=THIS_START - timedelta(days=1)
+    )
+
+    result = maps.model_for(live_project)
+
+    cluster = next(c for c in result["clusters"] if c["id"] == str(refunds.id))
+    assert (cluster["size"], cluster["prev_size"]) == (7, 1)
+    assert [(link["cluster_id"], link["share"]) for link in cluster["links"]] == [
+        (str(looked.id), 1.0)
+    ]
+    days = {p["id"]: p["day"] for p in result["points"]}
+    assert days.pop(drifted.unit_id) == map_read.WEEK - 1
+    assert len(days) == 7 and min(days.values()) >= map_read.WEEK
 
 
 # ─── A topic page of another kind: its parts from the build's counts ─────────
