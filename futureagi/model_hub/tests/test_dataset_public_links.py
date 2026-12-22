@@ -15,9 +15,16 @@ from accounts.models.audit_log import AuditAction, AuditLog
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from model_hub.models.choices import (
+    AnnotationTypeChoices,
+    DataTypeChoices,
+    SourceChoices,
+)
 from model_hub.models.dataset_share import DatasetPublicLink, WorkspaceSharingPolicy
 from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
-from model_hub.models.develop_dataset import Dataset
+from model_hub.models.develop_annotations import AnnotationsLabels
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.score import Score
 from model_hub.services import dataset_public_links
 from model_hub.tests.dataset_collab_tenants import make_client, make_tenant
 from tfc.constants.levels import Level
@@ -83,6 +90,47 @@ def save_version(dataset, user, text):
         expected="Answer",
     )
     return str(version.pk)
+
+
+def add_table(dataset, *texts):
+    """Live columns (question, then answer) and one row per text."""
+    # Created in the other order, so the order must come from the dataset.
+    answer, question = (
+        Column.objects.create(
+            name=name,
+            dataset=dataset,
+            data_type=data_type,
+            source=SourceChoices.OTHERS.value,
+        )
+        for name, data_type in (
+            ("answer", DataTypeChoices.JSON.value),
+            ("question", DataTypeChoices.TEXT.value),
+        )
+    )
+    dataset.column_order = [str(question.pk), str(answer.pk)]
+    dataset.save(update_fields=["column_order"])
+    rows = Row.objects.bulk_create(
+        [Row(dataset=dataset, order=i) for i in range(len(texts))]
+    )
+    for row, text in zip(rows, texts, strict=True):
+        for column, value in ((question, text), (answer, f'{{"say": "{text}!"}}')):
+            Cell.objects.create(dataset=dataset, row=row, column=column, value=value)
+    return question, answer, rows
+
+
+def save_from_the_app(client, dataset, base, *operations):
+    """Save a version the way the product does, through the versions endpoint."""
+    response = client.post(
+        f"/model-hub/datasets/{dataset.pk}/versions/",
+        {
+            "base_version_id": base,
+            "description": "Saved in the app",
+            "operations": operations,
+        },
+        format="json",
+    )
+    assert response.status_code == 201, response.content
+    return response.json()["result"]["version"]["id"]
 
 
 def allow_public_links(workspace, on=True, max_days=30):
@@ -531,3 +579,138 @@ def test_stored_feedback_authors_are_relabelled_without_renumbering():
     result = dataset_public_links._pseudonymize(data)
     labels = [e["by"] for rows in result["feedback"]["by_row"].values() for e in rows]
     assert labels == ["Reviewer 2", "Reviewer 1", "Reviewer 1", None]
+
+
+@pytest.mark.parametrize("mode", ["frozen", "latest"])
+def test_a_version_saved_in_the_app_opens_with_its_real_columns_and_values(
+    auth_client, api_client, dataset, workspace, mode
+):
+    question, answer, rows = add_table(dataset, "Alpha", "Beta")
+    version = save_from_the_app(
+        auth_client,
+        dataset,
+        None,
+        {
+            "op": "update_cell",
+            "row_id": str(rows[0].pk),
+            "column_id": str(question.pk),
+            "value": "Alpha edited",
+        },
+    )
+    allow_public_links(workspace)
+    created = create_link(auth_client, dataset, mode)
+    assert created.status_code == 201, created.content
+    # A later rename is not part of the saved version.
+    Column.objects.filter(pk=question.pk).update(name="renamed")
+    url = f"/tracer/shared/{created.json()['result']['token']}/"
+    data = api_client.get(url).json()["data"]
+    assert data["version"]["id"] == version
+    assert data["columns"] == [
+        {"id": str(question.pk), "name": "question", "data_type": "text"},
+        {"id": str(answer.pk), "name": "answer", "data_type": "json"},
+    ]
+    assert [(row["n"], row["values"]) for row in data["rows"]["items"]] == [
+        (
+            1,
+            {
+                str(question.pk): "Alpha edited",
+                str(answer.pk): '{"say": "Alpha!"}',
+            },
+        ),
+        (2, {str(question.pk): "Beta", str(answer.pk): '{"say": "Beta!"}'}),
+    ]
+    assert data["rows"]["total"] == 2
+
+    # Search reads the cells, never the column ids that key them.
+    def found(text):
+        return api_client.get(url, {"search": text}).json()["data"]["rows"]["total"]
+
+    assert found("alpha EDITED") == 1
+    assert found("beta") == 1
+    assert found(str(question.pk)) == 0
+
+
+@pytest.mark.parametrize("mode", ["frozen", "latest"])
+def test_archived_rows_and_their_feedback_are_never_published(
+    auth_client, api_client, dataset, workspace, organization, user, mode
+):
+    question, _, rows = add_table(dataset, "First", "Customer data", "Third")
+    save_from_the_app(
+        auth_client,
+        dataset,
+        None,
+        {
+            "op": "set_status",
+            "row_ids": [str(rows[1].pk)],
+            "status": "archived",
+            "reason": "Holds customer data",
+        },
+    )
+    label = AnnotationsLabels.objects.create(
+        name="Quality",
+        type=AnnotationTypeChoices.TEXT.value,
+        organization=organization,
+        workspace=workspace,
+    )
+    for row, note in ((rows[0], "Good"), (rows[1], "Private note")):
+        Score.no_workspace_objects.create(
+            source_type="dataset_row",
+            dataset_row=row,
+            label=label,
+            annotator=user,
+            value={"text": note},
+            notes=note,
+            score_source="human",
+            organization=organization,
+            workspace=workspace,
+        )
+    allow_public_links(workspace)
+    created = create_link(
+        auth_client,
+        dataset,
+        mode,
+        include={"rows": True, "experiments": False, "feedback": True},
+    )
+    assert created.status_code == 201, created.content
+    link = created.json()["result"]
+    response = api_client.get(f"/tracer/shared/{link['token']}/")
+    data = response.json()["data"]
+    assert [
+        (row["n"], row["values"][str(question.pk)]) for row in data["rows"]["items"]
+    ] == [(1, "First"), (2, "Third")]
+    assert data["rows"]["total"] == 2
+    shown = data["rows"]["items"][0]["row_id"]
+    assert {
+        row_id: [entry["notes"] for entry in entries]
+        for row_id, entries in data["feedback"]["by_row"].items()
+    } == {shown: ["Good"]}
+    assert b"Customer data" not in response.content
+    assert b"Private note" not in response.content
+    # Nor does the stored copy of a frozen link keep them.
+    stored = str(DatasetPublicLink.objects.get(link_id=link["id"]).payload)
+    assert "Customer data" not in stored
+    assert "Private note" not in stored
+
+
+def test_an_unreadable_saved_table_publishes_nothing_from_its_rows(
+    auth_client, api_client, dataset, workspace, user
+):
+    version = DatasetVersion.no_workspace_objects.create(
+        dataset=dataset,
+        organization=dataset.organization,
+        workspace=dataset.workspace,
+        created_by=user,
+        metadata={"snapshot_format": "dataset-rows-v1", "columns": "broken"},
+    )
+    DatasetVersionItem.no_workspace_objects.create(
+        dataset_version=version, input={"values": {"x": "Hidden"}}, metadata={}
+    )
+    DatasetVersionItem.no_workspace_objects.create(
+        dataset_version=version, input="Hidden", metadata=["not", "an", "object"]
+    )
+    allow_public_links(workspace)
+    link = create_link(auth_client, dataset).json()["result"]
+    response = api_client.get(f"/tracer/shared/{link['token']}/")
+    assert response.status_code == 200, response.content
+    assert response.json()["data"]["columns"] == []
+    assert b"Hidden" not in response.content

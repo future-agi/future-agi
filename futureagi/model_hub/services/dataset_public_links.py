@@ -5,6 +5,7 @@ dataset options and, for a frozen link, the rows as they were when it was
 made. The workspace sharing policy is read live on every create and open.
 """
 
+import json
 import re
 import uuid
 from copy import deepcopy
@@ -24,6 +25,7 @@ from model_hub.serializers.dataset_share import (
     DatasetPublicLinkSerializer,
 )
 from model_hub.services import dataset_share as sharing
+from model_hub.services.dataset_version_save import FORMAT as SAVED_TABLE_FORMAT
 from model_hub.utils.workspace_scope import legacy_dataset_filter
 from tfc.utils.api_contracts import validated_api_request
 from tracer.models.shared_link import SharedLink
@@ -190,19 +192,83 @@ def _feedback(dataset, items):
     return {"by_row": by_row}
 
 
+def _search_text(value):
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        value = json.dumps(value, ensure_ascii=False)
+    return value.casefold()
+
+
+def _saved_order(item):
+    order = item.metadata.get("order")
+    return (
+        order if type(order) is int else 0,
+        str(item.metadata.get("row_id") or item.example_id),
+    )
+
+
+def _saved_table(definitions, items):
+    """Columns, items and row values of a version that froze the dataset's table.
+
+    Values are stored under "values", keyed by column id; the names, types and
+    order live in the version's metadata. Archived rows are left out, as they
+    are in the dataset grid and the version table.
+    """
+    columns = [
+        {
+            "id": str(column["id"]),
+            "name": str(column.get("name") or column["id"]),
+            "data_type": str(column.get("data_type") or "text"),
+        }
+        for column in (definitions if isinstance(definitions, list) else [])
+        if isinstance(column, dict) and column.get("id")
+    ]
+    kept = []
+    for item in items:
+        # A row without readable metadata has an unknown status: not published.
+        if not isinstance(item.metadata, dict):
+            continue
+        state = item.metadata.get("metadata") or {}
+        if not isinstance(state, dict) or state.get("status") == "archived":
+            continue
+        kept.append(item)
+    kept.sort(key=_saved_order)
+    table = []
+    for item in kept:
+        saved = item.input.get("values") if isinstance(item.input, dict) else None
+        saved = saved if isinstance(saved, dict) else {}
+        table.append({c["id"]: saved[c["id"]] for c in columns if c["id"] in saved})
+    return columns, kept, table
+
+
+def _plain_table(items):
+    """Columns and row values of a version made from an explicit list of items."""
+    keys: list[str] = []
+    table = []
+    for item in items:
+        values = item.input if isinstance(item.input, dict) else {"input": item.input}
+        values = {**values, "expected": item.expected}
+        keys.extend(k for k in values if k not in keys)
+        table.append(values)
+    return [{"id": k, "name": k, "data_type": "text"} for k in keys], items, table
+
+
 def _snapshot(dataset, version, include):
     items = list(
         DatasetVersionItem.no_workspace_objects.filter(
             dataset_version=version,
         ).order_by("created_at", "pk")
     )
-    rows = []
-    keys: list[str] = []
-    for i, item in enumerate(items, 1):
-        values = item.input if isinstance(item.input, dict) else {"input": item.input}
-        values = {**values, "expected": item.expected}
-        keys.extend(k for k in values if k not in keys)
-        rows.append({"row_id": str(item.example_id), "n": i, "values": values})
+    meta = version.metadata if isinstance(version.metadata, dict) else {}
+    if meta.get("snapshot_format") == SAVED_TABLE_FORMAT:
+        columns, items, table = _saved_table(meta.get("columns"), items)
+    else:
+        columns, items, table = _plain_table(items)
+    rows = [
+        {"row_id": str(item.example_id), "n": n, "values": values}
+        for n, (item, values) in enumerate(zip(items, table, strict=True), 1)
+    ]
     number = DatasetVersion.no_workspace_objects.filter(
         dataset=dataset,
         created_at__lte=version.created_at,
@@ -210,7 +276,7 @@ def _snapshot(dataset, version, include):
     data = {
         "name": dataset.name,
         "version": {"id": str(version.pk), "number": number, "tags": version.tag_names},
-        "columns": [{"id": k, "name": k, "data_type": "text"} for k in keys],
+        "columns": columns,
         "rows": {"items": rows},
     }
     if include["feedback"]:
@@ -552,7 +618,13 @@ def resolve(request, link):
     except (ValueError, TypeError):
         sharing.fail(400, "Invalid page.")
     search = request.query_params.get("search", "").casefold()
-    rows = [r for r in data["rows"]["items"] if search in str(r["values"]).casefold()]
+    # Search the cell values only: the keys are column ids, not shown to a reader.
+    rows = [
+        r
+        for r in data["rows"]["items"]
+        if not search
+        or any(search in _search_text(value) for value in r["values"].values())
+    ]
     data["rows"] = {
         "items": rows[(page - 1) * PAGE_SIZE : page * PAGE_SIZE],
         "page": page,
