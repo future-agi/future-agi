@@ -144,11 +144,14 @@ REBUILD_SLOT_S = 300
 # Background rebuilds at once in one process (``_start_rebuild``); a lapsed
 # read past them is served the kept build and asks again on its next read.
 REBUILD_THREADS = 2
-# Per project and grouping: the key of the newest build kept, so storing the
-# build that replaces it drops it (``_supersede``).
-LATEST_BUILD = "topics-map-latest"
-# The hub's window ends on the next whole hour (by the reader's clock): a
-# build of an hour further ahead than this is never the newest.
+# Per project and grouping: the keys of the builds kept for KEPT_S, by hour,
+# so storing the build that replaces one drops it (``_supersede``). Two hours
+# are kept: the hub's (its window ends on the next whole hour) and the one
+# after it, which the warm builds ahead as the hour ends
+# (``org_overview.hour_windows``) while the hub still reads this one.
+NEWEST_BUILDS = "topics-map-newest"
+KEPT_HOURS = 2
+# A build of an hour further ahead than this is never one of the newest.
 AHEAD_MAX = timedelta(hours=2)
 # The built-in groupings the hub can map, then the map's own.
 MAPPED_LENSES = ("want", "short", "feel")
@@ -1601,29 +1604,36 @@ def _drop_build(key: str) -> None:
 
 
 def _supersede(project, lens: str, key: str, end) -> bool:
-    """Notes ``key`` as the grouping's newest build kept and drops the one
-    it replaces: the build of an earlier hour, or of the same hour before
-    an edit, a decided suggestion or a new layout (another key). So the
-    builds kept for KEPT_S stay about one per project and grouping, not one
-    per hour and edit. False for a build that is not the newest: of an
-    earlier hour (a read of a past window), or of one still to come
-    (AHEAD_MAX), which must not stand in the way of the hub's own. It
-    replaces nothing and is kept only while it is fresh (``_keep_only``).
-    Two builds stored at once may leave one undropped; it lapses on its
-    own."""
+    """Notes ``key`` as the build kept of its hour, one of the grouping's
+    KEPT_HOURS newest, and drops the ones it replaces: the build of the same
+    hour before an edit, a decided suggestion or a new layout (another key),
+    and those of the hours before the newest. So the builds kept for KEPT_S
+    stay at most KEPT_HOURS per project and grouping, not one per hour and
+    edit. False for a build of any other hour: an earlier one (a read of a
+    past window), or one still to come (AHEAD_MAX), which must not stand in
+    the way of the hub's own. It replaces nothing and is kept only while it
+    is fresh (``_keep_only``). Two builds stored at once may leave one
+    undropped; it lapses on its own."""
     if end > timezone.now() + AHEAD_MAX:
         return False
-    latest = f"{LATEST_BUILD}:{project.id}:{lens}"
+    newest = f"{NEWEST_BUILDS}:{project.id}:{lens}"
     hour = end.strftime("%Y-%m-%dT%H")
     try:
-        last = cache.get(latest)
-        if isinstance(last, dict) and str(last.get("hour") or "") > hour:
+        kept = cache.get(newest)
+        kept = dict(kept) if isinstance(kept, dict) else {}
+        hours = sorted({*kept, hour}, reverse=True)
+        if hour not in hours[:KEPT_HOURS]:
             return False
-        cache.set(latest, {"key": key, "hour": hour}, timeout=KEPT_S)
-        if isinstance(last, dict) and last.get("key") and last["key"] != key:
-            old = str(last["key"])
-            cache.delete_many([old, f"{old}:{FRESH_STAMP}", f"{old}:{WARM_STAMP}"])
-    except Exception:  # noqa: BLE001 - the build it replaces lapses on its own
+        replaced = [kept[old] for old in hours[KEPT_HOURS:]]
+        if kept.get(hour) not in (None, key):
+            replaced.append(kept[hour])
+        kept[hour] = key
+        cache.set(
+            newest, {held: kept[held] for held in hours[:KEPT_HOURS]}, timeout=KEPT_S
+        )
+        for old in replaced:
+            _drop_build(old)
+    except Exception:  # noqa: BLE001 - the builds it replaces lapse on their own
         logger.warning("topics_map_superseded_undropped", exc_info=True)
     return True
 

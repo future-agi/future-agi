@@ -647,7 +647,6 @@ def test_storing_a_build_drops_the_one_it_replaces(
     refunds = topic(live_project, "Refund status")
     maps.layout(live_project, "want")
     maps.group(live_project, "want", refunds, 6, prefix="r")
-    later = NOW + timedelta(hours=1)
     shortened = []
     monkeypatch.setattr(
         map_read, "_keep_only", lambda key, ttl: shortened.append((key, ttl))
@@ -670,9 +669,13 @@ def test_storing_a_build_drops_the_one_it_replaces(
         return f"{map_read._cache_key(live_project, 'want', 'v1', end)}:{fresh}"
 
     first = read(NOW)
+    # The next hour's build, which the warm makes ahead, leaves this hour's.
+    second = read(NOW + timedelta(hours=1))
     assert cache.get(first) is not None
-    # The next hour's build drops the hour's before it, with its stamp.
-    second = read(later)
+    assert cache.get(second) is not None
+    # The hour's after it drops this one's, with its stamp.
+    third = read(NOW + timedelta(hours=2))
+    assert cache.get(third) is not None
     assert cache.get(second) is not None
     assert cache.get(first) is None
     assert cache.get(f"{first}:{map_read.FRESH_STAMP}") is None
@@ -681,19 +684,48 @@ def test_storing_a_build_drops_the_one_it_replaces(
     assert read(NOW) == first
     assert cache.get(first) is not None
     assert cache.get(second) is not None
+    assert cache.get(third) is not None
     assert shortened == [(first, map_read.CACHE_SECONDS)]
     # So is a build of a window that is still to come.
     ahead = read(timezone.now() + timedelta(days=3))
     assert cache.get(second) is not None
+    assert cache.get(third) is not None
     assert shortened[1:] == [(ahead, map_read.CACHE_SECONDS)]
     # An edit within the hour: the build from before it is dropped.
     refunds.name = "Refunds and returns"
     refunds.save()
-    third = read(later)
-    assert third != second
-    assert cache.get(third) is not None
-    assert cache.get(second) is None
+    fourth = read(NOW + timedelta(hours=2))
+    assert fourth != third
+    assert cache.get(fourth) is not None
+    assert cache.get(third) is None
+    assert cache.get(second) is not None
     assert len(shortened) == 2
+
+
+def test_the_hour_built_ahead_leaves_this_hours_build(
+    live_project, no_map_lobes, monkeypatch
+):
+    from tracer.models.topics import TopicConfig
+    from tracer.services.topics import org_overview
+
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    config = TopicConfig.objects.get(project=live_project)
+    # As the hour ends the warm builds the next hour's map too.
+    windows = org_overview.hour_windows(NOW - timedelta(minutes=5))
+    assert [end for _, end in windows] == [NOW, NOW + timedelta(hours=1)]
+    for _, end in windows:
+        assert map_read.warm_project(live_project, config, end) == 1
+
+    def rebuilt(*args, **kwargs):
+        raise AssertionError("built again")
+
+    monkeypatch.setattr(map_read, "_build", rebuilt)
+    # The hub still reads this hour's, and the next warm keeps both.
+    assert maps.model_for(live_project)["meta"]["state"] == "ok"
+    for _, end in windows:
+        assert map_read.warm_project(live_project, config, end) == 1
 
 
 def test_a_build_kept_only_while_fresh_lapses_with_its_stamp():
