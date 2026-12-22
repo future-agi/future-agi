@@ -857,7 +857,15 @@ services:
       - http_proxy
       - https_proxy
       - no_proxy
+      - MODEL_SERVING_API_TOKEN
+      - MODEL_SERVING_API_TOKEN_FILE
+      - STORAGE_BACKEND=${STORAGE_BACKEND:-minio}
+      - S3_ENDPOINT_URL=${S3_ENDPOINT_URL:-http://minio:9000}
+      - S3_ENDPOINT
+      - S3_SECURE
+      - MINIO_URL=${MINIO_URL:-http://localhost:${MINIO_API_PORT:-9005}}
       - SSL_CERT_FILE
+      - SSL_CERT_DIR
       - REQUESTS_CA_BUNDLE
       - CURL_CA_BUNDLE
     depends_on:
