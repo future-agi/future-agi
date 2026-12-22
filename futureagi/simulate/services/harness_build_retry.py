@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -43,6 +44,12 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
+_FROZEN_SOURCE_CODES = (
+    "github_repository_invalid",
+    "github_ref_invalid",
+    "github_commit_mismatch",
+)
+
 
 def is_build_parked(job: HostedHarnessJob) -> bool:
     """Whether ``job`` is paused waiting on a typed build question."""
@@ -70,6 +77,7 @@ def retryable(job: HostedHarnessJob) -> bool:
         job.environment_id is None
         and _stopped(job)
         and not _read_for_good(job)
+        and not _frozen_source_refused(job)
         and not _sources_unaccepted(job)
         and not _design_unapproved(job)
         and not is_build_parked(job)
@@ -107,8 +115,38 @@ def _design_unapproved(job: HostedHarnessJob) -> bool:
     )
 
 
+def _failure_details(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _read_for_good(job: HostedHarnessJob) -> bool:
-    return _reading_failed(job) and (job.failure or {}).get("retryable") is False
+    return (
+        _reading_failed(job) and _failure_details(job.failure).get("retryable") is False
+    )
+
+
+def _frozen_source_refused(job: HostedHarnessJob) -> bool:
+    failure = _failure_details(job.failure)
+    if (
+        job.state != HostedHarnessJob.State.FAILED
+        or failure.get("retryable") is not False
+    ):
+        return False
+    code = failure.get("code")
+    if code != "source_archive_too_large":
+        return code in _FROZEN_SOURCE_CODES
+
+    source = (job.payload or {}).get("source") or {}
+    if source.get("kind") != "github" or source.get("commit_sha"):
+        return True
+    ref_kind = failure.get("source_ref_kind")
+    if ref_kind:
+        return str(ref_kind) != "branch"
+    # Older failures did not keep the resolved kind of a short name.
+    ref = source.get("ref") or "HEAD"
+    if ref.startswith("refs/"):
+        return not ref.startswith("refs/heads/")
+    return re.fullmatch(r"[0-9a-fA-F]{40}", ref) is not None
 
 
 def _sources_unaccepted(job: HostedHarnessJob) -> bool:
@@ -296,6 +334,12 @@ def _require_retryable_job(
             "build_retry_design_not_approved",
             "This build's design was never approved; build again and "
             "approve its design",
+            status_code=409,
+        )
+    if _frozen_source_refused(job):
+        raise HostedHarnessError(
+            "build_retry_not_retryable",
+            "Change the source inputs and start a new build",
             status_code=409,
         )
     checkpoint = build_checkpoint_of(job) or {}
