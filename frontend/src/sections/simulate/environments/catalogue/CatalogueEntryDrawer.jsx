@@ -6,6 +6,7 @@ import {
   IconButton,
   Link,
   Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -35,6 +36,105 @@ const HEADER_SX = {
   borderBottom: "1px solid",
   borderColor: "divider",
   flexShrink: 0,
+};
+
+const HEADER_METADATA_KEY = Object.freeze({
+  AGENT_TYPE: "agent_type",
+  CATEGORY: "category",
+  LICENCE: "licence",
+});
+
+const HEADER_METADATA_LABEL = Object.freeze({
+  [HEADER_METADATA_KEY.AGENT_TYPE]: "Agent type",
+  [HEADER_METADATA_KEY.CATEGORY]: "Category",
+  [HEADER_METADATA_KEY.LICENCE]: "Licence",
+});
+
+const HEADER_METADATA_BADGE_SX = {
+  ...T12,
+  display: "inline-block",
+  maxWidth: "100%",
+  border: "1px solid",
+  borderColor: "divider",
+  bgcolor: "action.hover",
+  borderRadius: 0.75,
+  px: 1,
+  py: 0.25,
+};
+
+const trimmedText = (value) => (typeof value === "string" ? value.trim() : "");
+
+const buildHeaderMetadataItems = (entry) => {
+  if (!entry) return [];
+  const agentType = trimmedText(entry.agent_type_label);
+  const category = trimmedText(entry.category_label);
+  const licenseSpdx = trimmedText(entry.license_spdx);
+  const licenseNotice = trimmedText(entry.license_notice);
+  const items = [];
+  if (agentType) {
+    items.push({
+      key: HEADER_METADATA_KEY.AGENT_TYPE,
+      label: HEADER_METADATA_LABEL[HEADER_METADATA_KEY.AGENT_TYPE],
+      value: agentType,
+      tooltip: "",
+    });
+  }
+  if (category) {
+    items.push({
+      key: HEADER_METADATA_KEY.CATEGORY,
+      label: HEADER_METADATA_LABEL[HEADER_METADATA_KEY.CATEGORY],
+      value: category,
+      tooltip: "",
+    });
+  }
+  if (licenseSpdx) {
+    items.push({
+      key: HEADER_METADATA_KEY.LICENCE,
+      label: HEADER_METADATA_LABEL[HEADER_METADATA_KEY.LICENCE],
+      value: licenseSpdx,
+      tooltip: licenseNotice,
+    });
+  }
+  return items;
+};
+
+function HeaderMetadataBadge({ metadataKey, label, value, tooltip = "" }) {
+  const badge = (
+    <Box
+      component="span"
+      data-metadata-key={metadataKey}
+      tabIndex={tooltip ? 0 : undefined}
+      sx={HEADER_METADATA_BADGE_SX}
+    >
+      <Box component="span" sx={{ color: "text.secondary" }}>
+        {`${label}: `}
+      </Box>
+      <Box
+        component="span"
+        sx={{
+          color: "text.primary",
+          fontWeight: 500,
+          overflowWrap: "anywhere",
+        }}
+      >
+        {value}
+      </Box>
+    </Box>
+  );
+
+  if (!tooltip) return badge;
+  return (
+    <Tooltip arrow describeChild title={tooltip}>
+      {badge}
+    </Tooltip>
+  );
+}
+
+HeaderMetadataBadge.propTypes = {
+  metadataKey: PropTypes.string.isRequired,
+  label: PropTypes.string.isRequired,
+  value: PropTypes.string.isRequired,
+  tooltip: PropTypes.string,
 };
 
 function DetailRow({ label, children }) {
@@ -148,6 +248,9 @@ export default function CatalogueEntryDrawer({
   const statusNote =
     entry?.support_note ||
     "This environment cannot run here yet. Let us know if you need an adapter verified.";
+  const licenseSpdx = trimmedText(entry?.license_spdx);
+  const licenseNotice = trimmedText(entry?.license_notice);
+  const headerMetadataItems = buildHeaderMetadataItems(entry);
 
   return (
     <SideDrawer
@@ -166,51 +269,68 @@ export default function CatalogueEntryDrawer({
             minHeight: 0,
           }}
         >
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1.5}
-            sx={HEADER_SX}
-          >
-            <Box flex={1} minWidth={0}>
-              <Stack
-                direction="row"
-                alignItems="center"
-                spacing={1}
-                minWidth={0}
-              >
-                <Typography noWrap sx={{ ...T14, fontWeight: 600 }}>
-                  {entry.name}
-                </Typography>
-                <SupportTag
-                  status={entry.support_status}
-                  label={entry.support_label}
-                />
-              </Stack>
-              {subtitle && (
-                <Typography
-                  noWrap
-                  sx={{
-                    ...T12,
-                    color: "text.secondary",
-                    mt: 0.25,
-                    fontVariantNumeric: "tabular-nums",
-                  }}
+          <Box sx={HEADER_SX}>
+            <Stack direction="row" alignItems="center" spacing={1.5}>
+              <Box flex={1} minWidth={0}>
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  spacing={1}
+                  minWidth={0}
                 >
-                  {subtitle}
-                </Typography>
-              )}
-            </Box>
-            <IconButton
-              aria-label="Close"
-              size="small"
-              disabled={busy}
-              onClick={handleClose}
-              sx={{ color: "text.secondary", flexShrink: 0 }}
-            >
-              <Iconify icon="solar:close-linear" width={18} />
-            </IconButton>
-          </Stack>
+                  <Typography noWrap sx={{ ...T14, fontWeight: 600 }}>
+                    {entry.name}
+                  </Typography>
+                  <SupportTag
+                    status={entry.support_status}
+                    label={entry.support_label}
+                  />
+                </Stack>
+                {subtitle && (
+                  <Typography
+                    noWrap
+                    sx={{
+                      ...T12,
+                      color: "text.secondary",
+                      mt: 0.25,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {subtitle}
+                  </Typography>
+                )}
+              </Box>
+              <IconButton
+                aria-label="Close"
+                size="small"
+                disabled={busy}
+                onClick={handleClose}
+                sx={{ color: "text.secondary", flexShrink: 0 }}
+              >
+                <Iconify icon="solar:close-linear" width={18} />
+              </IconButton>
+            </Stack>
+            {headerMetadataItems.length > 0 && (
+              <Stack
+                data-testid="entry-drawer-metadata"
+                direction="row"
+                flexWrap="wrap"
+                useFlexGap
+                spacing={0.75}
+                sx={{ mt: 1 }}
+              >
+                {headerMetadataItems.map((item) => (
+                  <HeaderMetadataBadge
+                    key={item.key}
+                    metadataKey={item.key}
+                    label={item.label}
+                    value={item.value}
+                    tooltip={item.tooltip}
+                  />
+                ))}
+              </Stack>
+            )}
+          </Box>
 
           <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2.5, py: 2 }}>
             {entry.release && !entry.release.system && (
@@ -298,7 +418,11 @@ export default function CatalogueEntryDrawer({
                     </Box>
                   </DetailRow>
                   {entry.agent_type_label && (
-                    <DetailRow label="Agent type">
+                    <DetailRow
+                      label={
+                        HEADER_METADATA_LABEL[HEADER_METADATA_KEY.AGENT_TYPE]
+                      }
+                    >
                       {entry.agent_type_label}
                     </DetailRow>
                   )}
@@ -308,8 +432,26 @@ export default function CatalogueEntryDrawer({
                     </DetailRow>
                   )}
                   {entry.category_label && (
-                    <DetailRow label="Category">
+                    <DetailRow
+                      label={
+                        HEADER_METADATA_LABEL[HEADER_METADATA_KEY.CATEGORY]
+                      }
+                    >
                       {entry.category_label}
+                    </DetailRow>
+                  )}
+                  {licenseSpdx && (
+                    <DetailRow
+                      label={HEADER_METADATA_LABEL[HEADER_METADATA_KEY.LICENCE]}
+                    >
+                      <Box>{licenseSpdx}</Box>
+                      {licenseNotice && (
+                        <Typography
+                          sx={{ ...T12, color: "text.secondary", mt: 0.25 }}
+                        >
+                          {licenseNotice}
+                        </Typography>
+                      )}
                     </DetailRow>
                   )}
                   {entry.release_version && (

@@ -96,6 +96,8 @@ const CATALOGUE_ENTRIES = [
     task_type_label: "Scheduling",
     category: "healthcare",
     category_label: "Healthcare",
+    license_spdx: "Apache-2.0",
+    license_notice: "",
     support_status: "ready_to_run",
     support_label: "Ready to run",
     support_note: "",
@@ -138,6 +140,8 @@ const CATALOGUE_ENTRIES = [
     task_type_label: "Customer support",
     category: "retail",
     category_label: "Retail",
+    license_spdx: "Apache-2.0",
+    license_notice: "Published under Apache License 2.0.",
     support_status: "ready_to_run",
     support_label: "Ready to run",
     support_note: "",
@@ -180,6 +184,8 @@ const CATALOGUE_ENTRIES = [
     task_type_label: "HR & IT operations",
     category: "hr",
     category_label: "HR",
+    license_spdx: null,
+    license_notice: "",
     support_status: "ready_to_run",
     support_label: "Ready to run",
     support_note: "",
@@ -222,6 +228,8 @@ const CATALOGUE_ENTRIES = [
     task_type_label: "Customer support",
     category: "retail",
     category_label: "Retail",
+    license_spdx: "MIT",
+    license_notice: "Upstream τ-bench MIT licence applies.",
     support_status: "ready_to_run",
     support_label: "Ready to run",
     support_note: "",
@@ -271,6 +279,8 @@ const CATALOGUE_ENTRIES = [
     task_type_label: "Customer support",
     category: "retail",
     category_label: "Retail",
+    license_spdx: null,
+    license_notice: "",
     support_status: "ready_to_run",
     support_label: "Ready to run",
     support_note: "",
@@ -314,6 +324,8 @@ const CATALOGUE_ENTRIES = [
     task_type_label: "Customer support",
     category: "travel",
     category_label: "Travel",
+    license_spdx: null,
+    license_notice: "",
     support_status: "ready_to_run",
     support_label: "Ready to run",
     support_note: "",
@@ -836,5 +848,91 @@ describe("PrebuiltEnvironmentsBrowse", () => {
       display: "flex",
       width: "auto",
     });
+  });
+
+  it("shows Agent type, Category, and Licence metadata in the drawer header with wrapping at 390px and 1440px", async () => {
+    renderBrowse(
+      "/dashboard/simulate/environments/templates?hub=@futureagi/retail&intent=train",
+    );
+
+    const drawer = await waitFor(() => {
+      const node = document.querySelector(
+        '[data-catalogue-surface="entry-drawer"]',
+      );
+      expect(node).not.toBeNull();
+      return node;
+    });
+
+    const metadata = within(drawer).getByTestId("entry-drawer-metadata");
+    expect(metadata).toHaveTextContent("Agent type: Chat");
+    expect(metadata).toHaveTextContent("Category: Retail");
+    expect(metadata).toHaveTextContent("Licence: Apache-2.0");
+
+    fireEvent.mouseOver(within(metadata).getByText("Apache-2.0"));
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "Published under Apache License 2.0.",
+      }),
+    ).toBeInTheDocument();
+
+    for (const viewportWidth of [
+      PHONE_VIEWPORT_WIDTH,
+      DESKTOP_VIEWPORT_WIDTH,
+    ]) {
+      vi.stubGlobal("matchMedia", createViewportMatcher(viewportWidth));
+      expect(
+        matchedStylesFor(metadata, ["display", "flex-direction", "flex-wrap"]),
+      ).toEqual({
+        display: "flex",
+        "flex-direction": "row",
+        "flex-wrap": "wrap",
+      });
+    }
+
+    assertNoMutationRequests();
+  });
+
+  it("omits the Licence header badge when license_spdx is null or empty and omits empty tooltips when license_notice is blank", async () => {
+    const hrRender = renderBrowse(
+      "/dashboard/simulate/environments/templates?hub=@futureagi/hr-operations&intent=train",
+    );
+
+    const hrDrawer = await waitFor(() => {
+      const node = document.querySelector(
+        '[data-catalogue-surface="entry-drawer"]',
+      );
+      expect(node).not.toBeNull();
+      return node;
+    });
+
+    const hrMetadata = within(hrDrawer).getByTestId("entry-drawer-metadata");
+    expect(hrMetadata).toHaveTextContent("Agent type: Chat");
+    expect(hrMetadata).toHaveTextContent("Category: HR");
+    expect(within(hrDrawer).queryByText(/Licence/i)).toBeNull();
+    assertNoMutationRequests();
+    hrRender.unmount();
+
+    renderBrowse(
+      "/dashboard/simulate/environments/templates?hub=@futureagi/clinic-scheduling&intent=fork",
+    );
+
+    const clinicDrawer = await waitFor(() => {
+      const node = document.querySelector(
+        '[data-catalogue-surface="entry-drawer"]',
+      );
+      expect(node).not.toBeNull();
+      return node;
+    });
+
+    const clinicMetadata = within(clinicDrawer).getByTestId(
+      "entry-drawer-metadata",
+    );
+    expect(clinicMetadata).toHaveTextContent("Agent type: Voice");
+    expect(clinicMetadata).toHaveTextContent("Category: Healthcare");
+    expect(clinicMetadata).toHaveTextContent("Licence: Apache-2.0");
+
+    fireEvent.mouseOver(within(clinicMetadata).getByText("Apache-2.0"));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    assertNoMutationRequests();
   });
 });
