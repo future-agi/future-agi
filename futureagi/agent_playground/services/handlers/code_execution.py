@@ -24,7 +24,7 @@ ONLY_RESULT_OUTPUT_MESSAGE: Final = (
 
 def _check_code_node(node: Node, data: dict[str, Any]) -> None:
     """Refuse the write while code nodes are off or it breaks a code-node rule."""
-    if not code_node_enabled():
+    if not code_node_enabled(node.graph_version.graph.organization_id):
         raise ValidationError(CODE_NODE_DISABLED_MESSAGE)
     errors = code_config_errors(node.config, partial=True)
     if errors:

@@ -277,6 +277,7 @@ from model_hub.services.derived_variable_service import (
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.eval_template_scope import scoped_eval_template
+from model_hub.services.huggingface_access import hub_headers, organization_hub_token
 from model_hub.services.row_activity_writes import row_activity_requests
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
@@ -373,7 +374,6 @@ from tfc.constants.api_calls import (
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
 from tfc.routers import primary_required, uses_db
-from tfc.settings.settings import HUGGINGFACE_API_TOKEN
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
@@ -5986,7 +5986,7 @@ class ManuallyCreateDatasetView(APIView):
             except Exception as validation_err:
                 return self._gm.bad_request(str(validation_err.detail[0]))
 
-            if number_of_rows <= 0 or number_of_columns <= 0:
+            if number_of_rows < 0 or number_of_columns <= 0:
                 return self._gm.bad_request(
                     get_error_message("INVALID_ROW_OR_COLUMN_COUNT")
                 )
@@ -6011,8 +6011,8 @@ class ManuallyCreateDatasetView(APIView):
                 call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
                 call_log_row_entry.save()
 
-            # Check row limit
-            if log_and_deduct_cost_for_resource_request is not None:
+            # Check row limit. A schema-only dataset does not consume any rows.
+            if number_of_rows and log_and_deduct_cost_for_resource_request is not None:
                 call_log_row = log_and_deduct_cost_for_resource_request(
                     organization,
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
@@ -6027,68 +6027,27 @@ class ManuallyCreateDatasetView(APIView):
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 
-            # Create dataset
-            dataset = Dataset.objects.create(
+            from model_hub.views.datasets.create.blank_grid import create_blank_grid
+
+            # Named, typed columns as sent; a count-only request keeps the
+            # "Column N" text columns it always created.
+            column_specs = request.validated_data.get("columns")
+            if column_specs is None:
+                column_specs = [
+                    {"name": f"Column {index + 1}", "type": DataTypeChoices.TEXT.value}
+                    for index in range(number_of_columns)
+                ]
+            # One transaction: a failure leaves no partial dataset behind.
+            dataset = create_blank_grid(
                 name=dataset_name,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
                 workspace=getattr(request, "workspace", None),
-                source=DatasetSourceChoices.BUILD.value,
                 user=request.user,
+                row_count=number_of_rows,
+                columns=column_specs,
+                kind=request.validated_data.get("kind"),
+                environment=request.validated_data.get("environment"),
             )
-
-            columns = []
-            column_order = []
-            column_config = {}
-
-            # Create columns
-            for i in range(number_of_columns):
-                column_id = uuid.uuid4()
-                column = Column.objects.create(
-                    id=column_id,
-                    name=f"Column {i + 1}",
-                    data_type=DataTypeChoices.TEXT.value,
-                    source=SourceChoices.OTHERS.value,
-                    dataset=dataset,
-                )
-                columns.append(column)
-                column_order.append(str(column_id))
-                column_config[str(column_id)] = {"is_visible": True, "is_frozen": None}
-
-            # Update dataset with column configuration
-            dataset.column_order = column_order
-            dataset.column_config = column_config
-            dataset.dataset_config.update(
-                {"eval_recommendations": ["Deterministic Evals"]}
-            )
-            dataset.save()
-
-            # Create rows and cells in batches
-            batch_size = 1000
-            cells_to_create = []
-
-            for i in range(number_of_rows):
-                row = Row.objects.create(id=uuid.uuid4(), dataset=dataset, order=i)
-
-                for column in columns:
-                    cells_to_create.append(
-                        Cell(
-                            id=uuid.uuid4(),
-                            dataset=dataset,
-                            column=column,
-                            row=row,
-                            value=None,
-                        )
-                    )
-
-                # Bulk create cells when batch size is reached
-                if len(cells_to_create) >= batch_size:
-                    Cell.objects.bulk_create(cells_to_create)
-                    cells_to_create = []
-
-            # Create any remaining cells
-            if cells_to_create:
-                Cell.objects.bulk_create(cells_to_create)
             return self._gm.success_response(
                 {
                     "message": "Dataset created successfully",
@@ -11232,7 +11191,13 @@ class GetHuggingFaceDatasetDetailView(APIView):
                 # Search for datasets
                 API_URL = f"https://huggingface.co/api/datasets?id={dataset_id}"
 
-                headers = {"Authorization": f"Bearer {HUGGINGFACE_API_TOKEN}"}
+                # The organization's own saved Hugging Face key, or no token.
+                organization = (
+                    getattr(request, "organization", None) or request.user.organization
+                )
+                headers = hub_headers(
+                    organization_hub_token(organization.id) if organization else None
+                )
 
                 response = requests.get(API_URL, headers=headers, timeout=30)
                 if response.status_code != 200:

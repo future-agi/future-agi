@@ -181,6 +181,7 @@ def generate_eval_prompt(
     language: str | None = None,
     input_variables: dict[str, Any] | None = None,
     current_code: str = "",
+    organization: Any = None,
 ) -> dict:
     """Generate an eval artifact from a description via the LLM.
 
@@ -193,6 +194,8 @@ def generate_eval_prompt(
         language, input_variables, current_code: "code" only — the code
             node's language, its input names with sample values, and the
             code to change ("" for new code).
+        organization: "code" only — the caller's organization, which must
+            have code nodes enabled.
 
     Returns:
         A result dict with exactly the key matching output_format, already
@@ -221,7 +224,7 @@ def generate_eval_prompt(
 
     user_content = description
     if output_format == "code":
-        if not code_node_enabled():
+        if not code_node_enabled(organization):
             raise InvalidWriterRequest(CODE_NODE_DISABLED_MESSAGE)
         if language is None or language not in CODE_LANGUAGES:
             raise InvalidWriterRequest(
