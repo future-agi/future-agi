@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+import uuid
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any, get_args
@@ -154,9 +155,7 @@ class RunLockedVersionLabelSerializer(serializers.Serializer):
 
 
 class SecretReferenceSerializer(serializers.Serializer):
-    manager = serializers.ChoiceField(
-        choices=("platform-vault", "platform-config", "harness_environment_file")
-    )
+    manager = serializers.ChoiceField(choices=("platform-vault", "platform-config"))
     key = serializers.CharField(max_length=255)
     version = serializers.CharField(max_length=255, required=False, allow_null=True)
     purpose = serializers.ChoiceField(
@@ -169,10 +168,14 @@ class SecretReferenceSerializer(serializers.Serializer):
         )
     )
 
+
+class HarnessAgentSecretReferenceSerializer(SecretReferenceSerializer):
+    manager = serializers.ChoiceField(
+        choices=("platform-vault", "platform-config", "harness_environment_file")
+    )
+
     def validate(self, attrs):
         if attrs.get("manager") == "harness_environment_file":
-            import uuid
-
             try:
                 uuid.UUID(str(attrs["key"]))
             except (TypeError, ValueError):
@@ -624,7 +627,7 @@ class HarnessAgentSerializer(serializers.Serializer):
     # still requires an object and rejects secrets.
     config = serializers.JSONField(default=dict)
     secret_refs = serializers.DictField(
-        child=SecretReferenceSerializer(), required=False, default=dict
+        child=HarnessAgentSecretReferenceSerializer(), required=False, default=dict
     )
 
     def validate_config(self, value):

@@ -13,7 +13,10 @@ from rest_framework.test import APIClient
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from simulate.models import HarnessEnvironmentCredentials
-from simulate.serializers.harness_job import SecretReferenceSerializer
+from simulate.serializers.harness_job import (
+    HarnessAgentSecretReferenceSerializer,
+    SecretReferenceSerializer,
+)
 from simulate.services.harness_credentials import (
     credential_file_ref,
     store_credential_file,
@@ -170,6 +173,18 @@ def test_sandbox_rejects_missing_or_other_org_credential_file_ref(
         organization=other_org,
         workspace=other_ws,
     )
+    sibling_ws = Workspace.objects.create(
+        name="Sibling WS",
+        organization=workspace.organization,
+        is_active=True,
+        created_by=user,
+    )
+    sibling_ws_file = store_credential_file(
+        SimpleUploadedFile("sibling.json", b"{}"),
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        organization=workspace.organization,
+        workspace=sibling_ws,
+    )
 
     missing_ref = {
         "manager": "harness_environment_file",
@@ -178,7 +193,11 @@ def test_sandbox_rejects_missing_or_other_org_credential_file_ref(
         "purpose": "target_provider",
     }
 
-    for bad_ref in (missing_ref, credential_file_ref(other_file)):
+    for bad_ref in (
+        missing_ref,
+        credential_file_ref(other_file),
+        credential_file_ref(sibling_ws_file),
+    ):
         with (
             patch(
                 "simulate.services.agent_versions.branch_head_of",
@@ -193,7 +212,7 @@ def test_sandbox_rejects_missing_or_other_org_credential_file_ref(
 
 
 def test_secret_reference_serializer_rejects_non_uuid_uploaded_file_key():
-    serializer = SecretReferenceSerializer(
+    serializer = HarnessAgentSecretReferenceSerializer(
         data={
             "manager": "harness_environment_file",
             "key": "not-a-uuid",
@@ -203,6 +222,17 @@ def test_secret_reference_serializer_rejects_non_uuid_uploaded_file_key():
     )
     assert not serializer.is_valid()
     assert "key" in serializer.errors
+
+    base_serializer = SecretReferenceSerializer(
+        data={
+            "manager": "harness_environment_file",
+            "key": str(uuid.uuid4()),
+            "version": "1",
+            "purpose": "target_provider",
+        }
+    )
+    assert not base_serializer.is_valid()
+    assert "manager" in base_serializer.errors
 
 
 @pytest.mark.django_db
@@ -230,6 +260,7 @@ def test_hosted_mode_still_rejects_sandbox_credential_file_ref(user, workspace):
             "/simulate/api/harness-jobs/",
             _payload_with_ref(sandbox_ref),
             format="json",
+            HTTP_IDEMPOTENCY_KEY="sandbox-file-ref-hosted",
         )
 
     assert preflight.status_code == 422, preflight.content
