@@ -414,7 +414,7 @@ def test_a_week_over_the_limit_reads_exactly_its_newest_units(
     assert grouped["sessions_total"] == 5
 
     # One by one (no grouped read for the measure): the same units, a tie
-    # taken by id on both reads.
+    # taken in the same order on both reads.
     monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
     assert _split_live(observe_project) == grouped
 
@@ -477,18 +477,29 @@ def test_a_tie_at_the_bound_still_reads_the_limit_within_it(observe_project):
     assert min(starts) == base - timedelta(hours=2)
     assert '"started_at" >=' in str(narrowed.query)
 
-    # Of the three that started at the bound, the one with the newest id,
-    # every time.
+    # Of the three that started at the bound, the one whose fact id sorts
+    # last, every time, and the unit-by-unit read takes the same ones.
     tied = scope.filter(started_at=base - timedelta(hours=2))
     expected = {
         *scope.filter(started_at__gt=base - timedelta(hours=2)).values_list(
-            "pk", flat=True
+            "fact_id", flat=True
         ),
-        tied.order_by("-pk").values_list("pk", flat=True)[0],
+        tied.order_by("-fact_id").values_list("fact_id", flat=True)[0],
     }
+    assert len(expected) == 3
     for _ in range(3):
         again, _ = split_service._newest(scope, 3)
-        assert set(again.values_list("pk", flat=True)) == expected
+        assert set(again.values_list("fact_id", flat=True)) == expected
+        by_unit, truncated = split_service._fact_topics(
+            observe_project,
+            lens="want",
+            window=None,
+            unit_ids=None,
+            topic_ids=None,
+            limit=3,
+        )
+        assert truncated
+        assert set(by_unit) == expected
 
 
 # ── An answer read past a part it could not read ────────────────────────────

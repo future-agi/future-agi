@@ -58,6 +58,12 @@ TOP_VALUES = 10
 WORSE_RELATIVE = 0.12
 SPLIT_MAX_UNITS = 200_000
 SUGGEST_MAX_UNITS = 20_000
+# How a read over its limit takes the newest assignments: by start, and those
+# that started at the same instant by their fact (one live assignment a fact
+# in a lens), so the same ones every time. The fact is in the index the
+# window is read from (topic_asg_window_cover_idx); the assignment's own id
+# is not, and ordering by it reads every one of their rows.
+NEWEST_FIRST = ("-started_at", "-fact_id")
 SUGGEST_MAX_KEYS = 40
 # A key with more stored values than this among the newest units is never
 # read for Suggested: it folds into Other.
@@ -1247,7 +1253,7 @@ def _fact_topics(
 ) -> tuple[dict, bool]:
     """{fact id: the live topic it counts under} for the newest ``limit``
     assignments of the scope, and whether older ones were left out. Those
-    that started at the same instant are taken newest id first, as
+    that started at the same instant are taken in NEWEST_FIRST's order, as
     ``_newest`` takes them."""
     from tracer.services.topics import store
 
@@ -1260,7 +1266,7 @@ def _fact_topics(
         include_other=False,
     )
     rows = list(
-        assignments.order_by("-started_at", "-pk").values_list(
+        assignments.order_by(*NEWEST_FIRST).values_list(
             "fact_id", "topic_id", "sub_topic_id"
         )[: limit + 1]
     )
@@ -1615,9 +1621,9 @@ def _newest(scope, limit: int) -> tuple[Any, bool]:
     limit-th newest start on, a bound the window index reads directly,
     so a big week reads only them and not every assignment of the table
     by id. When the next older assignment started at that same instant,
-    the limit newest are picked within the same bound by start, then by
-    id (newest id first), so a tie reads the same assignments every time,
-    as ``_fact_topics`` does.
+    the limit newest are picked within the same bound in NEWEST_FIRST's
+    order, so a tie reads the same assignments every time, as
+    ``_fact_topics`` does.
 
     The bound is read by one statement and the assignments by the next,
     so they can disagree by what is written or deleted in between: an
@@ -1638,8 +1644,8 @@ def _newest(scope, limit: int) -> tuple[Any, bool]:
     bounded = scope.filter(started_at__gte=edge[0])
     if edge[1] < edge[0]:
         return bounded, True
-    newest = bounded.order_by("-started_at", "-pk").values("pk")[:limit]
-    return bounded.filter(pk__in=newest), True
+    newest = bounded.order_by(*NEWEST_FIRST).values("fact_id")[:limit]
+    return bounded.filter(fact_id__in=newest), True
 
 
 def _grouped_live(
