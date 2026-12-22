@@ -367,6 +367,41 @@ describe("PrimaryGraph", () => {
     );
   });
 
+  it("omits SKILL filters from the graph request when includeSkillFilters is false", async () => {
+    const skillFilter = {
+      column_id: "skill.version_id",
+      filter_config: {
+        col_type: "SKILL",
+        filter_op: "equals",
+        filter_type: "text",
+        filter_value: "33333333-3333-4333-8333-333333333333",
+      },
+    };
+    const statusFilter = {
+      column_id: "status",
+      filter_config: {
+        col_type: "NORMAL",
+        filter_op: "equals",
+        filter_type: "text",
+        filter_value: "ERROR",
+      },
+    };
+    renderWithQueryClient(
+      <PrimaryGraph
+        observeIdOverride="project-override"
+        includeSkillFilters={false}
+        allowSkillSplit={false}
+        filters={[statusFilter, skillFilter]}
+        extraFilters={[skillFilter]}
+      />,
+    );
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const sentFilters = axios.post.mock.calls.at(-1)[1].filters;
+    expect(sentFilters.some((f) => f.column_id === "status")).toBe(true);
+    expect(sentFilters.some((f) => f.filter_config?.col_type === "SKILL")).toBe(false);
+    expect(screen.queryByLabelText("Split by skill version")).not.toBeInTheDocument();
+  });
+
   it("uses observeIdOverride as the graph project id", async () => {
     renderWithQueryClient(
       <PrimaryGraph observeIdOverride="project-override" />,

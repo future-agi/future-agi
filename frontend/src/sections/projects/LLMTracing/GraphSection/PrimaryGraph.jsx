@@ -49,6 +49,7 @@ import { isValid, parseISO } from "date-fns";
 import _ from "lodash";
 import SkillVersionGraph, { skillVersionSeries } from "./SkillVersionGraph";
 import { hasSkillFilter, OBSERVE_SKILL_COPY } from "../skillFilters";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import GraphSkeleton from "./GraphSkeleton";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
 import { observePresetDateFilter } from "../../timeWindowPresets";
@@ -395,6 +396,7 @@ const PrimaryGraph = ({
   // Optional: override the graph API endpoint (for sessions/users graphs)
   graphEndpoint,
   allowSkillSplit = false,
+  includeSkillFilters,
   // Optional: override the default metric (e.g. "session_count" for sessions)
   defaultMetric,
   // Optional: static metric options (instead of fetching from dashboard API)
@@ -550,6 +552,9 @@ const PrimaryGraph = ({
     return result;
   }, [metricGroups, pickerSearch]);
 
+  const skillTracesEnabled = useSkillTracesEnabled();
+  const effectiveIncludeSkillFilters =
+    includeSkillFilters ?? Boolean(allowSkillSplit || skillTracesEnabled);
   const combinedFilters = useMemo(
     () =>
       combineGraphFilters({
@@ -558,8 +563,16 @@ const PrimaryGraph = ({
         metricFilters,
         dateFilter,
         hasEvalFilter,
+        includeSkillFilters: effectiveIncludeSkillFilters,
       }),
-    [filters, extraFilters, metricFilters, dateFilter, hasEvalFilter],
+    [
+      filters,
+      extraFilters,
+      metricFilters,
+      dateFilter,
+      hasEvalFilter,
+      effectiveIncludeSkillFilters,
+    ],
   );
 
   const [splitRequested, setSplitRequested] = useState(false);
@@ -1621,6 +1634,7 @@ PrimaryGraph.propTypes = {
   barColorOverride: PropTypes.string,
   graphLabel: PropTypes.string,
   allowSkillSplit: PropTypes.bool,
+  includeSkillFilters: PropTypes.bool,
   showDateFilter: PropTypes.bool,
   observeIdOverride: PropTypes.string,
   hasActiveFilter: PropTypes.bool,

@@ -4535,6 +4535,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           {effectiveViewMode === "graph" && !isUserMode && (
             <>
               <PrimaryGraph
+                includeSkillFilters={skillTracesEnabled}
                 allowSkillSplit={
                   skillTracesEnabled &&
                   selectedTab === "trace" &&
@@ -4578,6 +4579,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               />
               {showCompare && (
                 <PrimaryGraph
+                  includeSkillFilters={skillTracesEnabled}
                   allowSkillSplit={
                     skillTracesEnabled &&
                     selectedTab === "trace" &&

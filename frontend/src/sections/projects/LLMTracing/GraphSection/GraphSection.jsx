@@ -27,7 +27,8 @@ import LeftControl from "./LeftControl";
 import Legend from "./Legend";
 import GraphSkeleton from "./GraphSkeleton";
 import { formatYAxisValue, getYAxisUnit, getLineSeriesName } from "./common";
-import { hasSkillFilter } from "../skillFilters";
+import { hasSkillFilter, isSkillFilterItem } from "../skillFilters";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 
 import SkillVersionGraph, { skillVersionSeries } from "./SkillVersionGraph";
 
@@ -119,8 +120,16 @@ const GraphSection = ({
   const [_height, setHeight] = useState(320);
   const [isDragging, setIsDragging] = useState(false);
   const [selectedGraphConfig, setSelectedGraphConfig] = useState(null);
+  const skillTracesEnabled = useSkillTracesEnabled();
+  const effectiveFilters = useMemo(
+    () =>
+      skillTracesEnabled
+        ? filters || []
+        : (filters || []).filter((filter) => !isSkillFilterItem(filter)),
+    [filters, skillTracesEnabled],
+  );
   const [splitRequested, setSplitRequested] = useState(false);
-  const splitAvailable = selectedTab === "trace" && hasSkillFilter(filters) &&
+  const splitAvailable = skillTracesEnabled && selectedTab === "trace" && hasSkillFilter(effectiveFilters) &&
     selectedGraphConfig?.type === "SYSTEM_METRIC" &&
     ["latency", "cost", "tokens", "total_tokens", "traffic", "error_rate"].includes(String(selectedGraphConfig?.id).toLowerCase());
   const splitEnabled = splitAvailable && splitRequested;
@@ -185,11 +194,11 @@ const GraphSection = ({
 
   const combinedFilters = useMemo(
     () => [
-      ...(filters || []),
+      ...effectiveFilters,
       ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-      ...buildDefaultDateEntry(filters, dateFilter),
+      ...buildDefaultDateEntry(effectiveFilters, dateFilter),
     ],
-    [filters, dateFilter, hasEvalFilter],
+    [effectiveFilters, dateFilter, hasEvalFilter],
   );
 
   const handleGraphConfigChange = (config) => {
