@@ -274,6 +274,31 @@ func TestThreeReplicasUnestimatedCalls(t *testing.T) {
 	}
 }
 
+// budgets.admission_estimate refuses a chat call it has no estimate for, and no
+// other endpoint's: such calls pass on a replica that has just started, once the
+// shared ledger has a cost, also while another replica has one in flight.
+func TestColdReplicaAdmitsUnestimatedCallsUnderAdmissionEstimate(t *testing.T) {
+	warm := sharedReplicas(t, 1, &tenant.BudgetLevelConfig{Limit: 100}, stateEstimate(Unestimated))[0]
+	settle(warm, admit(t, warm, holdRulesRC("embed")), "0.0001")
+	admit(t, warm, holdRulesRC("embed")) // stays in flight
+
+	cfg := keyBudget(&tenant.BudgetLevelConfig{Limit: 100})
+	cfg.AdmissionEstimate = true
+	cold := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, cfg))
+	cold.SetRedisBudget(warm.redisBudget)
+	cold.SetAdmissionEstimator(stateEstimate(Unestimated))
+	for range 3 {
+		rc := holdRulesRC("embed")
+		rc.EndpointType = "embedding"
+		settle(cold, admit(t, cold, rc), "0.0001")
+	}
+	chat := holdRulesRC("m")
+	chat.EndpointType = "chat"
+	if err := refuse(t, cold, chat); err.Code != "budget_unenforceable" {
+		t.Errorf("chat with no estimate: code = %s, want budget_unenforceable", err.Code)
+	}
+}
+
 // The default rule on the shared ledger: a lone call larger than the limit
 // passes on one replica, and the next one waits on another.
 func TestLoneCallAcrossReplicas(t *testing.T) {
