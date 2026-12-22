@@ -57,14 +57,6 @@ vi.mock("src/hooks/useErrorLocalization", () => ({
   useErrorLocalizationAvailable: () => false,
 }));
 
-vi.mock("src/hooks/useFeatureLocked", () => ({
-  useFeatureLocked: () => ({ locked: false }),
-}));
-
-vi.mock("src/hooks/useSimulationAccess", () => ({
-  useSimulationAccess: () => ({ canEdit: true }),
-}));
-
 vi.mock("src/sections/test-detail/states", () => ({
   useTestDetailStoreShallow: () => ({
     configureEval: mockState.configureEval,
