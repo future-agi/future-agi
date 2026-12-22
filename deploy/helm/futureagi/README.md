@@ -356,6 +356,12 @@ contract an external datastore has to meet:
   `backend pods × backend.granian.workers × backend.granian.threads` plus,
   for each worker Deployment, `pods × queues it polls × maxConcurrentActivities`,
   plus about 20 for the bootstrap job, the collector and your own tools.
+  With live Topics on (`TOPICS_LIVE`), add `backend pods ×
+  backend.granian.workers × TOPICS_READER_CONNECTIONS`: up to 32 a pod with one
+  or two Granian workers, 48 with four and 96 with eight, held only while Topics
+  pages are read. That is 32 for the small size, 192 for medium at its 6 pods
+  and 768 for large at its 16, behind the pooler. Set it lower in
+  `config.extraEnv` if PostgreSQL cannot spare them.
   Put a pooler in front before raising `maxReplicas`.
 - Backups with point-in-time recovery: see [Backup and restore](#backup-and-restore).
 
