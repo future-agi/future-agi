@@ -1699,7 +1699,7 @@ requires-dist = [
     { name = "pydub" },
     { name = "pyjwt", specifier = ">=2.13.0" },
     { name = "pyotp", specifier = ">=2.9.0" },
-    { name = "pypdf", specifier = ">=7.2.0" },
+    { name = "pypdf", specifier = ">=6.21.4" },
     { name = "pysaml2" },
     { name = "python-docx" },
     { name = "python-levenshtein" },
