@@ -1004,15 +1004,15 @@ def request_organization(request):
     ):
         return None
     # In-process DRF APIClient.force_authenticate sets raw_req._force_auth_user
-    # (never settable over HTTP); route it through _set_workspace_context so org
-    # resolution and membership checks match real HTTP authentication.
+    # (never settable over HTTP); resolve the organization via
+    # _resolve_organization without mutating workspace context so org-wide
+    # force_authenticate requests keep workspace=None.
     if getattr(raw_req, "_force_auth_user", None) is not None:
         user = getattr(request, "user", None)
         if user and getattr(user, "is_authenticated", False):
             from accounts.authentication import APIKeyAuthentication
 
-            APIKeyAuthentication()._set_workspace_context(request, user)
-            return _workspace_request_organization(request)
+            return APIKeyAuthentication()._resolve_organization(request, user)
     return None
 
 
@@ -1030,6 +1030,20 @@ def request_workspace(request):
         return None
 
     organization = request_organization(request)
+    if organization is None:
+        raw_req = getattr(request, "_request", request)
+        if (
+            getattr(request, "organization", _UNSET_ORG) is _UNSET_ORG
+            and not hasattr(request, "_authenticated_request_scope")
+            and not hasattr(raw_req, "_authenticated_request_scope")
+        ):
+            user = getattr(request, "user", None)
+            if user and getattr(user, "is_authenticated", False):
+                from accounts.authentication import APIKeyAuthentication
+
+                organization = APIKeyAuthentication()._resolve_organization(
+                    request, user
+                )
     cache_key = (
         workspace_id,
         getattr(organization, "id", None),

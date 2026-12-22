@@ -101,3 +101,45 @@ def test_bind_runner_request_scope_binds_org_without_org_api_rate_limit(monkeypa
 
     assert request_organization(req) is org
     assert raw_req._authenticated_request_scope == (org, ws)
+
+
+@pytest.mark.unit
+def test_harness_provider_force_auth_resolves_org_without_mutating_workspace(
+    monkeypatch,
+):
+    from accounts.authentication import APIKeyAuthentication
+
+    resolved_org = SimpleNamespace(id="resolved-org-id")
+    user = SimpleNamespace(is_authenticated=True, organization=resolved_org)
+    raw_req = SimpleNamespace(_force_auth_user=user)
+    req = SimpleNamespace(_request=raw_req, user=user)
+
+    def _forbid_workspace_context(*args, **kwargs):
+        raise AssertionError("request_organization must not mutate workspace context")
+
+    monkeypatch.setattr(
+        APIKeyAuthentication, "_set_workspace_context", _forbid_workspace_context
+    )
+    monkeypatch.setattr(
+        APIKeyAuthentication, "_resolve_organization", lambda self, r, u: resolved_org
+    )
+
+    assert hp_request_org(req) is resolved_org
+    assert not hasattr(req, "workspace")
+
+
+@pytest.mark.unit
+def test_harness_provider_request_workspace_refuses_explicit_none_org():
+    from rest_framework.exceptions import PermissionDenied
+
+    from simulate.services.harness_provider import request_workspace
+
+    user = SimpleNamespace(is_authenticated=True, id="user-1")
+    req = SimpleNamespace(
+        organization=None,
+        workspace=None,
+        user=user,
+        headers={"X-Workspace-Id": "00000000-0000-0000-0000-000000000001"},
+    )
+    with pytest.raises(PermissionDenied):
+        request_workspace(req)
