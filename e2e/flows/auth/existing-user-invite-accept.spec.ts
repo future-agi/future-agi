@@ -1,4 +1,5 @@
 import { test, expect, newBackendRequest } from '../../lib/backend-request';
+import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 
 const INVITE_ACCEPT_PATH = '/accounts/organization/invite/accept/';
@@ -20,7 +21,7 @@ test('AUTH-E2E-028: Existing-user invite accept endpoint fails closed for unauth
     ],
   }),
 }, async () => {
-  const api = await newBackendRequest();
+  const api = await newBackendRequest({ baseURL: E2E.apiUrl });
   try {
     const unauthGet = await api.get(`${INVITE_ACCEPT_PATH}?token=synthetic-invalid-token`);
     expect([401, 403]).toContain(unauthGet.status());

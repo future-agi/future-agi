@@ -42,6 +42,17 @@ from agent_playground.services.engine.utils.conditions import (
         ([], "is_empty", None, True),
         (0, "is_empty", None, False),
         (False, "is_not_empty", None, True),
+        (None, "is_null", None, True),
+        ("", "is_null", None, False),
+        ([], "is_null", None, False),
+        (0, "is_not_null", None, True),
+        (None, "is_not_null", None, False),
+        (None, "is_blank", None, True),
+        ("  ", "is_blank", None, True),
+        ([], "is_blank", None, False),
+        (0, "is_blank", None, False),
+        ("x", "is_not_blank", None, True),
+        ({}, "is_not_blank", None, True),
         ('{"a":1}', "==", {"a": 1}, True),
         ("abc", "matches", "^a.c$", True),
         (123, "matches", r"^\d+$", True),
@@ -135,6 +146,40 @@ def test_missing_path_is_null() -> None:
         ]
     }
     assert select_branch(config, {"A.response.missing": {"x": 1}}) == "if"
+
+
+@pytest.mark.unit
+def test_null_and_blank_operators_route_branches() -> None:
+    config = {
+        "branches": [
+            {"id": "if", "conditions": [{"left": "{{A.v}}", "operator": "is_null"}]},
+            {
+                "id": "blank",
+                "conditions": [{"left": "{{A.v}}", "operator": "is_blank"}],
+            },
+        ]
+    }
+    assert config_errors(config, strict=True) == []
+    assert select_branch(config, {"A.v": None}) == "if"
+    assert select_branch(config, {"A.v": "  "}) == "blank"
+    assert select_branch(config, {"A.v": []}) == "else"
+    assert select_branch(config, {"A.missing": 1}) == "if"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "operator", ["is_null", "is_not_null", "is_blank", "is_not_blank"]
+)
+@pytest.mark.parametrize("on", ["branch", "condition"])
+def test_null_checks_refuse_a_template(operator: str, on: str) -> None:
+    cond: dict[str, Any] = {"left": "{{A.v}}", "operator": operator}
+    branch: dict[str, Any] = {"id": "if", "conditions": [cond]}
+    (branch if on == "branch" else cond)["template_format"] = "jinja2"
+    errors = config_errors({"branches": [branch]}, strict=False)
+    assert (
+        f"branches[0].conditions[0].operator: '{operator}' needs a plain "
+        "variable reference, not a template"
+    ) in errors
 
 
 @pytest.mark.unit
