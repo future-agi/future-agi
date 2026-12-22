@@ -8,11 +8,13 @@ from uuid import uuid4
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from model_hub.models.choices import StatusType
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     CallExecution,
+    HostedHarnessJob,
     RunTest,
     Scenarios,
     SimulateEvalConfig,
@@ -127,7 +129,7 @@ def test_check_harness_usage_does_not_lock_job_during_receipt_scan(
     organization, monkeypatch
 ):
     job, _ = create_hosted_job(organization, _payload(), idempotency_key=str(uuid4()))
-    attempt = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
 
     monkeypatch.setattr(
         harness_usage,
@@ -150,7 +152,7 @@ def test_check_harness_usage_does_not_lock_job_during_receipt_scan(
     monkeypatch.setattr(harness_usage, "pending_eval_hold_usd", _scan_hold)
 
     with CaptureQueriesContext(connection) as allowed_queries:
-        decision = harness_usage.check_harness_usage(attempt, "text_call")
+        decision = harness_usage.check_harness_usage(capability.attempt, "text_call")
 
     assert decision["allowed"] is True
     assert not any("FOR UPDATE" in q["sql"].upper() for q in allowed_queries)
@@ -161,14 +163,12 @@ def test_check_harness_usage_does_not_lock_job_during_receipt_scan(
 
         def _scan_over_cap(_job):
             seen_for_update_during_scan.extend(
-                q["sql"]
-                for q in blocked_queries
-                if "FOR UPDATE" in q["sql"].upper()
+                q["sql"] for q in blocked_queries if "FOR UPDATE" in q["sql"].upper()
             )
             return Decimal("0.2000"), None
 
         monkeypatch.setattr(harness_usage, "provisional_sim_usd", _scan_over_cap)
-        blocked = harness_usage.check_harness_usage(attempt, "text_call")
+        blocked = harness_usage.check_harness_usage(capability.attempt, "text_call")
 
     assert blocked["allowed"] is False
     assert blocked["error_code"] == "RUN_CREDIT_LIMIT"
@@ -176,6 +176,59 @@ def test_check_harness_usage_does_not_lock_job_during_receipt_scan(
     job.refresh_from_db()
     assert job.payload["metadata"]["usage_limit"]["error_code"] == "RUN_CREDIT_LIMIT"
     assert job.limit_reached_at is not None
+
+
+def test_check_harness_usage_does_not_clobber_newer_limit_on_clear(
+    organization, monkeypatch
+):
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key=str(uuid4()))
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    stale_stamp = timezone.now()
+    job.limit_reached_at = stale_stamp
+    job.payload = {
+        **job.payload,
+        "metadata": {
+            **(job.payload.get("metadata") or {}),
+            "usage_limit": {"allowed": False, "error_code": "RUN_CREDIT_LIMIT"},
+        },
+    }
+    job.save(update_fields=["payload", "limit_reached_at", "updated_at"])
+
+    monkeypatch.setattr(
+        harness_usage,
+        "check_harness_action",
+        lambda _org, _action: {"allowed": True},
+    )
+    monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
+    monkeypatch.setattr(harness_usage, "job_dollar_cap", lambda _job: Decimal("10"))
+    monkeypatch.setattr(harness_usage, "credits_of", lambda usd: float(usd * 100))
+    monkeypatch.setattr(
+        harness_usage, "pending_eval_hold_usd", lambda _job: Decimal("0.0000")
+    )
+
+    newer_limit = {"allowed": False, "error_code": "BUDGET_PAUSED"}
+
+    def _scan_with_concurrent_write(_job):
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            payload={
+                **job.payload,
+                "metadata": {
+                    **(job.payload.get("metadata") or {}),
+                    "usage_limit": newer_limit,
+                },
+            }
+        )
+        return Decimal("0.0100"), None
+
+    monkeypatch.setattr(
+        harness_usage, "provisional_sim_usd", _scan_with_concurrent_write
+    )
+
+    result = harness_usage.check_harness_usage(capability.attempt, "text_call")
+    assert result["allowed"] is True
+    job.refresh_from_db()
+    assert job.payload["metadata"]["usage_limit"] == newer_limit
+    assert job.limit_reached_at == stale_stamp
 
 
 def test_check_native_run_usage_does_not_lock_execution_during_receipt_scan(
@@ -226,9 +279,7 @@ def test_check_native_run_usage_does_not_lock_execution_during_receipt_scan(
 
         def _scan_over_cap(_exec_id):
             seen_for_update_during_scan.extend(
-                q["sql"]
-                for q in blocked_queries
-                if "FOR UPDATE" in q["sql"].upper()
+                q["sql"] for q in blocked_queries if "FOR UPDATE" in q["sql"].upper()
             )
             return Decimal("0.2000"), None
 

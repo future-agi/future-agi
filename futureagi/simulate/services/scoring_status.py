@@ -1137,9 +1137,7 @@ def scoring_counts(
     return counts
 
 
-def update_eval_config_status_if_changed(
-    eval_config: Any, target_status: str
-) -> bool:
+def update_eval_config_status_if_changed(eval_config: Any, target_status: str) -> bool:
     """Persist ``target_status`` on ``eval_config`` only when its status changes.
 
     Uses a conditional ``WHERE status != target_status`` UPDATE for persisted

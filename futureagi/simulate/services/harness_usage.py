@@ -806,11 +806,7 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
     job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
     max_credits = job_dollar_cap(job)
     limit_hit = False
-    if (
-        decision["allowed"]
-        and max_credits is not None
-        and is_cloud_billing_active()
-    ):
+    if decision["allowed"] and max_credits is not None and is_cloud_billing_active():
         try:
             # Savepoint isolates any DatabaseError when called inside an outer
             # transaction so the fail-closed 402 refusal can still be persisted.
@@ -836,17 +832,18 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
                 decision = {
                     "allowed": False,
                     "error_code": "RUN_CREDIT_LIMIT",
-                    "reason": (
-                        f"This run reached its limit of {max_credits} credits."
-                    ),
+                    "reason": f"This run reached its limit of {max_credits} credits.",
                     "current_usage": spent_credits,
                     "limit": float(max_credits),
                 }
     initial_metadata = job.payload.get("metadata") or {}
+    initial_usage_limit = initial_metadata.get("usage_limit")
+    initial_limit_reached_at = job.limit_reached_at
+    initial_eval_cost_usd = job.fix_eval_cost_usd or Decimal(0)
     needs_write = (
         not decision["allowed"]
         or "usage_limit" in initial_metadata
-        or job.limit_reached_at is not None
+        or initial_limit_reached_at is not None
     )
     if not needs_write:
         return decision
@@ -864,13 +861,21 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
                 job.limit_reached_at = timezone.now()
                 update_fields.append("limit_reached_at")
         else:
-            if "usage_limit" in metadata:
-                metadata.pop("usage_limit")
-                job.payload = {**job.payload, "metadata": metadata}
-                update_fields.append("payload")
-            if job.limit_reached_at is not None:
-                job.limit_reached_at = None
-                update_fields.append("limit_reached_at")
+            # Avoid clearing a newer limit written concurrently between the
+            # unlocked read and FOR UPDATE.
+            locked_eval_cost_usd = job.fix_eval_cost_usd or Decimal(0)
+            if (
+                job.limit_reached_at == initial_limit_reached_at
+                and metadata.get("usage_limit") == initial_usage_limit
+                and locked_eval_cost_usd <= initial_eval_cost_usd
+            ):
+                if "usage_limit" in metadata:
+                    metadata.pop("usage_limit")
+                    job.payload = {**job.payload, "metadata": metadata}
+                    update_fields.append("payload")
+                if job.limit_reached_at is not None:
+                    job.limit_reached_at = None
+                    update_fields.append("limit_reached_at")
         if update_fields:
             update_fields.append("updated_at")
             job.save(update_fields=update_fields)
@@ -1047,9 +1052,7 @@ def check_native_run_usage(
     # Read the execution and scan call receipts without holding FOR UPDATE on
     # TestExecution so concurrent eval cost accruals never stall behind receipt
     # scans. Acquire FOR UPDATE only when run_budget metadata needs to change.
-    execution = TestExecution.no_workspace_objects.filter(
-        id=test_execution_id
-    ).first()
+    execution = TestExecution.no_workspace_objects.filter(id=test_execution_id).first()
     if execution is None:
         return {"allowed": True}
     metadata = dict(execution.execution_metadata or {})
@@ -1057,14 +1060,15 @@ def check_native_run_usage(
     max_credits = budget.get("max_credits")
     if max_credits is None:
         return {"allowed": True}
+    initial_usage_limit = budget.get("usage_limit")
+    initial_limit_reached_at = budget.get("limit_reached_at")
+    initial_eval_cost_usd = Decimal(str(budget.get("eval_cost_usd") or "0"))
     limit_hit = False
     decision: dict[str, Any] = {"allowed": True}
     try:
         with transaction.atomic():
             sim_usd, _ = native_sim_usd(execution.id)
-            eval_usd = Decimal(str(budget.get("eval_cost_usd") or "0")).quantize(
-                Decimal("0.0001")
-            )
+            eval_usd = initial_eval_cost_usd.quantize(Decimal("0.0001"))
             spent_credits = credits_of(sim_usd + eval_usd)
             hold_usd = native_pending_eval_hold_usd(execution)
             projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
@@ -1091,7 +1095,7 @@ def check_native_run_usage(
     needs_write = (
         not decision["allowed"]
         or "usage_limit" in budget
-        or bool(budget.get("limit_reached_at"))
+        or bool(initial_limit_reached_at)
     )
     if needs_write:
         with transaction.atomic():
@@ -1102,24 +1106,31 @@ def check_native_run_usage(
             )
             if locked is not None:
                 locked_metadata = dict(locked.execution_metadata or {})
-                locked_budget = dict(
-                    locked_metadata.get(NATIVE_RUN_BUDGET_KEY) or {}
-                )
+                locked_budget = dict(locked_metadata.get(NATIVE_RUN_BUDGET_KEY) or {})
                 changed = False
                 if not decision["allowed"]:
                     locked_budget["usage_limit"] = decision
                     if limit_hit and not locked_budget.get("limit_reached_at"):
-                        locked_budget["limit_reached_at"] = (
-                            timezone.now().isoformat()
-                        )
+                        locked_budget["limit_reached_at"] = timezone.now().isoformat()
                     changed = True
                 else:
-                    if "usage_limit" in locked_budget:
-                        locked_budget.pop("usage_limit", None)
-                        changed = True
-                    if locked_budget.get("limit_reached_at"):
-                        locked_budget["limit_reached_at"] = None
-                        changed = True
+                    # Avoid clearing a newer limit written concurrently between
+                    # the unlocked read and FOR UPDATE.
+                    locked_eval_cost_usd = Decimal(
+                        str(locked_budget.get("eval_cost_usd") or "0")
+                    )
+                    if (
+                        locked_budget.get("limit_reached_at")
+                        == initial_limit_reached_at
+                        and locked_budget.get("usage_limit") == initial_usage_limit
+                        and locked_eval_cost_usd <= initial_eval_cost_usd
+                    ):
+                        if "usage_limit" in locked_budget:
+                            locked_budget.pop("usage_limit", None)
+                            changed = True
+                        if locked_budget.get("limit_reached_at"):
+                            locked_budget["limit_reached_at"] = None
+                            changed = True
                 if changed:
                     locked_metadata[NATIVE_RUN_BUDGET_KEY] = locked_budget
                     locked.execution_metadata = locked_metadata

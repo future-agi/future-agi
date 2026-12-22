@@ -6996,9 +6996,7 @@ class TestExecutor:
             if not stored_err and expected_reset is not None:
                 return
 
-            update_eval_config_status_if_changed(
-                eval_config, StatusType.FAILED.value
-            )
+            update_eval_config_status_if_changed(eval_config, StatusType.FAILED.value)
 
             raise
 
