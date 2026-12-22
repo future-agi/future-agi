@@ -1303,7 +1303,11 @@ class EvaluationRunner:
                 all_examples.example_count += len(examples or [])
 
         except Exception as e:
-            logger.warning(f"Error processing dataset {str(e)}")
+            logger.warning(
+                "eval_runner_feedback_dataset_error",
+                error_type=type(e).__name__,
+                error=str(e),
+            )
 
         finally:
             if embedding_manager is not None:
