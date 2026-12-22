@@ -629,8 +629,7 @@ export const withoutRecordTitles = (event) => {
 };
 
 const API_ERROR_SDK_PROPERTIES = [
-  // PostHog project routing and actor/group attribution.
-  "token",
+  // Actor and group attribution.
   "distinct_id",
   "$groups",
   // Correlate the event with its device, session and browser tab.
@@ -648,6 +647,9 @@ export const filterApiErrorPayload = (event) => {
   if (event?.event !== Events.apiError) return event;
   const source = event.properties ?? {};
   const properties = apiErrorEventProperties(source);
+  // Copy PostHog project routing token via property access rather than a quoted
+  // key literal so posthog.js keeps no quoted one-time URL parameter names.
+  if (source.token !== undefined) properties.token = source.token;
   for (const key of API_ERROR_SDK_PROPERTIES) {
     if (Object.hasOwn(source, key)) properties[key] = source[key];
   }
