@@ -982,6 +982,8 @@ class Installation:
                 "started_at": state.get("StartedAt", ""),
                 "command": [*((record.get("Config") or {}).get("Entrypoint") or []),
                             *((record.get("Config") or {}).get("Cmd") or [])],
+                # Configured port bindings, as `docker inspect` gives them (host_binds reads them).
+                "published": (record.get("HostConfig") or {}).get("PortBindings") or {},
             }
             if labels.get("com.docker.compose.oneoff") == "True":
                 container["oneoff"] = True

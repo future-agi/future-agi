@@ -58,7 +58,6 @@ const OFFERED_INTEGRATIONS = [
   { id: "langfuse", name: "Langfuse", installFlow: false },
   { id: "datadog", name: "Datadog", installFlow: false },
   { id: "posthog", name: "PostHog", installFlow: false },
-  { id: "pagerduty", name: "PagerDuty", installFlow: false },
   { id: "mixpanel", name: "Mixpanel", installFlow: false },
   { id: "cloud_storage", name: "Cloud Storage", installFlow: false },
   { id: "message_queue", name: "Message Queue", installFlow: false },
@@ -90,18 +89,21 @@ describe("Native observability and alerting integrations availability", () => {
     });
   });
 
-  it("offers every native destination, including PagerDuty, queues, Azure Blob and GCS, and gates Linear on ERROR_FEED", () => {
+  it("offers queues and GCS, keeps PagerDuty and Azure Blob unlisted, and gates Linear on ERROR_FEED", () => {
     const githubEntries = PLATFORMS.filter((p) => p.id === "github");
     expect(githubEntries).toHaveLength(1);
 
-    expect(UNLISTED_DESTINATIONS).toEqual([]);
+    expect(UNLISTED_DESTINATIONS).toEqual([
+      "pagerduty",
+      "cloud_storage/azure_blob",
+    ]);
     expect(isDestinationListed("langfuse")).toBe(true);
-    expect(isDestinationListed("pagerduty")).toBe(true);
+    expect(isDestinationListed("pagerduty")).toBe(false);
     expect(isDestinationListed("message_queue")).toBe(true);
     expect(isDestinationListed("message_queue", "sqs")).toBe(true);
     expect(isDestinationListed("message_queue", "pubsub")).toBe(true);
     expect(isDestinationListed("cloud_storage", "s3")).toBe(true);
-    expect(isDestinationListed("cloud_storage", "azure_blob")).toBe(true);
+    expect(isDestinationListed("cloud_storage", "azure_blob")).toBe(false);
     expect(isDestinationListed("cloud_storage", "gcs")).toBe(true);
 
     const withErrorFeed = offeredPlatforms(() => true).map((p) => p.id);
@@ -111,9 +113,11 @@ describe("Native observability and alerting integrations availability", () => {
     expect(withoutErrorFeed).not.toContain("linear");
     expect(withoutErrorFeed).toContain("langfuse");
     expect(withoutErrorFeed).toContain("datadog");
+    expect(withErrorFeed).not.toContain("pagerduty");
+    expect(withoutErrorFeed).not.toContain("pagerduty");
   });
 
-  it("renders Langfuse and every offered platform clickable in StepPlatformSelect without Coming Soon", () => {
+  it("renders Langfuse and every offered platform clickable in StepPlatformSelect without Coming Soon and hides PagerDuty", () => {
     const onUpdate = vi.fn();
     const onNext = vi.fn();
     const onSelectInstall = vi.fn();
@@ -129,7 +133,7 @@ describe("Native observability and alerting integrations availability", () => {
     );
 
     expect(screen.getByText("Langfuse")).toBeInTheDocument();
-    expect(screen.getByText("PagerDuty")).toBeInTheDocument();
+    expect(screen.queryByText("PagerDuty")).toBeNull();
     expect(screen.getByText("Message Queue")).toBeInTheDocument();
     expect(screen.queryByText("Coming Soon")).toBeNull();
 
@@ -272,7 +276,7 @@ describe("Native observability and alerting integrations availability", () => {
     expect(axios.get).not.toHaveBeenCalled();
   });
 
-  it("offers every storage and queue choice in the credentials step", () => {
+  it("offers S3, GCS, SQS and Pub/Sub but not Azure Blob in the credentials step", () => {
     const stepProps = {
       data: { platform: "" },
       onUpdate: vi.fn(),
@@ -284,7 +288,7 @@ describe("Native observability and alerting integrations availability", () => {
       <CloudStorageCredentials {...stepProps} />,
     );
     expect(screen.getByText("Amazon S3")).toBeInTheDocument();
-    expect(screen.getByText("Azure Blob")).toBeInTheDocument();
+    expect(screen.queryByText("Azure Blob")).toBeNull();
     expect(screen.getByText("Google Cloud Storage")).toBeInTheDocument();
     storage.unmount();
 
