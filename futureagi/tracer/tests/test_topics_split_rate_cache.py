@@ -19,11 +19,10 @@ from rest_framework import status
 
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.topics import TopicSessionFact, TopicStatus
-from tracer.services.topics import analytics
+from tracer.services.topics import analytics, store
 from tracer.services.topics import measures as topic_measures
 from tracer.services.topics import scope as topic_scope
 from tracer.services.topics import split as split_service
-from tracer.services.topics import store
 from tracer.tests import _topics
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -543,6 +542,28 @@ def test_a_read_holding_a_degraded_read_is_degraded_too(observe_project, kept_fo
     analytics.mark_degraded("part")
     _shared(observe_project, {"clean": 1}, lambda: 3)
     assert kept_for[-1] == analytics.OVERVIEW_CACHE_S
+
+
+def test_a_read_that_finds_a_degraded_copy_is_degraded_too(observe_project, kept_for):
+    computed = []
+
+    def inner():
+        computed.append(1)
+        analytics.mark_degraded("part", "part")
+        return 1
+
+    # Kept by a read of its own first, then found by the read that holds it.
+    assert _shared(observe_project, {"inner": 1}, inner) == 1
+    assert (
+        _shared(
+            observe_project,
+            {"outer": 1},
+            lambda: _shared(observe_project, {"inner": 1}, inner) + 1,
+        )
+        == 2
+    )
+    assert computed == [1]
+    assert kept_for == [analytics.DEGRADED_CACHE_S, analytics.DEGRADED_CACHE_S]
 
 
 def test_a_degraded_split_is_read_again_once_its_copy_lapses(

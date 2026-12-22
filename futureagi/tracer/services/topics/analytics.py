@@ -24,7 +24,7 @@ import uuid
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from typing import TypeVar, cast
+from typing import Any, TypeVar, cast
 
 import structlog
 from django.core.cache import cache
@@ -228,8 +228,8 @@ def shared_read(
     raw = json.dumps({"payload": payload, "stamp": stamp}, sort_keys=True, default=str)
     digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
     key = f"{SHARED_CACHE_PREFIX}:{kind}:{_pid_of(project)}:{lens}:{digest}"
-    found = _cache_call("get", key)
-    if isinstance(found, dict) and "value" in found:
+    found = _kept_copy(key)
+    if found is not None:
         return cast(_T, found["value"])
     lock = f"{key}:running"
     # False: another read holds it. None (the cache is down): nobody can be
@@ -239,8 +239,8 @@ def shared_read(
         deadline = time.monotonic() + SHARED_WAIT_S
         while time.monotonic() < deadline:
             time.sleep(SHARED_POLL_S)
-            found = _cache_call("get", key)
-            if isinstance(found, dict) and "value" in found:
+            found = _kept_copy(key)
+            if found is not None:
                 return cast(_T, found["value"])
             if _cache_call("get", lock) is None:
                 break
@@ -248,8 +248,11 @@ def shared_read(
     token = _degraded_marks.set(marks)
     try:
         value = compute()
+        kept: dict[str, Any] = {"value": value}
+        if marks:
+            kept["degraded"] = sorted(set(marks))
         ttl = DEGRADED_CACHE_S if marks else OVERVIEW_CACHE_S
-        _cache_call("set", key, {"value": value}, ttl)
+        _cache_call("set", key, kept, ttl)
     finally:
         _degraded_marks.reset(token)
         if owner:
@@ -274,6 +277,18 @@ def mark_degraded(*reasons: str) -> None:
     marks = _degraded_marks.get()
     if marks is not None:
         marks.extend(reasons or ("degraded",))
+
+
+def _kept_copy(key: str) -> dict | None:
+    """The copy ``shared_read`` kept under ``key``, or None. A copy built
+    without a part that could not be read marks the read that finds it too,
+    so that one is kept only DEGRADED_CACHE_S as well."""
+    found = _cache_call("get", key)
+    if not isinstance(found, dict) or "value" not in found:
+        return None
+    if found.get("degraded"):
+        mark_degraded(*found["degraded"])
+    return found
 
 
 def _pid_of(project) -> str:
