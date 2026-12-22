@@ -416,3 +416,30 @@ def test_standalone_restore_needs_no_seen_reset():
     assert {"command", "assert_no_running_consumers"} <= calls("quiesce_attempt")
     assert "'stop'" in ast.get_source_segment(restore, methods["quiesce_attempt"])
     assert "assert_no_running_consumers" in calls("restore_volumes")
+
+
+def test_trajectory_seen_reset_prints_target_without_credentials(reset_redis_url):
+    url, _client = reset_redis_url
+    output = _run_reset(url)
+    assert "redis=" in output
+    assert "db=14" in output
+
+
+def test_trajectory_seen_reset_dry_run_leaves_redis_untouched(reset_redis_url):
+    url, client = reset_redis_url
+    client.set(EPOCH_KEY, "old-epoch")
+    client.sadd("traj:seen:v2:11111111-1111-1111-1111-111111111111:e1:s:1", "h")
+    client.sadd("traj:seen:v2:11111111-1111-1111-1111-111111111111:e1:s:2", "h")
+
+    out = io.StringIO()
+    with override_settings(REDIS_URL=url, FI_TRAJECTORY_SEEN_REDIS_DB=14):
+        call_command("trajectory_seen_reset", "--dry-run", stdout=out)
+
+    text = out.getvalue()
+    assert "Dry run" in text
+    assert "redis=" in text and "db=14" in text
+    assert "remove 2 seen-set keys" in text
+    assert client.get(EPOCH_KEY) == "old-epoch"
+    assert client.exists("traj:seen:v2:11111111-1111-1111-1111-111111111111:e1:s:1")
+    assert client.exists("traj:seen:v2:11111111-1111-1111-1111-111111111111:e1:s:2")
+    assert not client.exists(BUDGET_LEDGER_KEY, BUDGET_WITNESS_KEY)

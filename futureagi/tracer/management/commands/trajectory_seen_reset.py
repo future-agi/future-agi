@@ -33,6 +33,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from tracer.services.trajectory_seen_contract import (
     check_seen_store_location,
+    count_seen_keys,
     open_seen_redis,
     open_separate_seen_redis,
     redis_target,
@@ -104,6 +105,15 @@ def _refusal(problem: str, basis: str) -> str:
 class Command(BaseCommand):
     help = "Start a new trajectory seen-store epoch and clear all seen sets."
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--dry-run",
+            action="store_true",
+            help=(
+                "Print target and matching seen-set key count without modifying Redis."
+            ),
+        )
+
     def handle(self, *args, **options):
         shared = open_seen_redis()
         store = None
@@ -126,15 +136,22 @@ class Command(BaseCommand):
                     f"seen store not reset on {target}: {problem}: "
                     f"{_refusal(problem, basis)}"
                 )
+            status = {
+                "fresh": "verified: the running collectors name it",
+                "last": "verified: the last store a collector named",
+            }.get(basis, "unverified: no collector named a store")
+            if options.get("dry_run"):
+                matched = count_seen_keys(client)
+                self.stdout.write(
+                    f"Dry run on {target} ({status}): would set new seen-store "
+                    f"epoch and remove {matched} seen-set keys."
+                )
+                return
             _epoch, removed = reset_seen_store(client)
         finally:
             shared.close()
             if store is not None:
                 store.close()
-        status = {
-            "fresh": "verified: the running collectors name it",
-            "last": "verified: the last store a collector named",
-        }.get(basis, "unverified: no collector named a store")
         self.stdout.write(
             f"New seen-store epoch set on {target} ({status}); "
             f"removed {removed} seen-set keys."

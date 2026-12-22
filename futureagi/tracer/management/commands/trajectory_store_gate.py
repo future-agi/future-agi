@@ -156,6 +156,7 @@ class Command(BaseCommand):
             printed["seen_redis_target"] = seen_target
         self.stdout.write(json.dumps(printed, sort_keys=True, default=str))
         if report.status == "refused":
+            verb = "closed" if options["close"] else "opened"
             raise CommandError(
-                "trajectory gate not opened: " + ", ".join(report.refusals)
+                f"trajectory gate not {verb}: " + ", ".join(report.refusals)
             )
