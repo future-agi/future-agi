@@ -126,9 +126,8 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     # Infrastructure reads happen before the terminalizing evaluator boundary:
     # a transient PG failure loading task ownership must be retried by Temporal,
     # not recorded as a permanent eval-entry error on its first attempt.
-    task_project = (
-        EvalTask.objects.select_related("project").get(id=fresh.eval_task_id).project
-    )
+    task = EvalTask.objects.select_related("project").get(id=fresh.eval_task_id)
+    task_project = task.project
     config_hash = resolved_config_hash(config)
 
     # Billing's pre-check, before anything is billed. It reads Redis and the
