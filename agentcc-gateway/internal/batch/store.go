@@ -138,4 +138,7 @@ type ReplicatedStore interface {
 	// Finish marks the batch terminal ("completed" unless it was cancelled),
 	// deletes its requests, releases the lease and keeps the rest for retention.
 	Finish(ctx context.Context, l Lease, at time.Time, retention time.Duration) error
+	// List returns metadata rows for accepted batches in the store: for owner
+	// when non-empty, or across every owner when owner is "".
+	List(ctx context.Context, owner string) ([]ListRow, error)
 }

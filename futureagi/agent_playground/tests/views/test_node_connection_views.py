@@ -7,9 +7,12 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from agent_playground.models.choices import NodeType
+from agent_playground.models.choices import NodeType, PortDirection
+from agent_playground.models.edge import Edge
 from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
+from agent_playground.models.port import Port
+from agent_playground.services.node_crud import _auto_create_edges_for_node
 
 # ── helpers ────────────────────────────────────────────────────────────
 
@@ -50,6 +53,44 @@ class TestCreateNodeConnectionAPI:
         assert response.status_code == status.HTTP_201_CREATED
         assert response.data["status"] is True
         assert response.data["result"]["id"] == fe_id
+
+    def test_create_nc_links_inputs_saved_before_it(
+        self, authenticated_client, graph, graph_version, node, dynamic_node
+    ):
+        source_out = Port.no_workspace_objects.create(
+            node=node,
+            key="output1",
+            display_name="output1",
+            direction=PortDirection.OUTPUT,
+            data_schema={"type": "string"},
+        )
+        Node.no_workspace_objects.filter(id=node.id).update(name="Src")
+        target_in = Port.no_workspace_objects.create(
+            node=dynamic_node,
+            key="custom",
+            display_name="Src.output1",
+            direction=PortDirection.INPUT,
+            data_schema={"type": "string"},
+        )
+        payload = {
+            "id": str(uuid.uuid4()),
+            "source_node_id": str(node.id),
+            "target_node_id": str(dynamic_node.id),
+        }
+
+        response = authenticated_client.post(
+            _nc_create_url(graph, graph_version), payload, format="json"
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        edges = Edge.no_workspace_objects.filter(target_port=target_in)
+        assert [(e.source_port_id, e.graph_version_id) for e in edges] == [
+            (source_out.id, graph_version.id)
+        ]
+
+        # A second connection run on the same pair creates no duplicate edge.
+        _auto_create_edges_for_node(dynamic_node)
+        assert Edge.no_workspace_objects.filter(target_port=target_in).count() == 1
 
     def test_create_nc_self_connection(
         self, authenticated_client, graph, graph_version, node
