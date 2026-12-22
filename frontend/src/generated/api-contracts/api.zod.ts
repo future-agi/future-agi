@@ -32347,7 +32347,7 @@ export const ModelHubDatasetsExtractEntitiesCreateParams = zod.object({
   dataset_id: zod.string(),
 });
 
-export const modelHubDatasetsExtractEntitiesCreateBodyLanguageModelIdDefault = `gpt-4`;
+export const modelHubDatasetsExtractEntitiesCreateBodyLanguageModelIdDefault = `gpt-4o`;
 
 export const modelHubDatasetsExtractEntitiesCreateBodyConcurrencyDefault = 5;
 
@@ -40441,6 +40441,7 @@ export const modelHubEvalTemplatesListCreateBodyPageSizeMax = 100;
 
 export const modelHubEvalTemplatesListCreateBodyOwnerFilterDefault = `all`;
 
+export const modelHubEvalTemplatesListCreateBodyFilterCombinatorDefault = `and`;
 export const modelHubEvalTemplatesListCreateBodySortByDefault = `updated_at`;
 export const modelHubEvalTemplatesListCreateBodySortOrderDefault = `desc`;
 
@@ -40484,6 +40485,9 @@ export const ModelHubEvalTemplatesListCreateBody = zod.object({
       names_not: zod.array(zod.string().min(1)).optional(),
     })
     .optional(),
+  filter_combinator: zod
+    .enum(["and", "or"])
+    .default(modelHubEvalTemplatesListCreateBodyFilterCombinatorDefault),
   sort_by: zod
     .enum(["name", "updated_at", "created_at"])
     .default(modelHubEvalTemplatesListCreateBodySortByDefault),

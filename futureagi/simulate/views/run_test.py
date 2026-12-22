@@ -5860,6 +5860,21 @@ class AddEvalConfigView(APIView):
             except KnowledgeBaseUnavailable as exc:
                 return self.gm.bad_request(str(exc))
 
+            artifact_level = harness_artifact_level(run_test.id)
+            try:
+                for eval_config_data in evaluations_config:
+                    eval_name = (
+                        eval_config_data.get("name")
+                        or f"Eval-{eval_config_data.get('template_id')}"
+                    )
+                    require_recording_if_mapped(
+                        eval_name,
+                        eval_config_data.get("mapping", {}),
+                        artifact_level,
+                    )
+            except EvalSelectionRefused as refused:
+                return self.gm.bad_request(str(refused))
+
             # Get existing eval config names for this run test
             existing_eval_configs = SimulateEvalConfig.objects.filter(
                 run_test=run_test, deleted=False

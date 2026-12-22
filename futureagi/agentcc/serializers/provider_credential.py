@@ -191,6 +191,10 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         # Checked as sent: the field trims each value, and an older mask can
         # end in a space or line break that the trimmed value has lost.
+        if format_reason := cohere_compatibility_format_error(
+            attrs.get("api_format"), attrs.get("base_url")
+        ):
+            raise serializers.ValidationError({"api_format": format_reason})
         reason = new_credentials_error(
             sent_credentials(self.initial_data, attrs),
             attrs["provider_name"],
@@ -808,6 +812,36 @@ _FIXED_PREFIX_LISTING_PROVIDERS = frozenset(
 )
 
 
+COHERE_COMPATIBILITY_FORMAT_ERROR = (
+    "Cohere's /compatibility/v1 endpoint uses the OpenAI-compatible API; "
+    "set api_format to 'openai' or use Cohere's native base URL."
+)
+
+
+def _is_cohere_compatibility_url(base_url):
+    """Whether ``base_url`` targets Cohere's OpenAI-compatible endpoint.
+
+    Host-agnostic matching is intentional so proxies fronting Cohere's
+    ``/compatibility/v1`` path are validated the same way.
+    """
+    if not base_url:
+        return False
+    try:
+        path = (urlsplit(str(base_url).strip()).path or "").rstrip("/").lower()
+    except ValueError:
+        return False
+    return path == "/compatibility/v1" or path.endswith("/compatibility/v1")
+
+
+def cohere_compatibility_format_error(api_format, base_url):
+    """Refuse pairing native ``cohere`` format with ``/compatibility/v1``."""
+    if _normalized_api_format(api_format) == "cohere" and _is_cohere_compatibility_url(
+        base_url
+    ):
+        return COHERE_COMPATIBILITY_FORMAT_ERROR
+    return None
+
+
 def _gateway_api_format(instance):
     """The API format the gateway uses for ``instance`` (override.go).
 
@@ -1108,6 +1142,19 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
+        if "api_format" in attrs or "base_url" in attrs:
+            effective_format = attrs.get(
+                "api_format",
+                self.instance.api_format if self.instance is not None else "",
+            )
+            effective_base_url = attrs.get(
+                "base_url",
+                self.instance.base_url if self.instance is not None else "",
+            )
+            if format_reason := cohere_compatibility_format_error(
+                effective_format, effective_base_url
+            ):
+                raise serializers.ValidationError({"api_format": format_reason})
         # A masked value a read returned (this one or an older one) is not
         # saved as a key, whatever else the dict carries. Bedrock and Vertex
         # keys count as a new key, as they do in update-provider. The check is

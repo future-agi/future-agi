@@ -796,16 +796,38 @@ def _connected_build_source(runtime: Any, payload: dict[str, Any]) -> dict[str, 
     return source
 
 
+def _legacy_reused_version_refusal(runtime: Any) -> Any:
+    """Refusal when a reused agent version keeps its keys for its own builds."""
+    from simulate.services.harness_agent_versions import (
+        LEGACY_VERSION_REFUSAL,
+        names_without_values,
+    )
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    if runtime is None or not hasattr(runtime, "preflight_status"):
+        return None
+    names = names_without_values(runtime)
+    if not names:
+        return None
+    return HostedHarnessError(
+        "credential_missing",
+        LEGACY_VERSION_REFUSAL,
+        status_code=422,
+        details={"names": names},
+    )
+
+
 def _with_reused_agent_names(runtime: Any, payload: dict[str, Any]) -> dict[str, Any]:
     """A preflight of a creation that builds an agent connected already reads the
     names that agent's version holds as given: its keys are the ones built with."""
     from simulate.services.harness_agent_versions import (
         agent_version_secret_ref,
         apply_agent_version,
+        own_credential_set,
         version_credential_names,
     )
 
-    if runtime is None:
+    if runtime is None or not own_credential_set(runtime):
         return payload
     agent = payload["agent"]
     # A LiveKit version stored under its provider is applied too, as the creation
@@ -5685,6 +5707,10 @@ class HostedHarnessProvider:
                     # Never build on a version still being read or checked; the
                     # binder refuses it again.
                     _require_ready(connected_runtime)
+                    if legacy_refusal := _legacy_reused_version_refusal(
+                        connected_runtime
+                    ):
+                        raise legacy_refusal
             if connected_runtime is not None:
                 payload["source"] = _connected_build_source(connected_runtime, payload)
                 metadata = payload.get("metadata") or {}
@@ -6370,6 +6396,7 @@ class HostedHarnessProvider:
         # The version the creation builds, a LiveKit one stored under its provider
         # included.
         built_runtime = named if named is not None else connected_runtime
+        legacy_refusal = _legacy_reused_version_refusal(built_runtime)
         if built_runtime is not None and configured_runtime(built_runtime):
             # As the creation refuses it: a LiveKit or phone version whose check
             # has not passed is never built, so the checks say so. Asked of the
@@ -6458,6 +6485,21 @@ class HostedHarnessProvider:
                     unstored.message,
                     fix=_unbuilt_version_fix(unstored),
                     reason_code=unstored.code,
+                )
+            )
+        if legacy_refusal is not None:
+            checks.append(
+                _check(
+                    "version",
+                    "Agent version credentials",
+                    "failed",
+                    legacy_refusal.message,
+                    fix=(
+                        "Build from a newer version of this agent, or change the "
+                        "credentials in an environment that uses this version to "
+                        "save one"
+                    ),
+                    reason_code=legacy_refusal.code,
                 )
             )
         connected_agent_id = (
@@ -9150,6 +9192,42 @@ class SandboxHarnessProvider:
         resolved_sha = branch_head_of(organization_id, workspace_id, source)
         return {**data, "source": {**source, "commit_sha": resolved_sha}}
 
+    def _materialize_secret_refs(
+        self,
+        secret_refs: dict[str, dict[str, Any]],
+        *,
+        organization,
+        workspace=None,
+    ) -> dict[str, dict[str, Any]]:
+        from django.core.exceptions import ValidationError
+
+        from simulate.models import HarnessCredentialFile
+        from simulate.services.harness_credentials import (
+            PLATFORM_FILE_MANAGER,
+            materialize_secret_refs,
+        )
+
+        if not any(
+            isinstance(ref, dict) and ref.get("manager") == PLATFORM_FILE_MANAGER
+            for ref in secret_refs.values()
+        ):
+            return dict(secret_refs)
+        if organization is None:
+            raise _SandboxMappingError(
+                "an organization is required to resolve uploaded credential files"
+            )
+        try:
+            return materialize_secret_refs(
+                secret_refs,
+                organization=organization,
+                workspace=workspace,
+                client=self._client(),
+            )
+        except (HarnessCredentialFile.DoesNotExist, ValidationError, ValueError):
+            raise _SandboxMappingError(
+                "uploaded credential file reference was not found"
+            ) from None
+
     def create(self, request) -> Response:
         from simulate.services.harness_credentials import (
             request_scope,
@@ -9191,6 +9269,12 @@ class SandboxHarnessProvider:
             payload = self._flatten_source(
                 payload_data, environment_values=environment_values
             )
+            durable_secret_refs = dict(payload.get("secret_refs") or {})
+            payload["secret_refs"] = self._materialize_secret_refs(
+                durable_secret_refs,
+                organization=organization,
+                workspace=workspace,
+            )
             result = self._client().submit(payload)
             job_id = self._job_id(result)
             if job_id:
@@ -9198,7 +9282,7 @@ class SandboxHarnessProvider:
                     save_environment_credentials(
                         job_id,
                         environment_values=environment_values,
-                        secret_refs=payload.get("secret_refs") or {},
+                        secret_refs=durable_secret_refs,
                         organization=organization,
                         workspace=workspace,
                     )
@@ -9285,6 +9369,11 @@ class SandboxHarnessProvider:
         )
         try:
             payload = self._flatten_source(payload_data)
+            payload["secret_refs"] = self._materialize_secret_refs(
+                payload.get("secret_refs") or {},
+                organization=organization,
+                workspace=workspace,
+            )
             report = self._client().preflight(payload)
         except _SandboxMappingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
