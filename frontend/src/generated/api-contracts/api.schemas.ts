@@ -1467,11 +1467,23 @@ export interface SignupResponseApi {
   result: SignupResultApi;
 }
 
+/**
+ * Why the person is re-proving themselves; written to the audit entry.
+ */
+export type StepUpPasskeyVerifyRequestApiReason =
+  (typeof StepUpPasskeyVerifyRequestApiReason)[keyof typeof StepUpPasskeyVerifyRequestApiReason];
+
+export const StepUpPasskeyVerifyRequestApiReason = {
+  commandsrun: "commands.run",
+} as const;
+
 export type StepUpPasskeyVerifyRequestApiCredential = {
   [key: string]: unknown;
 };
 
 export interface StepUpPasskeyVerifyRequestApi {
+  /** Why the person is re-proving themselves; written to the audit entry. */
+  reason?: StepUpPasskeyVerifyRequestApiReason;
   credential: StepUpPasskeyVerifyRequestApiCredential;
   /**
    * @minLength 1
@@ -1499,9 +1511,51 @@ export interface StepUpErrorResponseApi {
   error_code: StepUpErrorResponseApiErrorCode;
 }
 
+/**
+ * Why the person is re-proving themselves; written to the audit entry.
+ */
+export type StepUpPasskeyOptionsRequestApiReason =
+  (typeof StepUpPasskeyOptionsRequestApiReason)[keyof typeof StepUpPasskeyOptionsRequestApiReason];
+
+export const StepUpPasskeyOptionsRequestApiReason = {
+  commandsrun: "commands.run",
+} as const;
+
+export interface StepUpPasskeyOptionsRequestApi {
+  /** Why the person is re-proving themselves; written to the audit entry. */
+  reason?: StepUpPasskeyOptionsRequestApiReason;
+}
+
+/**
+ * Why the person is re-proving themselves; written to the audit entry.
+ */
+export type StepUpPasswordRequestApiReason =
+  (typeof StepUpPasswordRequestApiReason)[keyof typeof StepUpPasswordRequestApiReason];
+
+export const StepUpPasswordRequestApiReason = {
+  commandsrun: "commands.run",
+} as const;
+
 export interface StepUpPasswordRequestApi {
+  /** Why the person is re-proving themselves; written to the audit entry. */
+  reason?: StepUpPasswordRequestApiReason;
   /** @maxLength 1024 */
   password: string;
+}
+
+/**
+ * Why the person is re-proving themselves; written to the audit entry.
+ */
+export type StepUpSSOStartRequestApiReason =
+  (typeof StepUpSSOStartRequestApiReason)[keyof typeof StepUpSSOStartRequestApiReason];
+
+export const StepUpSSOStartRequestApiReason = {
+  commandsrun: "commands.run",
+} as const;
+
+export interface StepUpSSOStartRequestApi {
+  /** Why the person is re-proving themselves; written to the audit entry. */
+  reason?: StepUpSSOStartRequestApiReason;
 }
 
 export interface StepUpSSOStartResponseApi {
@@ -46855,9 +46909,46 @@ export const HarnessAgentApiCallDirection = {
   outbound: "outbound",
 } as const;
 
+export type HarnessAgentSecretReferenceApiManager =
+  (typeof HarnessAgentSecretReferenceApiManager)[keyof typeof HarnessAgentSecretReferenceApiManager];
+
+export const HarnessAgentSecretReferenceApiManager = {
+  "platform-vault": "platform-vault",
+  "platform-config": "platform-config",
+  harness_environment_file: "harness_environment_file",
+} as const;
+
+export type HarnessAgentSecretReferenceApiPurpose =
+  (typeof HarnessAgentSecretReferenceApiPurpose)[keyof typeof HarnessAgentSecretReferenceApiPurpose];
+
+export const HarnessAgentSecretReferenceApiPurpose = {
+  target_provider: "target_provider",
+  simulator_provider: "simulator_provider",
+  source_checkout: "source_checkout",
+  browser_provider: "browser_provider",
+  target_site_login: "target_site_login",
+} as const;
+
+export interface HarnessAgentSecretReferenceApi {
+  manager: HarnessAgentSecretReferenceApiManager;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  key: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  version?: string;
+  purpose: HarnessAgentSecretReferenceApiPurpose;
+}
+
 export type HarnessAgentApiConfig = { [key: string]: unknown };
 
-export type HarnessAgentApiSecretRefs = { [key: string]: SecretReferenceApi };
+export type HarnessAgentApiSecretRefs = {
+  [key: string]: HarnessAgentSecretReferenceApi;
+};
 
 /**
  * How the hosted agent is reached. Omitted for an agent connected on the Agents page: its provider, agent id and stored key are read from the version.
@@ -102632,6 +102723,10 @@ export type SimulateApiRunTestsListParams = {
    * Return the bounded list-card representation instead of the full nested run-test detail payload.
    */
   summary?: boolean;
+  /**
+   * When true, return only run tests owned by a hosted harness environment.
+   */
+  environment_runs?: boolean;
 };
 
 export type SimulateApiRunTestsListSimulationType =
@@ -102724,6 +102819,10 @@ export type SimulateRunTestsListParams = {
    * Return the bounded list-card representation instead of the full nested run-test detail payload.
    */
   summary?: boolean;
+  /**
+   * When true, return only run tests owned by a hosted harness environment.
+   */
+  environment_runs?: boolean;
 };
 
 export type SimulateRunTestsListSimulationType =
