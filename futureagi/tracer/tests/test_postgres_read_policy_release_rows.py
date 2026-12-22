@@ -200,3 +200,35 @@ def test_session_filter_values_for_another_org_project_is_not_found(
 
     assert response.status_code == 400
     assert "Project not found" in str(response.data)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_nested_scope_inside_release_path_preserves_rows_and_leaves_no_open_transaction():
+    with connection.cursor() as cur:
+        cur.execute("SELECT current_setting('statement_timeout')")
+        before = cur.fetchone()[0]
+
+    with _scope(True):
+        with application_postgres_reads(
+            connection=connection,
+            atomic=transaction.atomic,
+            check_request=lambda: 1000,
+            statement_timeout_ms=lambda: 2500,
+            read_only=True,
+        ):
+            with connection.cursor() as cur:
+                cur.execute("SELECT 11 AS a, current_setting('statement_timeout')")
+                inner_row = cur.fetchone()
+            assert not connection.in_atomic_block
+        with connection.cursor() as cur:
+            cur.execute("SELECT 22 AS b, current_setting('statement_timeout')")
+            outer_row = cur.fetchone()
+        assert not connection.in_atomic_block
+
+    with connection.cursor() as cur:
+        cur.execute("SELECT current_setting('statement_timeout')")
+        after = cur.fetchone()[0]
+
+    assert inner_row == (11, "2500ms")
+    assert outer_row == (22, "0")
+    assert after == before
