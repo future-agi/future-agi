@@ -348,8 +348,8 @@ def test_observability_provider_viewset_update_refuses_reenable_but_allows_disab
         lambda _inst: None,
     )
     monkeypatch.setattr(
-        "tracer.views.observability_provider.AgentDefinition.no_workspace_objects.filter",
-        lambda **_kwargs: SimpleNamespace(first=lambda: None),
+        "tracer.views.observability_provider._linked_agent",
+        lambda *_args, **_kwargs: None,
     )
 
     # Turning ON (False -> True) is refused when collector grants are disabled.
