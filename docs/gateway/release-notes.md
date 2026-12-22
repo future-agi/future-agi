@@ -10,14 +10,15 @@ no test is not listed here as a feature.
 ### Some refusals change their status and code
 
 - A model id in another letter case than the one your provider lists answers 404
-  `model_not_found` with the listed id, not 403. A request with `models[]` or
+  `model_not_found` with the listed id, not 403, when the key may call that
+  model. A request with `models[]` or
   `fallbacks[]` then moves to its next model.
 - A not-found answer suggests only models that the key may call.
 - A server tool that the route cannot run answers 400 `server_tool_unsupported`,
   not 403 `model_not_permitted` (C11).
-- OCR or image generation on a provider that has no such endpoint, and any
-  Assistants or Threads call to OpenAI, answers 400
-  `route_not_supported_upstream`, not 404 or 502.
+- OCR or image generation on an OpenAI-compatible provider without that
+  endpoint, such as Groq, answers 400 `route_not_supported_upstream`, not 404
+  or 502. So does an Assistants or Threads call that OpenAI answers with 404.
 - Groq's over-long prompt carries `metadata.error_class` `context_length`.
 - The `x-agentcc-race-winner` header is removed. It was never sent: the `fastest`
   strategy runs as round-robin, and the start-up log now says so. The metadata
@@ -91,9 +92,9 @@ target's model to one of the key's groups.
 - A response that the gateway keeps says `"store": true`, also when the
   provider answers `false`. A failed or incomplete streamed response is not
   kept, and its last event stays as the provider sent it.
-- `x-agentcc-billing-mode: byok` is set on every call that an organization's
-  own provider key serves. It was missing on Responses, completions, images,
-  audio and search.
+- `x-agentcc-billing-mode: byok` is now also set on Responses, completions,
+  image, audio, search and OCR calls that an organization's own provider key
+  serves.
 
 Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
 `TestResponses_BackgroundFailoverSkipsATargetWithoutBackground`,
@@ -128,7 +129,7 @@ do:** nothing.
 - A negative budget limit, a provider timeout or concurrency above 2147483647,
   a provider API key with characters outside ASCII, and an empty deny pattern
   in an input-validation check answer 400.
-- A value that is already stored does not stop a change to another setting.
+- A value that is already stored does not stop a save that leaves it out.
 - An unknown id of a custom property or a shadow experiment, or in a config
   diff, answers 404, not 400.
 - Monthly analytics buckets are calendar months.
