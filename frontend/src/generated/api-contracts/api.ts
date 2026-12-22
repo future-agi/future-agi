@@ -1899,6 +1899,8 @@ import type {
   ProjectUsersAggregateGraphDataRequestApi,
   ProjectVersionApi,
   PromptBaseTemplateApi,
+  PromptCreateDraftRequestApi,
+  PromptCreateDraftResponseApi,
   PromptDerivedVariablesResponseApi,
   PromptExecutionApi,
   PromptFolderApi,
@@ -14041,6 +14043,11 @@ export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse404 = {
   status: 404;
 };
 
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse429 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 429;
+};
+
 export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse500 = {
   data: AgentPlaygroundErrorResponseApi;
   status: 500;
@@ -14053,7 +14060,7 @@ export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse503 = {
 
 export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500 | 503>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 429 | 500 | 503>;
 };
 
 export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseSuccess =
@@ -14063,6 +14070,7 @@ export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseSuccess =
 export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseError = (
   | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse400
   | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse404
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse429
   | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse500
   | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse503
   | agentPlaygroundGraphsVersionsNodesTestRunCreateResponseDefault
@@ -14084,6 +14092,7 @@ export const getAgentPlaygroundGraphsVersionsNodesTestRunCreateUrl = (
 
 /**
  * Runs a code node's saved code once with sample inputs. Nothing is stored.
+Viewers cannot test-run; runs are rate limited and capped per organization.
  * @summary POST /agent-playground/graphs/{pk}/versions/{version_id}/nodes/{node_id}/test-run/
  */
 export const agentPlaygroundGraphsVersionsNodesTestRunCreate = async (
@@ -78061,24 +78070,55 @@ export const modelHubPromptTemplatesBulkDelete = async (
   );
 };
 
-export type modelHubPromptTemplatesCreateDraftResponse201 = {
-  data: PromptTemplateApi;
-  status: 201;
+export type modelHubPromptTemplatesCreateDraftResponse200 = {
+  data: PromptCreateDraftResponseApi;
+  status: 200;
+};
+
+export type modelHubPromptTemplatesCreateDraftResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubPromptTemplatesCreateDraftResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubPromptTemplatesCreateDraftResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubPromptTemplatesCreateDraftResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubPromptTemplatesCreateDraftResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
 };
 
 export type modelHubPromptTemplatesCreateDraftResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type modelHubPromptTemplatesCreateDraftResponseSuccess =
-  modelHubPromptTemplatesCreateDraftResponse201 & {
+  modelHubPromptTemplatesCreateDraftResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type modelHubPromptTemplatesCreateDraftResponseError =
-  modelHubPromptTemplatesCreateDraftResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type modelHubPromptTemplatesCreateDraftResponseError = (
+  | modelHubPromptTemplatesCreateDraftResponse400
+  | modelHubPromptTemplatesCreateDraftResponse403
+  | modelHubPromptTemplatesCreateDraftResponse404
+  | modelHubPromptTemplatesCreateDraftResponse409
+  | modelHubPromptTemplatesCreateDraftResponse500
+  | modelHubPromptTemplatesCreateDraftResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type modelHubPromptTemplatesCreateDraftResponse =
   | modelHubPromptTemplatesCreateDraftResponseSuccess
@@ -78092,7 +78132,7 @@ export const getModelHubPromptTemplatesCreateDraftUrl = () => {
  * Create a draft version of the PromptTemplate and return its details.
  */
 export const modelHubPromptTemplatesCreateDraft = async (
-  promptTemplateApi: NonReadonly<PromptTemplateApi>,
+  promptCreateDraftRequestApi: PromptCreateDraftRequestApi,
   options?: RequestInit,
 ): Promise<modelHubPromptTemplatesCreateDraftResponse> => {
   return apiMutator<modelHubPromptTemplatesCreateDraftResponse>(
@@ -78101,7 +78141,7 @@ export const modelHubPromptTemplatesCreateDraft = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(promptTemplateApi),
+      body: JSON.stringify(promptCreateDraftRequestApi),
     },
   );
 };
