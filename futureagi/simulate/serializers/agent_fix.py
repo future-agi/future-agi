@@ -1385,6 +1385,13 @@ class AgentFixCandidateUpdateSerializer(serializers.Serializer):
     candidate_id = serializers.UUIDField()
     outcome = serializers.ChoiceField(choices=[one.value for one in CandidateOutcome])
     verdict = AgentFixVerdictSerializer(required=False, allow_null=True)
+    pr_title = serializers.CharField(
+        max_length=200,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        default=None,
+    )
 
 
 class AgentFixEngineFailureSerializer(serializers.Serializer):
@@ -1425,6 +1432,13 @@ class AgentFixEngineReportSerializer(serializers.Serializer):
         required=False, allow_null=True, default=None
     )
     checkpoint = serializers.JSONField(required=False, allow_null=True, default=None)
+    pr_title = serializers.CharField(
+        max_length=200,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        default=None,
+    )
 
 
 class AgentFixEngineStateSerializer(serializers.Serializer):
