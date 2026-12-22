@@ -754,6 +754,12 @@ export default function VisualReplayPane({
     : 0;
   const actionCount = visualEvidence.step_count ?? steps.length;
   const keyframeCount = screenshots.length;
+  const isCorpusOnly =
+    Boolean(visualEvidence.corpus_episode) &&
+    !videoUrl &&
+    orderedShots.length === 0 &&
+    steps.length === 0 &&
+    headlessActions.length === 0;
 
   return (
     <Stack spacing={2} sx={{ p: 2 }} data-testid="visual-replay-pane">
@@ -827,7 +833,8 @@ export default function VisualReplayPane({
             : "Unmeasured — bot challenge detected"}
         </Alert>
       )}
-      {/* Browser / Screen Replay Frame */}
+      {/* Browser / Screen Replay Frame (omitted for pure corpus episodes with no CUA steps/media) */}
+      {!isCorpusOnly && (
       <Box
         sx={{
           borderRadius: 1.5,
@@ -1527,6 +1534,7 @@ export default function VisualReplayPane({
           );
         })()}
       </Box>
+      )}
 
       {/* Screenshots thumbnail strip */}
       {orderedShots.length > 0 && (
@@ -1717,6 +1725,7 @@ export default function VisualReplayPane({
       )}
 
       {/* Action breakdown + Step action log */}
+      {!isCorpusOnly && (
       <Box>
         <Stack
           direction="row"
@@ -1806,6 +1815,7 @@ export default function VisualReplayPane({
           })}
         </Stack>
       </Box>
+      )}
 
       {/* Site changes table */}
       {siteChanges.length > 0 && (
