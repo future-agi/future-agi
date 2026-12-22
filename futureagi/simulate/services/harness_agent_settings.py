@@ -143,12 +143,26 @@ def _create_config_agent_version(
     )
 
 
+def _merge_allowed_egress_domains(payload: Any, domains: list[str]) -> dict[str, Any]:
+    copied = copy.deepcopy(payload) if isinstance(payload, dict) else {}
+    raw_security = copied.get("security")
+    security = dict(raw_security) if isinstance(raw_security, dict) else {}
+    security.setdefault("untrusted_source", True)
+    security.setdefault("read_only_source", True)
+    security.setdefault("allow_privileged", False)
+    security.setdefault("allow_host_runtime_control", False)
+    security["allowed_egress_domains"] = list(domains)
+    copied["security"] = security
+    return copied
+
+
 def patch_environment_settings(
     environment: HostedHarnessJob,
     *,
     name: str | None = None,
     start_command: str | None = None,
     session_id: str | None = None,
+    allowed_egress_domains: list[str] | None = None,
     user: Any = None,
 ) -> HostedHarnessJob:
     """Update only the requested editable field(s), leaving every other setting untouched.
@@ -162,6 +176,10 @@ def patch_environment_settings(
     """
     from simulate.services.harness_agent_versions import advisory_xact_lock
     from simulate.services.harness_versioning.versions import versioning_enabled
+    from simulate.services.hosted_harness_gateway import (
+        _normalize_egress_domains,
+        _validate_egress_domains,
+    )
 
     cleaned_name = name.strip() if name is not None else None
     config_updates: dict[str, str] = {}
@@ -176,7 +194,14 @@ def patch_environment_settings(
             raise ValueError("session_id must not be blank")
         config_updates[RunPlanEditableField.SESSION_ID.value] = cleaned_session_id
 
-    if cleaned_name is None and not config_updates:
+    cleaned_egress_domains: list[str] | None = None
+    if allowed_egress_domains is not None:
+        _validate_egress_domains(allowed_egress_domains)
+        cleaned_egress_domains = sorted(
+            _normalize_egress_domains(allowed_egress_domains)
+        )
+
+    if cleaned_name is None and not config_updates and cleaned_egress_domains is None:
         raise ValueError("Provide at least one editable setting to update")
     if cleaned_name is not None and not cleaned_name:
         raise ValueError("name must not be blank")
@@ -217,6 +242,49 @@ def patch_environment_settings(
                 unversioned.save(
                     update_fields=["payload", "content_updated_at", "updated_at"]
                 )
+
+        if cleaned_egress_domains is not None:
+            from simulate.services.browser_sites import browser_sites_at_pin
+            from simulate.services.hosted_harness_gateway import (
+                _known_simulator_egress_inputs,
+                _resolved_egress_domains,
+                _validate_resolved_egress_domains,
+            )
+            from simulate.services.hosted_sandbox import sandbox_egress_domain_limit
+            from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+            locked_egress: HostedHarnessJob = (
+                HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                    id=fresh.id
+                )
+            )
+            assert_benchmark_mutable(locked_egress)
+            merged_payload = _merge_allowed_egress_domains(
+                locked_egress.payload, cleaned_egress_domains
+            )
+            effective_sites = browser_sites_at_pin(merged_payload)
+            agent_block = merged_payload.get("agent") or {}
+            secret_refs = (
+                agent_block.get("secret_refs")
+                if isinstance(agent_block, dict)
+                else None
+            ) or {}
+            target_inputs = {str(alias): "" for alias in secret_refs}
+            resolved_domains = _resolved_egress_domains(
+                merged_payload,
+                target_inputs,
+                _known_simulator_egress_inputs(),
+                None,
+                browser_sites=effective_sites,
+            )
+            _validate_resolved_egress_domains(
+                resolved_domains, max_domains=sandbox_egress_domain_limit()
+            )
+            locked_egress.payload = merged_payload
+            locked_egress.content_updated_at = timezone.now()
+            locked_egress.save(
+                update_fields=["payload", "content_updated_at", "updated_at"]
+            )
 
         if cleaned_name is not None:
             locked_name: HostedHarnessJob = (

@@ -20,6 +20,8 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import EmptyState from "src/components/empty-state";
+import { paths } from "src/routes/paths";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
 import { useGatewayContext } from "../context/useGatewayContext";
@@ -39,16 +41,10 @@ import {
   withAccessDefault,
   withRules,
 } from "./mcpAccessRules";
+import { NamedInRefusalChip, REFUSAL_HIGHLIGHT_SX } from "./RefusalHighlight";
 import { SettingsPanel } from "./ui";
 
 const DENY_RULES_PLACE = "in Gateway > Settings > Deny rules";
-
-const HIGHLIGHT_SX = {
-  outline: "2px solid",
-  outlineColor: "warning.main",
-  outlineOffset: 2,
-  borderRadius: 1,
-};
 
 // A container that carries the deep-link highlight: data-highlighted, an
 // accessible cue and a scroll into view.
@@ -63,7 +59,7 @@ function Highlightable({ highlighted, testId, children, sx }) {
       data-testid={testId}
       data-highlighted={highlighted ? "true" : undefined}
       aria-current={highlighted ? "true" : undefined}
-      sx={{ ...(highlighted ? HIGHLIGHT_SX : {}), ...sx }}
+      sx={{ ...(highlighted ? REFUSAL_HIGHLIGHT_SX : {}), ...sx }}
     >
       {children}
     </Box>
@@ -336,14 +332,7 @@ export default function DenyRulesTab() {
                 </Typography>
               </>
             )}
-            {defaultHighlighted && (
-              <Chip
-                size="small"
-                variant="outlined"
-                color="warning"
-                label="Named in the refusal"
-              />
-            )}
+            {defaultHighlighted && <NamedInRefusalChip />}
           </Stack>
         </SettingsPanel>
       </Highlightable>
@@ -360,22 +349,34 @@ export default function DenyRulesTab() {
         )}
         {servers.length === 0 && (
           <Box data-testid="no-virtual-servers">
-            <Typography variant="subtitle2">No virtual servers yet</Typography>
-            <Typography variant="body2" color="text.secondary">
-              Virtual servers are created in Gateway &gt; MCP &gt; Virtual
-              servers. Their access rules appear here.
-            </Typography>
+            <EmptyState
+              variant="no-results"
+              icon="solar:server-square-linear"
+              title="No virtual servers yet"
+              description="Virtual servers are created in Gateway > MCP > Virtual servers. Their access rules appear here."
+              action={
+                <Button
+                  size="small"
+                  variant="outlined"
+                  href={`${paths.dashboard.gateway.mcp}?tab=virtual`}
+                >
+                  Open virtual servers
+                </Button>
+              }
+              sx={{ py: 3 }}
+            />
           </Box>
         )}
-        {servers.map((server) => (
+        {servers.map((server, serverIndex) => (
           <Box
             key={server.slug}
             data-testid={`virtual-server-${server.slug}`}
             sx={{
-              border: 1,
-              borderColor: "divider",
-              borderRadius: 1.5,
-              p: 2,
+              ...(serverIndex > 0 && {
+                borderTop: 1,
+                borderColor: "divider",
+                pt: 2,
+              }),
             }}
           >
             <Stack
@@ -419,7 +420,7 @@ export default function DenyRulesTab() {
                 No access rules
               </Typography>
             )}
-            <Stack spacing={1.5}>
+            <Stack>
               {server.rules.map((rule, index) => {
                 const highlighted =
                   highlightedServer?.slug === server.slug &&
@@ -429,7 +430,13 @@ export default function DenyRulesTab() {
                     key={index}
                     highlighted={highlighted}
                     testId={`access-rule-${server.slug}-${index}`}
-                    sx={{ p: 1.5, bgcolor: "background.neutral" }}
+                    sx={{
+                      py: 1.5,
+                      ...(index > 0 && {
+                        borderTop: 1,
+                        borderColor: "divider",
+                      }),
+                    }}
                   >
                     <Stack
                       direction="row"
@@ -445,14 +452,7 @@ export default function DenyRulesTab() {
                           <Typography variant="body2">
                             {appliesTo(rule)}
                           </Typography>
-                          {highlighted && (
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              color="warning"
-                              label="Named in the refusal"
-                            />
-                          )}
+                          {highlighted && <NamedInRefusalChip />}
                         </Stack>
                         <ToolList
                           label="Denied tools"
@@ -482,7 +482,6 @@ export default function DenyRulesTab() {
                           <Button
                             variant="outlined"
                             size="small"
-                            color="error"
                             onClick={() =>
                               setRemoval({ slug: server.slug, index })
                             }
@@ -527,6 +526,7 @@ export default function DenyRulesTab() {
         title={`Remove rule #${(removal?.index ?? 0) + 1}?`}
         message="The rule is removed from this virtual server's access rules and saved now. The rules after it move up one number."
         confirmLabel="Remove rule"
+        confirmColor="error"
         isLoading={save.isPending}
         onClose={() => setRemoval(null)}
         onConfirm={() => {

@@ -122,13 +122,19 @@ NUMBER_CASES = [
     ("in", [0, 1], {"match", "fallback"}),
     ("not_in", [0, 1], {"other", "changed"}),
 ]
+# A stored `false` is a thumbs down for a vote label; for a number it is invalid.
 VOTE_CASES = [
     ("boolean", "equals", True, {"match", "fallback"}),
-    ("boolean", "not_equals", True, {"other", "changed"}),
-    ("boolean", "equals", False, {"other", "changed"}),
+    ("boolean", "not_equals", True, {"other", "changed", "wrong_bool"}),
+    ("boolean", "equals", False, {"other", "changed", "wrong_bool"}),
     ("thumbs", "in", ["Thumbs Up"], {"match", "fallback"}),
-    ("thumbs", "not_in", ["up"], {"other", "changed"}),
-    ("thumbs", "in", ["up", "down"], {"match", "fallback", "other", "changed"}),
+    ("thumbs", "not_in", ["up"], {"other", "changed", "wrong_bool"}),
+    (
+        "thumbs",
+        "in",
+        ["up", "down"],
+        {"match", "fallback", "other", "changed", "wrong_bool"},
+    ),
     ("thumbs", "not_in", ["up", "down"], set()),
 ]
 

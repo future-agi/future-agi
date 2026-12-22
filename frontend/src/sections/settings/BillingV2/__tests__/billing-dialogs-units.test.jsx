@@ -366,7 +366,7 @@ describe("Usage budgets say their unit", () => {
   it("shows the unit inside the Threshold field, credits for AI Credits", async () => {
     mount(<BudgetManager />);
     fireEvent.click(await screen.findByRole("button", { name: "Add Budget" }));
-    const threshold = screen.getByLabelText("Threshold");
+    const threshold = screen.getByLabelText(/^Threshold/);
     expect(threshold.closest(".MuiInputBase-root")).toHaveTextContent(
       "credits",
     );
@@ -379,7 +379,7 @@ describe("Usage budgets say their unit", () => {
     expect(
       await screen.findByRole("dialog", { name: "Edit Budget" }),
     ).toBeVisible();
-    const threshold = screen.getByLabelText("Threshold");
+    const threshold = screen.getByLabelText(/^Threshold/);
     expect(threshold).toHaveValue("2500.0000");
     expect(threshold.closest(".MuiInputBase-root")).toHaveTextContent("USD");
   });

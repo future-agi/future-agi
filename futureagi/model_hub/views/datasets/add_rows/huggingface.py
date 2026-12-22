@@ -8,10 +8,6 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
-from tfc.utils.base_viewset import no_workspace_q
-
-logger = structlog.get_logger(__name__)
 from model_hub.models.choices import SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.contracts import (
@@ -21,14 +17,26 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportMessageResponseSerializer,
 )
+from model_hub.services.huggingface_access import HubAccessTokenNeeded
+from model_hub.services.huggingface_capability import (
+    HUGGINGFACE_IMPORT_UNAVAILABLE,
+    huggingface_import_available,
+)
+from model_hub.services.huggingface_revision import (
+    RevisionImportError,
+    import_revision,
+)
 from model_hub.utils.utils import (
     get_data_type_huggingface,
     load_hf_dataset_with_retries,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.datasets.create.huggingface import CreateDatasetFromHuggingFaceView
+from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -41,9 +49,11 @@ except ImportError:
     ROW_LIMIT_REACHED_MESSAGE = None
     log_and_deduct_cost_for_resource_request = None
 
+logger = structlog.get_logger(__name__)
+
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -66,9 +76,12 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
@@ -93,6 +106,7 @@ class AddRowsFromHuggingFaceView(APIView):
             dataset_name = data.get("huggingface_dataset_name")
             config_name = data.get("huggingface_dataset_config")
             split = data.get("huggingface_dataset_split")
+            revision = data.get("revision")
 
             # Validate required fields (matching UI Zod schema)
             if not config_name or not str(config_name).strip():
@@ -104,19 +118,38 @@ class AddRowsFromHuggingFaceView(APIView):
             if not dataset:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
+
+            if revision and not huggingface_import_available():
+                return self._gm.bad_request(HUGGINGFACE_IMPORT_UNAVAILABLE)
 
             try:
+                if revision:
+                    # Check the subset and split, and size the import, at the
+                    # commit the configuration answer pinned.
+                    revision, config_name, num_rows = import_revision(
+                        dataset_name,
+                        config_name,
+                        split,
+                        organization.id,
+                        revision,
+                        num_rows,
+                    )
                 first_row = load_hf_dataset_with_retries(
                     dataset_name,
                     config_name,
                     split,
                     str(organization.id),
                     streaming=False,
+                    **({"revision": revision} if revision else {}),
                 )
                 if not first_row:
                     return self._gm.bad_request(
                         get_error_message("FAILED_TO_PREVIEW_DATASET")
                     )
+            except (HubAccessTokenNeeded, RevisionImportError) as e:
+                return self._gm.bad_request(str(e))
             except Exception as e:
                 logger.exception(
                     f"huggingface: Error in previewing the dataset: {str(e)}"
@@ -142,7 +175,7 @@ class AddRowsFromHuggingFaceView(APIView):
                 if num_rows
                 else int(
                     CreateDatasetFromHuggingFaceView()
-                    .get_huggingface_dataset_info(dataset_name, split)
+                    .get_huggingface_dataset_info(dataset_name, split, organization.id)
                     .get("num_rows", 0)
                 )
             )
@@ -260,6 +293,7 @@ class AddRowsFromHuggingFaceView(APIView):
                     new_rows_count,
                     column_order,
                     rows,
+                    *([revision] if revision else []),
                 ),
                 queue="tasks_l",
             )
@@ -288,6 +322,8 @@ class AddRowsFromHuggingFaceView(APIView):
                 {"message": f"{new_rows_count} Row(s) imported Succesfully"}
             )
 
+        except HubAccessTokenNeeded as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             traceback.print_exc()
             logger.exception(

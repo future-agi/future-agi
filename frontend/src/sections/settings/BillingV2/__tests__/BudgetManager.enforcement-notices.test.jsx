@@ -291,7 +291,7 @@ const follows = (first, second) =>
 async function expectCountsLine(dialog, notEnforced) {
   const line = await within(dialog).findByText(COUNTS);
   expect(line).toBeVisible();
-  const threshold = within(dialog).getByLabelText("Threshold");
+  const threshold = within(dialog).getByLabelText(/^Threshold/);
   const action = within(dialog).getAllByRole("combobox")[1];
   expect(follows(threshold, line)).toBe(true);
   expect(follows(line, action)).toBe(true);
@@ -312,7 +312,7 @@ async function expectCountsLine(dialog, notEnforced) {
 function expectNoCountsLine(dialog) {
   expect(within(dialog).queryByText(COUNTS)).toBeNull();
   expect(
-    within(dialog).getByLabelText("Threshold"),
+    within(dialog).getByLabelText(/^Threshold/),
   ).not.toHaveAccessibleDescription();
 }
 
@@ -417,10 +417,10 @@ describe("A total-spend budget says what reaching it does not do", () => {
       await chooseAction(dialog, "pause");
       await expectSpendLine(dialog, expected.pause);
 
-      fireEvent.change(within(dialog).getByLabelText("Budget Name"), {
+      fireEvent.change(within(dialog).getByLabelText(/^Budget Name/), {
         target: { value: "Spend cap" },
       });
-      fireEvent.change(within(dialog).getByLabelText("Threshold"), {
+      fireEvent.change(within(dialog).getByLabelText(/^Threshold/), {
         target: { value: "2500" },
       });
       const create = within(dialog).getByRole("button", {
@@ -533,7 +533,7 @@ describe("A total-spend budget says what it counts", () => {
       name: "Add Usage Budget",
     });
     await chooseTotalSpend(dialog);
-    const threshold = within(dialog).getByLabelText("Threshold");
+    const threshold = within(dialog).getByLabelText(/^Threshold/);
 
     fireEvent.change(threshold, { target: { value: "1e5" } });
     expect(within(dialog).getByText(THRESHOLD_INVALID)).toBeVisible();
@@ -572,7 +572,7 @@ describe("A total-spend budget says what it counts", () => {
 
       fireEvent.click(within(credits).getByTitle("Edit budget"));
       dialog = await screen.findByRole("dialog", { name: "Edit Budget" });
-      expect(within(dialog).getByLabelText("Threshold")).toHaveValue("750");
+      expect(within(dialog).getByLabelText(/^Threshold/)).toHaveValue("750");
       expectNoCountsLine(dialog);
     },
   );

@@ -37,9 +37,10 @@ const SIGN_IN_COPY = 'Sign in with an account that has access to view this.';
 // _serialize_shared_dashboard / _serialize_shared_dashboard_widget / _serialize_shared_dashboard_metric;
 // the same sets futureagi/tracer/tests/test_shared_link_resolve.py pins (SHARED_*_KEYS and
 // _assert_shared_dashboard_keys).
-const ENVELOPE_KEYS = ['access_type', 'data', 'resource_id', 'resource_type'];
+// A dashboard's envelope has no resource_id and its widgets have no id; other resource types send resource_id.
+const ENVELOPE_KEYS = ['access_type', 'data', 'resource_type'];
 const DASHBOARD_KEYS = ['description', 'name', 'widget_count', 'widgets'];
-const WIDGET_KEYS = ['chart_config', 'description', 'height', 'id', 'name', 'query_config', 'width'];
+const WIDGET_KEYS = ['chart_config', 'description', 'height', 'name', 'query_config', 'width'];
 const CHART_CONFIG_KEYS = ['chart_type'];
 const QUERY_CONFIG_KEYS = ['metrics', 'time_range'];
 const TIME_RANGE_KEYS = ['preset'];
@@ -48,10 +49,10 @@ const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
 
 type LinkDetail = { id: string; token: string };
 type Write = { method: string; path: string; body: unknown };
-type SharedWidget = { id: string; name: string; description: string; width: number; height: number;
+type SharedWidget = { name: string; description: string; width: number; height: number;
   chart_config: { chart_type: string };
   query_config: { metrics: { display_name: string; aggregation: string }[]; time_range: { preset: string } } };
-type Resolved = { resource_type: string; resource_id: string; access_type: string;
+type Resolved = { resource_type: string; access_type: string;
   data: { name: string; description: string; widget_count: number; widgets: SharedWidget[] } };
 type DashboardRow = { name: string; description: string; workspace_id: string; created_by_id: string; updated_by_id: string };
 type WidgetRow = { id: string; name: string; description: string; position: number; width: number; height: number;
@@ -82,10 +83,10 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
     backendChecks: [
       'opening Share on the dashboard sends exactly one POST /tracer/shared-links/ with {resource_type: dashboard, resource_id: the dashboard, access_type: restricted} and gets 201; choosing Anyone with the link sends exactly one PATCH /tracer/shared-links/<link>/ with {access_type: public} and gets 200; the dialog shows, and Copy puts on the clipboard, <app origin>/shared/<token> for the created token',
       "the link is one PG tracer_sharedlink row for the dashboard: the created id and token, resource_type dashboard, access_type public, active, no expiry, not deleted, created by the owner in the owner's organization and workspace, with no tracer_sharedlinkaccess rows",
-      "the signed-out page's own resolve, GET /tracer/shared/<token>/ sent with no Authorization header, returns 200 and exactly {resource_type, resource_id, access_type, data}; data is exactly {name, description, widget_count, widgets}; each widget is exactly {id, name, description, width, height, chart_config, query_config}; chart_config is exactly {chart_type}; query_config is exactly {metrics, time_range}; time_range is exactly {preset}; each metric is exactly {display_name, aggregation}; and the body equals the value built from the PG tracer_dashboard and tracer_dashboardwidget rows, with widgets in position order",
-      "that body names no author, workspace, organization, project or link: the set of UUID-shaped strings in its raw text is exactly the dashboard id (resource_id) and the two widget ids, although PG holds the owner's user id and workspace on the dashboard and a project id in widget 0's query_config",
+      "the signed-out page's own resolve, GET /tracer/shared/<token>/ sent with no Authorization header, returns 200 and exactly {resource_type, access_type, data}, with no resource_id; data is exactly {name, description, widget_count, widgets}; each widget is exactly {name, description, width, height, chart_config, query_config}; chart_config is exactly {chart_type}; query_config is exactly {metrics, time_range}; time_range is exactly {preset}; each metric is exactly {display_name, aggregation}; and the body equals the value built from the PG tracer_dashboard and tracer_dashboardwidget rows, with widgets in position order",
+      "that body names no dashboard, widget, author, workspace, organization, project or link: its raw text holds no UUID-shaped string, although PG holds the owner's user id and workspace on the dashboard and a project id in widget 0's query_config",
       'the signed-out page sends no request to the signed-in dashboard API (/tracer/dashboard/), where widget queries run',
-      'the page shows the minted title and description, 2 widgets and View only, the widget names exactly [w0, w1] in order, the metric labels exactly [count m0, count m1, count trace_count] in order, and no Share dashboard, Dashboard options or Refresh control',
+      'the page shows the minted title and description, 2 widgets and View only, the widget names exactly [w0, w1] in order, the metric labels exactly [count m0, count m1, count trace_count] in order, no dashboard id, and no Share dashboard, Dashboard options, Refresh or Copy ID control',
       'reopening Share sends no second POST and shows the same link as Anyone with the link; choosing Restricted sends exactly one PATCH {access_type: restricted} and gets 200; the same PG tracer_sharedlink row (same id and token) reads access_type restricted and is still the only row for the dashboard',
       'reloading the link signed out, the resolve returns 401 and its body is exactly {status: false, type: authentication_error, code: not_authenticated, detail, message, error, result}, the last four all the fixed message, so it carries no dashboard data; the page shows Sign in required, its fixed copy and a Sign in to continue link back to this URL, stays on /shared/<token>, shows no toast, and has zero elements containing the minted prefix',
     ],
@@ -236,7 +237,9 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
     tokenUrl = `${new URL(page.url()).origin}/shared/${token}`;
     const link = dialog.getByText(tokenUrl, { exact: true });
     await uiExpect(link).toBeVisible();
-    await uiExpect(link).toHaveAttribute('title', tokenUrl);
+    // ShareDialog.jsx shows the whole link as text and gives it no title: the link names the share
+    // token, and Session Replay copies an element's title into its click breadcrumbs.
+    await uiExpect(link).not.toHaveAttribute('title');
     await uiExpect(restricted).toHaveAttribute('aria-pressed', 'true');
     await uiExpect(anyone).toHaveAttribute('aria-pressed', 'false');
   }, { timeout: UI_READY * 2 });
@@ -262,7 +265,7 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
     await uiExpect(page.locator(TOAST)).toHaveText(['Link copied!']);
     // Q8: the copied link is read from the clipboard itself, as SIM-E2E-043 does in CI
     // (flows/simulate/coding-agent-attempt.spec.ts), and the viewer opens exactly what was read. The
-    // dialog's own text and title were checked against the same tokenUrl above. readText needs a focused
+    // dialog's own text was checked against the same tokenUrl above. readText needs a focused
     // document: the viewer's browser does not exist yet, and the owner page is brought to the front.
     // A failed read returns its error as text, so the poll retries and a failure quotes it.
     await page.bringToFront();
@@ -326,8 +329,10 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
       await uiExpect(viewerPage.getByText(new RegExp(`^${prefix}-w\\d$`))).toHaveText([w0, w1]);
       await uiExpect(viewerPage.getByText(d0, { exact: true })).toBeVisible();
       await uiExpect(viewerPage.getByText(/^count /)).toHaveText([`count ${m0}`, `count ${m1}`, 'count trace_count']);
-      // Q1: what ships. The header prints the first 12 characters of resource_id (the dashboard id).
-      await uiExpect(viewerPage.getByText(`${dashboardId.slice(0, 12)}...`, { exact: true })).toBeVisible();
+      // Q1: what ships. The header prints an id, with Copy ID, for every other shared resource and leaves
+      // it out for a dashboard.
+      await expect(viewerPage.getByText(dashboardId.slice(0, 8)), 'no dashboard id on the page').toHaveCount(0);
+      await expect(viewerPage.getByRole('button', { name: 'Copy ID' }), 'no Copy ID control').toHaveCount(0);
       // The in-app controls: DashboardDetailView.jsx Refresh, Share dashboard and Dashboard options.
       for (const name of ['Share dashboard', 'Dashboard options', 'Refresh']) {
         await expect(viewerPage.getByRole('button', { name }), `no ${name} control`).toHaveCount(0);
@@ -352,17 +357,16 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
       // Built from the PG rows read above (already checked against the minted values), in position order.
       const [dashboardRow] = dashboardRows;
       expect(body).toStrictEqual({
-        resource_type: 'dashboard', resource_id: dashboardId, access_type: 'public',
+        resource_type: 'dashboard', access_type: 'public',
         data: { name: dashboardRow.name, description: dashboardRow.description, widget_count: widgetRows.length,
-          widgets: widgetRows.map((row, i) => ({ id: row.id, name: row.name, description: row.description,
+          widgets: widgetRows.map((row, i) => ({ name: row.name, description: row.description,
             width: row.width, height: row.height, chart_config: { chart_type: row.chart_config.chart_type },
             query_config: { metrics: sharedLabels[i].map(display_name => ({ display_name, aggregation: 'count' })),
               time_range: { preset: row.query_config.time_range.preset } } })) },
       });
-      // Q1: the ids that ship are resource_id and the two widget ids. The user, workspace and decoy
-      // project ids are stored (presence anchors above) and must not appear.
-      expect(new Set(publicRaw.match(UUID_RE) ?? []), 'the UUID-shaped strings in the raw body')
-        .toEqual(new Set([dashboardId, w0Id, w1Id]));
+      // Q1: no id ships. The dashboard, widget, user, workspace and decoy project ids are stored
+      // (presence anchors above) and must not appear.
+      expect(publicRaw.match(UUID_RE) ?? [], 'the UUID-shaped strings in the raw body').toEqual([]);
     });
 
     await test.step('API: the signed-out page sends nothing to the signed-in dashboard API (check 5)', async () => {
@@ -382,7 +386,7 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
       expect(listed.status()).toBe(200);
       const link = dialog.getByText(tokenUrl, { exact: true });
       await uiExpect(link).toBeVisible();
-      await uiExpect(link).toHaveAttribute('title', tokenUrl);
+      await uiExpect(link).not.toHaveAttribute('title');
       await uiExpect(anyone).toHaveAttribute('aria-pressed', 'true');
       await uiExpect(restricted).toHaveAttribute('aria-pressed', 'false');
       expect(writes, 'reopening sends no second POST').toEqual([createWrite, patchWrite(linkId, 'public')]);

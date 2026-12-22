@@ -60,13 +60,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
-  "/integrations/destinations/": Object.freeze({
-    group: "integrations",
-    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
-    reason:
-      "Destination registry endpoint for workspace webhooks (#14638); backend Swagger regeneration pending.",
-    next: NEXT_WORKSPACE_API_STEP,
-  }),
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/":
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":

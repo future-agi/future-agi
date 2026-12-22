@@ -68,12 +68,16 @@ def test_rbac_get_members_excludes_pending_invites_case_insensitively():
 
     view = MemberListAPIView()
     qs = MagicMock()
+    qs.filter.return_value = qs
     qs.select_related.return_value = qs
+    qs.order_by.return_value = qs
     qs.alias.return_value = qs
     qs.exclude.return_value = []
 
     with (
-        patch("accounts.views.rbac_views.OrganizationMembership.objects") as mock_mgr,
+        patch(
+            "accounts.views.rbac_views.OrganizationMembership.all_objects"
+        ) as mock_mgr,
         patch(
             "accounts.views.rbac_views.WorkspaceMembership.no_workspace_objects"
         ) as mock_ws_mgr,

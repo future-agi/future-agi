@@ -98,6 +98,19 @@ def _declared_keys(config: dict[str, Any]) -> set[str]:
     )
 
 
+def allow_empty_optional_keys(config: dict[str, Any]) -> bool:
+    """Return True when empty values are permitted for ``optional_keys``.
+
+    Agent evaluators render empty optional inputs as ``"(not provided)"``
+    and grade against the remaining inputs (e.g. outbound calls with no
+    prior user input). Non-agent evaluators such as ``CustomCodeEval``
+    (e.g. ``non_llm_context_precision``) declare ``optional_keys`` only for
+    conditionally used parameters and must still reject explicitly empty
+    values.
+    """
+    return config.get("eval_type_id") == "AgentEvaluator"
+
+
 def validate_eval_inputs(
     eval_template, values: dict[str, Any], mapped_keys: Any | None = None
 ) -> tuple[dict | None, dict[str, Any]]:
@@ -167,7 +180,14 @@ def validate_eval_inputs(
             }
         return warning, normalized
 
+    optional_keys = (
+        _normalize_key_set(config.get("optional_keys"))
+        if allow_empty_optional_keys(config)
+        else set()
+    )
     for key in sorted(k for k in keys_to_check if k in values):
+        if key in optional_keys:
+            continue
         if is_empty_value(values[key]):
             raise MissingEvalInputError(
                 f"No input received for '{key}'. Please check your input.",

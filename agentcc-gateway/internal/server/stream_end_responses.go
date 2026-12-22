@@ -154,17 +154,17 @@ func responsesUntypedErrorFrame(ev streaming.Event) bool {
 // item, say) and any line in it that is not SSE are redacted. Every other
 // byte, the framing included, stays as the upstream sent it, and an event
 // with no credential comes back unchanged.
-func redactResponsesStreamEvent(ev streaming.Event, failure bool) streaming.Event {
+func redactResponsesStreamEvent(ev streaming.Event, failure bool, secrets ...string) streaming.Event {
 	if failure || responsesUntypedErrorFrame(ev) || !responsesAPIEvent(ev) {
-		return streaming.RedactErrorEvent(ev)
+		return streaming.RedactErrorEventWithSecrets(ev, secrets...)
 	}
 	if !mayHoldURLCredential(ev.Raw) {
 		if containsASCIIFold(ev.Raw, "error") {
-			return redactResponsesEventErrors(ev)
+			return redactResponsesEventErrors(ev, secrets...)
 		}
 		return ev
 	}
-	return redactResponsesEventErrors(redactAnthropicNonSSELines(ev))
+	return redactResponsesEventErrors(redactAnthropicNonSSELines(ev), secrets...)
 }
 
 // mayHoldURLCredential reports whether raw can hold a URL credential: one
@@ -263,7 +263,7 @@ var responsesOutputEventTypes = func() map[string]bool {
 // any depth (redactAnswerErrors). A single data line is redacted in place; an
 // event whose data is split over several lines is redacted whole when its
 // error values carry a credential.
-func redactResponsesEventErrors(ev streaming.Event) streaming.Event {
+func redactResponsesEventErrors(ev streaming.Event, secrets ...string) streaming.Event {
 	dataLines := 0
 	var start, end int // the value of the one data line
 	for i := 0; i < len(ev.Raw); {
@@ -288,7 +288,7 @@ func redactResponsesEventErrors(ev streaming.Event) streaming.Event {
 		return ev
 	case 1:
 		value := ev.Raw[start:end]
-		redacted := redactAnswerErrors(value)
+		redacted := redactAnswerErrors(value, secrets...)
 		if bytes.Equal(redacted, value) {
 			return ev
 		}
@@ -299,12 +299,12 @@ func redactResponsesEventErrors(ev streaming.Event) streaming.Event {
 		return ev
 	}
 	if data := ev.Data(); len(data) > 0 {
-		if redacted := redactAnswerErrors(data); !bytes.Equal(redacted, data) {
+		if redacted := redactAnswerErrors(data, secrets...); !bytes.Equal(redacted, data) {
 			if raw, ok := replaceEventData(ev.Raw, redacted); ok {
 				ev.Raw = raw
 				return ev
 			}
-			return streaming.RedactErrorEvent(ev)
+			return streaming.RedactErrorEventWithSecrets(ev, secrets...)
 		}
 	}
 	return ev
@@ -324,7 +324,7 @@ func redactResponsesBodyWithSecrets(body []byte, secrets ...string) []byte {
 		Object string `json:"object"`
 	}
 	if json.Unmarshal(body, &head) == nil && head.Object == "response" {
-		out := redactAnswerErrors(body)
+		out := redactAnswerErrors(body, secrets...)
 		if len(secrets) > 0 && containsAnySecret(out, secrets) {
 			out = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: out}, secrets...).Raw
 		}

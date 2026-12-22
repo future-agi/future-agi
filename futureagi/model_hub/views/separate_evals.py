@@ -191,6 +191,11 @@ from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
 )
+from model_hub.utils.unsaved_eval_definition import (
+    UNSAVED_DEFINITION_KEY,
+    UnsavedDefinitionError,
+    unsaved_eval_template,
+)
 from model_hub.views.utils.evals import (
     EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
@@ -9065,6 +9070,7 @@ def _execute_playground_eval(
     use_working_copy=False,
     resolved_version=None,
     playground_call_id=None,
+    actor_user_id=None,
 ):
     """Run a validated playground evaluation with its resolved contexts."""
     gm = GeneralMethods()
@@ -9091,6 +9097,8 @@ def _execute_playground_eval(
             # The call found above, by the id it was found by, so a
             # recalculate from this run's log is checked against it.
             playground_call_id=playground_call_id,
+            # The signed-in user an agent evaluator's tools run as.
+            actor_user_id=actor_user_id,
         )
 
         return gm.success_response(
@@ -9191,6 +9199,11 @@ class EvalPlayGroundAPIView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
+        if "experiment_preview" in request.validated_data:
+            from model_hub.services.experiment_eval_preview import preview_evaluation
+
+            return preview_evaluation(request)
+
         from tfc.ee_gates import ee_model_gate_for_template
 
         validated_data = request.validated_data
@@ -9414,6 +9427,27 @@ class EvalPlayGroundAPIView(APIView):
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
+
+            if (
+                isinstance(runtime_config, dict)
+                and UNSAVED_DEFINITION_KEY in runtime_config
+            ):
+                # Test runs the editor's unsaved definition in memory without
+                # saving it, and without replacing it with a saved version.
+                runtime_config = dict(runtime_config)
+                unsaved = runtime_config.pop(UNSAVED_DEFINITION_KEY)
+                try:
+                    eval_template = unsaved_eval_template(eval_template, unsaved)
+                except UnsavedDefinitionError as exc:
+                    return self._gm.bad_request(str(exc))
+                use_working_copy = True
+                if isinstance(unsaved, dict) and unsaved.get("model"):
+                    gate = ee_model_gate_for_template(
+                        unsaved.get("model"),
+                        eval_type=eval_template.eval_type,
+                    )
+                    if gate is not None:
+                        return gate
 
             if _session_id and isinstance(mapping_paths, dict) and mapping_paths:
                 from tracer.models.project import Project
@@ -9812,6 +9846,7 @@ class EvalPlayGroundAPIView(APIView):
                 playground_call_id=(
                     _playground_call.context["id"] if _playground_call else None
                 ),
+                actor_user_id=str(request.user.pk),
             )
 
         except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
@@ -10756,6 +10791,7 @@ class TestEvaluationTemplateAPIView(APIView):
                 test=True,
                 source="eval_playground_test",
                 workspace=workspace,
+                actor_user_id=str(request.user.pk),
             )
 
             return self._gm.success_response(response)

@@ -24,10 +24,7 @@ import {
 } from "../hooks/hostedAvailability";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import EventTime from "../../components/EventTime";
-import {
-  EVENT_TIME_CELL_STYLE,
-  formatEventTime,
-} from "../../utils/eventTime";
+import { EVENT_TIME_CELL_STYLE, formatEventTime } from "../../utils/eventTime";
 import { apiErrorMessage } from "../api";
 import {
   useMCPCredentials,
@@ -88,15 +85,22 @@ function ActionsCell({ data, context }) {
     // whose account.
     return (
       <Link
+        color="text.link"
         underline="always"
         typography="s1"
         aria-label={personal ? "Manage your account" : "Manage shared account"}
-        href={personal
-          ? `${paths.dashboard.gateway.integrations}?connect=${encodeURIComponent(data.server_id)}`
-          : paths.dashboard.gateway.integrations}
+        href={
+          personal
+            ? `${paths.dashboard.gateway.integrations}?connect=${encodeURIComponent(data.server_id)}`
+            : paths.dashboard.gateway.integrations
+        }
         aria-disabled={blocked || undefined}
         onClick={(event) => event.stopPropagation()}
-        sx={blocked ? { pointerEvents: "none", color: "text.disabled" } : undefined}
+        sx={
+          blocked
+            ? { pointerEvents: "none", color: "text.disabled" }
+            : undefined
+        }
       >
         Manage
       </Link>
@@ -104,9 +108,7 @@ function ActionsCell({ data, context }) {
   }
   if (data.status !== "active") return null;
   return (
-    <Box
-      sx={{ display: "flex", gap: 1, height: "100%", alignItems: "center" }}
-    >
+    <Box sx={{ display: "flex", gap: 1, height: "100%", alignItems: "center" }}>
       {["bearer", "api_key"].includes(data.kind) && (
         <Button
           size="small"
@@ -124,7 +126,6 @@ function ActionsCell({ data, context }) {
         size="small"
         variant="outlined"
         disabled={!context.canEdit || context.writeHeld}
-        color="error"
         onClick={(event) => {
           event.stopPropagation();
           context.onRevoke(data);
@@ -149,11 +150,16 @@ export default function CredentialsTab({ gatewayId }) {
     return (
       <NotAvailableState reason="The credential vault is switched off for this deployment, so credentials cannot be stored or changed here." />
     );
-  return <EnabledCredentialsTab gatewayId={gatewayId} catalogEnabled={features.catalog} />;
+  return (
+    <EnabledCredentialsTab
+      gatewayId={gatewayId}
+      catalogEnabled={features.catalog}
+    />
+  );
 }
 
 function EnabledCredentialsTab({ gatewayId, catalogEnabled }) {
-  const { canEdit, disabledReason } = useGatewayAdmin();
+  const { canEdit } = useGatewayAdmin();
   const gwCtx = useOptionalGatewayContext();
   const statusRead = useMCPStatus(gatewayId);
   const hostedClosed = isHostedClosed({
@@ -338,6 +344,7 @@ function EnabledCredentialsTab({ gatewayId, catalogEnabled }) {
   if (isError) {
     body = (
       <GatewayEmptyState
+        variant="error"
         icon="monitoring"
         title="Credentials could not be loaded"
         description="The credential vault did not answer. Try again."
@@ -413,9 +420,6 @@ function EnabledCredentialsTab({ gatewayId, catalogEnabled }) {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-      {!canEdit && (
-        <Typography color="text.secondary">{disabledReason}</Typography>
-      )}
       {!empty && (
         <GatewayFilterBar
           search={search}
@@ -480,6 +484,7 @@ function EnabledCredentialsTab({ gatewayId, catalogEnabled }) {
         }
         showClose
         confirmLabel="Revoke credential"
+        confirmColor="error"
         isLoading={revoke.isPending}
       />
     </Box>

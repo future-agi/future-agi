@@ -207,6 +207,7 @@ from simulate.services.hosted_sandbox.guest_files import (
     probe_reports_absence,
     read_archive_bytes,
 )
+from simulate.services.hosted_sandbox.session_commands import chat_isolation_probe
 from simulate.services.prebuild_gate import (
     _ANALYZER_FAULT_ERRORS,
     PREBUILD_MAX_FILE_BYTES,
@@ -313,6 +314,12 @@ _CHAT_RUNTIME_PATH = (
     "/opt/rabbitmq/sbin:/opt/node22/bin:/usr/local/sbin:/usr/local/bin:"
     "/usr/sbin:/usr/bin:/sbin:/bin"
 )
+
+
+def _require_session_isolation() -> bool:
+    return bool(getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False))
+
+
 _CHAT_POLICY_PATH = "/run/futureagi/chat-capabilities.yaml"
 # The execution-scoped authoring key (harness_authoring_meter.bind_authoring_key). Only
 # authoring processes receive it; ALK uses it only while keeping an authoring ledger.
@@ -682,6 +689,69 @@ def _authoring_ttl_seconds(provider_name: str | None = None) -> int:
             int(getattr(settings, "ALK_HOSTED_AUTHORING_TTL_MINUTES", 40)) * 60,
         )
     return max(60, int(getattr(settings, "ALK_HOSTED_AUTHORING_TIMEOUT", 3900)))
+
+
+_NON_RETRYABLE_AUTHORING_MARKERS = (
+    "automatic run stopped: environment failed",
+    "No world was saved.",
+    "bundle_secret_material_detected",
+    "bundle_secret_file_forbidden",
+    "generated_runtime_secret_material_detected",
+)
+_AUTHORING_TIMEOUT_MARKERS = (
+    "alk_hosted_authoring_max_duration_seconds",
+    "authoring_timed_out",
+    "build_timed_out",
+)
+
+
+def _has_non_retryable_authoring_marker(output: str | None) -> bool:
+    cleaned = (output or "").replace("\x01", "")
+    return any(marker in cleaned for marker in _NON_RETRYABLE_AUTHORING_MARKERS)
+
+
+def _has_authoring_timeout_marker(output: str | None) -> bool:
+    lowered = (output or "").replace("\x01", "").lower()
+    return any(marker in lowered for marker in _AUTHORING_TIMEOUT_MARKERS)
+
+
+def _authoring_budget_exhausted(
+    *,
+    elapsed_seconds: float | None,
+    max_duration_seconds: int,
+    exit_code: int | None,
+    output: str | None,
+) -> bool:
+    """Return True when an authoring attempt exhausted its time budget."""
+    if exit_code == 124:
+        return True
+    if (
+        elapsed_seconds is not None
+        and max_duration_seconds > 0
+        and elapsed_seconds >= max_duration_seconds
+    ):
+        return True
+    return _has_authoring_timeout_marker(output)
+
+
+def _should_stop_authoring_retry(
+    exit_code: int | None,
+    output: str | None,
+    *,
+    elapsed_seconds: float | None,
+    max_duration_seconds: int,
+) -> bool:
+    """Return True when retrying authoring cannot clear the failure."""
+    return (
+        exit_code == 78
+        or _has_non_retryable_authoring_marker(output)
+        or _authoring_budget_exhausted(
+            elapsed_seconds=elapsed_seconds,
+            max_duration_seconds=max_duration_seconds,
+            exit_code=exit_code,
+            output=output,
+        )
+    )
 
 
 def _current_chat_workspace(job: HostedHarnessJob, checkpoint: bytes) -> bytes | None:
@@ -7516,16 +7586,16 @@ class HostedHarnessGateway:
             attempts = max(
                 1, int(getattr(settings, "ALK_HOSTED_AUTHORING_ATTEMPTS", 3))
             )
+            max_duration = int(
+                getattr(settings, "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", 3600)
+            )
             # Settings derives this from the authoring budget.
             run_timeout = int(
                 getattr(settings, "ALK_HOSTED_AUTHORING_TIMEOUT", 0)
-                or int(
-                    getattr(settings, "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", 3600)
-                )
-                + 300
+                or max_duration + 300
             )
             detail = "authoring produced no scenarios"
-            for _ in range(attempts):
+            for attempt_idx in range(1, attempts + 1):
                 if authoring_target_secrets:
                     # The guest consumes and deletes this credential before invoking the model.
                     # If inspection itself fails, authoring retries need a fresh one-shot copy.
@@ -7553,6 +7623,7 @@ class HostedHarnessGateway:
                                 status_code=502,
                                 retryable=True,
                             )
+                attempt_started = time.monotonic()
                 run = sandbox.process.exec(
                     "rm -rf /work/authoring && "
                     "python -m fi.alk.harness.authoring_entrypoint /work/job.json "
@@ -7561,6 +7632,7 @@ class HostedHarnessGateway:
                     env=authoring_env,
                     timeout=run_timeout,
                 )
+                elapsed_seconds = time.monotonic() - attempt_started
                 check = sandbox.process.exec(
                     _SCENARIO_DIRECTORY_COUNT_COMMAND,
                     timeout=30,
@@ -7614,6 +7686,32 @@ class HostedHarnessGateway:
                     )
                 else:
                     detail = str(run.result or detail)[-1000:]
+                    # Only early session drops are cheap to retry. Stop immediately on
+                    # deterministic refusals (for example secret-sealing failures) or
+                    # when the attempt already exhausted the authoring time budget.
+                    # Markers are checked in the 1000-char tail (`detail`); a refusal
+                    # printed earlier in a very long log safely falls back to retrying.
+                    if _should_stop_authoring_retry(
+                        run.exit_code,
+                        detail,
+                        elapsed_seconds=elapsed_seconds,
+                        max_duration_seconds=max_duration,
+                    ):
+                        logger.info(
+                            "hosted authoring stopping retries job=%s attempt=%s/%s "
+                            "exit=%s elapsed=%.1fs",
+                            job.id,
+                            attempt_idx,
+                            attempts,
+                            run.exit_code,
+                            elapsed_seconds,
+                        )
+                        raise HostedHarnessError(
+                            "authoring_failed",
+                            detail,
+                            status_code=422,
+                            retryable=False,
+                        )
             else:
                 raise HostedHarnessError(
                     "authoring_failed", detail, status_code=422, retryable=False
@@ -9827,9 +9925,9 @@ class HostedHarnessGateway:
             # reviewed end with the entrypoint.
             if runs_entrypoint:
                 steps.append(entrypoint)
-            require_isolation = bool(
-                getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
-            ) and any(step.harness for step in steps)
+            require_isolation = _require_session_isolation() and any(
+                step.harness for step in steps
+            )
             request = SandboxCommandRequest(
                 command=" && ".join(step.command for step in steps),
                 env=authoring_exports,
@@ -10335,19 +10433,37 @@ class HostedHarnessGateway:
         chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
         if overlay is not None:
             chat_exports["PYTHONPATH"] = "/work/alk-chat-src"
+        # Explicit umask step only applies on the plain fallback path; under isolation
+        # each step already runs inside `sh -c 'umask 077; ...'`.
+        chat_steps: list[SandboxCommandStep] = [SandboxCommandStep("umask 077")]
+        preflight_cmd = authoring_preflight(simulator_env).removesuffix(" && ")
+        if preflight_cmd:
+            chat_steps.append(SandboxCommandStep(preflight_cmd))
+        chat_steps.append(
+            SandboxCommandStep(
+                "python -m fi.alk.harness.hosted_chat_entrypoint "
+                f"--job {reviewed_builds.controller_args(job)} --source /work/source "
+                "--workspace /work/authoring "
+                f"--capabilities {_CHAT_CAPABILITIES_PATH} "
+                f"--policy {_CHAT_POLICY_PATH}",
+                harness=True,
+            )
+        )
         command = sandbox.process.execute_session_command(
             _CHAT_SESSION,
             SandboxCommandRequest(
                 # Settings go in the environment, never on the command line a process listing shows.
                 env=chat_exports,
-                command=(
-                    "umask 077 && "
-                    + authoring_preflight(simulator_env)
-                    + "python -m fi.alk.harness.hosted_chat_entrypoint "
-                    f"--job {reviewed_builds.controller_args(job)} --source /work/source "
-                    "--workspace /work/authoring "
-                    f"--capabilities {_CHAT_CAPABILITIES_PATH} "
-                    f"--policy {_CHAT_POLICY_PATH}"
+                command=" && ".join(step.command for step in chat_steps),
+                steps=tuple(chat_steps),
+                require_isolation=_require_session_isolation(),
+                # Join mode: the live build sandbox was already locked down when its
+                # harness started; re-running `chmod -R go-rwx /work` here would strip
+                # group read bits that the handler user needs on `/work/source`.
+                lock_work=False,
+                isolation_probe=chat_isolation_probe(
+                    _CHAT_RUNTIME_PATH,
+                    pythonpath=chat_exports.get("PYTHONPATH"),
                 ),
                 run_async=True,
                 suppress_input_echo=True,
@@ -11361,18 +11477,31 @@ class HostedHarnessGateway:
             chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
             if overlay is not None:
                 chat_exports["PYTHONPATH"] = "/work/alk-src"
+            chat_steps: list[SandboxCommandStep] = []
+            preflight_cmd = authoring_preflight(simulator_env).removesuffix(" && ")
+            if preflight_cmd:
+                chat_steps.append(SandboxCommandStep(preflight_cmd))
+            chat_steps.append(
+                SandboxCommandStep(
+                    "python -m fi.alk.harness.hosted_chat_entrypoint "
+                    f"--job {reviewed_builds.PRIVATE_CONTROLLER_JOB if reviewed else '/work/job.json'} --source /work/source "
+                    "--workspace /work/authoring "
+                    f"--capabilities {_CHAT_CAPABILITIES_PATH} "
+                    f"--policy {_CHAT_POLICY_PATH}",
+                    harness=True,
+                )
+            )
             command = sandbox.process.execute_session_command(
                 _CHAT_SESSION,
                 SandboxCommandRequest(
                     # Settings go in the environment, never on the command line a process listing shows.
                     env=chat_exports,
-                    command=(
-                        authoring_preflight(simulator_env)
-                        + "python -m fi.alk.harness.hosted_chat_entrypoint "
-                        f"--job {reviewed_builds.PRIVATE_CONTROLLER_JOB if reviewed else '/work/job.json'} --source /work/source "
-                        "--workspace /work/authoring "
-                        f"--capabilities {_CHAT_CAPABILITIES_PATH} "
-                        f"--policy {_CHAT_POLICY_PATH}"
+                    command=" && ".join(step.command for step in chat_steps),
+                    steps=tuple(chat_steps),
+                    require_isolation=_require_session_isolation(),
+                    isolation_probe=chat_isolation_probe(
+                        _CHAT_RUNTIME_PATH,
+                        pythonpath=chat_exports.get("PYTHONPATH"),
                     ),
                     run_async=True,
                     suppress_input_echo=True,
@@ -12764,6 +12893,7 @@ class HostedHarnessGateway:
             ingest_manifest,
             ingest_result_receipt,
         )
+        from simulate.services.hosted_harness_validation import validate_jsonb_strings
 
         members: dict[str, tarfile.TarInfo] = {}
         expanded = 0
@@ -12914,6 +13044,21 @@ class HostedHarnessGateway:
                 if should_pause(name):
                     return False
                 receipt = json_file(name)
+                try:
+                    # The HTTP path refuses these bodies; replay skips only this one
+                    # so the receipts after it, and the manifest, are still ingested.
+                    validate_jsonb_strings(receipt, field="receipt")
+                except HostedHarnessError as exc:
+                    logger.warning(
+                        "hosted offline replay skipped a receipt attempt=%s entry=%s code=%s",
+                        attempt.id,
+                        name,
+                        exc.code,
+                    )
+                    # It can never be stored, so a later pass starts after it.
+                    cursor["last_receipt"] = name
+                    mark_progress("receipts", entry=name)
+                    continue
                 ingest_result_receipt(
                     attempt,
                     receipt,
@@ -14135,21 +14280,28 @@ class HostedHarnessGateway:
             # retried as an infrastructure crash even when the log explicitly said that no
             # world was saved. Preserve exit 78 for runtime validation and recognize the durable
             # authoring marker for backward-compatible snapshots.
-            authoring_failed = any(
-                marker in (guest_logs or "").replace("\x01", "")
-                for marker in (
-                    "automatic run stopped: environment failed",
-                    "No world was saved.",
-                )
+            authoring_failed = _has_non_retryable_authoring_marker(guest_logs)
+            # In reconcile_completed, attempt age covers sandbox startup, compile,
+            # certify, and run stages in addition to authoring (and exit 124 can
+            # come from a run-stage timeout wrapper), so classify an authoring time
+            # limit here only from explicit guest authoring timeout markers.
+            authoring_budget_hit = (
+                job.environment_id is None and _has_authoring_timeout_marker(guest_logs)
             )
-            authoring_invalid = exit_code == 78 or authoring_failed
+            authoring_invalid = (
+                exit_code == 78 or authoring_failed or authoring_budget_hit
+            )
             label = (
                 RUNTIME_VALIDATION_FAILED
                 if exit_code == 78
                 else (
                     AUTHORING_FAILED
                     if authoring_failed
-                    else f"guest entrypoint exited {exit_code}"
+                    else (
+                        "environment build reached the authoring time limit"
+                        if authoring_budget_hit
+                        else f"guest entrypoint exited {exit_code}"
+                    )
                 )
             )
             # Kept as a diagnostic: the tested agent runs as the same OS user and can
@@ -14165,7 +14317,7 @@ class HostedHarnessGateway:
                     "validating_environment"
                     if exit_code == 78
                     else "generating_environment"
-                    if authoring_failed
+                    if (authoring_failed or authoring_budget_hit)
                     else "running"
                 ),
                 "code": (
@@ -14173,6 +14325,8 @@ class HostedHarnessGateway:
                     if exit_code == 78
                     else "authoring_failed"
                     if authoring_failed
+                    else "build_timed_out"
+                    if authoring_budget_hit
                     else "guest_crashed"
                 ),
                 "message": f"{label}: {cause}" if cause else label,
@@ -15689,6 +15843,9 @@ def resolve_authored_connector(payload: dict[str, Any], body: bytes) -> dict[str
     if str(contract.get("modality") or "").lower() == "voice" and required <= aliases:
         agent["connector"] = "livekit"
         resolved["agent"] = agent
+        metadata = dict(resolved.get("metadata") or {})
+        metadata["connector_resolved_from_auto"] = True
+        resolved["metadata"] = metadata
     return resolved
 
 
@@ -15706,10 +15863,15 @@ def resolve_detected_connector(
 
     resolved = dict(payload)
     agent = dict(resolved.get("agent") or {})
+    was_auto = str(agent.get("connector") or "auto").strip().lower() == "auto"
     connector = settled_provider_connector(agent, detected_connectors or ())
     if connector is not None:
         agent["connector"] = connector
         resolved["agent"] = agent
+        if was_auto:
+            metadata = dict(resolved.get("metadata") or {})
+            metadata["connector_resolved_from_auto"] = True
+            resolved["metadata"] = metadata
     return resolved
 
 
@@ -15766,6 +15928,8 @@ _SERVER_ONLY_METADATA = (
     "input_requests",
     "authoring_uncertified",
     "resume_point",
+    "connector_resolved_from_auto",
+    "connected_agent_explicit_connector_override",
     # Platform-controlled per-org ALK feature flags; stripped from guest documents and set only by the server.
     "alk_features",
     # The platform's own launch bookkeeping.

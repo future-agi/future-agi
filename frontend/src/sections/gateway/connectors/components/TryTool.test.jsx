@@ -218,7 +218,7 @@ describe("Try a tool in an app's drawer", () => {
       "The gateway's tool list couldn't be loaded.",
     );
     expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetch).toHaveBeenCalledTimes(1);
 
     Object.assign(query, { isFetching: true });
@@ -965,7 +965,7 @@ describe("Try a tool's safety", () => {
         within(result).getByRole("button", { name: "Show raw result" }),
       );
       const next = screen.queryByRole("link", {
-        name: "MCP > Virtual servers",
+        name: "Virtual servers in MCP",
       });
       if (condition === "available") {
         expect(next).toHaveAttribute(
@@ -978,7 +978,7 @@ describe("Try a tool's safety", () => {
         ).toBeTruthy();
         expect(result).not.toContainElement(next);
         expect(next.parentElement).toHaveTextContent(
-          "Next: You can choose which of E2E Echo's tools agents can call and which need approval under MCP > Virtual servers.",
+          "Next: You can choose which of E2E Echo's tools agents can call and which need approval under Virtual servers in MCP.",
         );
         await userEvent.click(next);
         expect(
