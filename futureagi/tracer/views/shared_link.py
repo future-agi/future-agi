@@ -286,6 +286,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         link.save(update_fields=["is_active"])
         return self._gm.success_response({"message": "Link revoked"})
 
+    # Kept out of the public schema until the dataset link shapes are
+    # contracted; the frontend calls it directly.
+    @swagger_auto_schema(auto_schema=None)
     @action(detail=True, methods=["post"], url_path="reissue")
     def reissue(self, request, pk=None):
         """Replace a public dataset link made before versioning."""

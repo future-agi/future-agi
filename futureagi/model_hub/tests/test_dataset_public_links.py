@@ -475,6 +475,50 @@ def test_legacy_public_link_is_listed_and_reissued_once(
     assert not_dataset.status_code == 400
 
 
+def test_a_concurrent_reissue_is_refused_under_the_link_lock(
+    auth_client, dataset, workspace, user, monkeypatch
+):
+    save_version(dataset, user, "Original")
+    allow_public_links(workspace)
+    legacy = SharedLink.no_workspace_objects.create(
+        resource_type="dataset",
+        resource_id=str(dataset.pk),
+        access_type="public",
+        organization=workspace.organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    real_policy_view = dataset_public_links.sharing.policy_view
+
+    def policy_view_after_another_reissue(request, ws):
+        # Another request turns the legacy link off after this one checked it.
+        SharedLink.no_workspace_objects.filter(pk=legacy.pk).update(is_active=False)
+        return real_policy_view(request, ws)
+
+    monkeypatch.setattr(
+        dataset_public_links.sharing, "policy_view", policy_view_after_another_reissue
+    )
+    links_before = SharedLink.no_workspace_objects.count()
+    response = auth_client.post(f"{LINKS}{legacy.pk}/reissue/", {}, format="json")
+    assert response.status_code == 409, response.content
+    assert SharedLink.no_workspace_objects.count() == links_before
+    assert not DatasetPublicLink.objects.filter(dataset=dataset).exists()
+
+
+def test_a_dataset_link_that_is_not_public_never_opens(
+    auth_client, api_client, dataset, workspace, user
+):
+    save_version(dataset, user, "Original")
+    allow_public_links(workspace)
+    link = create_link(auth_client, dataset).json()["result"]
+    url = f"/tracer/shared/{link['token']}/"
+    assert api_client.get(url).status_code == 200
+    SharedLink.no_workspace_objects.filter(pk=link["id"]).update(
+        access_type="restricted"
+    )
+    assert api_client.get(url).status_code == 404
+
+
 def test_stored_feedback_authors_are_relabelled_without_renumbering():
     data = {
         "feedback": {

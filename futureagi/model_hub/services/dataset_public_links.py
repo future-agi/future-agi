@@ -433,6 +433,19 @@ def reissue(request, link):
         "expires_in_days": policy["default_expiry_days"],
     }
     with transaction.atomic():
+        # Re-check under a row lock so two concurrent reissues of the same
+        # legacy link cannot both create a replacement.
+        link = (
+            SharedLink.no_workspace_objects.select_for_update(of=("self",))
+            .filter(pk=link.pk)
+            .first()
+        )
+        if link is None:
+            sharing.fail(404, "Dataset link not found")
+        if DatasetPublicLink.objects.filter(link_id=link.pk).exists():
+            sharing.fail(400, "Only links made before versioning can be reissued.")
+        if not link.is_active:
+            sharing.fail(409, "This link was already turned off or reissued.")
         result = _issue(request, dataset, workspace, policy, data)
         link.is_active = False
         link.save(update_fields=["is_active"])
@@ -504,6 +517,7 @@ def resolve(request, link):
     )
     if (
         not record
+        or link.access_type != "public"
         or not link.is_active
         or record.payload.get("revoked_at")
         or not link.workspace
