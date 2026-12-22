@@ -12208,6 +12208,82 @@ export interface IntegrationMessageResponseApi {
   result: IntegrationMessageResultApi;
 }
 
+export type DestinationHealthOutApiState =
+  (typeof DestinationHealthOutApiState)[keyof typeof DestinationHealthOutApiState];
+
+export const DestinationHealthOutApiState = {
+  healthy: "healthy",
+  failing: "failing",
+  slow: "slow",
+  off: "off",
+  blocked: "blocked",
+  unknown: "unknown",
+} as const;
+
+export interface DestinationHealthOutApi {
+  state: DestinationHealthOutApiState;
+  /** @minLength 1 */
+  reason: string;
+  since: string;
+}
+
+export interface DestinationUseOutApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+/**
+ * Webhook endpoints: deliveries made in the last 24 hours
+ */
+export interface DestinationStatsOutApi {
+  total: number;
+  succeeded: number;
+  failed: number;
+}
+
+export interface DestinationOutApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  health: DestinationHealthOutApi;
+  used_by: DestinationUseOutApi[];
+  last_used_at: string;
+  org_wide?: boolean;
+  stats_24h?: DestinationStatsOutApi;
+}
+
+export interface WebhooksAccessOutApi {
+  /** False: the Webhooks section is absent on this install */
+  available: boolean;
+  reasons: string[];
+  can_view: boolean;
+  /** Create, edit, test and redeliver in the current workspace */
+  can_manage: boolean;
+  /** Workspace admin: run targeting, bulk redeliver, resume, the workspace policy */
+  can_admin: boolean;
+  /** Org-wide endpoints and the org policy */
+  org_admin: boolean;
+  /** @minLength 1 */
+  workspace_id: string;
+}
+
+export interface DestinationsOutApi {
+  destinations: DestinationOutApi[];
+  webhooks: WebhooksAccessOutApi;
+}
+
+export interface DestinationsResponseApi {
+  status?: boolean;
+  result: DestinationsOutApi;
+}
+
 export interface GitHubInstallResultApi {
   /** @minLength 1 */
   install_url: string;
@@ -96223,6 +96299,15 @@ export type IntegrationsConnectionsSlackChannelsListParams = {
    * @maxLength 512
    */
   cursor?: string;
+};
+
+export type IntegrationsDestinationsListParams = {
+  /**
+   * Only this kind, e.g. webhook or slack
+   * @minLength 1
+   * @maxLength 50
+   */
+  kind?: string;
 };
 
 export type IntegrationsSyncLogsListParams = {

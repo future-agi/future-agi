@@ -21480,6 +21480,82 @@ export const IntegrationsConnectionsSyncNowResponse = zod.object({
   }),
 });
 
+export const integrationsDestinationsListQueryKindMax = 50;
+
+export const IntegrationsDestinationsListQueryParams = zod.object({
+  kind: zod
+    .string()
+    .min(1)
+    .max(integrationsDestinationsListQueryKindMax)
+    .optional()
+    .describe("Only this kind, e.g. webhook or slack"),
+});
+
+export const integrationsDestinationsListResponseStatusDefault = true;
+
+export const IntegrationsDestinationsListResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(integrationsDestinationsListResponseStatusDefault),
+  result: zod.object({
+    destinations: zod.array(
+      zod.object({
+        kind: zod.string().min(1),
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        health: zod.object({
+          state: zod.enum([
+            "healthy",
+            "failing",
+            "slow",
+            "off",
+            "blocked",
+            "unknown",
+          ]),
+          reason: zod.string().min(1),
+          since: zod.iso.datetime({ offset: true }),
+        }),
+        used_by: zod.array(
+          zod.object({
+            kind: zod.string().min(1),
+            id: zod.string().min(1),
+            name: zod.string().min(1),
+          }),
+        ),
+        last_used_at: zod.iso.datetime({ offset: true }),
+        org_wide: zod.boolean().optional(),
+        stats_24h: zod
+          .object({
+            total: zod.number(),
+            succeeded: zod.number(),
+            failed: zod.number(),
+          })
+          .optional()
+          .describe("Webhook endpoints: deliveries made in the last 24 hours"),
+      }),
+    ),
+    webhooks: zod.object({
+      available: zod
+        .boolean()
+        .describe("False: the Webhooks section is absent on this install"),
+      reasons: zod.array(zod.string().min(1)),
+      can_view: zod.boolean(),
+      can_manage: zod
+        .boolean()
+        .describe("Create, edit, test and redeliver in the current workspace"),
+      can_admin: zod
+        .boolean()
+        .describe(
+          "Workspace admin: run targeting, bulk redeliver, resume, the workspace policy",
+        ),
+      org_admin: zod
+        .boolean()
+        .describe("Org-wide endpoints and the org policy"),
+      workspace_id: zod.string().min(1),
+    }),
+  }),
+});
+
 export const IntegrationsGithubInstallCreateBody = zod.object({});
 
 export const IntegrationsGithubInstallCreateResponse = zod.object({
