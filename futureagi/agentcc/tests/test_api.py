@@ -3319,9 +3319,7 @@ class TestAnalyticsTagGroupBy:
     def test_usage_grouped_by_model_sums_the_tail_into_other(
         self, auth_client, analytics_logs, monkeypatch
     ):
-        monkeypatch.setattr(
-            analytics_service, "MAX_USAGE_MODEL_GROUPS", 1, raising=False
-        )
+        monkeypatch.setattr(analytics_service, "MAX_USAGE_MODEL_GROUPS", 1)
         response = auth_client.get(
             "/agentcc/analytics/usage-timeseries/?group_by=model"
         )

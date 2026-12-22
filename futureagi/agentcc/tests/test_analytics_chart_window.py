@@ -70,6 +70,24 @@ class TestAnalyticsChartWindow:
 
         assert response.status_code == status.HTTP_200_OK
 
+    def test_series_counts_hours_when_no_granularity_is_sent(self, auth_client):
+        response = auth_client.get(
+            "/agentcc/analytics/usage-timeseries/",
+            {"start": (T0 - timedelta(days=84)).isoformat(), "end": T0.isoformat()},
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "2,017 hour buckets" in response.json()["result"]
+
+    def test_series_refuses_a_reversed_window_over_the_limit(self, auth_client):
+        response = _get(
+            auth_client,
+            "/agentcc/analytics/usage-timeseries/",
+            -timedelta(minutes=MAX_CHART_BUCKETS),
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
     @pytest.mark.parametrize("url", TOTALS_ENDPOINTS)
     def test_totals_take_a_long_window(self, auth_client, url):
         response = _get(auth_client, url, timedelta(days=365))
