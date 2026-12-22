@@ -7,6 +7,53 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### An organization's budget holds what each call in flight can cost
+
+- Every call counts against a blocking budget while it runs, at an estimate
+  of its cost, on every replica that shares Redis. The estimate uses the
+  price the call is recorded at: the organization's own, else the catalogue.
+- Messages, Responses, Gemini and text completions are now estimated like
+  chat. Before, each of them held the cost of the largest call so far, or the
+  whole limit, so parallel calls were refused with money left.
+- The estimate counts the request's output limit up to 4,096 tokens
+  (`managed.reserve_default_output_tokens`). Chat counted all of it before.
+- A call whose cost only its answer tells (a transcription, a translation,
+  OCR, a price the vendor states, a body the gateway cannot read) holds
+  `budgets.default_hold_usd`, a new setting of config.yaml, $0.10 by default.
+- With no room left beside the calls in flight, a call answers 429
+  `budget_throttled` with `Retry-After: 1`. The budget is not spent. A call
+  that runs alone is accepted while there is money left.
+- A model with no price holds nothing, adds $0 and is marked `unpriced`.
+  Before, it was charged up to the whole limit. A price of 0 is a price.
+- Before a fallback is sent, the hold is raised to what the fallback can
+  cost. With no room for it the fallback is skipped, with the reason
+  `skipped_budget` in the request log, and the caller gets the error of the
+  provider before it.
+- Levels with only per-model limits are enforced for parallel calls.
+- `budgets.admission_estimate` (strict mode) can now be saved. It checks
+  Messages, Responses, Gemini and text completions like chat, counts the full
+  output limit, and refuses a call it cannot price with 400
+  `budget_unenforceable`.
+
+Spend can pass a hard limit by one call that runs alone, plus, for each
+parallel call, what it costs above its hold: the error of the token estimate,
+output above 4,096 tokens, or a cost above the default hold. Without Redis
+this is so on each replica.
+
+Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
+`TestUnpricedCallHoldsAndBooksNothing`; `internal/plugins/cost`
+`TestAdmissionPrice*`; `cmd/agentcc` `TestABurstStopsAtTheLimit`,
+`TestParallelCallsWithAHighOutputLimitAreAdmitted`,
+`TestStrictAdmissionCountsTheWholeOutputLimit`; `internal/server`
+`TestModelFallbackWaitsForBudgetRoom`,
+`TestResponsesFailoverWaitsForBudgetRoom`.
+
+**Who notices:** an organization with a hard budget: parallel calls stop near
+the limit and not before it, and calls to a model with no price no longer
+spend the budget. **What to do:** retry `budget_throttled` after its
+`Retry-After`. Set a price for each model that must count. To keep chat at its
+full output limit, turn on `budgets.admission_estimate`.
+
 ### Alerts are sent in the background
 
 - A request no longer waits for the alert channels of the rules it fires. A

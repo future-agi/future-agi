@@ -591,19 +591,19 @@ managed:
 
 # Load balancing across multiple providers for the same model.
 routing:
-#   default_strategy: "round-robin"   # round-robin, weighted, least-latency, cost-optimized
-#   failover:
-#     enabled: true                    # Auto-failover to next provider on error (default: true)
-#     max_attempts: 3                  # Max providers to try (default: 3)
-#     on_status_codes: [429, 500, 502, 503, 504]  # HTTP codes that trigger failover
-#     on_timeout: true                 # Failover on timeout errors (default: true)
+  #   default_strategy: "round-robin"   # round-robin, weighted, least-latency, cost-optimized
+  #   failover:
+  #     enabled: true                    # Auto-failover to next provider on error (default: true)
+  #     max_attempts: 3                  # Max providers to try (default: 3)
+  #     on_status_codes: [429, 500, 502, 503, 504]  # HTTP codes that trigger failover
+  #     on_timeout: true                 # Failover on timeout errors (default: true)
   circuit_breaker:
-    enabled: false                    # Turn on explicitly to use breakers
-#     failure_threshold: 5             # Consecutive failures to open circuit (default: 5)
-#     success_threshold: 2             # Successes in half-open to close (default: 2)
-#     cooldown: 30s                    # Time before half-open test (default: 30s)
-    half_open_max_probes: 1            # New-config setting for operator and org recovery
-    gate_direct_calls: true            # Include direct chat and legacy completions
+    enabled: false # Turn on explicitly to use breakers
+    #     failure_threshold: 5             # Consecutive failures to open circuit (default: 5)
+    #     success_threshold: 2             # Successes in half-open to close (default: 2)
+    #     cooldown: 30s                    # Time before half-open test (default: 30s)
+    half_open_max_probes: 1 # New-config setting for operator and org recovery
+    gate_direct_calls: true # Include direct chat and legacy completions
 #     # When editing an existing file, set these explicitly to opt in. Missing
 #     # cap or 0 = unlimited; missing gate = routed failover only, even on reload.
 #   retry:
@@ -821,7 +821,6 @@ guardrails:
   #     mode: "async"                   # Async guardrails don't block the pipeline
   #     action: "log"
   #     threshold: 0.5
-
 # admin:
 #   token: "your-secret-admin-token"
 
@@ -894,6 +893,7 @@ guardrails:
 #   enabled: true
 #   default_period: "monthly"       # daily | weekly | monthly | total
 #   warn_threshold: 0.8              # notify at 80% of limit
+#   default_hold_usd: 0.10           # for an org's budgets, also with enabled: false: what a call holds while it runs when its cost cannot be estimated (a transcription, OCR); 0 holds nothing
 #   org:
 #     limit: 10000.0                 # USD
 #     hard: true                     # hard=true rejects once limit hit
