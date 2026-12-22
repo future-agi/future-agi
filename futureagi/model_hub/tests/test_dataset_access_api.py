@@ -350,6 +350,11 @@ def test_viewer_cannot_manage_but_can_request_download(
     demote(user, organization, workspace)
     read = auth_client.get(access_url(dataset))
     assert read.status_code == 200
+    assert read.json()["me"]["perms"]["download"] is True
+    assert read.json()["me"]["requestable"] == []
+    DatasetAccessRecord.objects.create(dataset=dataset, workspace_level="view")
+    read = auth_client.get(access_url(dataset))
+    assert read.json()["me"]["perms"]["download"] is False
     assert read.json()["me"]["requestable"] == ["download"]
     refused = put_access(auth_client, dataset, workspace_level="none")
     assert refused.status_code == 403
@@ -569,6 +574,54 @@ def test_manage_grant_never_bypasses_viewer_ceiling(
     assert record(dataset).workspace_level == "view"
 
 
+def test_viewer_keeps_download_unless_an_admin_narrows_it(
+    auth_client,
+    dataset,
+    member,
+    organization,
+    workspace,
+    user,
+):
+    def me():
+        return auth_client.get(access_url(dataset)).json()["me"]
+
+    demote(member, organization, workspace)
+    auth_client.force_authenticate(user=member)
+    assert me()["level"] == "view_download"
+    assert me()["via"] == "ceiling"
+    assert me()["perms"] == {
+        "view": True,
+        "download": True,
+        "edit": False,
+        "run": False,
+        "manage": False,
+    }
+    auth_client.force_authenticate(user=user)
+    narrowed = put_access(
+        auth_client,
+        dataset,
+        grants=[{"user_id": str(member.pk), "level": "view"}],
+    )
+    assert narrowed.status_code == 200
+    auth_client.force_authenticate(user=member)
+    assert (me()["level"], me()["via"]) == ("view", "grant")
+    assert me()["perms"]["download"] is False
+    asked = auth_client.post(
+        access_url(dataset), {"request": "download"}, format="json"
+    )
+    assert asked.status_code == 201
+    auth_client.force_authenticate(user=user)
+    lifted = put_access(
+        auth_client,
+        dataset,
+        grants=[{"user_id": str(member.pk), "level": None}],
+    )
+    assert lifted.status_code == 200
+    assert record(dataset).requests[0]["status"] == "granted"
+    auth_client.force_authenticate(user=member)
+    assert me()["perms"]["download"] is True
+
+
 def test_non_manager_cannot_see_other_members_requests(
     auth_client,
     dataset,
@@ -692,6 +745,7 @@ def test_viewer_requests_through_real_bearer_authentication(
         {"user_id": str(member.pk), "id": str(token.pk)}
     )
     auth_client.stop_workspace_injection()
+    DatasetAccessRecord.objects.create(dataset=dataset, workspace_level="view")
 
     def send(method, body, workspace_id=workspace.pk):
         clear_workspace_context()
@@ -721,7 +775,7 @@ def test_viewer_requests_through_real_bearer_authentication(
     refused = send("put", {"workspace_level": "none"})
     assert refused.status_code == 403
     assert refused.data["detail"] == "Write access denied to this workspace"
-    assert record(dataset).workspace_level == "edit_run"
+    assert record(dataset).workspace_level == "view"
     assert send("post", {"request": "download"}, uuid.uuid4()).status_code == 403
 
 

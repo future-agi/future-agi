@@ -281,4 +281,80 @@ describe("WorkspaceAuditLog — workspace & organization audit views", () => {
     ).toBeInTheDocument();
     expect(screen.queryByTestId("org-audit-load-more")).not.toBeInTheDocument();
   });
+
+  it("hides raw internal event codes and formats scope and expanded detail fields cleanly", async () => {
+    mockAxiosGet.mockResolvedValue({
+      data: {
+        result: {
+          results: [
+            {
+              id: "evt-rm-1",
+              organization_id: "org-1",
+              actor_id: "u-1",
+              actor_email: "owner@example.com",
+              action: "workspace_member.removed",
+              scope: "workspace",
+              target_id: "u-2",
+              changes: {
+                ws_level: { old: 8, new: 3 },
+                is_active: false,
+                db_table: "accounts_workspace_membership",
+              },
+              metadata: {
+                workspace_name: "Core Workspace",
+                workspace_id: "ws-1",
+                target_email: "removed@example.com",
+                user_id: "u-2",
+                record_id: "rec-99",
+              },
+              created_at: "2026-12-12T09:00:00Z",
+            },
+            {
+              id: "evt-key-1",
+              organization_id: "org-1",
+              actor_id: "u-1",
+              actor_email: "owner@example.com",
+              action: "api_key.created",
+              scope: "organization",
+              target_id: "k-1",
+              changes: {},
+              metadata: { key_prefix: "fi-live-1234" },
+              created_at: "2026-12-12T08:30:00Z",
+            },
+          ],
+          total: 2,
+          limit: 50,
+          offset: 0,
+        },
+      },
+    });
+
+    renderAt("/dashboard/settings/audit-log", "/dashboard/settings/audit-log");
+
+    expect(
+      await screen.findByText("Removed workspace member"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Created API key")).toBeInTheDocument();
+    expect(
+      screen.queryByText("workspace_member.removed"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("api_key.created")).not.toBeInTheDocument();
+    expect(screen.getByText("Workspace")).toBeInTheDocument();
+    expect(screen.getByText("Organization")).toBeInTheDocument();
+
+    const rows = screen.getAllByTestId("org-audit-entry");
+    fireEvent.click(rows[0].querySelector("[role='button']"));
+
+    const details = await screen.findByTestId("org-audit-entry-details");
+    expect(details).toHaveTextContent("Workspace role");
+    expect(details).toHaveTextContent("8 → 3");
+    expect(details).toHaveTextContent("Status");
+    expect(details).toHaveTextContent("Inactive");
+    expect(details).toHaveTextContent("Member email");
+    expect(details).toHaveTextContent("removed@example.com");
+    expect(details).not.toHaveTextContent("db_table");
+    expect(details).not.toHaveTextContent("accounts_workspace_membership");
+    expect(details).not.toHaveTextContent("record_id");
+    expect(details).not.toHaveTextContent("ws-1");
+  });
 });
