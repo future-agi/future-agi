@@ -1232,11 +1232,13 @@ const EvalPickerList = ({ onSelectEval }) => {
         onFilterCombinatorChange={(next) => {
           setFilterCombinator(next);
           setPage(0);
+          setExpandedEvalId(null);
         }}
         onApply={(newFilters) => {
           setFilters(newFilters);
           if (!newFilters) setFilterCombinator("and");
           setPage(0);
+          setExpandedEvalId(null);
         }}
       />
     </Box>
