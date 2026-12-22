@@ -811,7 +811,7 @@ func listUnderVendor(bundled map[string]*ModelInfo, id, vendor string) {
 		return
 	}
 	own := *listed
-	own.ID = key
+	own.ID, own.copyOf = key, id
 	bundled[key] = &own
 }
 

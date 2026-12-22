@@ -1,10 +1,12 @@
 package modeldb
 
 import (
+	"context"
 	"math"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A direct call is priced from "<vendor>/<model>". Where the table lists only
@@ -55,5 +57,27 @@ func TestDirectOpenAICachePrices(t *testing.T) {
 		if got := p.Calculate(100_000, 0, tc.opts); math.Abs(got-tc.want) > 1e-9 {
 			t.Errorf("%s, %s of 100,000 tokens: cost = %.6f, want %.6f", tc.model, tc.name, got, tc.want)
 		}
+	}
+}
+
+// A fetched price list can price "<model>" anew. The copy of that entry must
+// follow it, and an entry that the bundled list states itself must not change.
+func TestSync_CopiedVendorEntryFollowsTheFetchedPrice(t *testing.T) {
+	const newer = `,"gpt-6-sol":{"litellm_provider":"openai","mode":"chat","input_cost_per_token":4e-6,"output_cost_per_token":2e-5,"cache_creation_input_token_cost":5e-6},` +
+		`"claude-opus-5-5":{"litellm_provider":"anthropic","mode":"chat","input_cost_per_token":9e-6,"output_cost_per_token":9e-6}}`
+	f := newFakeCatalogue(t, strings.TrimSuffix(catalogueJSON(60, 1e-6), "}")+newer)
+	s, ptr, _ := newTestSyncer(f.URL, 100)
+	listed := BundledModels["anthropic/claude-opus-5-5"].Pricing
+	s.syncOnce(context.Background(), time.Second)
+
+	p, ok := ptr.Load().ProviderPricing("gpt-6-sol", "openai", "openai")
+	if !ok {
+		t.Fatal("gpt-6-sol: no price")
+	}
+	if got := p.Calculate(100_000, 0, CostOptions{WriteTokens: 50_000}); math.Abs(got-0.45) > 1e-9 { // 0.05 * 4 + 0.05 * 5
+		t.Errorf("gpt-6-sol: cost = %.4f, want 0.4500 from the fetched list", got)
+	}
+	if p, ok := ptr.Load().ProviderPricing("claude-opus-5-5", "anthropic", "anthropic"); !ok || !reflect.DeepEqual(*p, listed) {
+		t.Errorf("claude-opus-5-5: price %+v, want the bundled list's own %+v", p, listed)
 	}
 }
