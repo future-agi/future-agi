@@ -24,7 +24,11 @@ from simulate.services.hosted_harness_gateway import (
     _should_stop_authoring_retry,
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload as _payload
-from simulate.tests.test_hosted_harness_gateway import _Daytona
+from simulate.tests.test_hosted_harness_gateway import (
+    _Daytona,
+    _isolate_platform_simulator_environment,  # noqa: F401
+    _no_conversation_runtime,  # noqa: F401
+)
 
 _GATEWAY = "simulate.services.hosted_harness_gateway"
 
@@ -146,10 +150,12 @@ def test_reconcile_backdated_first_build_exit_137_stays_guest_crashed_and_retrie
 
     def _fake_delete(current, *, retry_pending=False, force=False):
         captured["retry_pending"] = retry_pending
-        record_cleanup(
+        return record_cleanup(
             current.id,
-            cleanup_status="deleted",
+            provider_ref=str(current.provider_ref),
+            verified_absent=True,
             retry_pending=retry_pending,
+            details={"provider": "test"},
         )
 
     monkeypatch.setattr(gateway, "_delete_and_record", _fake_delete)
@@ -208,10 +214,12 @@ def test_reconcile_first_build_explicit_timeout_marker_marks_build_timed_out(
 
     def _fake_delete(current, *, retry_pending=False, force=False):
         captured["retry_pending"] = retry_pending
-        record_cleanup(
+        return record_cleanup(
             current.id,
-            cleanup_status="deleted",
+            provider_ref=str(current.provider_ref),
+            verified_absent=True,
             retry_pending=retry_pending,
+            details={"provider": "test"},
         )
 
     monkeypatch.setattr(gateway, "_delete_and_record", _fake_delete)
@@ -327,9 +335,7 @@ def test_author_loop_stops_on_sealing_refusal_and_retries_transient_drop(
         f"{_GATEWAY}._validate_resolved_egress_domains",
         lambda domains, **_k: set(domains),
     )
-    monkeypatch.setattr(
-        f"{_GATEWAY}._simulation_mark", lambda *_a, **_k: ("mark", False)
-    )
+    monkeypatch.setattr(f"{_GATEWAY}._simulation_mark", lambda *_a, **_k: ({}, False))
     monkeypatch.setattr(f"{_GATEWAY}.authored_contract_data", lambda *_a, **_k: None)
     monkeypatch.setattr(
         f"{_GATEWAY}._revoke_sandbox_credentials", lambda *_a, **_k: None
