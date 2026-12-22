@@ -108,6 +108,13 @@ class ALKSimulateResultSerializer(serializers.Serializer):
             return value
         return value
 
+    def validate_call_metadata(self, value):
+        if value is None:
+            return value
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("call_metadata must be a JSON object")
+        return value
+
 
 class ALKSimulateResultOutcomeSerializer(serializers.Serializer):
     call_execution_id = serializers.UUIDField()
