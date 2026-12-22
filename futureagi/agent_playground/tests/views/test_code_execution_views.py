@@ -26,6 +26,7 @@ from agent_playground.tests.code_node_helpers import (  # noqa: F401
     code_off,
     code_on,
     code_template,
+    code_writer,
     envelope,
     respond,
     sent,
@@ -264,6 +265,12 @@ class TestCodeNodeWrites:
 
 @pytest.mark.django_db
 class TestCodeNodeTestRun:
+    @pytest.fixture(autouse=True)
+    def _writer(self, code_writer):
+        cache.clear()
+        yield
+        cache.clear()
+
     @pytest.fixture
     def code_node(self, graph_version, code_template) -> Node:
         return Node.no_workspace_objects.create(
@@ -473,7 +480,7 @@ class TestCodeNodeTestRun:
 @pytest.mark.django_db
 class TestCodeNodeTestRunLimits:
     @pytest.fixture(autouse=True)
-    def _fresh_limits(self):
+    def _fresh_limits(self, code_writer):
         cache.clear()
         yield
         cache.clear()
@@ -600,6 +607,12 @@ class TestCodeNodeTestRunLimits:
 
 @pytest.mark.django_db
 class TestCodeNodeOrganizationSwitch:
+    @pytest.fixture(autouse=True)
+    def _writer(self, code_writer):
+        cache.clear()
+        yield
+        cache.clear()
+
     @pytest.fixture
     def other_org_only(self, code_on):
         code_on.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({str(uuid.uuid4())})

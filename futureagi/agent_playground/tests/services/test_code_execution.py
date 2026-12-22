@@ -769,7 +769,7 @@ class TestCodeExecutionRunner:
     def test_failure_raises_with_stderr_tail(self, code_on, urlopen) -> None:
         respond(urlopen, envelope(ok=False, error="KeyError: 'k'", stderr="boom"))
         with pytest.raises(ValueError) as exc_info:
-            CodeExecutionRunner().run(VALID_CONFIG, {}, {})
+            CodeExecutionRunner().run(VALID_CONFIG, {}, {"organization_id": "o"})
         assert str(exc_info.value) == "KeyError: 'k'\nstderr:\nboom"
 
     def test_flag_off_refuses(self, code_off, urlopen) -> None:
