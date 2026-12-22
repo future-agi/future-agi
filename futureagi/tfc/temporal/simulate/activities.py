@@ -949,8 +949,7 @@ async def add_scenario_columns_activity(
 
     try:
         # Usage pre-check. The lookup and the check read the database, so both run
-        # on a worker thread. Until the setting is turned on this step only logs
-        # a refusal.
+        # on a worker thread.
         usage_check = await otel_sync_to_async(
             check_synthetic_data_usage, thread_sensitive=False
         )(
@@ -5336,6 +5335,10 @@ def _prepare_scenario_sync(
 
     from django.db import close_old_connections
 
+    # Only the first check may fail the attempt for a retry: once setup has run, a
+    # retry would generate the graph again, so a later outage comes back FAILED.
+    first_check_passed = False
+
     try:
         close_old_connections()
 
@@ -5346,6 +5349,7 @@ def _prepare_scenario_sync(
         )
         if not usage_check.allowed:
             raise ApplicationError(usage_check.reason, non_retryable=True)
+        first_check_passed = True
 
         # Step 1: Setup (load scenario, generate graph, build agent context)
         setup_result = _setup_graph_scenario_sync(scenario_id, validated_data)
@@ -5469,9 +5473,16 @@ def _prepare_scenario_sync(
             "branch_metadata_lookup": select_result.get("branch_metadata_lookup"),
         }
 
-    except UsageCheckUnavailable:
-        # Leave it to the activity, which lets Temporal retry the attempt.
-        raise
+    except UsageCheckUnavailable as e:
+        if not first_check_passed:
+            # Leave it to the activity, which lets Temporal retry the attempt.
+            raise
+        logger.exception(f"Usage check unavailable in _prepare_scenario_sync: {e}")
+        return {
+            "scenario_id": scenario_id,
+            "status": "FAILED",
+            "error": f"Scenario preparation failed: {str(e)}",
+        }
     except Exception as e:
         logger.exception(f"System error in _prepare_scenario_sync: {e}")
         return {

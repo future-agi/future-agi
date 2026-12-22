@@ -2737,9 +2737,9 @@ RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = env_datetime(
     "RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF", "2026-10-28T00:00:00Z"
 )
 
-# A site newly covered by the shared usage-check helper
-# (tfc/temporal/simulate/usage_precheck.py) only logs `usage_precheck_would_refuse`
-# while this is false. Set it true to make that site refuse a run over its limit.
+# While this is false, a call site of the shared usage-check helper
+# (tfc/temporal/simulate/usage_precheck.py) that passes `observe=` logs
+# `usage_precheck_would_refuse` instead of refusing. Set it true to refuse there.
 SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
     "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", "false"
 ).strip().lower() in ("true", "1", "yes", "on")

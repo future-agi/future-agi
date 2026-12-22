@@ -40,6 +40,20 @@ _STORE_OUTAGES = (
 )
 
 
+# The enterprise modules the check imports.
+_EE_MODULES = ("ee.usage.schemas.event_types", "ee.usage.services.metering")
+
+
+def _is_ee_module_missing(exc: ModuleNotFoundError) -> bool:
+    """True when the module that could not be found is one of the enterprise modules
+    above, or one of their parents. A dependency that a present module imports and
+    cannot find is a broken install and must not read as "no enterprise code"."""
+    name = exc.name
+    return bool(name) and any(
+        module == name or module.startswith(f"{name}.") for module in _EE_MODULES
+    )
+
+
 class UsageCheckUnavailable(Exception):
     """The usage check could not run because a store it reads is unavailable."""
 
@@ -83,7 +97,10 @@ def check_synthetic_data_usage(
         try:
             from ee.usage.schemas.event_types import BillingEventType
             from ee.usage.services.metering import check_usage
-        except ImportError:
+        except ModuleNotFoundError as exc:
+            if not _is_ee_module_missing(exc):
+                # A dependency of the enterprise code is broken: not "no ee".
+                raise
             # No enterprise code in this install: there is no limit to check.
             logger.info(
                 "usage_check_skipped_no_ee",
@@ -121,5 +138,5 @@ def check_synthetic_data_usage(
 
 
 def observe_new_sites() -> bool:
-    """True while the sites newly covered by this helper only log a refusal."""
+    """True while the enforce setting is off: calls that pass ``observe=`` only log."""
     return not getattr(settings, "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", False)
