@@ -23,9 +23,8 @@ vi.mock("src/contexts/OrganizationContext", () => ({
   }),
 }));
 
-vi.mock("../../components/icons", () => ({
-  FaIcon: ({ name }) => <span data-testid={`icon-${name}`} />,
-  GatewayIcon: ({ name }) => <span data-testid={`gw-icon-${name}`} />,
+vi.mock("../../providers/ui/FaIcon", () => ({
+  default: ({ name }) => <span data-testid={`icon-${name}`} />,
 }));
 
 describe("Gateway Viewer read-only controls", () => {
