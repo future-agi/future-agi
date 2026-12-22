@@ -47,6 +47,7 @@ from tracer.services.trajectory_seen_contract import (
     MAX_REUSE_AGE_CAP,
     SCAN_COUNT,
     SEEN_KEY_PREFIX,
+    check_seen_store_location,
 )
 
 logger = structlog.get_logger(__name__)
@@ -215,6 +216,10 @@ def open_gate(
     cluster = (cluster if cluster is not None else _probe_cluster()).strip()
     refusals: list[str] = []
     detail: dict[str, Any] = {}
+    location_ok, location_detail = check_seen_store_location(client)
+    if not location_ok:
+        refusals.append("seen_store_location_mismatch")
+        detail.update(location_detail)
     if require_cluster and not cluster:
         refusals.append("probe_cluster_required")
     else:
@@ -269,6 +274,13 @@ def open_gate(
 
 def close_gate(client) -> GateReport:
     """Delete the gate key. Collectors stop deduping within GATE_INTERVAL."""
+    location_ok, location_detail = check_seen_store_location(client)
+    if not location_ok:
+        return GateReport(
+            "refused",
+            ["seen_store_location_mismatch"],
+            location_detail,
+        )
     was_open = bool(client.delete(GATE_KEY))
     return GateReport(
         "closed",
