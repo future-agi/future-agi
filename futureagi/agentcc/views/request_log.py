@@ -425,7 +425,9 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
         try:
             instance = self.get_object()
             return self._gm.success_response(
-                AgentccRequestLogDetailSerializer(instance).data
+                AgentccRequestLogDetailSerializer(
+                    instance, context=self.get_serializer_context()
+                ).data
             )
         except (Http404, NotFound):
             return self._gm.not_found("Request log not found")

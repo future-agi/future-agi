@@ -1256,6 +1256,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	middleware.LogTrustedProxyWarnings(cfg)
 	handler = middleware.TrustedClientIP(clientIPs)(handler)
 	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient), authEnabled)(handler)
+	// In front of every reader of a gateway key. The internal service gate is
+	// further out and still sees the header as it was sent.
+	handler = middleware.CanonicalBearerScheme(handler)
 	handler = s.runtimeTokenMiddleware(handler) // runs before license auth
 	handler = s.connectorTriggerDispatcher(handler, clientIPs)
 	serviceAuth, serviceErr := middleware.NewInternalServiceAuth(cfg.Security.InternalListenAddr, tenantStore)
@@ -1310,6 +1313,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if adminAddr != "" {
 		var adminHandler http.Handler = adminRouter
 		adminHandler = s.trustedAccountPoolAdminMiddleware(adminHandler)
+		adminHandler = middleware.CanonicalBearerScheme(adminHandler)
 		adminHandler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(adminHandler)
 		adminHandler = hideBodyReadAddresses(adminHandler)
 		adminHandler = middleware.RequestID(adminHandler)
