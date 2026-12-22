@@ -1436,7 +1436,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
 		setFailedChargeEvidenceHeaders(w, rc)
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {

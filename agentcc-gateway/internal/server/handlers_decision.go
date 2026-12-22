@@ -62,7 +62,7 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 	limit := h.decisionBodyLimit()
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > limit {

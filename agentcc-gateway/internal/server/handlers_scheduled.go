@@ -98,7 +98,7 @@ func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 
 	var req scheduledSubmitRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+models.DescribeJSONError(err)))
+		models.WriteError(w, bodyReadRefusal(err, "invalid_json", "Invalid JSON: "+models.DescribeJSONError(err)))
 		return
 	}
 

@@ -50,7 +50,7 @@ func capAdmissionGuard(store *tenant.Store, maxBody int64, next http.Handler) ht
 		// buffering. The handler sees exactly the original bytes on every pass.
 		body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 		if err != nil {
-			models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+			models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 			return
 		}
 		r.Body.Close()
