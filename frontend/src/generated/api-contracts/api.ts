@@ -171,7 +171,6 @@ import type {
   AgentPlaygroundGraphsVersionsNodesPossibleEdgeMappingsParams,
   AgentPlaygroundGraphsVersionsRead200,
   AgentPlaygroundGraphsVersionsReadParams,
-  AgentPlaygroundNodeTemplatesList200,
   AgentPlaygroundNodeTemplatesListParams,
   AgentPromptOptimiserGraphResponseApi,
   AgentPromptOptimiserRunApi,
@@ -735,6 +734,8 @@ import type {
   DeploymentInfoResponseApi,
   DeploymentRegistrationApi,
   DeploymentRegistrationResponseApi,
+  DerivePortsRequestApi,
+  DerivePortsResponseApi,
   DerivedMetricApi,
   DerivedMetricCommittedResultPageApi,
   DerivedMetricContributorPageApi,
@@ -1538,6 +1539,7 @@ import type {
   ModelHubAnnotationsListParams,
   ModelHubApiKeysListParams,
   ModelHubApiModelsListListParams,
+  ModelHubDatasetAnnotationSummaryListParams,
   ModelHubDatasetOptimizationList200,
   ModelHubDatasetOptimizationListParams,
   ModelHubDatasetsQueryListParams,
@@ -1721,6 +1723,7 @@ import type {
   NodeExecutionDetailResponseApi,
   NodeReadApi,
   NodeTemplateDetailApi,
+  NodeTemplateListResponseApi,
   OAuthClientCreateRequestApi,
   OAuthClientListResponseApi,
   OAuthClientResponseApi,
@@ -14253,7 +14256,7 @@ export const agentPlaygroundGraphsVersionsPortsPartialUpdate = async (
 };
 
 export type agentPlaygroundNodeTemplatesListResponse200 = {
-  data: AgentPlaygroundNodeTemplatesList200;
+  data: NodeTemplateListResponseApi;
   status: 200;
 };
 
@@ -14317,8 +14320,10 @@ export const getAgentPlaygroundNodeTemplatesListUrl = (
 };
 
 /**
- * Returns lightweight representation: id, name, display_name, description, icon, categories.
- * @summary List all node templates.
+ * Each entry carries the builder contract (presentation, form, ports,
+availability) from the code registry, ordered by palette_order, then
+display_name.
+ * @summary List all node templates, disabled ones included.
  */
 export const agentPlaygroundNodeTemplatesList = async (
   params?: AgentPlaygroundNodeTemplatesListParams,
@@ -14393,6 +14398,75 @@ export const agentPlaygroundNodeTemplatesRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse200 = {
+  data: DerivePortsResponseApi;
+  status: 200;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse400 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 400;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse404 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 404;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse500 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 500;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponseSuccess =
+  agentPlaygroundNodeTemplatesDerivePortsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponseError = (
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponse400
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponse404
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponse500
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse =
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponseSuccess
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponseError;
+
+export const getAgentPlaygroundNodeTemplatesDerivePortsCreateUrl = (
+  name: string,
+) => {
+  return `/agent-playground/node-templates/${name}/derive-ports/`;
+};
+
+/**
+ * Preview the ports a config would give a node of this template. Stateless:
+takes no node, graph or version ids and writes nothing.
+ * @summary POST /agent-playground/node-templates/{name}/derive-ports/
+ */
+export const agentPlaygroundNodeTemplatesDerivePortsCreate = async (
+  name: string,
+  derivePortsRequestApi: DerivePortsRequestApi,
+  options?: RequestInit,
+): Promise<agentPlaygroundNodeTemplatesDerivePortsCreateResponse> => {
+  return apiMutator<agentPlaygroundNodeTemplatesDerivePortsCreateResponse>(
+    getAgentPlaygroundNodeTemplatesDerivePortsCreateUrl(name),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(derivePortsRequestApi),
     },
   );
 };
@@ -21659,7 +21733,9 @@ export const getAgentccGuardrailFeedbackListUrl = (
 };
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackList = async (
   params?: AgentccGuardrailFeedbackListParams,
@@ -21702,7 +21778,9 @@ export const getAgentccGuardrailFeedbackCreateUrl = () => {
 };
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackCreate = async (
   agentccGuardrailFeedbackApi: NonReadonly<AgentccGuardrailFeedbackApi>,
@@ -21808,7 +21886,9 @@ export const getAgentccGuardrailFeedbackReadUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackRead = async (
   id: string,
@@ -21851,7 +21931,9 @@ export const getAgentccGuardrailFeedbackUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackUpdate = async (
   id: string,
@@ -21897,7 +21979,9 @@ export const getAgentccGuardrailFeedbackPartialUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackPartialUpdate = async (
   id: string,
@@ -21943,7 +22027,9 @@ export const getAgentccGuardrailFeedbackDeleteUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions, scoped to the request log's workspace.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackDelete = async (
   id: string,
@@ -46472,6 +46558,16 @@ export type modelHubDatasetAnnotationSummaryListResponse403 = {
   status: 403;
 };
 
+export type modelHubDatasetAnnotationSummaryListResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetAnnotationSummaryListResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type modelHubDatasetAnnotationSummaryListResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -46479,7 +46575,7 @@ export type modelHubDatasetAnnotationSummaryListResponse500 = {
 
 export type modelHubDatasetAnnotationSummaryListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type modelHubDatasetAnnotationSummaryListResponseSuccess =
@@ -46489,6 +46585,8 @@ export type modelHubDatasetAnnotationSummaryListResponseSuccess =
 export type modelHubDatasetAnnotationSummaryListResponseError = (
   | modelHubDatasetAnnotationSummaryListResponse400
   | modelHubDatasetAnnotationSummaryListResponse403
+  | modelHubDatasetAnnotationSummaryListResponse404
+  | modelHubDatasetAnnotationSummaryListResponse409
   | modelHubDatasetAnnotationSummaryListResponse500
   | modelHubDatasetAnnotationSummaryListResponseDefault
 ) & {
@@ -46501,16 +46599,34 @@ export type modelHubDatasetAnnotationSummaryListResponse =
 
 export const getModelHubDatasetAnnotationSummaryListUrl = (
   datasetId: string,
+  params?: ModelHubDatasetAnnotationSummaryListParams,
 ) => {
-  return `/model-hub/dataset/${datasetId}/annotation-summary/`;
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/dataset/${datasetId}/annotation-summary/?${stringifiedParams}`
+    : `/model-hub/dataset/${datasetId}/annotation-summary/`;
 };
 
 export const modelHubDatasetAnnotationSummaryList = async (
   datasetId: string,
+  params?: ModelHubDatasetAnnotationSummaryListParams,
   options?: RequestInit,
 ): Promise<modelHubDatasetAnnotationSummaryListResponse> => {
   return apiMutator<modelHubDatasetAnnotationSummaryListResponse>(
-    getModelHubDatasetAnnotationSummaryListUrl(datasetId),
+    getModelHubDatasetAnnotationSummaryListUrl(datasetId, params),
     {
       ...options,
       method: "GET",

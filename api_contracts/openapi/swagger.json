@@ -9730,8 +9730,8 @@
         "/agent-playground/node-templates/": {
             "get": {
                 "operationId": "agent-playground_node-templates_list",
-                "summary": "List all node templates.",
-                "description": "Returns lightweight representation: id, name, display_name, description, icon, categories.",
+                "summary": "List all node templates, disabled ones included.",
+                "description": "Each entry carries the builder contract (presentation, form, ports,\navailability) from the code registry, ordered by palette_order, then\ndisplay_name.",
                 "parameters": [
                     {
                         "name": "page",
@@ -9752,32 +9752,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/NodeTemplateList"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/NodeTemplateListResponse"
                         }
                     },
                     "400": {
@@ -9856,6 +9831,68 @@
             "parameters": [
                 {
                     "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agent-playground/node-templates/{name}/derive-ports/": {
+            "post": {
+                "operationId": "agent-playground_node-templates_derive-ports_create",
+                "summary": "POST /agent-playground/node-templates/{name}/derive-ports/",
+                "description": "Preview the ports a config would give a node of this template. Stateless:\ntakes no node, graph or version ids and writes nothing.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DerivePortsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DerivePortsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agent-playground"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "name",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -16025,7 +16062,8 @@
         "/agentcc/guardrail-feedback/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_list",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "page",
@@ -16087,7 +16125,8 @@
             },
             "post": {
                 "operationId": "agentcc_guardrail-feedback_create",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16186,7 +16225,8 @@
         "/agentcc/guardrail-feedback/{id}/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_read",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -16208,7 +16248,8 @@
             },
             "put": {
                 "operationId": "agentcc_guardrail-feedback_update",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16239,7 +16280,8 @@
             },
             "patch": {
                 "operationId": "agentcc_guardrail-feedback_partial_update",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16270,7 +16312,8 @@
             },
             "delete": {
                 "operationId": "agentcc_guardrail-feedback_delete",
-                "description": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [],
                 "responses": {
                     "204": {
@@ -37546,7 +37589,24 @@
             "get": {
                 "operationId": "model-hub_dataset_annotation-summary_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "split_ids",
+                        "in": "query",
+                        "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "description": "Saved dataset version, by id or number.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -37572,6 +37632,18 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -37581,7 +37653,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -179934,6 +180008,12 @@
                     "readOnly": true,
                     "minLength": 1
                 },
+                "port_display_name": {
+                    "title": "Port display name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
                 "port_direction": {
                     "title": "Port direction",
                     "type": "string",
@@ -179985,6 +180065,13 @@
                     "type": "string",
                     "readOnly": true,
                     "minLength": 1
+                },
+                "node_template_name": {
+                    "title": "Node template name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "status": {
                     "title": "Status",
@@ -180914,6 +181001,11 @@
                     "type": "object",
                     "default": {}
                 },
+                "config": {
+                    "title": "Config",
+                    "type": "object",
+                    "default": {}
+                },
                 "source_node_id": {
                     "title": "Source node id",
                     "type": "string",
@@ -180922,11 +181014,6 @@
                 },
                 "prompt_template": {
                     "$ref": "#/definitions/PromptTemplateData"
-                },
-                "config": {
-                    "title": "Config",
-                    "type": "object",
-                    "default": {}
                 },
                 "ports": {
                     "type": "array",
@@ -181117,13 +181204,13 @@
                     "title": "Position",
                     "type": "object"
                 },
-                "prompt_template": {
-                    "$ref": "#/definitions/PromptTemplateData"
-                },
                 "config": {
                     "title": "Config",
                     "type": "object",
                     "x-nullable": true
+                },
+                "prompt_template": {
+                    "$ref": "#/definitions/PromptTemplateData"
                 },
                 "ref_graph_version_id": {
                     "title": "Ref graph version id",
@@ -181234,6 +181321,110 @@
                 }
             }
         },
+        "NodeTemplatePresentation": {
+            "required": [
+                "icon",
+                "color",
+                "palette_order",
+                "output_handles",
+                "port_label",
+                "run_output"
+            ],
+            "type": "object",
+            "properties": {
+                "icon": {
+                    "title": "Icon",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "color": {
+                    "title": "Color",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "palette_order": {
+                    "title": "Palette order",
+                    "type": "integer"
+                },
+                "output_handles": {
+                    "title": "Output handles",
+                    "type": "string",
+                    "enum": [
+                        "single",
+                        "per_port"
+                    ]
+                },
+                "port_label": {
+                    "title": "Port label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "run_output": {
+                    "title": "Run output",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "NodeTemplateForm": {
+            "required": [
+                "config_schema",
+                "ui_schema",
+                "default_config"
+            ],
+            "type": "object",
+            "properties": {
+                "config_schema": {
+                    "title": "Config schema",
+                    "type": "object"
+                },
+                "ui_schema": {
+                    "title": "Ui schema",
+                    "type": "object"
+                },
+                "default_config": {
+                    "title": "Default config",
+                    "type": "object"
+                }
+            }
+        },
+        "NodeTemplatePorts": {
+            "required": [
+                "derives_ports"
+            ],
+            "type": "object",
+            "properties": {
+                "derives_ports": {
+                    "title": "Derives ports",
+                    "type": "boolean"
+                }
+            }
+        },
+        "NodeTemplateAvailability": {
+            "required": [
+                "palette",
+                "editable",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "palette": {
+                    "title": "Palette",
+                    "type": "boolean"
+                },
+                "editable": {
+                    "title": "Editable",
+                    "type": "boolean"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
         "NodeTemplateList": {
             "type": "object",
             "properties": {
@@ -181273,6 +181464,53 @@
                     "title": "Categories",
                     "type": "object",
                     "readOnly": true
+                },
+                "contract_version": {
+                    "title": "Contract version",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "presentation": {
+                    "$ref": "#/definitions/NodeTemplatePresentation"
+                },
+                "form": {
+                    "$ref": "#/definitions/NodeTemplateForm"
+                },
+                "ports": {
+                    "$ref": "#/definitions/NodeTemplatePorts"
+                },
+                "availability": {
+                    "$ref": "#/definitions/NodeTemplateAvailability"
+                }
+            }
+        },
+        "NodeTemplateListResult": {
+            "required": [
+                "node_templates"
+            ],
+            "type": "object",
+            "properties": {
+                "node_templates": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/NodeTemplateList"
+                    }
+                }
+            }
+        },
+        "NodeTemplateListResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/NodeTemplateListResult"
                 }
             }
         },
@@ -181351,6 +181589,99 @@
                     "description": "JSON Schema for Node.config validation",
                     "type": "object",
                     "readOnly": true
+                }
+            }
+        },
+        "DerivePortsRequest": {
+            "required": [
+                "config"
+            ],
+            "type": "object",
+            "properties": {
+                "config": {
+                    "title": "Config",
+                    "type": "object"
+                }
+            }
+        },
+        "DerivedInputPort": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DerivedOutputPort": {
+            "required": [
+                "name",
+                "metadata"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object"
+                }
+            }
+        },
+        "DerivePortsResult": {
+            "required": [
+                "derives_ports",
+                "inputs",
+                "outputs",
+                "errors"
+            ],
+            "type": "object",
+            "properties": {
+                "derives_ports": {
+                    "title": "Derives ports",
+                    "type": "boolean"
+                },
+                "inputs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DerivedInputPort"
+                    }
+                },
+                "outputs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DerivedOutputPort"
+                    }
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "DerivePortsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/DerivePortsResult"
                 }
             }
         },
@@ -188438,6 +188769,16 @@
                 },
                 "model_map": {
                     "title": "Model map",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "managed_models": {
+                    "title": "Managed models",
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
@@ -197704,6 +198045,78 @@
                 }
             }
         },
+        "ExperimentRunSourceCapability": {
+            "required": [
+                "available",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "type": "boolean"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ExperimentRunSourceKinds": {
+            "required": [
+                "prompt",
+                "agent",
+                "http",
+                "a2a",
+                "mcp_tool",
+                "traces",
+                "voice"
+            ],
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                },
+                "agent": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                },
+                "http": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                },
+                "a2a": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                },
+                "mcp_tool": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                },
+                "traces": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                },
+                "voice": {
+                    "$ref": "#/definitions/ExperimentRunSourceCapability"
+                }
+            }
+        },
+        "ExperimentRunSources": {
+            "required": [
+                "workspace_id",
+                "sources"
+            ],
+            "type": "object",
+            "properties": {
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "sources": {
+                    "$ref": "#/definitions/ExperimentRunSourceKinds"
+                }
+            }
+        },
         "LicenseDetails": {
             "required": [
                 "issued_to",
@@ -197774,7 +198187,8 @@
                 "deployment_flavor",
                 "display_mode",
                 "license_state",
-                "features"
+                "features",
+                "experiment_run_sources"
             ],
             "type": "object",
             "properties": {
@@ -197835,6 +198249,9 @@
                     "title": "Voice provider import enabled",
                     "type": "boolean",
                     "default": false
+                },
+                "experiment_run_sources": {
+                    "$ref": "#/definitions/ExperimentRunSources"
                 },
                 "license": {
                     "$ref": "#/definitions/LicenseDetails"
@@ -211198,6 +211615,11 @@
                 "is_active": {
                     "title": "Is active",
                     "type": "boolean"
+                },
+                "reconnect_required": {
+                    "title": "Reconnect required",
+                    "type": "boolean",
+                    "readOnly": true
                 },
                 "client_name": {
                     "title": "Client name",
@@ -233793,6 +234215,12 @@
                     "title": "Huggingface dataset split",
                     "type": "string",
                     "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "description": "Hub branch, tag or commit to read; send the resolved commit.",
+                    "type": "string",
+                    "maxLength": 200
                 }
             }
         },
@@ -234615,6 +235043,12 @@
                     "title": "Dataset path",
                     "type": "string",
                     "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "description": "Hub branch, tag or commit to read; send the resolved commit.",
+                    "type": "string",
+                    "maxLength": 200
                 }
             }
         },
@@ -235616,6 +236050,12 @@
                     "title": "Huggingface dataset split",
                     "type": "string",
                     "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "description": "Hub branch, tag or commit to read; send the resolved commit.",
+                    "type": "string",
+                    "maxLength": 200
                 }
             }
         },
@@ -293368,6 +293808,11 @@
                     "type": "boolean",
                     "readOnly": true
                 },
+                "github_app_configured": {
+                    "title": "Github app configured",
+                    "type": "boolean",
+                    "readOnly": true
+                },
                 "hosted_runner_ready": {
                     "title": "Hosted runner ready",
                     "type": "boolean",
@@ -294479,6 +294924,12 @@
                 },
                 "verdict": {
                     "$ref": "#/definitions/AgentFixVerdict"
+                },
+                "pr_title": {
+                    "title": "Pr title",
+                    "type": "string",
+                    "maxLength": 200,
+                    "x-nullable": true
                 }
             }
         },
@@ -294660,6 +295111,12 @@
                 "checkpoint": {
                     "title": "Checkpoint",
                     "type": "object",
+                    "x-nullable": true
+                },
+                "pr_title": {
+                    "title": "Pr title",
+                    "type": "string",
+                    "maxLength": 200,
                     "x-nullable": true
                 }
             }
@@ -295444,6 +295901,12 @@
                 "reason": {
                     "title": "Reason",
                     "type": "string"
+                },
+                "simulated": {
+                    "title": "Simulated",
+                    "description": "True when this case came from a simulated conversation rather than production traffic.",
+                    "type": "boolean",
+                    "default": false
                 },
                 "source_available": {
                     "title": "Source available",
@@ -320760,6 +321223,12 @@
                 "reason": {
                     "title": "Reason",
                     "type": "string"
+                },
+                "simulated": {
+                    "title": "Simulated",
+                    "description": "True when this case came from a simulated conversation rather than production traffic.",
+                    "type": "boolean",
+                    "default": false
                 },
                 "source_available": {
                     "title": "Source available",
@@ -365174,6 +365643,11 @@
                     "type": "object",
                     "x-json-value": true,
                     "description": "Any valid JSON value."
+                },
+                "ran_on_label": {
+                    "title": "Ran on label",
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },
@@ -367896,6 +368370,12 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "voice_provider": {
+                    "title": "Voice provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "error": {
                     "$ref": "#/definitions/ErrorName"
                 },
@@ -368853,6 +369333,12 @@
                     "title": "Representative total",
                     "type": "integer",
                     "default": 0
+                },
+                "voice_provider": {
+                    "title": "Voice provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },

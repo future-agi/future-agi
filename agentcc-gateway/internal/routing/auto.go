@@ -301,6 +301,9 @@ func ineligible(c AutoCandidate, req *models.ChatCompletionRequest, policy AutoP
 	if info.Mode != "" && info.Mode != modeldb.ModeChat {
 		return "not a chat model"
 	}
+	if modeldb.IsSafetyClassifierModel(c.Model) {
+		return "not a chat model"
+	}
 	if !info.Pricing.HasPricing() {
 		return "no price data"
 	}

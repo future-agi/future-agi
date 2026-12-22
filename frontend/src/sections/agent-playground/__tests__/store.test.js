@@ -580,6 +580,7 @@ describe("useAgentPlaygroundStore", () => {
           {
             id: "n1",
             type: "atomic",
+            node_template_name: "llm_prompt",
             name: "Prompt 1",
             config: { model: "gpt-4", messages: [] },
             position: { x: 50, y: 100 },
