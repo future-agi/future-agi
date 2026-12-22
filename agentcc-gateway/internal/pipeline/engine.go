@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -579,6 +580,10 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 	// race detector fires on read-versus-write regardless of which side holds a
 	// mutex. So each goroutine times itself into its own slot, and the timings
 	// are recorded once the window has closed and execution is serial again.
+	//
+	// The HTTP server's panic recovery does not cover these goroutines, so each
+	// recovers its own plugin: an observer that panics loses its own record of
+	// the request and nothing else.
 	if len(e.postParallel) == 0 {
 		return blocked
 	}
@@ -600,6 +605,16 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 		wg.Add(1)
 		go func(slot int, plug Plugin) {
 			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("post-plugin panic",
+						"plugin", plug.Name(),
+						"panic", r,
+						"stack", string(debug.Stack()),
+						"request_id", rc.RequestID,
+					)
+				}
+			}()
 
 			start := time.Now()
 			result := plug.ProcessResponse(ctx, rc)

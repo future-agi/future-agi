@@ -208,6 +208,7 @@ from agentcc.services.org_config_secrets import (
 from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import (
     Lookups,
+    alert_rule_windows_error,
     alerting_settings_error,
     guardrail_secret_reference_error,
     guardrail_settings_error,
@@ -1531,6 +1532,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         )
                     elif field == "alerting":
                         reason = alerting_settings_error(value, lookups=lookups)
+                        reason = reason or alert_rule_windows_error(value)
                     elif field == "budgets":
                         reason = budget_keys_validation_error(org, value)
                     elif field == "mcp":
