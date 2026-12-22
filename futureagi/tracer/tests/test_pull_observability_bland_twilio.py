@@ -788,6 +788,9 @@ def test_convert_audio_sync_sends_eleven_labs_auth_only_to_provider_host():
         SsrfResponse(200, {}, b"ID3-audio-bytes", other_url),
     ]
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(async_storage, "_existing_rehosted_audio", return_value=None),
         patch.object(async_storage, "_detected_audio_extension", return_value="mp3"),
         patch.object(async_storage, "safe_fetch", side_effect=responses) as mock_fetch,
@@ -840,6 +843,9 @@ def test_convert_audio_sync_sends_twilio_basic_auth_only_to_provider_host():
         SsrfResponse(200, {}, b"ID3-twilio-bytes", other_url),
     ]
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch.object(async_storage, "_existing_rehosted_audio", return_value=None),
         patch.object(async_storage, "_detected_audio_extension", return_value="mp3"),
         patch.object(async_storage, "safe_fetch", side_effect=responses) as mock_fetch,

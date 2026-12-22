@@ -113,6 +113,7 @@ from agentcc.serializers.org_config import (
     MissingEvalId,
     MissingGuardrailCredentials,
     futureagi_checks,
+    ip_acl_error,
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
@@ -1625,6 +1626,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = cache_default_ttl_error(
                             submitted
                         ) or cache_semantic_threshold_error(submitted)
+                    elif field == "ip_acl":
+                        reason = ip_acl_error(value)
                     elif field == "mcp":
                         reason = (
                             mcp_server_id_error(value, stored_mcp=existing)

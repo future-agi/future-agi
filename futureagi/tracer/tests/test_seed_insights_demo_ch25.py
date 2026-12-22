@@ -2,14 +2,19 @@
 its own): the transcript drawer, its endpoint and the example cards read the
 seeded spans; the hub filter, Split by under it and the Topics dims agree
 with each unit's reading; the Ask runs' sample is the app's own and its
-summary counts the answers derived from the readings; a reset with a new
-``--end``, or with no spans, leaves nothing of the run before.
+summary counts the answers derived from the readings; a reset of a
+``--span-units`` run with a new ``--end``, or with no spans, leaves nothing of
+the run before; a reset of a run of every unit writes a new copy of each
+project, which every span rollup counts once.
 
 It skips when no test ClickHouse is named, like the other live ClickHouse
 modules."""
 
 from __future__ import annotations
 
+import dataclasses
+import json
+import time
 from collections import Counter
 from datetime import timedelta
 from io import StringIO
@@ -27,6 +32,7 @@ from conftest import (
     _ch_test_owned_database,
 )
 from tracer.management.commands import _insights_demo_ask as demo_ask
+from tracer.management.commands import _insights_demo_spans as demo_spans
 from tracer.management.commands import seed_insights_demo as seed
 from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
 from tracer.models.project import Project
@@ -110,6 +116,8 @@ def _seed(organization, workspace, **options) -> str:
     options.setdefault("scale", SCALE)
     options.setdefault("end", _end())
     options.setdefault("span_units", SPAN_UNITS)
+    # The map's vectors and layout are covered in test_seed_insights_demo.
+    options.setdefault("map_units", 0)
     call_command(
         "seed_insights_demo",
         org_id=str(organization.id),
@@ -122,6 +130,52 @@ def _seed(organization, workspace, **options) -> str:
 
 def _project(organization, workspace, key="support") -> str:
     return str(seed.project_id(organization.id, workspace.id, key))
+
+
+def _counted(service, project_id: str) -> dict:
+    """What each span rollup counts for a project, and beside it (``*_live``)
+    the same read from its live spans, with the rows every table holds."""
+
+    def one(sql: str) -> dict:
+        (row,) = service.execute_ch_query(sql, {"project": project_id}).data
+        return {key: int(value) for key, value in row.items()}
+
+    mine = "WHERE project_id = %(project)s"
+    live = f"FROM spans FINAL {mine} AND is_deleted = 0"
+    return {
+        **one(
+            "SELECT countMerge(n) AS hourly_spans, "
+            "sumMerge(total_tokens_sum) AS hourly_tokens "
+            f"FROM spans_hourly_rollup {mine}"
+        ),
+        **one(
+            "SELECT countMerge(span_count) AS session_spans, "
+            "uniqExact(trace_session_id) AS sessions "
+            f"FROM spans_per_session {mine}"
+        ),
+        **one(
+            "SELECT uniqExactMerge(uniq_traces_state) AS traces "
+            f"FROM trace_count_rollup {mine}"
+        ),
+        **one(
+            "SELECT count() AS hourly_spans_live, "
+            "sum(toInt64(ifNull(total_tokens, 0))) AS hourly_tokens_live, "
+            "countIf(trace_session_id IS NOT NULL) AS session_spans_live, "
+            "uniqExact(trace_session_id) AS sessions_live, "
+            f"uniqExactIf(trace_id, parent_span_id = '') AS traces_live {live}"
+        ),
+        **{
+            f"{table}_rows": one(f"SELECT count() AS n FROM {table} {mine}")["n"]
+            for table in ("spans", "traces", "trace_sessions", "end_users")
+        },
+    }
+
+
+def _counts_one_run(counted: dict) -> bool:
+    """Whether each rollup counts what the live spans hold, once."""
+    names = [key for key in counted if f"{key}_live" in counted]
+    assert len(names) == 5
+    return all(counted[name] == counted[f"{name}_live"] for name in names)
 
 
 def _spanned(service, project_id: str, column: str) -> set[str]:
@@ -308,6 +362,45 @@ def test_filters_and_dims_agree_with_each_reading(
         assert found["model"] == attrs["model"]
 
 
+def test_the_release_check_splits_by_the_version_its_origin_names(
+    auth_client, organization, workspace, clickhouse, settings
+):
+    # Ask's split by version on, as the demo is seeded with it.
+    settings.ASK_VERSION_SPLIT = True
+    _seed(organization, workspace)
+    support = _project(organization, workspace)
+    task_id = seed.ask_id(support, demo_ask.REFUND_CHECK.key, "task")
+    origin = demo_ask.why_origin(support)
+    response = auth_client.get(
+        SUMMARY,
+        {
+            "project_id": support,
+            "eval_task_id": str(task_id),
+            "tz": "UTC",
+            "split": json.dumps(
+                {"by": "prompt_version", "value": origin["split"]["value"]}
+            ),
+        },
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    summary = response.json()["result"]
+    assert summary["scope"]["origin"] == origin
+    split = summary["split"]
+    # Every row kept the version its spans ran, which the origin names.
+    assert split["available"] is True
+    assert split["with"]["n"] > 0 and split["without"]["n"] > 0
+    assert split["with"]["n"] + split["without"]["n"] == summary["total"]
+    config_id = str(seed.ask_id(support, demo_ask.REFUND_CHECK.key, "config"))
+
+    def yes_share(side):
+        answers = side["answers"][config_id]
+        answered = sum(n for label, n in answers.items() if label in ("Yes", "No"))
+        return answers.get("Yes", 0) / answered
+
+    # The release's own failure ("Yes") is on its version only.
+    assert yes_share(split["with"]) > yes_share(split["without"]) == 0
+
+
 def test_the_ask_summary_counts_the_real_sample(
     auth_client, organization, workspace, clickhouse
 ):
@@ -393,3 +486,83 @@ def test_a_new_end_leaves_nothing_of_the_run_before(
         assert collector_tombstones.live_span_counts(project_id, trace_ids) == {}
         assert not _live_traces(clickhouse, project_id)
     assert not _spanned(clickhouse, support, "trace_session_id")
+
+
+OWN_SPANS = 7
+
+
+def _own_project(organization, workspace, at) -> str:
+    """A project of the workspace's own, with one trace of ``OWN_SPANS``
+    spans in ClickHouse, a second apart from ``at``."""
+    from model_hub.models.ai_model import AIModel
+
+    project = Project.no_workspace_objects.create(
+        name="My own agent",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    root = demo_spans.span_id(project.pk, "own", 0)
+    plan = demo_spans.Plan(project, seed.SUPPORT, [])
+    plan.spans = [
+        demo_spans._span(
+            project,
+            id=demo_spans.span_id(project.pk, "own", n),
+            trace_id=demo_spans.trace_id(project.pk, "own", 1),
+            parent_span_id=root if n else "",
+            trace_session_id=str(seed.seed_id(project.pk, "own-session")),
+            trace_name="own",
+            name="own",
+            observation_type="llm",
+            latency_ms=1000,
+            start_time=at + timedelta(seconds=n),
+            end_time=at + timedelta(seconds=n + 1),
+        )
+        for n in range(OWN_SPANS)
+    ]
+    with demo_spans._client() as client:
+        types = demo_spans._span_types(client)
+        demo_spans._write_plan(
+            client, plan, demo_spans.SMALL_BUDGET, time.time_ns(), types
+        )
+    return str(project.pk)
+
+
+def test_a_reset_of_every_unit_is_counted_once_by_each_rollup(
+    organization, workspace, clickhouse
+):
+    """The span rollups never subtract, so the reset writes a new project id
+    rather than the same one again: each rollup counts one run for it, and
+    the rows of the retired copy and of another project are as they were."""
+    end = _end()
+    own = _own_project(organization, workspace, end - timedelta(days=2))
+
+    # One process, so the writer uses this test's database.
+    budget = dataclasses.replace(demo_spans.SMALL_BUDGET, pause=0.0)
+    with patch.object(demo_spans, "budget_for", return_value=budget):
+        _seed(organization, workspace, end=end, span_units=None)
+        old = {
+            key: _project(organization, workspace, key) for key in demo_spans.SPANNED
+        }
+        first = {key: _counted(clickhouse, old[key]) for key in old}
+        others = _counted(clickhouse, own)
+        assert others["hourly_spans"] == OWN_SPANS
+        for counted in first.values():
+            assert counted["hourly_spans"] and _counts_one_run(counted)
+
+        _seed(organization, workspace, end=end, span_units=None, reset=True)
+
+    for spec in seed.PROJECTS:
+        if spec.key not in demo_spans.SPANNED:
+            continue
+        copy = seed.newest_copy(spec, organization, workspace)
+        assert str(copy.pk) != old[spec.key] and not copy.deleted
+        counted = _counted(clickhouse, str(copy.pk))
+        # The same run again: the same numbers, not twice them.
+        assert _counts_one_run(counted)
+        assert counted == first[spec.key]
+        retired = Project._base_manager.get(pk=old[spec.key])
+        assert retired.deleted
+        assert _counted(clickhouse, old[spec.key]) == first[spec.key]
+    assert _counted(clickhouse, own) == others

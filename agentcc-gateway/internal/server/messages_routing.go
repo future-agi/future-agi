@@ -32,14 +32,23 @@ func messagesRoutingTranslationUnsupported() *models.APIError {
 // tool-result boundary to ALL canonical routes, not only native providers with
 // routing enabled. Keep this separate from the native-field allowlist below:
 // canonical routes also support gateway metadata such as session_id.
+// It also refuses what the translator would otherwise lose without a word: an
+// output cap that is not positive, and documents it has no form for. Native
+// pass-through does not come here; Anthropic validates its own requests.
 func messagesToolResultTranslationError(body []byte) *models.APIError {
 	var req anthropictrans.MessagesRequest
 	if json.Unmarshal(body, &req) != nil {
 		return models.ErrBadRequest("invalid_request", "Invalid Messages request")
 	}
+	if req.MaxTokens <= 0 {
+		return models.ErrBadRequest("invalid_max_tokens", "max_tokens must be 1 or more")
+	}
 	for _, turn := range req.Messages {
 		if messagesString(turn.Content) {
 			continue
+		}
+		if err := messagesDocumentTranslationError(turn.Content); err != nil {
+			return err
 		}
 		var blocks []anthropictrans.ContentBlock
 		if json.Unmarshal(turn.Content, &blocks) != nil {
@@ -52,6 +61,42 @@ func messagesToolResultTranslationError(body []byte) *models.APIError {
 						"Images or other media inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks), or put the image in a user content block outside tool_result.")
 				}
 				return messagesRoutingTranslationUnsupported()
+			}
+		}
+	}
+	return nil
+}
+
+// messagesDocumentTranslationError refuses the document blocks the translator
+// cannot carry, so that no billed answer is given without the document. It reads
+// only type and source: a search_result's source is a string, which ContentBlock
+// does not decode.
+func messagesDocumentTranslationError(content json.RawMessage) *models.APIError {
+	var blocks []struct {
+		Type   string          `json:"type"`
+		Source json.RawMessage `json:"source"`
+	}
+	if json.Unmarshal(content, &blocks) != nil {
+		return nil // Malformed content keeps the caller's own refusal.
+	}
+	for _, block := range blocks {
+		switch block.Type {
+		case "search_result":
+			return models.ErrBadRequest("messages_document_unsupported",
+				"search_result blocks can't be sent to this model's provider through /v1/messages. Put the text of the result in a text block, or use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks).")
+		case "document":
+			var source struct {
+				Type string `json:"type"`
+				Data string `json:"data"`
+			}
+			_ = json.Unmarshal(block.Source, &source)
+			if source.Type != "base64" && source.Type != "text" {
+				return models.ErrBadRequest("messages_document_unsupported",
+					"This document can't be sent to this model's provider through /v1/messages: its source must be base64 or text. Send the document's content as text, or as base64 if the model reads files, or use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks).")
+			}
+			if source.Type == "text" && source.Data == "" {
+				return models.ErrBadRequest("messages_document_unsupported",
+					"This document has no text. Put its text in source.data.")
 			}
 		}
 	}

@@ -128,6 +128,9 @@ class TopicExampleCardSerializer(serializers.Serializer):
     summary = serializers.CharField(allow_blank=True)
     # Always false: the page keeps the units a person moved out.
     moved_out = serializers.BooleanField()
+    # A tool reply in the conversation says the step did not happen: the
+    # card's "Broke here" gives the transcript's reason.
+    tool_failed = serializers.BooleanField(required=False)
 
 
 class TopicSessionsDaySerializer(serializers.Serializer):
@@ -200,6 +203,13 @@ class TopicUnitLabelSerializer(serializers.Serializer):
     many = serializers.CharField()  # type: ignore[assignment]  # the API field is named many, as BaseSerializer's own
 
 
+class TopicTranscriptReadingSerializer(serializers.Serializer):
+    # What the user asked for and what the agent did, one line each.
+    asked = serializers.CharField(allow_blank=True)
+    did = serializers.CharField(allow_blank=True)
+    quotes = serializers.ListField(child=serializers.CharField())
+
+
 class TopicTranscriptSerializer(serializers.Serializer):
     unit_id = serializers.CharField()
     unit = serializers.ChoiceField(choices=("sessions", "traces"))
@@ -212,6 +222,14 @@ class TopicTranscriptSerializer(serializers.Serializer):
     timeline = TopicTranscriptTimelineSerializer(many=True)
     turns = TopicTranscriptTurnSerializer(many=True)
     links = TopicTranscriptLinksSerializer()
+    # Additive: the conversation's text can't be read (no longer stored),
+    # and what its reading recorded instead.
+    text_missing = serializers.BooleanField(required=False)
+    # Additive: the text is stored but its full content can't be read (lost
+    # or corrupt deduplicated items, the kill switch), so it can't be shown;
+    # text_missing is set too, and no preview is ever sent in its place.
+    content_unavailable = serializers.BooleanField(required=False)
+    reading = TopicTranscriptReadingSerializer(required=False, allow_null=True)
 
 
 class TopicTranscriptResponseSerializer(serializers.Serializer):
