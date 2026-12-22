@@ -811,6 +811,8 @@ class AgentccOrgConfigViewSet(
                     section, getattr(other, section), getattr(instance, section)
                 )
             return self._gm.success_response(diff)
+        except Http404:
+            return self._gm.not_found("Org config not found")
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_diff_error", e, READ_FAILED)
 

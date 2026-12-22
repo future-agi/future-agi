@@ -475,7 +475,6 @@ class OTelContextMiddleware:
         structlog.contextvars.bind_contextvars(
             http_method=request.method,
             http_path=redact_token_path(_exported(recorded_path(request))),
-            client_ip=self._get_client_ip(request),
         )
 
         # Set OTel span context
