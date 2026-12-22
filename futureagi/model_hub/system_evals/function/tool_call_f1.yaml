@@ -1,0 +1,88 @@
+eval_id: 239
+name: tool_call_f1
+display_name: "Tool Call F1"
+description: Computes precision, recall, and F1 between expected and actual tool call lists.
+criteria: Measures multiset F1 overlap between expected and actual tool invocations.
+eval_tags:
+- Agent
+- Tool Use
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  - expected
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Actual tool call list (JSON array or injected via actual_tools).
+    expected: Expected tool call list (JSON array or injected via expected_tools).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        from collections import Counter
+        import json
+
+        def _parse_tools(raw, label):
+            if raw is None:
+                return []
+            if isinstance(raw, str):
+                text = raw.strip()
+                if not text:
+                    return []
+                try:
+                    raw = json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse {label} JSON: {exc}") from exc
+            if not isinstance(raw, list):
+                raise ValueError(f"{label} must be a list")
+            names = []
+            for item in raw:
+                if isinstance(item, str):
+                    names.append(item.strip())
+                elif isinstance(item, dict):
+                    name = item.get("name") or (
+                        item.get("function", {}).get("name")
+                        if isinstance(item.get("function"), dict)
+                        else None
+                    )
+                    if not isinstance(name, str) or not name.strip():
+                        raise ValueError(f"Tool call entry in {label} missing name")
+                    names.append(name.strip())
+                else:
+                    raise ValueError(f"Unsupported tool entry in {label}: {type(item).__name__}")
+            return names
+
+        actual_raw = kwargs.get("actual_tools", output)
+        expected_raw = kwargs.get("expected_tools", expected)
+        actual = _parse_tools(actual_raw, "actual_tools")
+        exp = _parse_tools(expected_raw, "expected_tools")
+
+        if not actual and not exp:
+            return {
+                "score": 1.0,
+                "reason": "Tool call F1: 1.0 (no tool calls expected or made)",
+            }
+        if not actual or not exp:
+            return {
+                "score": 0.0,
+                "reason": f"Tool call F1: 0.0 (expected={len(exp)}, actual={len(actual)})",
+            }
+
+        c_actual = Counter(actual)
+        c_exp = Counter(exp)
+        tp = sum((c_actual & c_exp).values())
+        precision = tp / len(actual)
+        recall = tp / len(exp)
+        f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
+        return {
+            "score": round(f1, 4),
+            "reason": (
+                f"Tool call F1={f1:.4f} (precision={precision:.4f}, "
+                f"recall={recall:.4f}, tp={tp})"
+            ),
+        }

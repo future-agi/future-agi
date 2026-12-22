@@ -41,9 +41,6 @@ def test_overview_kpis_passes_499_exclusion_filter():
         "error_count": 1,
         "cache_hit_count": 0,
     }
-    ordered = MagicMock()
-    filtered.order_by.return_value = ordered
-    ordered.values_list.return_value = [100, 120]
     filtered.values.return_value.distinct.return_value.count.return_value = 1
 
     result = get_overview_kpis(mock_qs, now - timedelta(hours=1), now)

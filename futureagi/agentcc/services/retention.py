@@ -163,8 +163,14 @@ def _delete_expired_request_logs_for_org(
         getattr(AgentccRequestLog, "no_workspace_objects", None)
         or AgentccRequestLog.objects
     )
-    expired_qs = manager.filter(organization_id=org_id).filter(
-        Q(started_at__lt=cutoff) | Q(started_at__isnull=True, created_at__lt=cutoff)
+    # Unordered, as in _purge: newest first would read every log that is kept
+    # before the first expired one, for each batch.
+    expired_qs = (
+        manager.filter(organization_id=org_id)
+        .filter(
+            Q(started_at__lt=cutoff) | Q(started_at__isnull=True, created_at__lt=cutoff)
+        )
+        .order_by()
     )
     deleted_total = 0
     while True:

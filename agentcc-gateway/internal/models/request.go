@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 )
 
@@ -145,7 +146,9 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "frequency_penalty":
 			err = json.Unmarshal(v, &r.FrequencyPenalty)
 		case "logit_bias":
-			err = json.Unmarshal(v, &r.LogitBias)
+			if err = json.Unmarshal(v, &r.LogitBias); err != nil {
+				err = logitBiasError(v, err)
+			}
 		case "logprobs":
 			err = json.Unmarshal(v, &r.Logprobs)
 		case "top_logprobs":
@@ -184,6 +187,24 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 	}
 
 	return nil
+}
+
+// logitBiasError names the first logit_bias entry that does not decode, by its
+// token id; err, from decoding the whole map, names only the map.
+func logitBiasError(raw json.RawMessage, err error) error {
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil {
+		return err
+	}
+	for _, token := range slices.Sorted(maps.Keys(entries)) {
+		var bias int
+		var ue *json.UnmarshalTypeError
+		if errors.As(json.Unmarshal(entries[token], &bias), &ue) {
+			ue.Field = "logit_bias." + token
+			return ue
+		}
+	}
+	return err
 }
 
 // MarshalJSON implements custom marshaling to include extra fields.
