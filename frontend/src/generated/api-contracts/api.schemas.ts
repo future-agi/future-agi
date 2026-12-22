@@ -20621,6 +20621,11 @@ export interface HuggingFaceDatasetCreateRequestApi {
   huggingface_dataset_config?: string;
   /** @minLength 1 */
   huggingface_dataset_split: string;
+  /**
+   * Hub branch, tag or commit to read; send the resolved commit.
+   * @maxLength 200
+   */
+  revision?: string;
 }
 
 export interface DatasetCreateStartedResultApi {
@@ -20884,6 +20889,11 @@ export interface DatasetListResponseApi {
 export interface HuggingFaceDatasetConfigRequestApi {
   /** @minLength 1 */
   dataset_path: string;
+  /**
+   * Hub branch, tag or commit to read; send the resolved commit.
+   * @maxLength 200
+   */
+  revision?: string;
 }
 
 export type HuggingFaceDatasetConfigResultApiDatasetInfo = {
@@ -21306,6 +21316,11 @@ export interface HuggingFaceAddRowsRequestApi {
   huggingface_dataset_config: string;
   /** @minLength 1 */
   huggingface_dataset_split: string;
+  /**
+   * Hub branch, tag or commit to read; send the resolved commit.
+   * @maxLength 200
+   */
+  revision?: string;
 }
 
 export interface DatasetRowsImportMessageResultApi {
