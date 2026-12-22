@@ -1168,6 +1168,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_org_sections_not_enforced = None
             gateway_operator_guardrails: list[dict[str, Any]] = []
             gateway_node_logging: dict[str, Any] | None = None
+            gateway_node_batch: dict[str, Any] | None = None
             gateway_surface_caps: dict[str, Any] = (
                 {"deployment_profile": "hosted"} if hosted_profile_from_env() else {}
             )
@@ -1185,6 +1186,20 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         )
                         if isinstance(gw_cfg.get("logging"), dict):
                             gateway_node_logging = dict(gw_cfg["logging"])
+                        raw_batch = gw_cfg.get("batch")
+                        if isinstance(raw_batch, dict):
+                            sanitized_batch: dict[str, Any] = {}
+                            if isinstance(raw_batch.get("storage"), str):
+                                sanitized_batch["storage"] = raw_batch["storage"]
+                            for int_key in (
+                                "default_max_concurrency",
+                                "max_body_bytes",
+                            ):
+                                val = raw_batch.get(int_key)
+                                if isinstance(val, int) and not isinstance(val, bool):
+                                    sanitized_batch[int_key] = val
+                            if sanitized_batch:
+                                gateway_node_batch = sanitized_batch
                 except GatewayClientError:
                     pass
                 if isinstance(health, dict):
@@ -1248,6 +1263,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             result["providers"] = providers_map
             result["gateway_log_storage_mode"] = storage_mode
             result["logging"] = logging_info
+            if gateway_node_batch is not None:
+                result["batch"] = gateway_node_batch
             gateway_info: dict[str, Any] = {"status": gateway_status}
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
