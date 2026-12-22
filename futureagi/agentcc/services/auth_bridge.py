@@ -987,15 +987,12 @@ def retire_key(api_key):
 
     The gateway answers first, so a deleted key stops authenticating at once.
     A gateway that does not hold the key (404) or wrote a durable tombstone
-    (503 ``key_not_held_tombstoned``) counts as revoked; any other gateway
-    error raises ``GatewayClientError`` and leaves the key as it was.
+    (503 ``key_not_held_tombstoned``, audited as not confirmed) counts as
+    revoked; any other gateway error raises ``GatewayClientError`` and leaves
+    the key as it was.
     """
     if api_key.gateway_key_id:
-        try:
-            get_gateway_client().revoke_key(api_key.gateway_key_id)
-        except GatewayClientError as e:
-            if e.status_code != 404 and not _is_tombstoned_revocation(e):
-                raise
+        _revoke_for_retirement(get_gateway_client(), api_key)
     api_key.status = AgentccAPIKey.REVOKED
     api_key.save(update_fields=["status", "updated_at"])
     api_key.delete()
