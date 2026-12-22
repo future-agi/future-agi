@@ -9,6 +9,7 @@ import os
 import random
 import uuid
 from datetime import timedelta
+from string import ascii_letters, digits
 
 import pytest
 from django.db import connection
@@ -195,13 +196,17 @@ SHAPES = [
 ]
 
 
+def _pg_bytes(value) -> int:
+    """``value``'s size as jsonb in Postgres."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_column_size(%s::jsonb)", [json.dumps(value)])
+        return cursor.fetchone()[0]
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("value", SHAPES)
 def test_the_size_estimate_bounds_postgres(value):
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_column_size(%s::jsonb)", [json.dumps(value)])
-        actual = cursor.fetchone()[0]
-    assert actual <= store._stored_jsonb_bytes(value)
+    assert _pg_bytes(value) <= store._stored_jsonb_bytes(value)
 
 
 def test_real_numbers_and_signals_fit_with_room():
@@ -302,8 +307,11 @@ def _wide_user() -> str:
 
 
 def _at_budget(budget: int, kind: str) -> dict:
-    """Random short keys up to the budget, so neither the heap nor the index
-    row can compress them."""
+    """Random short keys, or one random string, up to the budget, so neither
+    the heap nor the index row can compress them."""
+    if kind == "one string":
+        room = budget - store._stored_jsonb_bytes({"k": ""})
+        return {"k": "".join(random.choices(ascii_letters + digits, k=room))}
     out: dict = {}
     while True:
         key = os.urandom(2).hex()
@@ -353,16 +361,25 @@ def test_upsert_fact_never_fails_on_oversized_metrics_or_signals(observe_project
     assert store._stored_jsonb_bytes(again.signals) <= store.FACT_JSON_BUDGET["signals"]
     capped = [log for log in logs if log["event"] == "topics_fact_json_capped"]
     assert {log["field"] for log in capped} == {"metrics", "signals"}
+    # Each warning names the fact it is about.
+    assert {(log["project_id"], log["unit"], log["unit_id"]) for log in capped} == {
+        (str(observe_project.pk), "sessions", fact.unit_id)
+    }
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("kind", ["int", "float", "str"])
+@pytest.mark.parametrize("kind", ["int", "float", "str", "one string"])
 def test_metrics_and_signals_at_the_budget_fit_the_index_row(observe_project, kind):
-    """The widest row the guard lets through: every other included column at
-    its longest, and metrics and signals of short keys right up to the budget."""
+    """The rows the guard lets through: every other included column at its
+    longest, and metrics and signals right up to the budget. Of short keys the
+    estimate is well over the stored size; of one string it is within 3 bytes,
+    so that kind is the widest row."""
     assert _index_is_valid()
     metrics = _at_budget(store.FACT_JSON_BUDGET["metrics"], kind)
     signals = _at_budget(store.FACT_JSON_BUDGET["signals"], kind)
+    if kind == "one string":
+        for value in (metrics, signals):
+            assert store._stored_jsonb_bytes(value) - _pg_bytes(value) <= 3
     user = _wide_user()
     fact = store.upsert_fact(
         observe_project,

@@ -225,17 +225,19 @@ def _stored_jsonb_bytes(value) -> int:
     return 4 + 4 + 4 + 3 + _jsonb_bytes(value)
 
 
-def _within_index_row(name: str, value, budget: int):
+def _within_index_row(name: str, value, budget: int, **fact_ids):
     """``value`` (a fact's metrics or signals) cut to ``budget`` jsonb bytes:
     keys the reads don't use go first (their lists and objects, then the
     largest), the reads' own keys (``FACT_READER_KEYS``) last, largest first.
     A non-object over the budget is replaced by ``{}``. Logs the dropped
-    keys' names."""
+    keys' names with ``fact_ids`` (the fact's project and unit)."""
     size = _stored_jsonb_bytes(value)
     if size <= budget:
         return value
     if not isinstance(value, dict):
-        logger.warning("topics_fact_json_capped", field=name, bytes=size, dropped="*")
+        logger.warning(
+            "topics_fact_json_capped", field=name, bytes=size, dropped="*", **fact_ids
+        )
         return {}
     kept = dict(value)
     readers = FACT_READER_KEYS.get(name, frozenset())
@@ -253,20 +255,23 @@ def _within_index_row(name: str, value, budget: int):
             break
         kept.pop(key)
         dropped.append(str(key)[:64])
-    logger.warning("topics_fact_json_capped", field=name, bytes=size, dropped=dropped)
+    logger.warning(
+        "topics_fact_json_capped", field=name, bytes=size, dropped=dropped, **fact_ids
+    )
     return kept
 
 
-def _fact_values(fields: dict) -> dict:
+def _fact_values(fields: dict, **fact_ids) -> dict:
     """The fields a fact may take, unknown names left out, and its metrics
-    and signals kept within the window index's row (``FACT_JSON_BUDGET``)."""
+    and signals kept within the window index's row (``FACT_JSON_BUDGET``);
+    ``fact_ids`` names the fact in that cut's warning."""
     allowed = _fact_field_names()
     values = {name: value for name, value in fields.items() if name in allowed}
     if "outcome" in values:
         values["outcome"] = _outcome(values["outcome"])
     for name, budget in FACT_JSON_BUDGET.items():
         if values.get(name) is not None:
-            values[name] = _within_index_row(name, values[name], budget)
+            values[name] = _within_index_row(name, values[name], budget, **fact_ids)
     return values
 
 
@@ -327,7 +332,7 @@ def upsert_fact(project, unit: str, unit_id: str, **fields) -> TopicSessionFact:
     read. A concurrent first write is retried once as an update."""
     pid = _pid(project)
     canonical = canonical_unit_id(unit_id)
-    values = _fact_values(fields)
+    values = _fact_values(fields, project_id=pid, unit=unit, unit_id=canonical)
     for attempt in range(2):
         try:
             with transaction.atomic():
