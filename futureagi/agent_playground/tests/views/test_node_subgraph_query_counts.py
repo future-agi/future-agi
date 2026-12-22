@@ -236,6 +236,11 @@ class TestNodeSubgraphQueryCounts:
             name="DetailDst",
             ref_graph_version=child_v2,
         )
+        NodeConnection.no_workspace_objects.create(
+            graph_version=graph_version,
+            source_node=src,
+            target_node=dst,
+        )
 
         def add_earlier_ref_edge(idx: int) -> None:
             ref_out = Port.no_workspace_objects.create(
@@ -244,25 +249,29 @@ class TestNodeSubgraphQueryCounts:
                 display_name=f"v1_out_{idx}",
                 direction=PortDirection.OUTPUT,
             )
-            src_port = Port.no_workspace_objects.create(
-                node=src,
-                key="custom",
-                display_name=f"v1_out_{idx}",
-                direction=PortDirection.OUTPUT,
-                ref_port=ref_out,
-            )
             ref_in = Port.no_workspace_objects.create(
                 node=child_inner_v1,
                 key="custom",
                 display_name=f"v1_in_{idx}",
                 direction=PortDirection.INPUT,
             )
-            dst_port = Port.no_workspace_objects.create(
-                node=dst,
-                key="custom",
-                display_name=f"v1_in_{idx}",
-                direction=PortDirection.INPUT,
-                ref_port=ref_in,
+            src_port, dst_port = Port.no_workspace_objects.bulk_create(
+                [
+                    Port(
+                        node=src,
+                        key="custom",
+                        display_name=f"v1_out_{idx}",
+                        direction=PortDirection.OUTPUT,
+                        ref_port=ref_out,
+                    ),
+                    Port(
+                        node=dst,
+                        key="custom",
+                        display_name=f"v1_in_{idx}",
+                        direction=PortDirection.INPUT,
+                        ref_port=ref_in,
+                    ),
+                ]
             )
             Edge.no_workspace_objects.create(
                 graph_version=graph_version,
