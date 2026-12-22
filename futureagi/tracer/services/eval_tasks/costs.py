@@ -73,7 +73,7 @@ def billable_eval_cost(cost, evaluator=None):
         if fee is None:
             return None
         return fee if _is_jev_evaluator(evaluator) else reported + fee
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed on any fee read error
         # A pricing failure must not record a lower spend than was charged.
         return None
 
