@@ -359,26 +359,39 @@ async def _convert_audio_url_to_s3_async_with_size(
     if _is_fagi_storage_url(audio_url):
         return audio_url, 0
 
-    object_key_base = _rehost_object_key_base(
-        call_id, url_type, project_id, provider, provider_call_id
-    )
-    existing = _existing_rehosted_audio(object_key_base)
-    if existing:
-        return existing
-
     try:
+        import asyncio
+
+        from simulate.temporal.utils.rehost_admission import (
+            require_recording_rehost_admission,
+        )
+
+        admission = require_recording_rehost_admission
+        if not project_id:
+            from functools import partial
+
+            # Async simulation callers pass the canonical CallExecution ID as
+            # call_id even when their optional observability project is absent.
+            admission = partial(admission, call_execution_id=call_id)
+        loop = asyncio.get_running_loop()
+        # Resolve the tenant and check the pause before any recording IO. Run
+        # synchronous DB/Redis admission off the activity event-loop thread.
+        await loop.run_in_executor(None, admission, project_id)
+        object_key_base = _rehost_object_key_base(
+            call_id, url_type, project_id, provider, provider_call_id
+        )
+        existing = _existing_rehosted_audio(object_key_base)
+        if existing:
+            return existing
+
         # Check provider-supplied URLs before downloading. Authenticated downloads
         # start at a fixed endpoint; both paths check each new connection, including
         # connections made for redirects. Pinning is opt-in on the raw downloader
         # because LiveKit egress uses it to fetch from internal storage.
         if audio_url and not vapi_authenticated:
-            import asyncio
-
             from tfc.utils.ssrf_guard import assert_url_host_public
 
-            await asyncio.get_running_loop().run_in_executor(
-                None, assert_url_host_public, audio_url
-            )
+            await loop.run_in_executor(None, assert_url_host_public, audio_url)
 
         from tfc.utils.storage_client import storage_endpoint_address
 
@@ -398,17 +411,12 @@ async def _convert_audio_url_to_s3_async_with_size(
             object_key_base, _detected_audio_extension(audio_bytes)
         )
 
-        # S3 upload (still sync - minio client doesn't have async support)
-        # We use run_in_executor for just the upload, which is faster than download
-        import asyncio
-
-        # Use get_running_loop() to get the loop with the worker's large thread pool
-        # (set in worker.py via loop.set_default_executor)
-        loop = asyncio.get_running_loop()
-
         def do_upload():
             from tfc.utils.storage import upload_audio_to_s3
 
+            # A download may outlive a cap change. Recheck with the byte count
+            # immediately before storage, not merely before its ledger event.
+            admission(project_id, amount=len(audio_bytes))
             # Deterministic key per (call_id, url_type) so retries overwrite
             # the same object instead of creating orphans. Required for
             # idempotent rehost.
@@ -637,12 +645,19 @@ def convert_audio_url_to_s3_sync(
     if _is_fagi_storage_url(audio_url):
         return audio_url, 0
 
-    object_key_base = _rehost_object_key_base(call_id, url_type, project_id, provider)
-    existing = _existing_rehosted_audio(object_key_base)
-    if existing:
-        return existing
-
     try:
+        from simulate.temporal.utils.rehost_admission import (
+            require_recording_rehost_admission,
+        )
+
+        require_recording_rehost_admission(project_id)
+        object_key_base = _rehost_object_key_base(
+            call_id, url_type, project_id, provider
+        )
+        existing = _existing_rehosted_audio(object_key_base)
+        if existing:
+            return existing
+
         if vapi_authenticated:
             audio_bytes = VapiRecordingService.download_artifact_sync(
                 call_id=auth_call_id,
@@ -667,6 +682,9 @@ def convert_audio_url_to_s3_sync(
         object_key = _rehost_object_key(
             object_key_base, _detected_audio_extension(audio_bytes)
         )
+
+        # Recheck admission with the actual byte size immediately before upload.
+        require_recording_rehost_admission(project_id, amount=len(audio_bytes))
 
         # Upload to S3
         from tfc.utils.storage import upload_audio_to_s3
