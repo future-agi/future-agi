@@ -6163,6 +6163,11 @@ def _connected_agent_type(
     wanted = Types.VOICE if modality == "voice" else Types.TEXT
     if definition.agent_type == wanted:
         return
+    if _authored_modality(job) == modality and align_repo_agent_type(
+        definition.id, modality
+    ):
+        definition.agent_type = wanted
+        return
     connector = (
         str(((job.payload or {}).get("agent") or {}).get("connector") or "")
         .strip()
@@ -6172,11 +6177,6 @@ def _connected_agent_type(
         not getattr(definition, "provider", None)
         and _EXPLICIT_CONNECTOR_MODALITIES.get(connector) == modality
     ):
-        return
-    if _authored_modality(job) == modality and align_repo_agent_type(
-        definition.id, modality
-    ):
-        definition.agent_type = wanted
         return
     current = "voice" if definition.agent_type == Types.VOICE else "chat"
     wanted_name = "voice" if modality == "voice" else "chat"

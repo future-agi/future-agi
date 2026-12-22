@@ -3951,6 +3951,33 @@ def _apply_receipt_to_call(
             )
 
 
+def _is_explicit_voice_connector_connected_agent(
+    job: HostedHarnessJob, agent: AgentDefinition
+) -> bool:
+    """True when a connected code agent was bound via an explicit voice connector.
+
+    Such runs keep the agent's stored ``agent_type`` (for example, a text agent
+    run on ``vapi`` or ``livekit``) instead of promoting it to ``voice`` on
+    receipt.
+    """
+    from simulate.services.harness_agent_versions import (
+        CONNECTED_OWNER,
+        agent_definition_owner,
+    )
+    from simulate.services.hosted_harness import _EXPLICIT_CONNECTOR_MODALITIES
+
+    if agent_definition_owner(job) != CONNECTED_OWNER:
+        return False
+    if getattr(agent, "provider", None):
+        return False
+    connector = (
+        str(((job.payload or {}).get("agent") or {}).get("connector") or "")
+        .strip()
+        .lower()
+    )
+    return _EXPLICIT_CONNECTOR_MODALITIES.get(connector) == "voice"
+
+
 def _ensure_run_agent_is_voice(job: HostedHarnessJob) -> None:
     """Promote the run's agent definition to voice from definitive evidence.
 
@@ -3967,7 +3994,10 @@ def _ensure_run_agent_is_voice(job: HostedHarnessJob) -> None:
     agent = run_test.agent_definition
     if agent is None:
         return
-    if agent.agent_type != AgentDefinition.AgentTypeChoices.VOICE:
+    if (
+        agent.agent_type != AgentDefinition.AgentTypeChoices.VOICE
+        and not _is_explicit_voice_connector_connected_agent(job, agent)
+    ):
         fields = ["agent_type", "updated_at"]
         agent.agent_type = AgentDefinition.AgentTypeChoices.VOICE
         # Only the generated placeholder is rewritten, never a recorded prompt.
