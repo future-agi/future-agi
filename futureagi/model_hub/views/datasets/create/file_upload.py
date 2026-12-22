@@ -42,6 +42,7 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetCreationProgressResponseSerializer,
     LocalFileDatasetCreateStartedResponseSerializer,
 )
+from model_hub.services.row_activity_writes import file_import_activity
 from model_hub.utils.file_reader import FileProcessor
 from model_hub.validators import dataset_validators
 from model_hub.views.utils.dataset_limit import (
@@ -497,6 +498,7 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
 
 
 @temporal_activity(time_limit=3600 * 2, queue="tasks_l")
+@file_import_activity
 def process_dataset_from_file(dataset_id, file_url, original_filename):
     """
     Celery task to process dataset creation from uploaded file in background
