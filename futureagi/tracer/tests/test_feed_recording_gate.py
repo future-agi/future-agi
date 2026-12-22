@@ -564,18 +564,19 @@ def _give_rca(cluster, evidence_trace_ids, url):
     return trail
 
 
-def _assert_rca_strict(rca):
-    """The RCA carries no URL, its text otherwise served."""
+def _assert_rca_strict(rca, trail):
+    """The RCA summary and trail carry no URL, their text otherwise served."""
     assert "://" not in json.dumps(rca)
+    assert "://" not in json.dumps(trail)
     assert rca["synthesis"].startswith("The agent quotes")
     assert rca["fix"].startswith("Stop quoting")
-    assert [frame["type"] for frame in rca["trace"]] == [
+    assert [frame["type"] for frame in trail] == [
         "reasoning",
         "step_start",
         "step_result",
         "synthesis",
     ]
-    assert rca["trace"][0]["text"].startswith("The failing calls quote")
+    assert trail[0]["text"].startswith("The failing calls quote")
 
 
 # Three ways a gated read reaches no verdict: the evidence read fails (the
@@ -832,9 +833,17 @@ def test_issue_rca_is_served_strict_whatever_traces_it_cites(
 
         _assert_detail_gated(detail)
         rca = detail["rca"]
-        _assert_rca_strict(rca)
+        if surface == "public link":
+            trail = rca["trace"]
+        else:
+            assert "trace" not in rca
+            trace_resp = auth_client.get(
+                f"/tracer/feed/issues/{cluster.cluster_id}/rca-trace/"
+            )
+            assert trace_resp.status_code == status.HTTP_200_OK, trace_resp.json()
+            trail = trace_resp.json()["result"]["trace"]
+        _assert_rca_strict(rca, trail)
         assert rca["evidence_trace_ids"] == cited
-        trail = rca["trace"]
         assert trail[1]["args"]["query"].startswith("calls quoting")
         assert trail[2]["result"]["excerpt"].startswith("agent answered with")
         assert trail[3]["synthesis"].startswith("The agent quotes")
@@ -902,7 +911,10 @@ def test_issue_update_is_answered_with_no_url_when_the_gate_reaches_no_verdict(
     assert detail["row"]["status"] == FeedIssueStatus.ACKNOWLEDGED
     assert detail["representative_trace"]["trace_id"] == CALL_TRACE
     assert detail["success_trace"]["input"].startswith("working input")
-    _assert_rca_strict(detail["rca"])
+    assert "trace" not in detail["rca"]
+    trace_resp = auth_client.get(f"/tracer/feed/issues/{cluster.cluster_id}/rca-trace/")
+    assert trace_resp.status_code == status.HTTP_200_OK, trace_resp.json()
+    _assert_rca_strict(detail["rca"], trace_resp.json()["result"]["trace"])
     cluster.refresh_from_db()
     assert cluster.status == FeedIssueStatus.ACKNOWLEDGED
 

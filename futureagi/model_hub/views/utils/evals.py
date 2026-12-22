@@ -3,6 +3,7 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
@@ -947,6 +948,21 @@ def run_eval_func(
                 else 0
             )
 
+            raw_usage_properties = kwargs.get("usage_properties")
+            extra_usage_properties = (
+                {
+                    str(prop_key): (
+                        str(prop_value)
+                        if isinstance(prop_value, uuid.UUID)
+                        else prop_value
+                    )
+                    for prop_key, prop_value in raw_usage_properties.items()
+                    if prop_value is not None and prop_value != ""
+                }
+                if isinstance(raw_usage_properties, Mapping)
+                else {}
+            )
+
             billed: float | None = 0
             if (
                 emit is not None
@@ -954,14 +970,23 @@ def run_eval_func(
                 and BillingEventType is not None
             ):
                 step_id = step_event_id(usage_step)
-                billed = _emit_jev_usage_billed(
-                    eval_instance,
-                    org_id=str(org.id),
-                    run_id=step_id or str(api_call_log_row.log_id),
-                )
+                if extra_usage_properties:
+                    billed = _emit_jev_usage_billed(
+                        eval_instance,
+                        org_id=str(org.id),
+                        run_id=step_id or str(api_call_log_row.log_id),
+                        extra_properties=extra_usage_properties,
+                    )
+                else:
+                    billed = _emit_jev_usage_billed(
+                        eval_instance,
+                        org_id=str(org.id),
+                        run_id=step_id or str(api_call_log_row.log_id),
+                    )
                 if billed is None:
                     billed = credits
                     event_props = {
+                        **extra_usage_properties,
                         "source": source,
                         "source_id": str(template.id),
                         **cost_properties,

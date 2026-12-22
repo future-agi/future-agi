@@ -7,7 +7,8 @@ import IconButton from "@mui/material/IconButton";
 import Iconify from "src/components/iconify";
 import useFalconStore from "../store/useFalconStore";
 import TextBlock from "./TextBlock";
-import ToolCallCard from "./ToolCallCard";
+import { groupBlocks } from "../helpers/toolTrail";
+import ThinkingTrail from "./ThinkingTrail";
 import CompletionCard from "./CompletionCard";
 
 // The question a reply answers: the nearest user message before it.
@@ -102,12 +103,18 @@ export default function AssistantMessage({ message, onFeedback }) {
 
         {/* Content blocks — sequential rendering */}
         {hasBlocks ? (
-          blocks.map((block) => {
+          groupBlocks(blocks).map((block) => {
             if (block.type === "text" && block.content) {
               return <TextBlock key={block.id} content={block.content} />;
             }
-            if (block.type === "tool_call") {
-              return <ToolCallCard key={block.id} toolCall={block.toolCall} />;
+            if (block.type === "trail") {
+              return (
+                <ThinkingTrail
+                  key={block.id}
+                  toolCalls={block.toolCalls}
+                  isStreaming={isThisStreaming}
+                />
+              );
             }
             if (block.type === "completion_card" && block.card) {
               return <CompletionCard key={block.id} card={block.card} />;
@@ -116,9 +123,12 @@ export default function AssistantMessage({ message, onFeedback }) {
           })
         ) : (
           <>
-            {toolCalls.map((tc) => (
-              <ToolCallCard key={tc.call_id} toolCall={tc} />
-            ))}
+            {toolCalls.length > 0 && (
+              <ThinkingTrail
+                toolCalls={toolCalls}
+                isStreaming={isThisStreaming}
+              />
+            )}
             <TextBlock content={message.content} />
           </>
         )}

@@ -44,6 +44,7 @@ CONDITIONAL_TEMPLATE: TemplateDefinition = {
                         "id": {"type": "string"},
                         "label": {"type": "string"},
                         "logical_operator": {"type": "string"},
+                        "template_format": {"type": "string"},
                         "conditions": {
                             "type": "array",
                             "items": {
@@ -52,6 +53,7 @@ CONDITIONAL_TEMPLATE: TemplateDefinition = {
                                     "left": {"type": "string"},
                                     "operator": {"type": "string"},
                                     "right": {},
+                                    "template_format": {"type": "string"},
                                 },
                             },
                         },

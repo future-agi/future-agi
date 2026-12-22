@@ -407,7 +407,10 @@ def test_seed_rl_catalog_idempotency_and_per_entry_failure_isolation(
 
 
 def test_migration_0206_is_create_model_only_and_single_simulate_leaf() -> None:
-    """Verify simulate/migrations has a single leaf at 0206_rlcatalogentry."""
+    """Check 0206_rlcatalogentry only creates its model; simulate keeps one leaf.
+
+    Later simulate migrations may follow 0206, so the leaf is not pinned to it.
+    """
     migration_files = sorted(
         p for p in MIGRATIONS_DIR.glob("*.py") if p.name != "__init__.py"
     )
@@ -458,7 +461,8 @@ def test_migration_0206_is_create_model_only_and_single_simulate_leaf() -> None:
                                         ops_of_0206.append(op.func.attr)
 
     leaves = all_names - depended_on
-    assert leaves == {"0206_rlcatalogentry"}, f"Expected single leaf 0206, got {leaves}"
+    assert len(leaves) == 1, f"Expected a single simulate leaf, got {leaves}"
+    assert "0206_rlcatalogentry" in all_names
     assert deps_of_0206 == [("simulate", "0205_harnesscorpussource")]
     assert ops_of_0206 == ["CreateModel"]
 

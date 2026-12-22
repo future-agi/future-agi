@@ -8,8 +8,11 @@ import re
 from typing import Any, Final
 
 import regex
+from jinja2 import TemplateError, meta
+from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from agent_playground.services.engine.utils.json_path import (
+    nest_inputs,
     parse_json_container,
     parse_variable,
     resolve_variable_or_none,
@@ -33,6 +36,7 @@ OPERATORS: Final = frozenset(
 )
 UNARY_OPERATORS: Final = frozenset({"is_empty", "is_not_empty"})
 LOGICAL_OPERATORS: Final = frozenset({"and", "or"})
+TEMPLATE_FORMATS: Final = frozenset({"mustache", "jinja2"})
 
 MAX_BRANCHES: Final = 10
 MAX_CONDITIONS_PER_BRANCH: Final = 20
@@ -40,15 +44,175 @@ MAX_REFERENCE_CHARS: Final = 100
 MAX_LABEL_CHARS: Final = 100
 MAX_LITERAL_CHARS: Final = 10_000
 MAX_PATTERN_CHARS: Final = 500
+MAX_TEMPLATE_CHARS: Final = 2_000
 MAX_JSON_PARSE_CHARS: Final = 100_000
 MAX_NUMBER_CHARS: Final = 100
 REGEX_TIMEOUT_SECONDS: float = 0.5
 
 BRANCH_ID_RE: Final = re.compile(r"[a-z][a-z0-9_]{0,39}")
 CONFIG_KEY_RE: Final = re.compile(r"[a-z][a-z0-9_]*")
-_SINGLE_REF_RE: Final = re.compile(r"\s*\{\{\s*([^{}]+?)\s*\}\}\s*")
 _NUMBER_RE: Final = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
 _INT_RE: Final = re.compile(r"[+-]?\d+")
+_MUSTACHE_VAR_RE: Final = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+_JINJA_TAG_RE: Final = re.compile(r"\{\{(.*?)\}\}|\{%(.*?)%\}", re.DOTALL)
+_JINJA_REF_RE: Final = re.compile(
+    r"\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)"
+)
+_JINJA_KEYWORDS: Final = frozenset(
+    {
+        "and",
+        "as",
+        "elif",
+        "else",
+        "endfor",
+        "endif",
+        "false",
+        "False",
+        "for",
+        "if",
+        "in",
+        "is",
+        "none",
+        "None",
+        "not",
+        "or",
+        "true",
+        "True",
+    }
+)
+_JINJA_ENV: Final = ImmutableSandboxedEnvironment(
+    autoescape=False,
+    trim_blocks=False,
+    lstrip_blocks=False,
+)
+
+
+def _resolve_template_format(
+    cond: dict[str, Any], branch: dict[str, Any]
+) -> str | None:
+    fmt = cond.get("template_format")
+    if fmt is None:
+        fmt = branch.get("template_format")
+    if isinstance(fmt, str) and fmt in TEMPLATE_FORMATS:
+        return fmt
+    return None
+
+
+def _extract_mustache_refs(template: str) -> list[str]:
+    refs: list[str] = []
+    seen: set[str] = set()
+    for match in _MUSTACHE_VAR_RE.finditer(template):
+        ref = match.group(1).strip()
+        if ref and ref not in seen:
+            seen.add(ref)
+            refs.append(ref)
+    return refs
+
+
+def _extract_jinja_refs(template: str) -> list[str]:
+    try:
+        parsed = _JINJA_ENV.parse(template)
+    except TemplateError:
+        return []
+    undeclared = meta.find_undeclared_variables(parsed)
+    if not undeclared:
+        return []
+
+    refs: list[str] = []
+    seen: set[str] = set()
+    for expr_match in _JINJA_TAG_RE.finditer(template):
+        body = expr_match.group(1) or expr_match.group(2) or ""
+        for ident_match in _JINJA_REF_RE.finditer(body):
+            candidate = ident_match.group(1)
+            root = candidate.split(".", 1)[0]
+            if root in undeclared and root not in _JINJA_KEYWORDS:
+                if candidate not in seen:
+                    seen.add(candidate)
+                    refs.append(candidate)
+    for var in sorted(undeclared):
+        if var not in seen and not any(r.startswith(f"{var}.") for r in refs):
+            seen.add(var)
+            refs.append(var)
+    return refs
+
+
+def extract_template_references(template: str, template_format: str) -> list[str]:
+    """Extract ordered, unique variable references from a Mustache or Jinja2 template."""
+    if template_format == "mustache":
+        return _extract_mustache_refs(template)
+    if template_format == "jinja2":
+        return _extract_jinja_refs(template)
+    return []
+
+
+def _validate_template_operand(
+    value: str, template_format: str, field_path: str
+) -> tuple[list[str], list[str]]:
+    """Validate a templated operand string and return (errors, extracted_refs)."""
+    errors: list[str] = []
+    if len(value) > MAX_TEMPLATE_CHARS:
+        errors.append(
+            f"{field_path}: template exceeds maximum length of {MAX_TEMPLATE_CHARS}"
+        )
+        return errors, []
+    if template_format == "jinja2":
+        try:
+            _JINJA_ENV.parse(value)
+        except TemplateError as exc:
+            errors.append(f"{field_path}: invalid jinja2 template ({exc})")
+            return errors, []
+    extracted = extract_template_references(value, template_format)
+    valid_refs: list[str] = []
+    for ref in extracted:
+        if len(ref) > MAX_REFERENCE_CHARS:
+            errors.append(
+                f"{field_path}: reference exceeds maximum length of "
+                f"{MAX_REFERENCE_CHARS}"
+            )
+        else:
+            valid_refs.append(ref)
+    return errors, valid_refs
+
+
+def _format_mustache_value(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value)
+    return str(value)
+
+
+def render_template_operand(
+    template: str, inputs: dict[str, Any], template_format: str
+) -> Any:
+    """Render a Mustache or sandboxed Jinja2 operand template against node inputs."""
+    if template_format == "mustache":
+        single = single_reference(template)
+        if single is not None:
+            return resolve_variable_or_none(single, inputs, MAX_JSON_PARSE_CHARS)
+
+        def _replace(match: re.Match[str]) -> str:
+            ref = match.group(1).strip()
+            resolved = resolve_variable_or_none(ref, inputs, MAX_JSON_PARSE_CHARS)
+            return _format_mustache_value(resolved)
+
+        return _MUSTACHE_VAR_RE.sub(_replace, template)
+
+    if template_format == "jinja2":
+        nested = nest_inputs(inputs)
+        context: dict[str, Any] = {**nested}
+        for key, value in inputs.items():
+            if "." not in key and key not in context:
+                context[key] = value
+        try:
+            compiled = _JINJA_ENV.from_string(template)
+            return compiled.render(context)
+        except TemplateError as exc:
+            raise ValueError(f"Invalid Jinja2 template: {exc}") from exc
+
+    raise ValueError(f"Unsupported template_format: {template_format!r}")
 
 
 def default_config() -> dict[str, Any]:
@@ -69,10 +233,16 @@ def single_reference(value: Any) -> str | None:
     """Return the inner variable ref when value is a single {{ref}}, else None."""
     if not isinstance(value, str):
         return None
-    match = _SINGLE_REF_RE.fullmatch(value)
-    if match is None:
+    # Plain string checks instead of a regex: a lazy group between optional
+    # whitespace runs backtracked in cubic time on long whitespace input, and
+    # this runs on user-supplied node config before any length cap.
+    stripped = value.strip()
+    if not (stripped.startswith("{{") and stripped.endswith("}}")):
         return None
-    ref = match.group(1).strip()
+    inner = stripped[2:-2]
+    if "{" in inner or "}" in inner:
+        return None
+    ref = inner.strip()
     return ref or None
 
 
@@ -131,6 +301,14 @@ def config_errors(config: Any, *, strict: bool) -> list[str]:
                     f"{b_path}.logical_operator: must be one of {sorted(LOGICAL_OPERATORS)}"
                 )
 
+        if "template_format" in branch and branch["template_format"] is not None:
+            b_fmt = branch["template_format"]
+            if not isinstance(b_fmt, str) or b_fmt not in TEMPLATE_FORMATS:
+                errors.append(
+                    f"{b_path}.template_format: must be one of "
+                    f"{sorted(TEMPLATE_FORMATS)}"
+                )
+
         conditions = branch.get("conditions", [])
         if not isinstance(conditions, list):
             errors.append(f"{b_path}.conditions: must be a list")
@@ -149,21 +327,37 @@ def config_errors(config: Any, *, strict: bool) -> list[str]:
                 errors.append(f"{c_path}: must be an object")
                 continue
 
+            if "template_format" in cond and cond["template_format"] is not None:
+                c_fmt = cond["template_format"]
+                if not isinstance(c_fmt, str) or c_fmt not in TEMPLATE_FORMATS:
+                    errors.append(
+                        f"{c_path}.template_format: must be one of "
+                        f"{sorted(TEMPLATE_FORMATS)}"
+                    )
+            template_format = _resolve_template_format(cond, branch)
+
             left = cond.get("left", "")
             if not isinstance(left, str):
                 errors.append(f"{c_path}.left: must be a string")
             elif left:
-                left_ref = single_reference(left)
-                if left_ref is None:
-                    errors.append(
-                        f"{c_path}.left: must be a single variable reference like '{{{{Node.port}}}}'"
+                if template_format is not None:
+                    t_errs, t_refs = _validate_template_operand(
+                        left, template_format, f"{c_path}.left"
                     )
-                elif len(left_ref) > MAX_REFERENCE_CHARS:
-                    errors.append(
-                        f"{c_path}.left: reference exceeds maximum length of {MAX_REFERENCE_CHARS}"
-                    )
+                    errors.extend(t_errs)
+                    refs.extend(t_refs)
                 else:
-                    refs.append(left_ref)
+                    left_ref = single_reference(left)
+                    if left_ref is None:
+                        errors.append(
+                            f"{c_path}.left: must be a single variable reference like '{{{{Node.port}}}}'"
+                        )
+                    elif len(left_ref) > MAX_REFERENCE_CHARS:
+                        errors.append(
+                            f"{c_path}.left: reference exceeds maximum length of {MAX_REFERENCE_CHARS}"
+                        )
+                    else:
+                        refs.append(left_ref)
             elif strict:
                 errors.append(f"{c_path}.left: is required")
 
@@ -215,14 +409,21 @@ def config_errors(config: Any, *, strict: bool) -> list[str]:
                         )
                 else:
                     right = cond["right"]
-                    right_ref = single_reference(right)
-                    if right_ref is not None:
-                        if len(right_ref) > MAX_REFERENCE_CHARS:
-                            errors.append(
-                                f"{c_path}.right: reference exceeds maximum length of {MAX_REFERENCE_CHARS}"
-                            )
-                        else:
-                            refs.append(right_ref)
+                    if template_format is not None and isinstance(right, str):
+                        t_errs, t_refs = _validate_template_operand(
+                            right, template_format, f"{c_path}.right"
+                        )
+                        errors.extend(t_errs)
+                        refs.extend(t_refs)
+                    else:
+                        right_ref = single_reference(right)
+                        if right_ref is not None:
+                            if len(right_ref) > MAX_REFERENCE_CHARS:
+                                errors.append(
+                                    f"{c_path}.right: reference exceeds maximum length of {MAX_REFERENCE_CHARS}"
+                                )
+                            else:
+                                refs.append(right_ref)
                     try:
                         serialized = json.dumps(right)
                     except (TypeError, ValueError):
@@ -233,14 +434,21 @@ def config_errors(config: Any, *, strict: bool) -> list[str]:
                                 f"{c_path}.right: value exceeds maximum serialized length of {MAX_LITERAL_CHARS}"
                             )
             elif isinstance(op, str) and op == "" and "right" in cond:
-                right_ref = single_reference(cond["right"])
-                if right_ref is not None:
-                    if len(right_ref) > MAX_REFERENCE_CHARS:
-                        errors.append(
-                            f"{c_path}.right: reference exceeds maximum length of {MAX_REFERENCE_CHARS}"
-                        )
-                    else:
-                        refs.append(right_ref)
+                if template_format is not None and isinstance(cond["right"], str):
+                    t_errs, t_refs = _validate_template_operand(
+                        cond["right"], template_format, f"{c_path}.right"
+                    )
+                    errors.extend(t_errs)
+                    refs.extend(t_refs)
+                else:
+                    right_ref = single_reference(cond["right"])
+                    if right_ref is not None:
+                        if len(right_ref) > MAX_REFERENCE_CHARS:
+                            errors.append(
+                                f"{c_path}.right: reference exceeds maximum length of {MAX_REFERENCE_CHARS}"
+                            )
+                        else:
+                            refs.append(right_ref)
 
     plain_refs: list[str] = []
     dotted_parents: set[str] = set()
@@ -287,18 +495,33 @@ def config_references(config: Any) -> list[str]:
         for cond in conditions:
             if not isinstance(cond, dict):
                 continue
-            left_ref = single_reference(cond.get("left"))
-            if left_ref is not None and left_ref not in seen:
-                seen.add(left_ref)
-                refs.append(left_ref)
+            template_format = _resolve_template_format(cond, branch)
+            left_val = cond.get("left")
+            if template_format is not None and isinstance(left_val, str):
+                for ref in extract_template_references(left_val, template_format):
+                    if ref not in seen:
+                        seen.add(ref)
+                        refs.append(ref)
+            else:
+                left_ref = single_reference(left_val)
+                if left_ref is not None and left_ref not in seen:
+                    seen.add(left_ref)
+                    refs.append(left_ref)
             op = cond.get("operator", "")
             if op is None:
                 op = ""
             if isinstance(op, str) and op not in UNARY_OPERATORS and op != "matches":
-                right_ref = single_reference(cond.get("right"))
-                if right_ref is not None and right_ref not in seen:
-                    seen.add(right_ref)
-                    refs.append(right_ref)
+                right_val = cond.get("right")
+                if template_format is not None and isinstance(right_val, str):
+                    for ref in extract_template_references(right_val, template_format):
+                        if ref not in seen:
+                            seen.add(ref)
+                            refs.append(ref)
+                else:
+                    right_ref = single_reference(right_val)
+                    if right_ref is not None and right_ref not in seen:
+                        seen.add(right_ref)
+                        refs.append(right_ref)
     return refs
 
 
@@ -471,24 +694,47 @@ def evaluate(left: Any, operator: str, right: Any) -> bool:
     raise ValueError(f"Unsupported operator: {operator!r}")
 
 
-def _eval_condition(cond: dict[str, Any], inputs: dict[str, Any]) -> bool:
+def _eval_condition(
+    cond: dict[str, Any],
+    inputs: dict[str, Any],
+    *,
+    branch_template_format: str | None = None,
+) -> bool:
     op: str = cond["operator"]
-    left_ref = single_reference(cond.get("left"))
-    left_val = (
-        resolve_variable_or_none(left_ref, inputs, MAX_JSON_PARSE_CHARS)
-        if left_ref is not None
-        else None
-    )
+    template_format = cond.get("template_format")
+    if template_format is None:
+        template_format = branch_template_format
+    if template_format not in TEMPLATE_FORMATS:
+        template_format = None
+
+    raw_left = cond.get("left")
+    if template_format is not None and isinstance(raw_left, str):
+        left_val = render_template_operand(raw_left, inputs, template_format)
+    else:
+        left_ref = single_reference(raw_left)
+        left_val = (
+            resolve_variable_or_none(left_ref, inputs, MAX_JSON_PARSE_CHARS)
+            if left_ref is not None
+            else None
+        )
+
     if op in UNARY_OPERATORS:
         right_val: Any = None
     else:
         raw_right = cond.get("right")
-        right_ref = single_reference(raw_right) if op != "matches" else None
-        right_val = (
-            resolve_variable_or_none(right_ref, inputs, MAX_JSON_PARSE_CHARS)
-            if right_ref is not None
-            else raw_right
-        )
+        if (
+            template_format is not None
+            and op != "matches"
+            and isinstance(raw_right, str)
+        ):
+            right_val = render_template_operand(raw_right, inputs, template_format)
+        else:
+            right_ref = single_reference(raw_right) if op != "matches" else None
+            right_val = (
+                resolve_variable_or_none(right_ref, inputs, MAX_JSON_PARSE_CHARS)
+                if right_ref is not None
+                else raw_right
+            )
     return evaluate(left_val, op, right_val)
 
 
@@ -499,7 +745,11 @@ def select_branch(config: dict[str, Any], inputs: dict[str, Any]) -> str:
         if not conditions:
             continue
         logical_op = branch.get("logical_operator", "and")
-        results = (_eval_condition(cond, inputs) for cond in conditions)
+        branch_fmt = branch.get("template_format")
+        results = (
+            _eval_condition(cond, inputs, branch_template_format=branch_fmt)
+            for cond in conditions
+        )
         matched = any(results) if logical_op == "or" else all(results)
         if matched:
             return str(branch["id"])
