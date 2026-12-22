@@ -7207,6 +7207,9 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     trace_results,
                     organization=getattr(workspace, "organization", None),
                     deadline=read_deadline,
+                    # Only the snapshot worker fails on an errored URL lookup,
+                    # so a transient failure is retried, not cached complete.
+                    degrade_on_lookup_error=_exact_worker,
                 )
                 for idx, gated_result in zip(
                     present_trace_indices, gated_trace_results, strict=True
