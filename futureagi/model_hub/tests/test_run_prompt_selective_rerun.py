@@ -22,7 +22,9 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.generated_input_snapshot import GeneratedInputSnapshot
+from model_hub.models.openai_tools import Tools
 from model_hub.models.run_prompt import RunPrompter
+from model_hub.services import selective_rerun
 from model_hub.services.selective_rerun import (
     input_fingerprints,
     save_fingerprints,
@@ -36,6 +38,7 @@ from tfc.utils.distributed_state import DistributedEvaluationTracker
 
 pytestmark = pytest.mark.django_db
 
+ADD_URL = "/model-hub/develops/add_run_prompt_column/"
 EDIT_URL = "/model-hub/develops/edit_run_prompt_column/"
 
 
@@ -197,6 +200,10 @@ def edit(client, data, scope=None, **changes):
     )
 
 
+def fingerprints(data):
+    return input_fingerprints(data.output, [str(row.id) for row in data.rows])
+
+
 def outputs(data):
     return list(
         Cell.objects.filter(column=data.output, deleted=False)
@@ -318,6 +325,79 @@ class TestScopedEditBilling:
         )
 
         assert response.status_code == 200, response.content
+        assert len(billing.provider_calls) == 3
+        assert len(billing.charges) == 3
+
+    def test_saving_a_new_column_unedited_bills_nothing(
+        self, auth_client, data, billing
+    ):
+        """The create and edit forms spell the same picker settings differently."""
+        messages = [
+            {"role": "user", "content": [{"type": "text", "text": "{{Question}}"}]}
+        ]
+        config = {
+            "model": "gpt-4",
+            "messages": messages,
+            "output_format": "string",
+            "response_format": "text",
+            "concurrency": 1,
+        }
+        picked = {
+            "model_name": "gpt-4",
+            "providers": "openai",
+            "logoUrl": "https://example.com/logo.svg",
+            "isAvailable": True,
+            "model_type": "llm",
+            "temperature": 1,
+            "max_tokens": 200,
+            "template_format": "mustache",
+        }
+        created = auth_client.post(
+            ADD_URL,
+            {
+                "dataset_id": str(data.dataset.id),
+                "name": "Second answer",
+                "config": {**config, "run_prompt_config": picked},
+            },
+            format="json",
+        )
+        assert created.status_code == 200, created.content
+        assert len(billing.provider_calls) == 3
+        assert len(billing.charges) == 3
+        column = Column.objects.get(name="Second answer", dataset=data.dataset)
+        saved = auth_client.get(
+            "/model-hub/develops/retrieve_run_prompt_column_config/",
+            {"column_id": str(column.id)},
+        )
+        assert saved.status_code == 200, saved.content
+        stored = saved.json()["result"]["config"]["run_prompt_config"]
+
+        response = auth_client.post(
+            EDIT_URL,
+            {
+                "dataset_id": str(data.dataset.id),
+                "column_id": str(column.id),
+                "name": "Second answer",
+                "scope": "changed",
+                "config": {
+                    **config,
+                    "run_prompt_config": {
+                        "modelName": "gpt-4",
+                        "providers": stored["providers"],
+                        "isAvailable": False,
+                        "voice_id": "",
+                        "model_type": stored["model_type"],
+                        "temperature": stored["temperature"],
+                        "max_tokens": stored["max_tokens"],
+                        "template_format": stored["template_format"],
+                    },
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code == 200, response.content
+        assert response.json()["result"] == "No rows need rerunning"
         assert len(billing.provider_calls) == 3
         assert len(billing.charges) == 3
 
@@ -454,7 +534,8 @@ class TestScopedEditSelection:
             value="boom",
             status=CellStatus.ERROR.value,
         )
-        assert unfinished_rows(data.output) == [str(data.rows[1].id)]
+        data.prompt.refresh_from_db()
+        assert unfinished_rows(data.output, data.prompt) == [str(data.rows[1].id)]
         with patch("model_hub.tasks.run_prompt.process_prompts_single.apply_async"):
             response = edit(auth_client, data, "failed")
         assert response.status_code == 200, response.content
@@ -463,6 +544,57 @@ class TestScopedEditSelection:
             str(data.rows[1].id),
             str(data.rows[2].id),
         }
+
+    def test_edit_during_a_first_run_keeps_the_rows_it_had_not_reached(
+        self, auth_client, data
+    ):
+        # A first run creates each output cell only when its row finishes.
+        RunPrompter.objects.filter(id=data.prompt.id).update(
+            status=StatusType.RUNNING.value
+        )
+        Cell.objects.create(
+            dataset=data.dataset,
+            column=data.output,
+            row=data.rows[0],
+            value="boom",
+            status=CellStatus.ERROR.value,
+        )
+        with patch("model_hub.tasks.run_prompt.process_prompts_single.apply_async"):
+            response = edit(auth_client, data, "failed")
+        assert response.status_code == 200, response.content
+        data.prompt.refresh_from_db()
+        assert data.prompt.queued_row_ids == [str(row.id) for row in data.rows]
+
+    def test_edit_during_a_partial_run_ignores_rows_it_never_queued(
+        self, auth_client, data
+    ):
+        RunPrompter.objects.filter(id=data.prompt.id).update(
+            status=StatusType.RUNNING.value, queued_row_ids=[str(data.rows[1].id)]
+        )
+        with patch("model_hub.tasks.run_prompt.process_prompts_single.apply_async"):
+            response = edit(auth_client, data, "failed")
+        assert response.status_code == 200, response.content
+        data.prompt.refresh_from_db()
+        assert data.prompt.queued_row_ids == [str(data.rows[1].id)]
+
+    def test_changed_rows_are_compared_in_batches(self, data, monkeypatch):
+        monkeypatch.setattr(selective_rerun, "FINGERPRINT_BATCH_SIZE", 2)
+        for row in data.rows:
+            Cell.objects.create(
+                dataset=data.dataset,
+                column=data.output,
+                row=row,
+                value="done",
+                status=CellStatus.PASS.value,
+            )
+        save_fingerprints(data.output, fingerprints(data))
+        assert selected_rows(data.output, "changed") == []
+        Cell.objects.filter(id=data.inputs[0].id).update(value="first")
+        Cell.objects.filter(id=data.inputs[2].id).update(value="last")
+        assert selected_rows(data.output, "changed") == [
+            str(data.rows[0].id),
+            str(data.rows[2].id),
+        ]
 
     def test_partial_task_never_widens_to_every_row(self, data, monkeypatch):
         # The task closes stale connections; keep the test's transaction open.
@@ -492,39 +624,57 @@ class TestScopedEditSelection:
 
 class TestFingerprints:
     def test_fingerprints_follow_referenced_inputs_only(self, data):
-        first = input_fingerprints(data.output)
+        first = fingerprints(data)
         Cell.objects.filter(column=data.notes, row=data.rows[0]).update(value="x")
-        assert input_fingerprints(data.output) == first
+        assert fingerprints(data) == first
         Cell.objects.filter(id=data.inputs[0].id).update(value="other")
-        second = input_fingerprints(data.output)
+        second = fingerprints(data)
         assert second[str(data.rows[0].id)] != first[str(data.rows[0].id)]
         assert second[str(data.rows[1].id)] == first[str(data.rows[1].id)]
 
-    def test_non_ascii_column_names_are_tracked(self, data):
-        Column.objects.filter(id=data.question.id).update(name="Frage über")
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("Frage über", "{{Frage über}}"),
+            ('The "real" question', '{{The "real" question}}'),
+            ("Question", "{% if {'a': 1}['a'] and Question %}yes{% endif %}"),
+            ("Question", "{{#Question}}yes{{/Question}}"),
+            ("Question.text", "{Question}"),
+        ],
+    )
+    def test_template_references_are_tracked(self, data, name, text):
+        Column.objects.filter(id=data.question.id).update(name=name)
         RunPrompter.objects.filter(id=data.prompt.id).update(
-            messages=[
-                {
-                    "role": "user",
-                    "content": [{"type": "text", "text": "{{Frage über}}"}],
-                }
-            ]
+            messages=[{"role": "user", "content": [{"type": "text", "text": text}]}]
         )
-        first = input_fingerprints(data.output)
+        first = fingerprints(data)
         Cell.objects.filter(id=data.inputs[1].id).update(value="neu")
-        second = input_fingerprints(data.output)
+        second = fingerprints(data)
         assert second[str(data.rows[1].id)] != first[str(data.rows[1].id)]
 
+    def test_editing_a_tool_changes_fingerprints(self, data, organization, workspace):
+        tool = Tools.objects.create(
+            name="lookup",
+            description="Look up an order",
+            config={"type": "object", "properties": {}},
+            organization=organization,
+            workspace=workspace,
+        )
+        data.prompt.tools.add(tool)
+        first = fingerprints(data)
+        Tools.objects.filter(id=tool.id).update(description="Look up a customer")
+        assert fingerprints(data) != first
+
     def test_display_only_settings_do_not_change_fingerprints(self, data):
-        first = input_fingerprints(data.output)
+        first = fingerprints(data)
         RunPrompter.objects.filter(id=data.prompt.id).update(
             concurrency=7,
             name="Other",
-            run_prompt_config={"logoUrl": "x", "isAvailable": True},
+            run_prompt_config={"logoUrl": "x", "isAvailable": True, "voice_id": ""},
         )
-        assert input_fingerprints(data.output) == first
+        assert fingerprints(data) == first
         RunPrompter.objects.filter(id=data.prompt.id).update(temperature=0.1)
-        assert input_fingerprints(data.output) != first
+        assert fingerprints(data) != first
 
     def test_running_cells_are_never_acknowledged(self, data):
         Cell.objects.create(
@@ -541,7 +691,7 @@ class TestFingerprints:
             value="done",
             status=CellStatus.PASS.value,
         )
-        save_fingerprints(data.output, input_fingerprints(data.output))
+        save_fingerprints(data.output, fingerprints(data))
         assert set(
             GeneratedInputSnapshot.objects.filter(column=data.output).values_list(
                 "row_id", flat=True

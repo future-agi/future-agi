@@ -113,6 +113,12 @@ from model_hub.services.run_prompt_ownership import (
     PromptSupersededError,
     queue_prompt_rows,
 )
+from model_hub.services.selective_rerun import (
+    input_fingerprints,
+    save_fingerprints,
+    selected_rows,
+    unfinished_rows,
+)
 from model_hub.utils.bounded_template_render import (
     DEFAULT_RENDER_TIMEOUT_SECONDS,
     NonSerializableContextError,
@@ -2273,8 +2279,6 @@ class RunPrompts:
 
     def _row_fingerprints(self, row, column):
         """Hash the row's inputs before the provider call; None if unavailable."""
-        from model_hub.services.selective_rerun import input_fingerprints
-
         try:
             return input_fingerprints(column, [str(row.id)])
         except Exception:
@@ -2288,8 +2292,6 @@ class RunPrompts:
 
     def _save_fingerprints(self, column, fingerprints):
         """Record the inputs of a written output without risking the write."""
-        from model_hub.services.selective_rerun import save_fingerprints
-
         try:
             with transaction.atomic():
                 save_fingerprints(column, fingerprints)
@@ -3028,11 +3030,6 @@ class EditRunPromptColumnView(APIView):
     def post(self, request, *args, **kwargs):
         from django.db import transaction
 
-        from model_hub.services.selective_rerun import (
-            selected_rows,
-            unfinished_rows,
-        )
-
         try:
             validated_data = request.validated_data
             dataset_id = validated_data["dataset_id"]
@@ -3095,6 +3092,10 @@ class EditRunPromptColumnView(APIView):
                         message="Editing run prompt while it's running. Current run will be cancelled.",
                     )
 
+                # Read before the edit below clears the prompt's queued rows.
+                unfinished = (
+                    unfinished_rows(column, run_prompter) if scope != "all" else []
+                )
                 if scope == "all":
                     Cell.objects.filter(column=column).update(
                         value="",
@@ -3174,11 +3175,9 @@ class EditRunPromptColumnView(APIView):
                 if scope != "all":
                     row_ids = selected_rows(column, scope)
                     chosen = set(row_ids)
-                    # Take over the cells a superseded run had not finished.
+                    # Take over the rows a superseded run had not finished.
                     row_ids += [
-                        row_id
-                        for row_id in unfinished_rows(column)
-                        if row_id not in chosen
+                        row_id for row_id in unfinished if row_id not in chosen
                     ]
                     Cell.objects.filter(
                         column=column, row_id__in=row_ids, deleted=False
