@@ -33,6 +33,7 @@ import {
 } from "react-router-dom";
 import FixedTab from "./FixedTab";
 import CustomViewTab from "./CustomViewTab";
+import { insideOverlay, typingInto } from "./shortcutGuards";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
 import {
   useCreateSavedView,
@@ -119,45 +120,8 @@ SortableViewTab.propTypes = {
 // ---------------------------------------------------------------------------
 // ObserveTabBar
 // ---------------------------------------------------------------------------
-// Keys typed into a field, an editable element or an open menu's type-ahead
-// (MUI menus and listboxes) are not shortcuts.
-const TYPE_AHEAD_ROLES = new Set([
-  "menu",
-  "menuitem",
-  "listbox",
-  "option",
-  "combobox",
-  "textbox",
-]);
-export function typingInto(element) {
-  if (!element || typeof element !== "object") return false;
-  const tag = element.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-  if (element.isContentEditable) return true;
-  const role = element.getAttribute?.("role");
-  if (role && TYPE_AHEAD_ROLES.has(role)) return true;
-  return Boolean(
-    element.closest?.(
-      '[role="menu"], [role="listbox"], [contenteditable="true"], [contenteditable=""]',
-    ),
-  );
-}
-
-// A dialog, menu or popover that holds focus (e.g. Save view) owns the keys
-// pressed in it: leaving the page would drop what is open there.
-const OVERLAY_SELECTOR = [
-  '[role="dialog"]',
-  '[role="alertdialog"]',
-  '[role="menu"]',
-  '[role="listbox"]',
-  '[aria-modal="true"]',
-  ".MuiPopover-root",
-  ".MuiModal-root",
-].join(", ");
-function insideOverlay(element) {
-  if (!element || typeof element !== "object") return false;
-  return Boolean(element.closest?.(OVERLAY_SELECTOR));
-}
+// The shortcuts' guards (typing, an open overlay) live in shortcutGuards.js,
+// shared with the Insights hub, which answers the same keys.
 
 const HUB_TAB_LABELS = {
   [HUB_TABS.TOPICS]: "Topics",
@@ -183,20 +147,25 @@ const ObserveTabBar = ({
   canManageViews = true,
 }) => {
   const navigate = useNavigate();
-  // Hide Sessions/Users tabs for voice (simulator) projects
+  const insightsHubEnabled = useInsightsHubEnabled();
+  // Hide Sessions/Users tabs for voice (simulator) projects. With the
+  // Insights hub on, Insights lives only there: the bar keeps its link-out
+  // and drops its own Insights tab.
   const visibleFixedTabs = useMemo(() => {
+    const tabs = insightsHubEnabled
+      ? FIXED_TABS.filter((t) => t.key !== "insights")
+      : FIXED_TABS;
     if (projectSource === "simulator") {
-      return FIXED_TABS.filter((t) => t.key === "traces" || t.key === "query");
+      return tabs.filter((t) => t.key === "traces" || t.key === "query");
     }
-    return FIXED_TABS;
-  }, [projectSource]);
+    return tabs;
+  }, [projectSource, insightsHubEnabled]);
   const { data: savedViewsData } = useGetSavedViews(projectId);
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   // With the insightsHub flag on, "Insights hub ↗" opens this project in the
   // hub, on the tab the hub opens for it (Topics, else Reports, for voice
   // projects too). It is marked when that tab's feature is denied.
-  const insightsHubEnabled = useInsightsHubEnabled();
   const topicsTabEnabled = useTopicsTabEnabled();
   const hubLinkTab = defaultHubTab(projectSource, topicsTabEnabled);
   const hubLinkLocked =
@@ -352,6 +321,14 @@ const ObserveTabBar = ({
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === "a" || e.key === "A") {
+        // With the hub on, A still opens Insights' reports: in the hub.
+        if (insightsHubEnabled) {
+          if (e.repeat || e.isComposing || e.keyCode === 229) return;
+          if (insideOverlay(e.target) || insideOverlay(document.activeElement))
+            return;
+          navigate(hubPath(projectId, HUB_TABS.REPORTS));
+          return;
+        }
         // Already on Insights: keep its URL (the report, run or new report
         // open there).
         if (
@@ -393,6 +370,7 @@ const ObserveTabBar = ({
     visibleFixedTabs,
     activeTab,
     topicsShortcut,
+    insightsHubEnabled,
     navigate,
     projectId,
   ]);
@@ -503,10 +481,11 @@ const ObserveTabBar = ({
               }
             />
           ))}
-          {/* A link, not a tab: it leaves Observe for the Insights hub. It
-              is bordered like the tabs, with the hub's own icon and name and
-              a ↗, so it is not read as a second Insights tab. Like a tab, it
-              carries the Enterprise mark when it opens onto an upgrade gate. */}
+          {/* A link, not a tab: it leaves Observe for the Insights hub, the
+              only home of Topics, Ask and Reports while the hub is on. It is
+              bordered like the tabs, with the hub's own icon, its sidebar
+              name and a ↗. Like a tab, it carries the Enterprise mark when it
+              opens onto an upgrade gate. */}
           {insightsHubEnabled && (
             <CustomTooltip
               show
@@ -559,7 +538,7 @@ const ObserveTabBar = ({
                     whiteSpace: "nowrap",
                   }}
                 >
-                  Insights hub
+                  Insights
                 </Typography>
                 <Iconify
                   icon="solar:arrow-right-up-linear"

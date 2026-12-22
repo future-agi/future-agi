@@ -61,6 +61,12 @@ BUILTIN_LENS_IDS = ("want", "short", "feel")
 OTHER = "Other"
 LICENSE_CODE = "license"
 FAILED_CODE = "failed"
+MODEL_CODE = "model_unavailable"
+# Why a start failed, kept as the config's paused_reason (16 characters at
+# most) once Topics is off: the models refused this install, or anything
+# else.
+NO_MODEL = "no_model"
+TURN_ON_FAILED = "start_failed"
 ENABLE_ERROR = "TopicsEnableError"
 PREVIEW_ERROR = "TopicsPreviewError"
 WINDOW_DAYS = 30
@@ -85,13 +91,44 @@ DISCOVER_RETRY = RetryPolicy(
     maximum_attempts=2,
     backoff_coefficient=2.0,
 )
-PAGE_TIMEOUT = timedelta(minutes=5)
-PAGE_RETRY = RetryPolicy(maximum_attempts=3)
+# One page of unit ids counts the scope in its window and reads up to
+# PAGE_LIMIT ids from ClickHouse. On a big project, or a busy one, that takes
+# minutes: a five-minute bound cancelled every attempt and the start failed.
+# The bound is sized for the biggest project instead, and the heartbeat (the
+# activity beats while it reads) notices a lost worker within two minutes.
+# A cancelled page is read again from the same cursor, and the units sorted
+# before it are left out (``run_backfill_ids``), so a retry resumes.
+PAGE_TIMEOUT = timedelta(minutes=30)
+PAGE_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=10),
+    maximum_interval=timedelta(minutes=2),
+    maximum_attempts=3,
+    backoff_coefficient=2.0,
+)
 DRAIN_TIMEOUT = timedelta(minutes=15)
 DRAIN_RETRY = RetryPolicy(maximum_attempts=3)
-STEP_TIMEOUT = timedelta(minutes=1)
-STEP_RETRY = RetryPolicy(maximum_attempts=3)
-FAIL_TIMEOUT = timedelta(seconds=30)
+# Progress and finish are one locked config write each, yet under load they
+# wait for a database connection: minutes, not one, with backoff between
+# attempts so a busy database gets the time to answer.
+STEP_TIMEOUT = timedelta(minutes=5)
+STEP_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(minutes=1),
+    maximum_attempts=5,
+    backoff_coefficient=2.0,
+)
+# Recording a failed start is what lets the person try again, so it outlasts
+# a busy database (about ten minutes of attempts) rather than giving up after
+# three 30-second tries and leaving the project "backfilling" with nothing
+# sorting it. Should even that fail, the setup read settles the stalled start
+# itself (``tracer.services.topics.enable_state``).
+FAIL_TIMEOUT = timedelta(minutes=5)
+FAIL_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(minutes=1),
+    maximum_attempts=12,
+    backoff_coefficient=2.0,
+)
 # The failures whose detail is a code the setup page explains.
 SHOWN_ERRORS = {"CapabilityDenied", PREVIEW_ERROR}
 PREVIEW_TIMEOUT = timedelta(minutes=60)
@@ -207,6 +244,17 @@ def enabled_lenses(lenses) -> list:
         seen.add(lens_id)
         picked.append(lens_id if lens_id in BUILTIN_LENS_IDS else dict(entry))
     return picked
+
+
+def lens_off(lenses, lens_id) -> bool:
+    """Whether the stored lens ``lens_id`` is switched off in Topics
+    settings: its sort stops there and reads nothing more."""
+    return any(
+        isinstance(entry, dict)
+        and lens_id_of(entry) == str(lens_id)
+        and entry.get("enabled") is False
+        for entry in lenses or []
+    )
 
 
 def _project(project_id):
@@ -475,6 +523,16 @@ def _write_lens(project, lens_id: str, topics: list[dict], vectors: dict, embed_
     return sorted_into, count
 
 
+def _attribute_only(specs) -> bool:
+    """Whether every lens spec is a grouping split by an attribute."""
+    from ee.agenthub.topics import attribute_lens, summarise
+
+    try:
+        return attribute_lens.only(summarise.resolve_lenses(specs))
+    except ValueError:
+        return False
+
+
 def _fact_fields(reading: dict, lens_ids: list[str], vectors_by_lens, unit_id):
     lens_readings = {}
     for lens_id in lens_ids:
@@ -522,6 +580,7 @@ def run_enable_discover(input: dict) -> dict:
         specs = [
             stored.get(lens_id, lens_id) if lens_id not in BUILTIN_LENS_IDS else lens_id
             for lens_id in requested
+            if not lens_off(config.lenses, lens_id)
         ]
     else:
         specs = enabled_lenses(config.lenses)
@@ -536,6 +595,10 @@ def run_enable_discover(input: dict) -> dict:
     ]
     if not pending:
         return {"topics": 0, "sampled": 0}
+    # A new grouping split by an attribute sorts by stored values: nothing
+    # is read with a model, charged, or held back for credits.
+    by_attribute = bool(requested) and _attribute_only(pending)
+    local = local or by_attribute
     unit = _unit(config, project)
     window = _window()
     unit_ids = (
@@ -581,7 +644,7 @@ def run_enable_discover(input: dict) -> dict:
     except InsightModelError as exc:
         if exc.code == LICENSE:
             raise _denied() from None
-        raise _failure("model_unavailable", retry=True) from None
+        raise _failure(MODEL_CODE, retry=True) from None
     readings = found.get("readings") or {}
     if not readings:
         # Opting in before the first conversation is valid. The next
@@ -630,7 +693,9 @@ def run_enable_discover(input: dict) -> dict:
             )
             if not local:
                 _charge(organization, project, readings, spend, lens_ids)
-            if readings:
+            # How the project reads is its own: a grouping split by an
+            # attribute was read locally only because it needs no model.
+            if readings and not by_attribute:
                 config.reading_mode = (
                     "basic"
                     if any(r.get("reading_mode") == "basic" for r in readings.values())
@@ -785,7 +850,22 @@ def run_backfill_ids(input: dict) -> dict:
     limit = max(1, min(int(input.get("limit") or PAGE_LIMIT), PAGE_LIMIT))
     unit = _unit(config, project)
     if lens:
-        return _lens_page(project, unit, lens, window, input.get("after"), limit)
+        # The whole 30 days are counted with this week's first page, so the
+        # progress never reaches 100% on this week and then falls back once
+        # days 8-30 are counted.
+        counted = (
+            _window(0, WINDOW_DAYS, end=end) if window_name == WINDOW_NAMES[0] else None
+        )
+        page = _lens_page(
+            project, unit, lens, window, input.get("after"), limit, counted
+        )
+        if lens_off(config.lenses, lens):
+            # Switched off meanwhile: no units to sort, and the page keeps
+            # its place. The progress step that follows stops the sort; if
+            # the grouping is back on by then, this page is read again
+            # rather than the rest of the window skipped.
+            return {**page, "unit_ids": [], "next_after": int(input.get("after") or 0)}
+        return page
     store: ModuleType | None
     try:
         from tracer.services.topics import store as facts_store
@@ -825,7 +905,12 @@ def run_backfill_ids(input: dict) -> dict:
     return {"unit_ids": ids[:room], "next_after": next_after, "total": total}
 
 
-def _lens_page(project, unit: str, lens: str, window, after, limit: int) -> dict:
+def _lens_page(
+    project, unit: str, lens: str, window, after, limit: int, counted=None
+) -> dict:
+    """A page of the window's facts that lack the lens's reading. Its
+    ``total`` counts those facts over ``counted`` (the whole sort's window)
+    on the first page; 0 when ``counted`` is None or on later pages."""
     try:
         from tracer.services.topics import store
     except ImportError:
@@ -837,7 +922,13 @@ def _lens_page(project, unit: str, lens: str, window, after, limit: int) -> dict
         ordered.values_list("unit_id", "lens_readings")[offset : offset + limit]
     )
     ids = [unit_id for unit_id, read in page if lens not in (read or {})]
-    total = facts.exclude(lens_readings__has_key=lens).count() if offset == 0 else 0
+    total = 0
+    if offset == 0 and counted is not None:
+        total = (
+            store.facts(project, unit=unit, window=counted)
+            .exclude(lens_readings__has_key=lens)
+            .count()
+        )
     next_after = offset + limit if len(page) >= limit else None
     return {"unit_ids": ids, "next_after": next_after, "total": total}
 
@@ -877,6 +968,10 @@ def run_progress(input: dict) -> dict:
             return {"paused": False, "stopped": True}
         if not lens and config.status != TopicConfigStatus.BACKFILLING:
             # Turned off (or paused) meanwhile: the sort stops here.
+            return {"paused": False, "stopped": True}
+        if lens and lens_off(config.lenses, lens):
+            # The grouping was switched off meanwhile: its sort stops here.
+            # Switching it back on starts it again where it stopped.
             return {"paused": False, "stopped": True}
         progress = dict(config.backfill_progress or {})
         if lens:
@@ -1002,9 +1097,13 @@ def run_fail(input: dict) -> dict:
             config.status = TopicConfigStatus.OFF
             config.enabled = False
             config.backfill_progress = {}
-            config.save(
-                update_fields=["status", "enabled", "backfill_progress", "updated_at"]
-            )
+            fields = ["status", "enabled", "backfill_progress", "updated_at"]
+            # Why, for the setup page (a new start clears it).
+            if hasattr(config, "paused_reason"):
+                reason = str(input.get("reason") or "")
+                config.paused_reason = reason if reason == NO_MODEL else TURN_ON_FAILED
+                fields.append("paused_reason")
+            config.save(update_fields=fields)
     return {"status": config.status}
 
 
@@ -1013,7 +1112,11 @@ def run_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict:
     """Finds the groups a new grouping makes on a sample and keeps them as a
     setup preview of kind ``lens``. A preview that already ended or expired
     is not read again."""
-    from ee.agenthub.insights.llm import LICENSE, InsightModelError, Spend
+    from ee.agenthub.insights.llm import (
+        InsightModelError,
+        InsightModelSetupError,
+        Spend,
+    )
     from tfc.temporal.topics.activities import require_license
     from tracer.models.topics import TopicConfig
     from tracer.services.instant_eval_rows import PopulationUnavailable
@@ -1058,8 +1161,10 @@ def run_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict:
     except PopulationUnavailable:
         raise _failure("scope_unavailable", kind=PREVIEW_ERROR) from None
     except InsightModelError as exc:
-        if exc.code == LICENSE:
-            raise _denied() from None
+        # The models refuse this install (a license, a rejected key): only
+        # an administrator can change that, so no retry.
+        if isinstance(exc, InsightModelSetupError) or exc.code:
+            raise _failure(NO_MODEL, kind=PREVIEW_ERROR) from None
         raise _failure("model_unavailable", kind=PREVIEW_ERROR) from None
     setup_preview.finish(
         input.preview_id, found, sessions_per_month=found.get("population")
@@ -1100,6 +1205,38 @@ async def _in_thread(fn, *args) -> dict:
     return result
 
 
+def _model_setup_failed(exc: BaseException) -> bool:
+    """Whether ``exc`` (or what it was raised from) is the models refusing
+    this install outright (Future AGI's managed service with no Enterprise
+    license, a gateway that rejects the key): no retry can help, and the
+    person is told to turn Topics on with Basic reading."""
+    try:
+        from ee.agenthub.insights import llm
+    except ImportError:
+        return False
+    seen = 0
+    current: BaseException | None = exc
+    while current is not None and seen < 5:
+        if isinstance(current, llm.InsightModelSetupError):
+            return True
+        if llm.setup_error(current, llm.model_for(llm.FAST)) is not None:
+            return True
+        current = current.__cause__ or current.__context__
+        seen += 1
+    return False
+
+
+def fail_reason(exc: BaseException) -> str:
+    """Why a start failed, kept on the config when Topics is turned back off
+    (``paused_reason``) so the setup page can say so: the models refused
+    this install, or anything else."""
+    cause = getattr(exc, "cause", None)
+    details = getattr(cause, "details", None) or ()
+    if details and str(details[0]) == MODEL_CODE:
+        return NO_MODEL
+    return TURN_ON_FAILED
+
+
 async def _guarded(name: str, fn, *args, kind: str = ENABLE_ERROR) -> dict:
     try:
         return await _in_thread(fn, *args)
@@ -1107,6 +1244,11 @@ async def _guarded(name: str, fn, *args, kind: str = ENABLE_ERROR) -> dict:
         raise
     except Exception as exc:
         logger.exception("topics_enable_activity_failed", activity=name)
+        if _model_setup_failed(exc):
+            # A preview says so in its own words ("no_model"); a start keeps
+            # it as the config's paused reason (``fail_reason``).
+            code = NO_MODEL if kind == PREVIEW_ERROR else MODEL_CODE
+            raise _failure(code, kind=kind) from exc
         raise _failure(FAILED_CODE, retry=True, kind=kind) from exc
 
 
@@ -1213,6 +1355,7 @@ async def _sort(input: dict, lens: str | None) -> dict:
                         "cap": cap,
                     },
                     start_to_close_timeout=PAGE_TIMEOUT,
+                    heartbeat_timeout=HEARTBEAT_TIMEOUT,
                     retry_policy=PAGE_RETRY,
                 )
                 ids = list((page or {}).get("unit_ids") or [])
@@ -1224,6 +1367,7 @@ async def _sort(input: dict, lens: str | None) -> dict:
                     "topics_enable_progress",
                     {**step, "done": done, "total": total},
                     start_to_close_timeout=STEP_TIMEOUT,
+                    heartbeat_timeout=HEARTBEAT_TIMEOUT,
                     retry_policy=STEP_RETRY,
                 )
                 if (progress or {}).get("paused"):
@@ -1237,15 +1381,17 @@ async def _sort(input: dict, lens: str | None) -> dict:
             "topics_enable_finish",
             step,
             start_to_close_timeout=STEP_TIMEOUT,
+            heartbeat_timeout=HEARTBEAT_TIMEOUT,
             retry_policy=STEP_RETRY,
         )
         return {"status": "live", "done": done}
-    except ActivityError:
+    except ActivityError as exc:
         await workflow.execute_activity(
             "topics_enable_fail",
-            step,
+            {**step, "reason": fail_reason(exc)},
             start_to_close_timeout=FAIL_TIMEOUT,
-            retry_policy=STEP_RETRY,
+            heartbeat_timeout=HEARTBEAT_TIMEOUT,
+            retry_policy=FAIL_RETRY,
         )
         raise
 

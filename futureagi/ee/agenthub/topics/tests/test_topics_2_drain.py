@@ -95,6 +95,10 @@ class World:
         self.gate_denied = False
         self.billing = None
         self.fail: set[str] = set()
+        # Units the loader gives no full content, empty text, or nothing.
+        self.unavailable: set[str] = set()
+        self.empty: set[str] = set()
+        self.missing: set[str] = set()
         self.numbers: dict[str, dict] = {}
         self.loaded = []
         self.data_calls = []
@@ -113,16 +117,23 @@ class World:
 
     def load(self, project_id, unit, unit_ids, redact_pii):
         self.loaded.append((unit, list(unit_ids)))
-        return {
-            unit_id: UnitText(
+        loaded = {}
+        for unit_id in unit_ids:
+            if unit_id in self.missing:
+                continue
+            if unit_id in self.unavailable:
+                # As the Insights loaders mark a root whose full content
+                # could not be read: no text and no arrival at all.
+                loaded[unit_id] = UnitText(unit_id=unit_id, content_unavailable=True)
+                continue
+            loaded[unit_id] = UnitText(
                 unit_id=unit_id,
-                content=TEXT,
+                content="" if unit_id in self.empty else TEXT,
                 user_id=f"user-{unit_id}",
                 time=self.now - timedelta(hours=2),
                 source_created_at=self.now - timedelta(hours=2),
             )
-            for unit_id in unit_ids
-        }
+        return loaded
 
     def numbers_of(self, unit_id) -> dict:
         return self.numbers.get(
@@ -216,6 +227,8 @@ def test_units_are_read_stored_sorted_and_billed(project, config, refund, world)
         "summarised": 2,
         "basic": 0,
         "failed": 0,
+        "skipped": 0,
+        "skipped_reasons": {},
         "billed_credits": 0.5,
         "paused": False,
     }
@@ -287,6 +300,8 @@ def test_a_model_the_organization_may_not_use_reads_basic_and_bills_nothing(
         "summarised": 0,
         "basic": 2,
         "failed": 0,
+        "skipped": 0,
+        "skipped_reasons": {},
         "billed_credits": 0.0,
         "paused": False,
     }
@@ -316,9 +331,57 @@ def test_an_unknown_project_reads_nothing(db, world):
         "summarised": 0,
         "basic": 0,
         "failed": 0,
+        "skipped": 0,
+        "skipped_reasons": {},
         "billed_credits": 0.0,
         "paused": False,
     }
+
+
+# ─── Units with no text to read ──────────────────────────────────────────────
+@pytest.mark.django_db
+@pytest.mark.parametrize("gate_denied", [False, True])
+def test_a_unit_with_no_text_is_skipped_with_its_reason_and_never_read(
+    project, config, world, monkeypatch, gate_denied
+):
+    from ee.agenthub.topics import discover
+
+    world.gate_denied = gate_denied
+    world.billing = Billing()
+    world.unavailable = {"s2"}
+    world.empty = {"s3"}
+    world.missing = {"s4"}
+    # Under a finite retention a unit with no text, which has no arrival
+    # either, is counted by its own reason, not dropped as expired.
+    monkeypatch.setattr(
+        discover, "_retention_cutoff", lambda project_id: world.now - timedelta(days=30)
+    )
+
+    result = drain.drain_units(str(project.id), ["s1", "s2", "s3", "s4"], reason="live")
+
+    assert result["read"] == 1
+    # Skipped, not failed: the sweep's watermark moves on.
+    assert result["failed"] == 0
+    assert result["skipped"] == 3
+    assert result["skipped_reasons"] == {"content_unavailable": 1, "no_text": 2}
+    # Neither the model nor the basic reading is given an empty transcript.
+    assert world.read_calls == ([] if gate_denied else ["s1"])
+    assert _stored(project) == ["s1"]
+    if not gate_denied:
+        ((units, _),) = world.billing.charged
+        assert units == 1
+
+
+@pytest.mark.django_db
+def test_a_batch_with_only_unreadable_units_reads_nothing(project, config, world):
+    world.unavailable = {"s1", "s2"}
+
+    result = drain.drain_units(str(project.id), ["s1", "s2"], reason="backfill")
+
+    assert result["read"] == 0 and result["failed"] == 0
+    assert result["skipped_reasons"] == {"content_unavailable": 2}
+    assert world.read_calls == [] and world.embedded == []
+    assert _stored(project) == []
 
 
 # ─── When a live unit is read ────────────────────────────────────────────────
@@ -370,6 +433,8 @@ def test_three_failed_calls_in_a_row_read_the_rest_in_basic_mode(
         "summarised": 0,
         "basic": 5,
         "failed": 0,
+        "skipped": 0,
+        "skipped_reasons": {},
         "billed_credits": 0.0,
         "paused": False,
     }
@@ -418,6 +483,81 @@ def test_a_new_grouping_merges_into_stored_readings(project, config, world):
     assert fact.embeddings == {"want": E1, "c1": E1}
     # A merge is not a read.
     assert fact.reads == 1
+
+
+# ─── A grouping split by an attribute ────────────────────────────────────────
+PLAN_LENS = {
+    "id": "plan",
+    "name": "Plan",
+    "question": "Which Plan is it?",
+    "mode": "list",
+    "labels": ["pro", "free"],
+    "attribute": "plan",
+}
+
+
+@pytest.mark.django_db
+def test_a_new_attribute_grouping_sorts_stored_units_with_no_reading(
+    project, config, world
+):
+    TopicConfig.objects.filter(pk=config.pk).update(lenses=["want", PLAN_LENS])
+    pro = Topic.objects.create(project=project, lens="plan", name="pro")
+    store.upsert_fact(project, "sessions", "s1", attrs={"plan": "Pro"})
+    store.upsert_fact(project, "sessions", "s2", attrs={"plan": "enterprise"})
+    world.billing = Billing(cap=True)
+
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2"], reason="backfill", lenses=["plan"]
+    )
+
+    assert result["read"] == 2
+    assert result["paused"] is False
+    # Nothing is loaded, read with a model, or charged.
+    assert world.loaded == []
+    assert world.read_calls == []
+    assert world.billing.charged == []
+    assert _fact(project, "s1").lens_readings["plan"] == {
+        "answer": "Pro",
+        "label": "pro",
+    }
+    assert _fact(project, "s2").lens_readings["plan"]["label"] == "Other"
+    rows = TopicAssignment.objects.filter(project=project, lens="plan")
+    placed = dict(rows.values_list("unit_id", "topic_id"))
+    assert placed == {"s1": pro.pk, "s2": None}
+
+
+@pytest.mark.django_db
+def test_a_grouping_switched_off_is_not_sorted_any_further(project, config, world):
+    TopicConfig.objects.filter(pk=config.pk).update(
+        lenses=["want", {**PLAN_LENS, "enabled": False}]
+    )
+    store.upsert_fact(project, "sessions", "s1", attrs={"plan": "Pro"})
+
+    result = drain.drain_units(
+        str(project.id), ["s1"], reason="backfill", lenses=["plan"]
+    )
+
+    assert result["read"] == 0
+    assert world.loaded == []
+    assert world.read_calls == []
+    assert "plan" not in _fact(project, "s1").lens_readings
+    assert not TopicAssignment.objects.filter(project=project, lens="plan").exists()
+
+
+@pytest.mark.django_db
+def test_the_sweep_labels_an_attribute_grouping_by_the_units_value(
+    project, config, world
+):
+    TopicConfig.objects.filter(pk=config.pk).update(lenses=["want", PLAN_LENS])
+    pro = Topic.objects.create(project=project, lens="plan", name="pro")
+
+    drain.drain_units(str(project.id), ["s3"], reason="backfill")
+
+    # The model said "On the pro plan"; the unit stores plan "pro".
+    fact = _fact(project, "s3")
+    assert fact.lens_readings["plan"] == {"answer": "pro", "label": "pro"}
+    assignment = TopicAssignment.objects.get(project=project, lens="plan", fact=fact)
+    assert assignment.topic_id == pro.pk
 
 
 # ─── Pieces ──────────────────────────────────────────────────────────────────

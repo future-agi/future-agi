@@ -1,9 +1,11 @@
 """
 A live topic's page.
 
-GET /tracer/topics/<topic_id>/?project_id&start&end&compare&measure&filters
+GET /tracer/topics/<topic_id>/?project_id&start&end&compare&measure&filters&part
     E10: the topic, its numbers, its trend, its parts and where it is
-    concentrated (tracer.services.topics.topic_detail.detail).
+    concentrated (tracer.services.topics.topic_detail.detail). ``part=head``
+    reads only the header and the number strip, marked ``partial``, so the
+    page shows them while the whole read runs.
 GET /tracer/topics/<topic_id>/concentration/?…&property=<json>&kind=measure|incidence
     E10b: one "Which groups" card for an attribute the person picked.
 GET /tracer/topics/<topic_id>/units/?project_id&start&end&filters&limit
@@ -25,7 +27,7 @@ from rest_framework.views import APIView
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
-from tracer.models.topics import Topic, TopicConfig
+from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics_topic import (
     TopicConcentrationQuerySerializer,
     TopicConcentrationResponseSerializer,
@@ -34,7 +36,7 @@ from tracer.serializers.topics_topic import (
     TopicUnitsQuerySerializer,
     TopicUnitsResponseSerializer,
 )
-from tracer.services.topics import topic_detail
+from tracer.services.topics import detail_warm, topic_detail
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
@@ -57,6 +59,11 @@ class _Refused(Exception):
         self.response = response
 
 
+def _removed(topic) -> bool:
+    ref = topic.origin_ref if isinstance(topic.origin_ref, dict) else {}
+    return topic.status == TopicStatus.HIDDEN and bool(ref.get("removed"))
+
+
 class _TopicReadView(TopicsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -71,7 +78,14 @@ class _TopicReadView(TopicsLicenseRequired, APIView):
         if refused is not None:
             raise _Refused(refused)
         topic = Topic.objects.filter(project=project, id=topic_id).first()
-        if topic is None:
+        # A removed topic (one a person added, hidden or undone, or a split's
+        # part whose split was undone) is gone, not hidden: its page has
+        # nothing to show and no "Show it" to offer.
+        if topic is None or _removed(topic):
+            raise _Refused(self._gm.not_found("Topic not found"))
+        # A page whose address names another lens: not found, at once.
+        lens = str(data.get("lens") or "").strip()
+        if lens and topic.lens != lens:
             raise _Refused(self._gm.not_found("Topic not found"))
         return project, config, topic
 
@@ -93,7 +107,10 @@ class _TopicReadView(TopicsLicenseRequired, APIView):
             found = filtered_unit_ids(request, project, unit, filters, window)
         except TopicFilterError as exc:
             raise _Refused(exc.response(self._gm)) from exc
-        return None if found is None else set(found)
+        # A set as it came (scope.AllUnits stays one).
+        if found is None or isinstance(found, set):
+            return found
+        return set(found)
 
 
 class TopicDetailView(_TopicReadView):
@@ -124,16 +141,26 @@ class TopicDetailView(_TopicReadView):
             )
         except _Refused as refused:
             return refused.response
-        return self._gm.success_response(
-            topic_detail.detail(
-                project,
-                topic,
-                window=window,
-                compare=compare,
-                measure_id=measure_id,
-                unit_ids=unit_ids,
-            )
+        result = topic_detail.detail(
+            project,
+            topic,
+            window=window,
+            compare=compare,
+            measure_id=measure_id,
+            unit_ids=unit_ids,
+            part=data.get("part") or topic_detail.PART_ALL,
         )
+        # Read ahead for the next hour by the sweep, so the page is not cold
+        # again once the hour turns.
+        detail_warm.note_read(
+            project,
+            topic,
+            window=window,
+            compare=compare,
+            measure_id=measure_id,
+            unit_ids=unit_ids,
+        )
+        return self._gm.success_response(result)
 
 
 class TopicConcentrationView(_TopicReadView):

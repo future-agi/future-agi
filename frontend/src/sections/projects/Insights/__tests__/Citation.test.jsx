@@ -80,8 +80,9 @@ describe("citations in the Insights hub", () => {
   it("opens 'More cited conversations' from +N, listing the hidden refs", () => {
     const report = citedReport();
     const line = foldedIn(true, report);
+    // The hub names +N as the design's tip does.
     const more = within(line).getByRole("button", {
-      name: "Show 2 more examples",
+      name: "2 more cited conversations",
     });
     expect(more).toHaveAttribute("aria-haspopup", "menu");
     fireEvent.click(more);
@@ -110,7 +111,7 @@ describe("citations in the Insights hub", () => {
   it("names the +N list after the report's unit", () => {
     const line = foldedIn(true, { ...citedReport(), unit: "users" });
     fireEvent.click(
-      within(line).getByRole("button", { name: "Show 2 more examples" }),
+      within(line).getByRole("button", { name: "2 more cited users" }),
     );
     expect(
       screen.getByRole("menu", { name: "More cited users" }),

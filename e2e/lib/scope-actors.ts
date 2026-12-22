@@ -228,13 +228,12 @@ export class ScopeActors {
   }
 
   /** Opt-in: existing harness cases retain their original single-org memberships.
-   * Source pin at 45217b4ca: accounts/serializers/rbac.py InviteCreateSerializer;
-   * views/rbac_views.py InviteCreateAPIView.post/_dual_write_legacy (104-413).
-   * An existing ACTIVE user's first membership in another org stays inactive until
-   * that user accepts (CSR-3673). Their own signed-in session loading the org list is
-   * the accept (views/organization_selection.py), keeping the same User row and
-   * tokens. AcceptInvitationRequestSerializer (contracts.py) is ONLY for inactive users;
-   * calling that password-setting endpoint here would replace real authority.
+   * Source pin: accounts/serializers/rbac.py InviteCreateSerializer;
+   * views/rbac_views.py InviteCreateAPIView.post; views/invite_accept.py
+   * ExistingUserInviteAcceptAPIView. An existing ACTIVE user's first membership in
+   * another org stays inactive until that user explicitly accepts the signed token
+   * from their invite email via POST /accounts/organization/invite/accept/, keeping
+   * the same User row and tokens. GET /accounts/organizations/ stays read-only.
    */
   async provisionTwoOrganizationMember(): Promise<{ a: ScopeActor; b: ScopeActor; foreign: ScopeActor }> {
     if (this.memberInB) throw new Error('H1 two-organization membership already provisioned');
@@ -252,7 +251,27 @@ export class ScopeActors {
     // Boolean avoids logging even test-owned email addresses on a failed check.
     expect(invited.body.result.invited.length === 1
       && invited.body.result.invited[0] === this.member.email).toBe(true);
-    // The member's own session accepts the pending invite to B.
+    // Read-only org list must not auto-accept the pending invite to B.
+    const beforeAccept = await this.send<{ result: { organizations: { id: string }[] } }>(
+      this.member, 'GET', '/accounts/organizations/');
+    expect(beforeAccept.status).toBe(200);
+    expect(beforeAccept.body.result.organizations.map(org => org.id)).toEqual([this.ownerA.organizationId]);
+    // Retrieve the invited active user's signed accept token (E2E stack runs console email)
+    // and accept through the real explicit-accept endpoint as the invited user.
+    const tokenReply = await this.send<{ token: string }>(
+      this.member, 'GET', '/accounts/e2e/existing-user-invite-token/', undefined,
+      { organization_id: this.ownerB.organizationId });
+    expect(tokenReply.status).toBe(200);
+    const token = tokenReply.body?.token;
+    expect(typeof token === 'string' && token.length > 0).toBe(true);
+    const preview = await this.send<{ valid: boolean; organization_id: string }>(
+      this.member, 'GET', '/accounts/organization/invite/accept/', undefined, { token });
+    expect(preview.status).toBe(200);
+    expect(preview.body).toMatchObject({ valid: true, organization_id: this.ownerB.organizationId });
+    const explicitAccept = await this.send<{ accepted: boolean; organization_id: string }>(
+      this.member, 'POST', '/accounts/organization/invite/accept/', { token });
+    expect(explicitAccept.status).toBe(200);
+    expect(explicitAccept.body).toMatchObject({ accepted: true, organization_id: this.ownerB.organizationId });
     const accepted = await this.send<{ result: { organizations: { id: string }[] } }>(
       this.member, 'GET', '/accounts/organizations/');
     expect(accepted.status).toBe(200);

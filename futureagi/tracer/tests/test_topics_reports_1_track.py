@@ -340,6 +340,26 @@ def test_dominant_assignment_match_returns_existing_without_creating(
     assert Topic.objects.count() == 3
 
 
+def test_a_group_found_inside_other_is_added_not_matched_to_other(
+    auth_client, observe_project, report, store
+):
+    """Other counts what no topic holds yet: a report category most of
+    whose units sit in it is a new topic, not "already a topic: Other"."""
+    live(observe_project)
+    other = topic(observe_project, "Other")
+    units = units_of(report, 20)
+    sorted_into(store, units, other)
+
+    response = post(auth_client, observe_project, from_report(report))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["already_exists"] is False
+    assert result["existing"] is None
+    assert result["topic_id"] != str(other.id)
+    assert Topic.objects.filter(name="Refunds").count() == 1
+
+
 def test_force_creates_despite_match_and_sets_near_duplicate(
     auth_client, observe_project, report, store
 ):
@@ -389,6 +409,32 @@ def test_same_name_match_only_for_active_topics(auth_client, observe_project, re
     assert result["existing"]["reason"] == "same_name"
     assert result["existing"]["sessions_week"] == 0
     assert Topic.objects.count() == 3
+
+
+def test_the_guard_counts_the_topic_pages_window(observe_project, monkeypatch):
+    # The 7 days to the next whole hour, as the topic page reads them, so
+    # the guard's "N sessions this week" is the page's number. Read with
+    # the real store, not this file's stand-in.
+    from tracer.services.topics import store as real_store
+    from tracer.tests.test_topics_topic_page_1_detail_service import add_facts
+
+    monkeypatch.setattr(track_views, "topic_store", real_store)
+    live(observe_project)
+    orders = topic(observe_project, "Orders")
+    now = timezone.now()
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    end = hour + timedelta(hours=1) if now > hour else hour
+    add_facts(observe_project, orders, 3)
+    # Inside the last 7 days to now, but before the page's window starts.
+    before = end - timedelta(days=7) - timedelta(minutes=1)
+    add_facts(
+        observe_project,
+        orders,
+        2,
+        days_ago=(now - before).total_seconds() / 86400,
+    )
+
+    assert track_views._sessions_week(observe_project, "want", orders.id) == 3
 
 
 def test_near_duplicate_word_rule(observe_project):
@@ -601,3 +647,91 @@ def test_viewer_can_get_tracked_but_cannot_post(
     refused = post(client, observe_project, from_report(report, "c2"))
     assert refused.status_code == status.HTTP_403_FORBIDDEN
     assert Topic.objects.count() == 1
+
+
+def test_get_tracked_names_the_categories_a_topic_already_counts_by_name(
+    auth_client, observe_project, report
+):
+    """With the lens the report's categories go to, the ones an active topic
+    of that lens already counts under the same name come back, so the row
+    reads "Open in Topics" before it is clicked. A candidate, another lens
+    and a tracked category are left out; without a lens, only the tracked
+    list, as before."""
+    live(observe_project)
+    config, _ = report
+    orders = topic(observe_project, "ORDERS")
+    topic(observe_project, "Refunds", status=TopicStatus.CANDIDATE)
+    topic(observe_project, "Refunds", lens="short")
+    query = {
+        "project_id": str(observe_project.id),
+        "config_id": str(config.id),
+        "lens": "want",
+    }
+
+    response = auth_client.get(TRACK, query)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["matches"] == [
+        {
+            "category_id": "c2",
+            "topic_id": str(orders.id),
+            "name": "ORDERS",
+            "lens": "want",
+            "reason": "same_name",
+        }
+    ]
+    plain = get(auth_client, observe_project, config.id).json()["result"]
+    assert "matches" not in plain
+
+    # Once tracked, the category is the tracked list's, not a match.
+    topic(
+        observe_project,
+        "Orders again",
+        origin=TopicOrigin.INSIGHTS,
+        origin_ref=from_report(report, "c2"),
+        status=TopicStatus.CANDIDATE,
+    )
+    again = auth_client.get(TRACK, query).json()["result"]
+    assert [item["category_id"] for item in again["tracked"]] == ["c2"]
+    assert again["matches"] == []
+
+
+def test_get_tracked_matches_the_catch_all_when_topics_has_one(
+    auth_client, observe_project, report
+):
+    """The report's "Other" reads "Open in Topics" up front when the lens
+    already has an active "Other", since tracking it can only answer
+    "Already a topic: Other"; with no such topic it is not a match."""
+    live(observe_project)
+    config, run = report
+    run.result = {
+        "categories": [
+            *run.result["categories"],
+            {"id": "c9", "name": "Other", "level": 1},
+        ]
+    }
+    run.save(update_fields=["result"])
+    query = {
+        "project_id": str(observe_project.id),
+        "config_id": str(config.id),
+        "lens": "want",
+    }
+
+    assert auth_client.get(TRACK, query).json()["result"]["matches"] == []
+
+    other = topic(observe_project, "Other")
+    matches = auth_client.get(TRACK, query).json()["result"]["matches"]
+    assert matches == [
+        {
+            "category_id": "c9",
+            "topic_id": str(other.id),
+            "name": "Other",
+            "lens": "want",
+            "reason": "same_name",
+        }
+    ]
+    tracked = post(
+        auth_client, observe_project, from_report(report, "c9"), name="Other"
+    ).json()["result"]
+    assert tracked["already_exists"] is True
+    assert tracked["existing"]["topic_id"] == str(other.id)

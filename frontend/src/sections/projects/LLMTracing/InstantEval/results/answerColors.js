@@ -102,6 +102,22 @@ export function answerColor(item, answer, theme) {
   return dark ? NO_COLOR_DARK : NO_COLOR;
 }
 
+/**
+ * An answer's colour where the question names the answer you want less of
+ * (a Yes/No question's problem answer): that one in the danger colour and
+ * the other grey, as the hub's question rail draws them. Without a problem
+ * answer, and for anything but Yes or No, its own colour.
+ */
+export function problemAnswerColor(item, answer, theme) {
+  const problem = item?.problemAnswer;
+  const yesNo = answer === "Yes" || answer === "No";
+  if (item?.answerType !== ANSWER_TYPES.YES_NO || !problem || !yesNo)
+    return answerColor(item, answer, theme);
+  return answer === problem
+    ? theme.palette.status.danger.solid
+    : theme.palette.text.disabled;
+}
+
 // The distribution's entries in display order: labels, then failures, then
 // skips.
 export function distributionEntries(summary) {
