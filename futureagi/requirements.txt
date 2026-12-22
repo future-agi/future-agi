@@ -26,6 +26,7 @@ anyio==4.16.0
     #   anthropic
     #   google-genai
     #   httpx
+    #   httpx2
     #   mcp
     #   openai
     #   retell-sdk
@@ -104,13 +105,14 @@ charset-normalizer==3.4.4
     #   requests
 chevron==0.14.0
     # via core-backend
-click==8.3.1
+click==8.5.1
     # via
     #   celery
     #   click-didyoumean
     #   click-plugins
     #   click-repl
     #   granian
+    #   huggingface-hub
     #   litellm
     #   nltk
     #   uvicorn
@@ -128,7 +130,6 @@ clickhouse-driver==0.2.10
     # via core-backend
 colorama==0.4.6 ; sys_platform == 'win32'
     # via
-    #   click
     #   qrcode
     #   tqdm
 cron-descriptor==2.0.6
@@ -296,11 +297,14 @@ grpcio-tools==1.76.0
 h11==0.16.0
     # via
     #   httpcore
+    #   httpcore2
     #   uvicorn
-hf-xet==1.2.0 ; platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+hf-xet==1.8.2 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
 httpcore==1.0.9
     # via httpx
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
+    # via httpx2
 httplib2==0.32.0
     # via
     #   google-api-python-client
@@ -317,15 +321,20 @@ httpx==0.28.1
     #   retell-sdk
 httpx-sse==0.4.3
     # via mcp
-huggingface-hub==0.36.0
+httpx2==2.18.1
+    # via huggingface-hub
+httpx2-jsfetch==1.0 ; python_full_version >= '3.12' and sys_platform == 'emscripten'
+    # via httpx2
+huggingface-hub==2.8.0
     # via tokenizers
 humanize==4.15.0
     # via core-backend
-idna==3.11
+idna==3.22
     # via
     #   anyio
     #   django-anymail
     #   httpx
+    #   httpx2
     #   requests
     #   tldextract
     #   yarl
@@ -380,7 +389,7 @@ lark==1.3.1
     # via django-socio-grpc
 levenshtein==0.27.3
     # via python-levenshtein
-litellm==1.100.4
+litellm==1.101.3
     # via
     #   core-backend
     #   traceai-litellm
@@ -647,7 +656,7 @@ psycopg-binary==3.3.2 ; implementation_name != 'pypy'
     # via psycopg
 psycopg-pool==3.3.0
     # via psycopg
-pyarrow==23.0.1
+pyarrow==24.0.0
     # via core-backend
 pyasn1==0.6.5
     # via
@@ -760,7 +769,6 @@ requests==2.32.5
     #   google-auth
     #   google-cloud-storage
     #   google-genai
-    #   huggingface-hub
     #   langfuse
     #   langsmith
     #   opentelemetry-exporter-otlp-proto-http
@@ -847,7 +855,7 @@ tiktoken==0.12.0
     # via litellm
 tldextract==5.3.1
     # via core-backend
-tokenizers==0.22.2
+tokenizers==0.23.3
     # via litellm
 tqdm==4.67.1
     # via
@@ -864,6 +872,10 @@ traceai-litellm==0.1.9
     # via core-backend
 traceai-openai==0.1.9
     # via core-backend
+truststore==0.10.5 ; sys_platform != 'emscripten'
+    # via
+    #   httpcore2
+    #   httpx2
 types-protobuf==6.32.1.20251210
     # via
     #   livekit
@@ -881,6 +893,7 @@ typing-extensions==4.16.0
     #   fi-instrumentation-otel
     #   google-genai
     #   grpcio
+    #   httpx2
     #   huggingface-hub
     #   langchain-core
     #   mcp

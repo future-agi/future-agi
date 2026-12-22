@@ -16,7 +16,6 @@ aiohttp==3.14.5
     #   daytona-analytics-api-client-async
     #   daytona-api-client-async
     #   daytona-toolbox-api-client-async
-    #   fsspec
     #   langchain-community
     #   litellm
     #   livekit-api
@@ -45,6 +44,7 @@ anyio==4.16.0
     #   google-genai
     #   httpx
     #   httpx-ws
+    #   httpx2
     #   mcp
     #   openai
     #   retell-sdk
@@ -161,13 +161,14 @@ chromadb==1.5.5
     # via core-backend
 claude-agent-sdk==0.2.139
     # via core-backend
-click==8.3.1
+click==8.5.1
     # via
     #   celery
     #   click-didyoumean
     #   click-plugins
     #   click-repl
     #   granian
+    #   huggingface-hub
     #   litellm
     #   nltk
     #   typer
@@ -189,7 +190,6 @@ cloudpathlib==0.23.0
 colorama==0.4.6 ; os_name == 'nt' or sys_platform == 'win32'
     # via
     #   build
-    #   click
     #   colorlog
     #   qrcode
     #   tqdm
@@ -233,7 +233,7 @@ dacite==1.9.2
     # via traceai-bedrock
 dataclasses-json==0.6.7
     # via langchain-community
-datasets==4.5.0
+datasets==5.2.0
     # via core-backend
 daytona==0.207.0
     # via core-backend
@@ -350,7 +350,6 @@ filelock==3.20.3
     #   huggingface-hub
     #   tldextract
     #   torch
-    #   transformers
 filetype==1.2.0
     # via core-backend
 flatbuffers==25.12.19
@@ -467,6 +466,7 @@ grpcio-tools==1.76.0
 h11==0.16.0
     # via
     #   httpcore
+    #   httpcore2
     #   uvicorn
     #   wsproto
 h2==4.4.1
@@ -475,7 +475,7 @@ h2==4.4.1
     #   httpx
 hdbscan==0.8.41
     # via core-backend
-hf-xet==1.2.0 ; platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+hf-xet==1.8.2 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
 hpack==4.2.0
     # via h2
@@ -483,6 +483,8 @@ httpcore==1.0.9
     # via
     #   httpx
     #   httpx-ws
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
+    # via httpx2
 httplib2==0.32.0
     # via
     #   google-api-python-client
@@ -493,7 +495,6 @@ httpx==0.28.1
     # via
     #   anthropic
     #   chromadb
-    #   datasets
     #   daytona
     #   e2b
     #   elevenlabs
@@ -516,9 +517,14 @@ httpx-ws==0.7.2
     # via
     #   core-backend
     #   daytona
-huggingface-hub==0.36.0
+httpx2==2.18.1
+    # via huggingface-hub
+httpx2-jsfetch==1.0 ; python_full_version >= '3.12' and sys_platform == 'emscripten'
+    # via httpx2
+huggingface-hub==2.8.0
     # via
     #   datasets
+    #   kernels
     #   tokenizers
     #   transformers
 humanfriendly==10.0
@@ -529,11 +535,12 @@ humanize==4.15.0
     #   flower
 hyperframe==6.1.0
     # via h2
-idna==3.11
+idna==3.22
     # via
     #   anyio
     #   django-anymail
     #   httpx
+    #   httpx2
     #   requests
     #   tldextract
     #   yarl
@@ -581,6 +588,8 @@ jsonschema==4.26.0
     #   mcp
 jsonschema-specifications==2025.9.1
     # via jsonschema
+kernels==0.19.3
+    # via transformers
 kombu==5.6.2
     # via celery
 kubernetes==33.1.0
@@ -617,7 +626,7 @@ librosa==0.11.0
     # via core-backend
 lightning-utilities==0.15.3
     # via torchmetrics
-litellm==1.100.4
+litellm==1.101.3
     # via
     #   core-backend
     #   traceai-litellm
@@ -951,6 +960,7 @@ packaging==24.2
     #   google-cloud-aiplatform
     #   google-cloud-bigquery
     #   huggingface-hub
+    #   kernels
     #   kombu
     #   langchain-core
     #   langfuse
@@ -1064,7 +1074,7 @@ psycopg-binary==3.3.2 ; implementation_name != 'pypy'
     # via psycopg
 psycopg-pool==3.3.0
     # via psycopg
-pyarrow==23.0.1
+pyarrow==24.0.0
     # via
     #   core-backend
     #   datasets
@@ -1211,6 +1221,7 @@ pyyaml==6.0.3
     #   datasets
     #   drf-yasg
     #   huggingface-hub
+    #   kernels
     #   kubernetes
     #   langchain
     #   langchain-community
@@ -1242,7 +1253,6 @@ regex==2026.1.15
     #   transformers
 requests==2.32.5
     # via
-    #   datasets
     #   django-anymail
     #   elevenlabs
     #   fi-instrumentation-otel
@@ -1251,7 +1261,6 @@ requests==2.32.5
     #   google-cloud-bigquery
     #   google-cloud-storage
     #   google-genai
-    #   huggingface-hub
     #   kubernetes
     #   langchain
     #   langchain-community
@@ -1269,7 +1278,6 @@ requests==2.32.5
     #   stripe
     #   tiktoken
     #   tldextract
-    #   transformers
 requests-file==3.0.1
     # via tldextract
 requests-oauthlib==2.0.0
@@ -1297,7 +1305,7 @@ rsa==4.9.1
     # via google-auth
 s3transfer==0.19.3
     # via boto3
-safetensors==0.7.0
+safetensors==0.8.0
     # via transformers
 scikit-learn==1.8.0
     # via
@@ -1417,13 +1425,15 @@ tldextract==5.3.1
     # via
     #   core-backend
     #   presidio-analyzer
-tokenizers==0.22.2
+tokenizers==0.23.3
     # via
     #   chromadb
     #   litellm
     #   transformers
 toml==0.10.2
     # via daytona
+tomlkit==0.15.3
+    # via kernels
 torch==2.11.0
     # via
     #   core-backend
@@ -1464,14 +1474,19 @@ traceai-openai==0.1.9
     # via core-backend
 traceai-vertexai==0.1.9
     # via core-backend
-transformers==4.57.1
+transformers==5.25.0
     # via core-backend
 triton==3.6.0 ; sys_platform == 'linux'
     # via torch
+truststore==0.10.5 ; sys_platform != 'emscripten'
+    # via
+    #   httpcore2
+    #   httpx2
 typer==0.21.1
     # via
     #   chromadb
     #   spacy
+    #   transformers
     #   weasel
 types-protobuf==6.32.1.20251210
     # via
@@ -1503,6 +1518,7 @@ typing-extensions==4.16.0
     #   google-cloud-aiplatform
     #   google-genai
     #   grpcio
+    #   httpx2
     #   huggingface-hub
     #   langchain-core
     #   librosa

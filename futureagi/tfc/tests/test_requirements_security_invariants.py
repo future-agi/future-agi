@@ -39,11 +39,14 @@ def test_python_jose_absent_from_all_dependency_files():
 
 
 def test_ee_requirements_meets_advisory_fix_floors():
-    """EE extras export must stay on fixed releases of mako and oauthlib."""
+    """EE extras export must stay on fixed mako, oauthlib and transformers."""
     ee_pins = _parse_pins(EE_REQUIREMENTS_TXT)
     assert ee_pins["mako"] >= Version("1.3.12"), f"mako={ee_pins['mako']} < 1.3.12"
     assert ee_pins["oauthlib"] >= Version("4.0.1"), (
         f"oauthlib={ee_pins['oauthlib']} < 4.0.1"
+    )
+    assert ee_pins["transformers"] >= Version("5.25.0"), (
+        f"transformers={ee_pins['transformers']} < 5.25.0"
     )
 
 

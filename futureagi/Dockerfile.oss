@@ -21,10 +21,11 @@
 #   EXTRAS                sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,pii | none
 #                         (optional dependency groups, comma-separated;
 #                         `none` installs no group)
-#   FFMPEG_FLAVOR         debian       minimal   (minimal: LGPL source build,
+#   FFMPEG_FLAVOR         minimal      minimal   (minimal: LGPL source build,
 #                         ~9 MB; debian: Debian's ffmpeg package, ~+145 MB
-#                         gzip; none: audio upload/convert, video thumbnails
-#                         and Deepgram STT fail)
+#                         gzip and ~190 more packages to patch; none: audio
+#                         upload/convert, video thumbnails and Deepgram STT
+#                         fail)
 #   WITH_GIT              true         false     (git for hosted-harness
 #                         GitHub sources, + perl, ~29 MB gzip; without it they
 #                         answer 501)
@@ -79,8 +80,8 @@ FROM ${UV_IMAGE} AS uv
 
 # --------------- ffmpeg: minimal LGPL source build ---------------
 FROM ${PYTHON_IMAGE} AS ffmpeg-minimal
-ARG FFMPEG_VERSION=7.1.5
-ARG FFMPEG_SHA256=de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f
+ARG FFMPEG_VERSION=7.1.6
+ARG FFMPEG_SHA256=d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential pkg-config nasm libaom-dev=3.6.0-1+deb12u3 libmp3lame-dev zlib1g-dev \
         curl ca-certificates xz-utils \
@@ -123,7 +124,7 @@ FROM ${PYTHON_IMAGE} AS ffmpeg-debian
 RUN mkdir -p /opt/ffmpeg/bin /opt/ffmpeg/doc
 FROM ffmpeg-debian AS ffmpeg-none
 # Each variant's default flavor; keep in sync with docker/image-variant.sh.
-FROM ffmpeg-debian AS ffmpeg-standard
+FROM ffmpeg-minimal AS ffmpeg-standard
 FROM ffmpeg-minimal AS ffmpeg-slim
 # A stage of this file, selected by FFMPEG_FLAVOR, else by IMAGE_VARIANT; not
 # a registry image. Only the selected ffmpeg stage is built.
@@ -255,8 +256,8 @@ ARG FFMPEG_FLAVOR
 ARG WITH_GIT=""
 
 # Runtime-only system packages. xmlsec1 (CLI) is what pysaml2 shells out to.
-# With Debian ffmpeg + git (the standard variant) this layer was 200.6 MB
-# gzip / 538 MB unpacked on v1.41.
+# With Debian ffmpeg + git (FFMPEG_FLAVOR=debian, the standard variant in
+# earlier releases) this layer was 200.6 MB gzip / 538 MB unpacked on v1.41.
 # $pkgs is a word list on purpose.
 # hadolint ignore=SC1091,SC2086
 RUN set -eux; \

@@ -19,7 +19,10 @@ dependencies = [
 
     "clickhouse-driver",
     "sqlglot==28.10.1",
-    "pyarrow>=23.0.1,<24",
+    # <25 (was <24): transformers>=5.25.0 (CVE-2026-145808) needs
+    # huggingface-hub>=2.4.0, which only datasets>=5.1.0 accepts, and
+    # datasets>=5.1.0 needs pyarrow>=24.0.0.
+    "pyarrow>=23.0.1,<25",
     "clickhouse-cityhash==1.0.2.5",
     "lz4==4.4.5",
     # HTTP-based CH client used by tracer/services/clickhouse/v2/apply_schema.py.
@@ -54,10 +57,10 @@ dependencies = [
     # 1.84.0 is the first release to close CVE-2026-35030 and CVE-2026-49468
     # (auth bypass / privilege escalation / RCE); the 1.83.x fixes leave the
     # Host-header bypass open. 1.84.10 is the last patch of that series.
-    # The dependency refresh moved the pin to 1.100.4, which also needs
+    # The dependency refresh moved the pin to 1.101.3, which also needs
     # boto3>=1.43.1 and pydantic-settings>=2.14.1 (pinned in both base-image
     # Dockerfiles to the versions locked here).
-    "litellm==1.100.4",
+    "litellm==1.101.3",
     "django-filter",
     # >=2.13.0 fixes CVE-2026-48526 (forged-JWT authentication bypass).
     "pyjwt>=2.13.0",
@@ -271,8 +274,13 @@ ml = [
     "torchvision",
     "torchmetrics",
     "torch-fidelity",
-    "datasets",
-    "transformers",
+    # >=5.1.0: the first datasets that accepts the huggingface-hub 2.x
+    # transformers>=5.25.0 needs. 4.2-5.0 cap hub<2, so without this floor the
+    # resolver falls back to 4.1.1, which has no hub cap and predates hub 2.x.
+    "datasets>=5.1.0",
+    # >=5.25.0 fixes CVE-2026-145808 (GHSA-p9cj-vqc4-6qf6, serve model-pin
+    # bypass).
+    "transformers>=5.25.0",
     "hdbscan",
 ]
 voice = [
