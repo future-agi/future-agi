@@ -6,7 +6,8 @@ import {
   evalColumnFor,
   previewText,
 } from "../experimentRowModel";
-import ExperimentDetailDrawerContent from "../ExperimentDetailDrawerContent";
+import ClassicDrawerContent from "../ExperimentDetailDrawerContent";
+import SingleDrawerContent from "src/sections/experiment-detail/ExperimentData/ExperimentDetailDrawerContent";
 
 vi.mock("react-router", async (orig) => ({
   ...(await orig()),
@@ -113,7 +114,11 @@ describe("buildExperimentRow", () => {
   });
 });
 
-describe("Experiment row drawer", () => {
+// Both drawer copies (classic grid, single-experiment view) share the layout.
+describe.each([
+  ["classic", ClassicDrawerContent],
+  ["single experiment", SingleDrawerContent],
+])("Experiment row drawer (%s)", (_name, ExperimentDetailDrawerContent) => {
   const renderDrawer = (props = {}) =>
     render(
       <ExperimentDetailDrawerContent
@@ -183,5 +188,53 @@ describe("Experiment row drawer", () => {
     fireEvent.keyDown(window, { key: "j" });
     expect(next).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Next row" })).toBeDisabled();
+  });
+});
+
+// Expanding never repeats what the row already shows: audio's player is
+// in the row, so an audio setup expands to its evals' reasons only.
+describe("Experiment row drawer — what a setup expands to", () => {
+  const audio = { ...setupCol("a1", "sonic-3", "d9"), data_type: "audio" };
+  const reason = {
+    ...evalCol("v9r", "d9"),
+    name: "is_concise-sonic-3-reason",
+  };
+  const renderWith = (cols, cellRow) =>
+    render(
+      <ClassicDrawerContent
+        onClose={vi.fn()}
+        row={cellRow}
+        columnConfig={cols}
+        showDiff={false}
+        setShowDiff={vi.fn()}
+        handleToggleDiff={vi.fn()}
+        isPending={false}
+      />,
+    );
+
+  it("shows an audio setup's reasons, not a second player", () => {
+    renderWith([audio, evalCol("v9", "d9"), reason], {
+      row_id: "r",
+      a1: { cell_value: "https://x.test/a.mp3" },
+      v9: { cell_value: "Passed" },
+      v9r: { cell_value: "Short and direct." },
+    });
+    fireEvent.click(screen.getByTestId("experiment-row-setup"));
+    const detail = screen.getByTestId("experiment-row-detail");
+    expect(within(detail).getByText("Short and direct.")).toBeInTheDocument();
+    expect(detail.querySelector("[data-audio-cell]")).toBeNull();
+    expect(screen.getAllByRole("button", { name: /Play/ })).toHaveLength(1);
+  });
+
+  it("doesn't expand an audio setup with no reasons", () => {
+    renderWith([audio, evalCol("v9", "d9")], {
+      row_id: "r",
+      a1: { cell_value: "https://x.test/a.mp3" },
+      v9: { cell_value: "Passed" },
+    });
+    const setup = screen.getByTestId("experiment-row-setup");
+    expect(setup).not.toHaveAttribute("aria-expanded");
+    fireEvent.click(setup);
+    expect(screen.queryByTestId("experiment-row-detail")).toBeNull();
   });
 });

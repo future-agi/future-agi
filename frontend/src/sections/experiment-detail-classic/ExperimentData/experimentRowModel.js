@@ -108,3 +108,20 @@ export function previewText(value) {
     return String(v);
   }
 }
+
+/** The reason column explaining `setupCol`'s `evalName` score, or null. */
+export function reasonColumnFor(columnConfig = [], setupCol, evalName) {
+  return (
+    (columnConfig ?? []).find(
+      (col) =>
+        isEvaluation(col) &&
+        isReason(col) &&
+        (col?.group?.name ?? "") === evalName &&
+        col?.dataset_id === setupCol?.dataset_id,
+    ) ?? null
+  );
+}
+
+/** Whether a setup's row preview already shows its whole output. */
+export const previewIsComplete = (col) =>
+  col?.data_type === "audio" && !(col?.is_agent || col?.isAgent);

@@ -19,7 +19,12 @@ import Iconify from "src/components/iconify";
 import { getUniqueColorPalette } from "src/utils/utils";
 import AudioCellPlayer from "src/sections/common/Media/AudioCellPlayer";
 import { mediaRefOf } from "src/sections/common/Media/mediaRef";
-import { evalColumnFor, previewText } from "./experimentRowModel";
+import {
+  evalColumnFor,
+  previewIsComplete,
+  previewText,
+  reasonColumnFor,
+} from "./experimentRowModel";
 
 const LetterBadge = ({ letter, paletteIndex }) => {
   if (!letter) {
@@ -167,16 +172,28 @@ export default function ExperimentRowResults({
         <TableBody>
           {setups.map((setup) => {
             const { col } = setup;
-            const isOpen = expanded.includes(col.id);
+            // What expanding adds: the full output (unless the row's
+            // preview already is it, as audio's player) and each eval's why.
+            const showOutput = !previewIsComplete(col);
+            const reasons = evalNames
+              .map((name) => ({
+                name,
+                text: previewText(
+                  row?.[reasonColumnFor(columnConfig, col, name)?.id],
+                ),
+              }))
+              .filter((r) => r.text);
+            const canExpand = showOutput || reasons.length > 0;
+            const isOpen = canExpand && expanded.includes(col.id);
             return (
               <Fragment key={col.id}>
                 <TableRow
-                  hover
-                  onClick={() => onToggle(col.id)}
-                  aria-expanded={isOpen}
+                  hover={canExpand}
+                  onClick={canExpand ? () => onToggle(col.id) : undefined}
+                  aria-expanded={canExpand ? isOpen : undefined}
                   data-testid="experiment-row-setup"
                   sx={{
-                    cursor: "pointer",
+                    cursor: canExpand ? "pointer" : "default",
                     "& > td": { borderBottom: isOpen ? "none" : undefined },
                   }}
                 >
@@ -191,7 +208,11 @@ export default function ExperimentRowResults({
                             : "solar:alt-arrow-right-linear"
                         }
                         width={14}
-                        sx={{ color: "text.disabled", flexShrink: 0 }}
+                        sx={{
+                          color: "text.disabled",
+                          flexShrink: 0,
+                          visibility: canExpand ? "visible" : "hidden",
+                        }}
                       />
                       <LetterBadge
                         letter={setup.letter}
@@ -237,7 +258,39 @@ export default function ExperimentRowResults({
                 {isOpen && (
                   <TableRow data-testid="experiment-row-detail">
                     <TableCell colSpan={colCount} sx={{ pt: 0, pb: 1.5 }}>
-                      {renderOutput(col)}
+                      {showOutput && renderOutput(col)}
+                      {reasons.length > 0 && (
+                        <Box
+                          data-testid="experiment-row-reasons"
+                          sx={{
+                            display: "grid",
+                            gridTemplateColumns: "160px minmax(0, 1fr)",
+                            columnGap: 2,
+                            rowGap: 1,
+                            mt: showOutput ? 1.5 : 0,
+                            pl: 2.5,
+                          }}
+                        >
+                          {reasons.map((r) => (
+                            <Fragment key={r.name}>
+                              <Typography
+                                typography="s2"
+                                color="text.secondary"
+                                noWrap
+                                title={r.name}
+                              >
+                                {r.name}
+                              </Typography>
+                              <Typography
+                                typography="s2"
+                                sx={{ whiteSpace: "pre-wrap" }}
+                              >
+                                {r.text}
+                              </Typography>
+                            </Fragment>
+                          ))}
+                        </Box>
+                      )}
                     </TableCell>
                   </TableRow>
                 )}
