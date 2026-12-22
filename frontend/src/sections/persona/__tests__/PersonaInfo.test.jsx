@@ -202,4 +202,13 @@ describe("Persona info drawer", () => {
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it("uses the environment drawer: page stays visible, one close cross", () => {
+    render(<PersonaInfoDrawer open onClose={vi.fn()} persona={CHAT_PERSONA} />);
+
+    const backdrop = document.querySelector(".MuiBackdrop-root");
+    expect(backdrop).not.toBeNull();
+    expect(backdrop.style.backgroundColor).toBe("transparent");
+    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
+  });
 });

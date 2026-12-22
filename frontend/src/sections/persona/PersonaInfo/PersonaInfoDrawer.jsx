@@ -1,28 +1,15 @@
-import { Box, Drawer } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
+import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
 import PersonaInfo from "./PersonaInfo";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
-const PersonaInfoDrawer = ({ open, onClose, persona, onUseInEnvironment }) => {
-  const covered = useDrawerCovered(open);
-  return (
-    <Drawer
-      anchor="right"
-      open={open}
-      onClose={onClose}
-      sx={coveredDrawerSx(covered)}
-    >
-      <Box sx={{ width: 640, height: "100vh" }}>
-        <PersonaInfo
-          persona={persona}
-          onClose={onClose}
-          onUseInEnvironment={onUseInEnvironment}
-        />
-      </Box>
-    </Drawer>
-  );
-};
+// The environment screens' shared drawer: transparent backdrop so the persona
+// list stays readable, and the shell's own close ×.
+const PersonaInfoDrawer = ({ open, onClose, persona, onUseInEnvironment }) => (
+  <SideDrawer open={open} onClose={onClose} width={640}>
+    <PersonaInfo persona={persona} onUseInEnvironment={onUseInEnvironment} />
+  </SideDrawer>
+);
 
 PersonaInfoDrawer.propTypes = {
   open: PropTypes.bool,

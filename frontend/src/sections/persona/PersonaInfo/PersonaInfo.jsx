@@ -23,7 +23,8 @@ const PersonaInfo = ({ persona, onClose, onUseInEnvironment }) => {
         alignItems="center"
         gap={1}
         sx={{
-          px: 2,
+          pl: 2,
+          pr: onClose ? 2 : 6,
           py: 1.5,
           borderBottom: "1px solid",
           borderColor: "divider",
