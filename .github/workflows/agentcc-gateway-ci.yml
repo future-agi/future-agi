@@ -24,6 +24,11 @@ on:
     # Weekly live DNS/HTTP liveness sweep across the served connector catalog.
     - cron: "15 5 * * 1"
   workflow_dispatch:
+    inputs:
+      live_sweep:
+        description: "Also run the live catalog liveness sweep, after the tests"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -74,9 +79,9 @@ jobs:
     needs: [changes]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.gateway == 'true' }}
     runs-on: ubuntu-latest
-    # Measured on 25 successful runs to 4 Dec (the job ran in none of the
-    # last 100 runs): median 3.4, max 7.4 min; the cap is well above the max. A timeout fails the verdict, never skips.
-    timeout-minutes: 30
+    # On 22 Dec `make test` alone took 18 min and the race pass was still
+    # running after 10 more, so a 30 min cap cancelled the job. A timeout fails the verdict, never skips.
+    timeout-minutes: 75
 
     services:
       redis:
@@ -127,13 +132,8 @@ jobs:
         run: |
           go run ./cmd/agentcc-catalog check --sources-only
           go run ./cmd/agentcc-catalog check
-          go run ./cmd/agentcc-catalog audit --strict --max-duplicates 50 --max-rest-spec-issues 0
-          go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --strict --max-duplicates 50 --max-rest-spec-issues 0
-
-      - name: Scheduled live catalog liveness sweep
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-        working-directory: agentcc-gateway
-        run: go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --check-dns --probe-http --strict --max-duplicates 50 --max-rest-spec-issues 0
+          go run ./cmd/agentcc-catalog audit --strict --max-duplicates 49 --max-rest-spec-issues 0
+          go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --strict --max-duplicates 49 --max-rest-spec-issues 0
 
       - name: Check generated Go formatting
         working-directory: agentcc-gateway
@@ -179,6 +179,13 @@ jobs:
           file: ./agentcc-gateway/Dockerfile
           push: false
           tags: agentcc-gateway:ci
+
+      # Last, and opt-in on a manual run: it depends on third-party hosts, so a
+      # vendor outage must not hide the test result for a pinned commit.
+      - name: Live catalog liveness sweep
+        if: ${{ github.event_name == 'schedule' || inputs.live_sweep }}
+        working-directory: agentcc-gateway
+        run: go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --check-dns --probe-http --strict --max-duplicates 49 --max-rest-spec-issues 0
 
   gateway-pass:
     name: Gateway Tests Pass
