@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -20,6 +20,8 @@ import { LoadingButton } from "@mui/lab";
 import { useQuery } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { GatewayEmptyState } from "../components/frame";
+import ConfirmDialog from "../components/ConfirmDialog";
+import { useUnsavedNavigationGuard } from "../connectors/hooks/useConnectorNavigationGuard";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
 import {
   useGatewayConfig,
@@ -296,6 +298,8 @@ const AutoRoutingTab = ({
   const inputError = capError(draft.maxInput);
   const outputError = capError(draft.maxOutput);
   const dirty = !draftsEqual(draft, saved);
+  const handleDiscard = useCallback(() => setDraft(saved), [saved]);
+  const navGuard = useUnsavedNavigationGuard(dirty, handleDiscard);
   const managedOffered = Boolean(managedStatus?.available);
   const managedOff = managedOffered && !managedStatus?.enabled;
 
@@ -677,6 +681,16 @@ const AutoRoutingTab = ({
           Save changes
         </LoadingButton>
       </Box>
+      <ConfirmDialog
+        open={navGuard.open}
+        onClose={navGuard.keepEditing}
+        onConfirm={navGuard.discard}
+        title="Discard unsaved auto routing changes?"
+        message="You have unsaved changes to auto routing. Leaving this page will discard them."
+        cancelLabel="Keep editing"
+        confirmLabel="Discard changes"
+        confirmColor="error"
+      />
     </AutoSection>
   );
 };
