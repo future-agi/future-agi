@@ -473,6 +473,16 @@ class ProcessAgentWorkflowInput:
     rerun_row_ids: list[str] = field(default_factory=list)  # Empty = all rows
     failed_only: bool = False
     native_context: dict | None = None
+    # Continuation checkpoint fields populated across continue-as-new hops
+    row_offset: int = 0
+    experiment_dataset_id: str | None = None
+    graph_version_id: str | None = None
+    node_column_mapping: dict[str, str] | None = None
+    terminal_column_ids: list[str] | None = None
+    row_ids: list[str] | None = None
+    completed_count: int = 0
+    failed_count: int = 0
+    continue_as_new_batch_threshold: int | None = None
 
 
 @dataclass
