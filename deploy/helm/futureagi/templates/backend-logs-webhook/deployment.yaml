@@ -1,0 +1,125 @@
+{{- if .Values.backend.logsWebhook.enabled }}
+{{- $b := .Values.backend -}}
+{{- $lw := $b.logsWebhook -}}
+{{- $ctx := dict "root" . "component" "backend-logs-webhook" -}}
+{{- $image := include "futureagi.image" (dict "root" . "image" $b.image "digestKey" "backend") -}}
+{{- $pullPolicy := include "futureagi.imagePullPolicy" (dict "root" . "image" $b.image) -}}
+{{- $componentEnv := dict "SERVICE_TYPE" "backend-logs-webhook" -}}
+{{- $env := include "futureagi.env.python" (dict "root" . "component" $componentEnv "overrides" (mergeOverwrite (dict) ($b.extraEnv | default dict) ($lw.extraEnv | default dict))) -}}
+{{- $containerSecurity := include "futureagi.containerSecurityContext" (dict "root" $ "overrides" ($lw.containerSecurityContext | default $b.containerSecurityContext)) -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "futureagi.component" $ctx }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  {{- include "futureagi.block" (dict "text" (include "futureagi.workloadAnnotations" $) "indent" 2) }}
+spec:
+  {{- if not $lw.autoscaling.enabled }}
+  replicas: {{ $lw.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "futureagi.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "futureagi.componentLabels" $ctx | nindent 8 }}
+        {{- with $lw.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/secrets: {{ include "futureagi.secretsChecksum" . }}
+        {{- with $lw.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "futureagi.serviceAccountName" . }}
+      automountServiceAccountToken: {{ include "futureagi.automountServiceAccountToken" . }}
+      {{- include "futureagi.block" (dict "text" (include "futureagi.imagePullSecrets" .) "indent" 6) }}
+      terminationGracePeriodSeconds: {{ $lw.terminationGracePeriodSeconds | default 60 }}
+      securityContext:
+        {{- include "futureagi.podSecurityContext" (dict "root" $ "uid" 1000 "overrides" ($lw.podSecurityContext | default $b.podSecurityContext)) | nindent 8 }}
+      {{- include "futureagi.block" (dict "text" (include "futureagi.scheduling" (dict "root" . "values" $lw "spread" true "component" "backend-logs-webhook" "multi" (include "futureagi.multiReplica" $lw))) "indent" 6) }}
+      containers:
+        - name: backend-logs-webhook
+          image: {{ $image }}
+          imagePullPolicy: {{ $pullPolicy }}
+          command: ["granian"]
+          args:
+            - --interface
+            - asgi
+            - tfc.asgi:application
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8000"
+            - --workers
+            - {{ $lw.granian.workers | quote }}
+            - --runtime-threads
+            - {{ $lw.granian.threads | quote }}
+            - --runtime-mode
+            - mt
+            - --loop
+            - uvloop
+            - --log-level
+            - warning
+            - --respawn-failed-workers
+            {{- if $lw.granian.accessLog }}
+            - --access-log
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          {{- include "futureagi.block" (dict "text" (include "futureagi.preStop" (dict "root" . "seconds" $lw.preStopSleepSeconds)) "indent" 10) }}
+          env:
+            {{- $env | trim | nindent 12 }}
+            {{- include "futureagi.env.previousAdminToken" . | nindent 12 }}
+          {{- include "futureagi.env.adminEnvFrom" (dict "root" . "sources" .Values.config.extraEnvFrom) | nindent 10 }}
+          startupProbe:
+            httpGet:
+              path: /health/
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health/
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health/
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml $lw.resources | nindent 12 }}
+          securityContext:
+            {{- $containerSecurity | nindent 12 }}
+          volumeMounts:
+            {{- include "futureagi.python.volumeMounts" . | trim | nindent 12 }}
+      volumes:
+        {{- include "futureagi.python.volumes" . | trim | nindent 8 }}
+{{- end }}

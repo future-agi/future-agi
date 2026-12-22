@@ -1748,7 +1748,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.image.repository` | `"library/postgres"` | Repository of the bundled PostgreSQL image. Debian-based, like the compose setups, so data directories are interchangeable. |
 | `postgres.bundled.image.tag` | `"16.15-trixie"` | Tag of the bundled PostgreSQL image: an exact 16.x release on Debian (the compose setups run `postgres:16`, also Debian). |
 | `postgres.bundled.image.digest` | `""` | Digest pinned after the tag; wins over the chart's own pin. Empty: the default tag above runs pinned to the digest the chart was tested with (while `image.pinDigests` is on), and any other tag or repository runs by tag. |
-| `postgres.bundled.parameters` | `{"max_connections": "300", "shared_buffers": "256MB"}` | Server settings passed as `-c name=value`. |
+| `postgres.bundled.parameters` | see values.yaml | Server settings passed as `-c name=value`. |
 | `postgres.bundled.persistence.size` | `"20Gi"` | Size of the data volume. Install-time only (see "Install-time settings" in README.md). |
 | `postgres.bundled.persistence.storageClass` | `""` | StorageClass of the data volume. Empty: `global.storageClass`, else the cluster default. Install-time only. |
 | `postgres.bundled.resources` | see values.yaml | Resources of the bundled PostgreSQL. |
@@ -1883,6 +1883,34 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `backend.tolerations` | `[]` | Tolerations of the API pods, the bootstrap job and the `helm test` pod. Empty: the top-level `tolerations`. |
 | `backend.affinity` | `{}` | Affinity of the API pods, the bootstrap job and the `helm test` pod. Empty: the top-level `affinity`. |
 | `backend.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level `topologySpreadConstraints`. |
+| `backend.logsWebhook.enabled` | `false` | Run a dedicated backend Deployment and Service for gateway request-log ingestion (`/agentcc/webhook/logs/`), isolating log bursts from the main API pods and setting `AGENTCC_LOGS_WEBHOOK_URL` on `agentcc-gateway`. |
+| `backend.logsWebhook.replicas` | `2` | Replicas of the dedicated logs-webhook pods when autoscaling is off. |
+| `backend.logsWebhook.preStopSleepSeconds` | `10` | Seconds each logs-webhook pod sleeps before stopping (preStop). 0: none. |
+| `backend.logsWebhook.terminationGracePeriodSeconds` | `60` | Seconds a stopping logs-webhook pod gets to drain in-flight webhook batches. |
+| `backend.logsWebhook.granian.workers` | `1` | Granian worker processes per logs-webhook pod. |
+| `backend.logsWebhook.granian.threads` | `2` | Runtime threads per Granian worker. |
+| `backend.logsWebhook.granian.accessLog` | `false` | Log every request. |
+| `backend.logsWebhook.service.type` | `"ClusterIP"` | Service type of the dedicated logs-webhook pods. |
+| `backend.logsWebhook.service.port` | `8000` | Service port of the dedicated logs-webhook pods. |
+| `backend.logsWebhook.service.annotations` | `{}` | Service annotations. |
+| `backend.logsWebhook.resources` | see values.yaml | Resources of each logs-webhook pod. |
+| `backend.logsWebhook.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the logs-webhook pods. |
+| `backend.logsWebhook.autoscaling.minReplicas` | `2` | Minimum replicas. |
+| `backend.logsWebhook.autoscaling.maxReplicas` | `6` | Maximum replicas. |
+| `backend.logsWebhook.autoscaling.targetCPUUtilizationPercentage` | `70` | Target average CPU utilization (percent of requests). |
+| `backend.logsWebhook.autoscaling.targetMemoryUtilizationPercentage` | `""` | Target average memory utilization (percent of requests). Empty: not used. |
+| `backend.logsWebhook.autoscaling.behavior` | `{}` | HorizontalPodAutoscaler `behavior` (autoscaling/v2). Empty: the Kubernetes defaults. |
+| `backend.logsWebhook.pdb.enabled` | `true` | PodDisruptionBudget for the logs-webhook pods. |
+| `backend.logsWebhook.pdb.maxUnavailable` | `1` | At most this many logs-webhook pods down during voluntary disruptions. |
+| `backend.logsWebhook.extraEnv` | `{}` | Extra environment variables for the logs-webhook pods only, as `NAME: value`. |
+| `backend.logsWebhook.podAnnotations` | `{}` | Pod annotations. |
+| `backend.logsWebhook.podLabels` | `{}` | Extra pod labels. |
+| `backend.logsWebhook.podSecurityContext` | `{}` | Merged over the chart's pod security context (non-root uid 1000, fsGroup 1000, RuntimeDefault seccomp). |
+| `backend.logsWebhook.containerSecurityContext` | `{}` | Merged over the chart's container security context (read-only root filesystem, no privilege escalation, all capabilities dropped). |
+| `backend.logsWebhook.nodeSelector` | `{}` | Node selector of the logs-webhook pods. Empty: the top-level `nodeSelector`. |
+| `backend.logsWebhook.tolerations` | `[]` | Tolerations of the logs-webhook pods. Empty: the top-level `tolerations`. |
+| `backend.logsWebhook.affinity` | `{}` | Affinity of the logs-webhook pods. Empty: the top-level `affinity`. |
+| `backend.logsWebhook.topologySpreadConstraints` | `[]` | Topology spread constraints of the logs-webhook pods. Empty: the top-level `topologySpreadConstraints`. |
 | `worker.image.registry` | `""` | Registry. Empty: `backend.image.registry`, else `image.registry`. |
 | `worker.image.repository` | `""` | Repository. Empty: `backend.image.repository` (workers run the backend image). |
 | `worker.image.tag` | `""` | Tag. Empty: `backend.image.tag`, else `image.tag`, else the chart's appVersion. |

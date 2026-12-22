@@ -1607,6 +1607,200 @@
         "topologySpreadConstraints": {
           "type": "array",
           "description": "Topology spread constraints. Empty: the top-level `topologySpreadConstraints`."
+        },
+        "logsWebhook": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Run a dedicated backend Deployment and Service for gateway request-log ingestion (`/agentcc/webhook/logs/`), isolating log bursts from the main API pods and setting `AGENTCC_LOGS_WEBHOOK_URL` on `agentcc-gateway`."
+            },
+            "replicas": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Replicas of the dedicated logs-webhook pods when autoscaling is off."
+            },
+            "preStopSleepSeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds each logs-webhook pod sleeps before stopping (preStop). 0: none."
+            },
+            "terminationGracePeriodSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Seconds a stopping logs-webhook pod gets to drain in-flight webhook batches."
+            },
+            "granian": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "workers": {
+                  "type": "integer",
+                  "description": "Granian worker processes per logs-webhook pod."
+                },
+                "threads": {
+                  "type": "integer",
+                  "description": "Runtime threads per Granian worker."
+                },
+                "accessLog": {
+                  "type": "boolean",
+                  "description": "Log every request."
+                }
+              }
+            },
+            "service": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "ClusterIP",
+                    "NodePort",
+                    "LoadBalancer"
+                  ],
+                  "description": "Service type of the dedicated logs-webhook pods."
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "description": "Service port of the dedicated logs-webhook pods."
+                },
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Service annotations."
+                }
+              }
+            },
+            "resources": {
+              "type": "object",
+              "description": "Resources of each logs-webhook pod."
+            },
+            "autoscaling": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "HorizontalPodAutoscaler for the logs-webhook pods."
+                },
+                "minReplicas": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Minimum replicas."
+                },
+                "maxReplicas": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Maximum replicas."
+                },
+                "targetCPUUtilizationPercentage": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    {
+                      "type": "string",
+                      "maxLength": 0
+                    }
+                  ],
+                  "description": "Target average CPU utilization (percent of requests)."
+                },
+                "targetMemoryUtilizationPercentage": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    {
+                      "type": "string",
+                      "maxLength": 0
+                    }
+                  ],
+                  "description": "Target average memory utilization (percent of requests). Empty: not used."
+                },
+                "behavior": {
+                  "type": "object",
+                  "description": "HorizontalPodAutoscaler `behavior` (autoscaling/v2). Empty: the Kubernetes defaults."
+                }
+              }
+            },
+            "pdb": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "PodDisruptionBudget for the logs-webhook pods."
+                },
+                "maxUnavailable": {
+                  "type": [
+                    "integer",
+                    "string"
+                  ],
+                  "description": "At most this many logs-webhook pods down during voluntary disruptions."
+                }
+              }
+            },
+            "extraEnv": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "description": "Extra environment variables for the logs-webhook pods only, as `NAME: value`."
+            },
+            "podAnnotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Pod annotations."
+            },
+            "podLabels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Extra pod labels."
+            },
+            "podSecurityContext": {
+              "type": "object",
+              "description": "Merged over the chart's pod security context (non-root uid 1000, fsGroup 1000, RuntimeDefault seccomp)."
+            },
+            "containerSecurityContext": {
+              "type": "object",
+              "description": "Merged over the chart's container security context (read-only root filesystem, no privilege escalation, all capabilities dropped)."
+            },
+            "nodeSelector": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Node selector of the logs-webhook pods. Empty: the top-level `nodeSelector`."
+            },
+            "tolerations": {
+              "type": "array",
+              "description": "Tolerations of the logs-webhook pods. Empty: the top-level `tolerations`."
+            },
+            "affinity": {
+              "type": "object",
+              "description": "Affinity of the logs-webhook pods. Empty: the top-level `affinity`."
+            },
+            "topologySpreadConstraints": {
+              "type": "array",
+              "description": "Topology spread constraints of the logs-webhook pods. Empty: the top-level `topologySpreadConstraints`."
+            }
+          }
         }
       }
     },
