@@ -117,9 +117,7 @@ def _referenced_columns(column, messages):
 def input_fingerprints(column, row_ids):
     """Hash inputs before execution; never infer changes from bulk-write timestamps."""
     config = generation_config(column)
-    inputs: dict[str, list[list[object]]] = {
-        str(row_id): [] for row_id in row_ids
-    }
+    inputs: dict[str, list[list[object]]] = {str(row_id): [] for row_id in row_ids}
     cells = (
         Cell.objects.filter(
             dataset_id=column.dataset_id,
