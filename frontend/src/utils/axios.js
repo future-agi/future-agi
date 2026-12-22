@@ -806,7 +806,9 @@ export const endpoints = {
         uidb64,
         token,
       }),
-    accept_existing_invitation: apiPath("/accounts/organization/invite/accept/"),
+    accept_existing_invitation: apiPath(
+      "/accounts/organization/invite/accept/",
+    ),
   },
   model: {
     list: apiPath("/model-hub/custom-models/"),
@@ -3612,6 +3614,13 @@ export const endpoints = {
   orgPolicy: {
     twoFactor: apiPath("/accounts/organization/2fa-policy/"),
     affectedKeys: apiPath("/accounts/organization/2fa-policy/affected-keys/"),
+  },
+  // Functions: these paths join the generated contract when it next
+  // regenerates, and apiPath throws for a path it does not list yet.
+  credentialsSinceInvite: {
+    list: () => apiPath("/accounts/credentials-since-invite/"),
+    revoke: () => apiPath("/accounts/credentials-since-invite/revoke/"),
+    revokeAll: () => apiPath("/accounts/credentials-since-invite/revoke-all/"),
   },
   falconAI: {
     conversations: apiPath("/falcon-ai/conversations/"),
