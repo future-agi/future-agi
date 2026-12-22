@@ -1,6 +1,14 @@
 import { OWN_KEY_LABEL } from "src/sections/gateway/utils/providerLabel";
 
+const UNKNOWN_BILLING_MODE = "unknown";
+
 const micros = (value) => Math.round(Number(value || 0) * 1e6);
+
+const hasUnattributedCost = (groups) =>
+  groups.some(
+    (group) =>
+      group.name === UNKNOWN_BILLING_MODE && Number(group.total_cost) > 0,
+  );
 
 /**
  * Credits come from the ledger; own-key cost comes only from the analytics
@@ -18,7 +26,8 @@ export function splitGatewayUsage(statement, requestCosts) {
     : null;
   const ownKey =
     requestCosts?.group_by === "billing_mode" &&
-    Array.isArray(requestCosts.breakdown)
+    Array.isArray(requestCosts.breakdown) &&
+    !hasUnattributedCost(requestCosts.breakdown)
       ? requestCosts.breakdown
           .filter((group) => group.name === OWN_KEY_LABEL)
           .reduce((sum, group) => sum + micros(group.total_cost), 0)

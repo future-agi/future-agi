@@ -318,6 +318,29 @@ def _truncate_dt(dt, granularity):
     return dt
 
 
+BUCKET_SUM_FIELDS = (
+    "request_count",
+    "unpriced_request_count",
+    "error_count",
+    "cache_hit_count",
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "latency_ms_sum",
+    "cost",
+)
+
+
+def _bucket_sum(field):
+    if field == "cost":
+        return Coalesce(Sum(field), Value(Decimal("0")), output_field=DecimalField())
+    return Coalesce(Sum(field), Value(0), output_field=IntegerField())
+
+
+def _bucket_sums(aliases):
+    return {alias: _bucket_sum(field) for alias, field in aliases.items()}
+
+
 def _unstored_rows(
     metric_buckets, period_start, period_end, group_by=None, TruncClass=None
 ):
@@ -334,33 +357,7 @@ def _unstored_rows(
     if column:
         fields.append(column)
     sums = {
-        "bucket_requests": Coalesce(
-            Sum("request_count"), Value(0), output_field=IntegerField()
-        ),
-        "bucket_unpriced": Coalesce(
-            Sum("unpriced_request_count"), Value(0), output_field=IntegerField()
-        ),
-        "bucket_errors": Coalesce(
-            Sum("error_count"), Value(0), output_field=IntegerField()
-        ),
-        "bucket_cache_hits": Coalesce(
-            Sum("cache_hit_count"), Value(0), output_field=IntegerField()
-        ),
-        "bucket_input_tokens": Coalesce(
-            Sum("input_tokens"), Value(0), output_field=IntegerField()
-        ),
-        "bucket_output_tokens": Coalesce(
-            Sum("output_tokens"), Value(0), output_field=IntegerField()
-        ),
-        "bucket_total_tokens": Coalesce(
-            Sum("total_tokens"), Value(0), output_field=IntegerField()
-        ),
-        "bucket_latency_sum": Coalesce(
-            Sum("latency_ms_sum"), Value(0), output_field=IntegerField()
-        ),
-        "bucket_cost": Coalesce(
-            Sum("cost"), Value(Decimal("0")), output_field=DecimalField()
-        ),
+        **_bucket_sums({f"bucket_{field}": field for field in BUCKET_SUM_FIELDS}),
         "bucket_first": Min("bucket_start"),
         "bucket_last": Max("bucket_start"),
     }
@@ -369,23 +366,16 @@ def _unstored_rows(
     )
     rows = []
     for row in raw:
-        requests = row["bucket_requests"] or 0
+        requests = row["bucket_request_count"] or 0
         if not requests:
             continue
         rows.append(
             {
                 "bucket": row.get("bucket"),
                 "name": str(row[column] or UNKNOWN_GROUP) if column else UNKNOWN_GROUP,
+                **{field: row[f"bucket_{field}"] for field in BUCKET_SUM_FIELDS},
                 "request_count": requests,
-                "unpriced_request_count": row["bucket_unpriced"],
-                "priced_request_count": requests - row["bucket_unpriced"],
-                "error_count": row["bucket_errors"],
-                "cache_hit_count": row["bucket_cache_hits"],
-                "input_tokens": row["bucket_input_tokens"],
-                "output_tokens": row["bucket_output_tokens"],
-                "total_tokens": row["bucket_total_tokens"],
-                "latency_ms_sum": row["bucket_latency_sum"],
-                "cost": row["bucket_cost"],
+                "priced_request_count": requests - row["bucket_unpriced_request_count"],
                 "first_seen": row["bucket_first"],
                 "last_seen": row["bucket_last"],
             }
@@ -396,6 +386,15 @@ def _unstored_rows(
 def _weighted_avg(avg, count, extra_sum, extra_count):
     total = count + extra_count
     return (avg * count + extra_sum) / total if total else 0.0
+
+
+def _stored_percentiles(values, percentiles, request_count):
+    if not values and request_count:
+        return dict.fromkeys(percentiles)
+    return {
+        p: round(value, 2)
+        for p, value in _compute_percentiles(values, percentiles).items()
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -409,23 +408,17 @@ def _unstored_totals(metric_buckets, start, end):
         return None
     qs = metric_buckets.filter(bucket_start__gte=start, bucket_start__lte=end)
     totals = qs.aggregate(
-        total_requests=Coalesce(
-            Sum("request_count"), Value(0), output_field=IntegerField()
-        ),
-        unpriced_requests=Coalesce(
-            Sum("unpriced_request_count"), Value(0), output_field=IntegerField()
-        ),
-        total_tokens=Coalesce(
-            Sum("total_tokens"), Value(0), output_field=IntegerField()
-        ),
-        total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
-        latency_ms_sum=Coalesce(
-            Sum("latency_ms_sum"), Value(0), output_field=IntegerField()
-        ),
-        error_count=Coalesce(Sum("error_count"), Value(0), output_field=IntegerField()),
-        cache_hit_count=Coalesce(
-            Sum("cache_hit_count"), Value(0), output_field=IntegerField()
-        ),
+        **_bucket_sums(
+            {
+                "total_requests": "request_count",
+                "unpriced_requests": "unpriced_request_count",
+                "total_tokens": "total_tokens",
+                "total_cost": "cost",
+                "latency_ms_sum": "latency_ms_sum",
+                "error_count": "error_count",
+                "cache_hit_count": "cache_hit_count",
+            }
+        )
     )
     totals["priced_requests"] = totals["total_requests"] - totals["unpriced_requests"]
     totals["models"] = set(
@@ -438,11 +431,13 @@ def _add_unstored(stored, unstored):
     """Fold unstored-request totals into a stored-row aggregate, in place."""
     if not unstored or not unstored["total_requests"]:
         return
-    stored_count = stored["total_requests"]
-    count = stored_count + unstored["total_requests"]
-    latency_total = stored["avg_latency_ms"] * stored_count + unstored["latency_ms_sum"]
-    stored["avg_latency_ms"] = latency_total / count if count else 0.0
-    stored["total_requests"] = count
+    stored["avg_latency_ms"] = _weighted_avg(
+        stored["avg_latency_ms"],
+        stored["total_requests"],
+        unstored["latency_ms_sum"],
+        unstored["total_requests"],
+    )
+    stored["total_requests"] += unstored["total_requests"]
     stored["priced_requests"] += unstored["priced_requests"]
     stored["unpriced_requests"] += unstored["unpriced_requests"]
     stored["total_tokens"] += unstored["total_tokens"]
@@ -650,28 +645,18 @@ def _unstored_usage_rows(
         fields.append(group_by)
     rows = list(
         qs.values(*fields).annotate(
-            request_count=Coalesce(
-                Sum("request_count"), Value(0), output_field=IntegerField()
-            ),
-            unpriced_request_count=Coalesce(
-                Sum("unpriced_request_count"), Value(0), output_field=IntegerField()
-            ),
-            total_tokens=Coalesce(
-                Sum("total_tokens"), Value(0), output_field=IntegerField()
-            ),
-            input_tokens=Coalesce(
-                Sum("input_tokens"), Value(0), output_field=IntegerField()
-            ),
-            output_tokens=Coalesce(
-                Sum("output_tokens"), Value(0), output_field=IntegerField()
-            ),
-            total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
-            error_count=Coalesce(
-                Sum("error_count"), Value(0), output_field=IntegerField()
-            ),
-            latency_ms_sum=Coalesce(
-                Sum("latency_ms_sum"), Value(0), output_field=IntegerField()
-            ),
+            **_bucket_sums(
+                {
+                    "request_count": "request_count",
+                    "unpriced_request_count": "unpriced_request_count",
+                    "total_tokens": "total_tokens",
+                    "input_tokens": "input_tokens",
+                    "output_tokens": "output_tokens",
+                    "total_cost": "cost",
+                    "error_count": "error_count",
+                    "latency_ms_sum": "latency_ms_sum",
+                }
+            )
         )
     )
     for row in rows:
@@ -695,17 +680,17 @@ def _merge_usage_rows(rows, unstored_rows, group_by):
         latency_sum = extra.pop("latency_ms_sum")
         row = by_key.get(key)
         if row is None:
-            extra["avg_latency_ms"] = (
-                latency_sum / extra["request_count"] if extra["request_count"] else 0.0
+            extra["avg_latency_ms"] = _weighted_avg(
+                0.0, 0, latency_sum, extra["request_count"]
             )
             rows.append(extra)
             by_key[key] = extra
             continue
-        count = row["request_count"] + extra["request_count"]
-        row["avg_latency_ms"] = (
-            (row["avg_latency_ms"] * row["request_count"] + latency_sum) / count
-            if count
-            else 0.0
+        row["avg_latency_ms"] = _weighted_avg(
+            row["avg_latency_ms"],
+            row["request_count"],
+            latency_sum,
+            extra["request_count"],
         )
         for field in USAGE_SUMMED_FIELDS:
             row[field] += extra[field]
@@ -1033,24 +1018,25 @@ def get_latency_stats(
             :MAX_PERCENTILE_SAMPLE
         ]
     )
-    pcts = _compute_percentiles(latency_values, (0.50, 0.90, 0.95, 0.99))
-
     avg_ms = summary_agg["avg_ms"]
-    total_requests = summary_agg["total_requests"]
+    stored_requests = summary_agg["total_requests"]
+    total_requests = stored_requests
     for extra in _unstored_rows(metric_buckets, period_start, period_end):
         avg_ms = _weighted_avg(
             avg_ms, total_requests, extra["latency_ms_sum"], extra["request_count"]
         )
         total_requests += extra["request_count"]
+    pcts = _stored_percentiles(latency_values, (0.50, 0.90, 0.95, 0.99), total_requests)
+    unmeasured = not stored_requests and total_requests > 0
 
     summary = {
         "avg_ms": round(avg_ms, 2),
-        "min_ms": summary_agg["min_ms"],
-        "max_ms": summary_agg["max_ms"],
-        "p50_ms": round(pcts[0.50], 2),
-        "p90_ms": round(pcts[0.90], 2),
-        "p95_ms": round(pcts[0.95], 2),
-        "p99_ms": round(pcts[0.99], 2),
+        "min_ms": None if unmeasured else summary_agg["min_ms"],
+        "max_ms": None if unmeasured else summary_agg["max_ms"],
+        "p50_ms": pcts[0.50],
+        "p90_ms": pcts[0.90],
+        "p95_ms": pcts[0.95],
+        "p99_ms": pcts[0.99],
         "total_requests": total_requests,
     }
 
@@ -1087,8 +1073,8 @@ def get_latency_stats(
             ts_row = {
                 "bucket": extra["bucket"],
                 "avg_ms": 0.0,
-                "min_ms": 0,
-                "max_ms": 0,
+                "min_ms": None,
+                "max_ms": None,
                 "request_count": 0,
             }
             by_bucket[extra["bucket"]] = ts_row
@@ -1105,10 +1091,10 @@ def get_latency_stats(
     for ts_row in ts_rows:
         b = ts_row["bucket"]
         vals = bucket_latencies.get(b, [])
-        bpcts = _compute_percentiles(vals, (0.50, 0.95, 0.99))
-        ts_row["p50_ms"] = round(bpcts[0.50], 2)
-        ts_row["p95_ms"] = round(bpcts[0.95], 2)
-        ts_row["p99_ms"] = round(bpcts[0.99], 2)
+        bpcts = _stored_percentiles(vals, (0.50, 0.95, 0.99), ts_row["request_count"])
+        ts_row["p50_ms"] = bpcts[0.50]
+        ts_row["p95_ms"] = bpcts[0.95]
+        ts_row["p99_ms"] = bpcts[0.99]
         ts_row["avg_ms"] = round(ts_row["avg_ms"], 2)
 
     def _zero_latency():
@@ -1453,7 +1439,7 @@ def get_model_comparison(
 
         # Per-model percentiles from pre-fetched data
         latency_values = model_latencies.get(model_name, [])
-        pcts = _compute_percentiles(latency_values, (0.50, 0.95, 0.99))
+        pcts = _stored_percentiles(latency_values, (0.50, 0.95, 0.99), request_count)
 
         # Derived fields
         priced_count = row["priced_request_count"]
@@ -1499,9 +1485,9 @@ def get_model_comparison(
                 "total_cost": str(model_cost) if model_cost is not None else None,
                 "avg_cost_per_request": avg_cost,
                 "avg_latency_ms": round(row["avg_latency_ms"], 2),
-                "p50_latency_ms": round(pcts[0.50], 2),
-                "p95_latency_ms": round(pcts[0.95], 2),
-                "p99_latency_ms": round(pcts[0.99], 2),
+                "p50_latency_ms": pcts[0.50],
+                "p95_latency_ms": pcts[0.95],
+                "p99_latency_ms": pcts[0.99],
                 "error_count": row["error_count"],
                 "error_rate": round(error_rate, 2),
                 "cache_hit_rate": round(cache_hit_rate, 2),

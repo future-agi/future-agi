@@ -43,4 +43,37 @@ describe("latency observation coverage", () => {
       expect(series.data.map(({ y }) => y)).toEqual([10, null, 0]);
     }
   });
+
+  it("shows unknown latency, not 0 ms, when requests were counted without stored latency", () => {
+    state.data = {
+      summary: {
+        total_requests: 3,
+        avg_ms: 200,
+        p50_ms: null,
+        p95_ms: null,
+        p99_ms: null,
+      },
+      timeseries: [point(3, "00", null), point(0, "05")],
+    };
+    render(<LatencyAnalytics granularity="minute" />);
+    expect(
+      screen.getByText("No latency was stored for requests in this range."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("latency-chart")).not.toBeInTheDocument();
+    expect(screen.getAllByText("\u2014")).toHaveLength(3);
+    expect(screen.getByText("200 ms")).toBeInTheDocument();
+    expect(screen.queryByText("0 ms")).not.toBeInTheDocument();
+  });
+
+  it("draws a stored hour and leaves an unmeasured hour as a gap", () => {
+    state.data = {
+      summary: { total_requests: 4, p50_ms: 10, p95_ms: 10, p99_ms: 10 },
+      timeseries: [point(1, "00", 10), point(3, "05", null)],
+    };
+    render(<LatencyAnalytics granularity="minute" />);
+    expect(screen.getByTestId("latency-chart")).toBeInTheDocument();
+    for (const series of state.series) {
+      expect(series.data.map(({ y }) => y)).toEqual([10, null]);
+    }
+  });
 });

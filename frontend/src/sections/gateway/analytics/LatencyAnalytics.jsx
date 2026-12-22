@@ -110,6 +110,8 @@ function buildLatencyChartOptions(theme, time) {
   };
 }
 
+const LATENCY_SERIES_KEYS = ["p50_ms", "p95_ms", "p99_ms"];
+
 function buildSeries(timeseries) {
   if (!timeseries?.length) return [];
   return [
@@ -156,6 +158,14 @@ const LatencyAnalytics = ({ start, end, granularity, gatewayId }) => {
   const timeseries = data?.timeseries;
 
   const chartSeries = useMemo(() => buildSeries(timeseries), [timeseries]);
+  const hasRequests = timeseries?.some(
+    (point) => Number(point.request_count) > 0,
+  );
+  const hasLatency = timeseries?.some(
+    (point) =>
+      Number(point.request_count) > 0 &&
+      LATENCY_SERIES_KEYS.some((key) => point[key] != null),
+  );
   // Day buckets read in the zone the API cut them in.
   const { day, utc } = bucketTime(granularity, data);
   const chartOptions = useMemo(
@@ -196,7 +206,12 @@ const LatencyAnalytics = ({ start, end, granularity, gatewayId }) => {
         caption={utc ? UTC_DAYS_NOTE : undefined}
         loading={isLoading || isPlaceholderData}
         height={320}
-        empty={!timeseries?.some((point) => Number(point.request_count) > 0)}
+        empty={!hasLatency}
+        emptyText={
+          hasRequests
+            ? "No latency was stored for requests in this range."
+            : undefined
+        }
       >
         <Chart
           type="line"

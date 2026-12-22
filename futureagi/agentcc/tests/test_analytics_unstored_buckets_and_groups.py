@@ -214,6 +214,117 @@ class TestLatencyStatsBuckets:
         ]
 
 
+LATENCY_SUMMARY_FIELDS = ("p50_ms", "p90_ms", "p95_ms", "p99_ms", "min_ms", "max_ms")
+LATENCY_POINT_FIELDS = ("p50_ms", "p95_ms", "p99_ms", "min_ms", "max_ms")
+
+
+@pytest.mark.django_db
+class TestLatencyUnmeasuredWhenNothingIsStored:
+    def test_summary_and_points_are_unknown_with_log_storage_off(self, user):
+        org = user.organization
+        _bucket(org, request_count=2, latency_ms_sum=400)
+
+        result = get_latency_stats(
+            _logs(org),
+            PERIOD_START,
+            PERIOD_END,
+            "hour",
+            metric_buckets=_buckets(org),
+        )
+
+        summary = result["summary"]
+        assert summary["total_requests"] == 2
+        assert summary["avg_ms"] == pytest.approx(200.0)
+        assert {field: summary[field] for field in LATENCY_SUMMARY_FIELDS} == (
+            dict.fromkeys(LATENCY_SUMMARY_FIELDS)
+        )
+        busy = [row for row in result["timeseries"] if row["request_count"]]
+        assert len(busy) == 1
+        assert busy[0]["avg_ms"] == pytest.approx(200.0)
+        assert {field: busy[0][field] for field in LATENCY_POINT_FIELDS} == (
+            dict.fromkeys(LATENCY_POINT_FIELDS)
+        )
+
+    def test_bucket_only_hour_is_unknown_beside_a_stored_hour(self, user):
+        org = user.organization
+        _log(org, latency_ms=100)
+        _bucket(
+            org,
+            bucket_start=PERIOD_START + timedelta(minutes=5),
+            request_count=2,
+            latency_ms_sum=400,
+        )
+
+        result = get_latency_stats(
+            _logs(org),
+            PERIOD_START,
+            PERIOD_END,
+            "hour",
+            metric_buckets=_buckets(org),
+        )
+
+        summary = result["summary"]
+        assert summary["total_requests"] == 3
+        assert summary["p95_ms"] == pytest.approx(100.0)
+        assert summary["min_ms"] == 100
+        assert summary["max_ms"] == 100
+        points = {
+            row["bucket"]: row for row in result["timeseries"] if row["request_count"]
+        }
+        assert points[PERIOD_START]["p95_ms"] is None
+        assert points[PERIOD_START]["min_ms"] is None
+        assert points[T0]["p95_ms"] == pytest.approx(100.0)
+        assert points[T0]["min_ms"] == 100
+
+    def test_stored_only_latency_is_unchanged(self, user):
+        org = user.organization
+        _log(org, latency_ms=100)
+        _log(org, latency_ms=300)
+
+        result = get_latency_stats(
+            _logs(org),
+            PERIOD_START,
+            PERIOD_END,
+            "hour",
+            metric_buckets=_buckets(org),
+        )
+
+        summary = result["summary"]
+        assert summary["total_requests"] == 2
+        assert summary["min_ms"] == 100
+        assert summary["max_ms"] == 300
+        assert summary["p50_ms"] == pytest.approx(300.0)
+        assert summary["p95_ms"] == pytest.approx(300.0)
+        busy = [row for row in result["timeseries"] if row["request_count"]]
+        assert busy[0]["p95_ms"] == pytest.approx(300.0)
+        assert busy[0]["min_ms"] == 100
+
+    def test_empty_range_keeps_zero_latency(self, user):
+        org = user.organization
+
+        result = get_latency_stats(
+            _logs(org),
+            PERIOD_START,
+            PERIOD_END,
+            "hour",
+            metric_buckets=_buckets(org),
+        )
+
+        summary = result["summary"]
+        assert summary["total_requests"] == 0
+        assert summary["avg_ms"] == 0.0
+        assert {field: summary[field] for field in LATENCY_SUMMARY_FIELDS} == {
+            "p50_ms": 0.0,
+            "p90_ms": 0.0,
+            "p95_ms": 0.0,
+            "p99_ms": 0.0,
+            "min_ms": 0,
+            "max_ms": 0,
+        }
+        assert result["timeseries"]
+        assert all(row["p95_ms"] == 0.0 for row in result["timeseries"])
+
+
 @pytest.mark.django_db
 class TestErrorBreakdownBuckets:
     def test_counts_bucket_requests_and_errors(self, user):
@@ -345,6 +456,30 @@ class TestModelComparisonBuckets:
         assert models["claude-3"]["request_count"] == 2
         assert models["claude-3"]["provider"] == "anthropic"
 
+    def test_bucket_only_model_has_unknown_percentiles(self, user):
+        org = user.organization
+        _log(org, latency_ms=100)
+        _bucket(
+            org,
+            model="claude-3",
+            provider="anthropic",
+            request_count=2,
+            latency_ms_sum=400,
+        )
+
+        result = get_model_comparison(
+            _logs(org), PERIOD_START, PERIOD_END, metric_buckets=_buckets(org)
+        )
+
+        models = {row["model"]: row for row in result["models"]}
+        claude = models["claude-3"]
+        assert claude["request_count"] == 2
+        assert claude["avg_latency_ms"] == pytest.approx(200.0)
+        assert claude["p50_latency_ms"] is None
+        assert claude["p95_latency_ms"] is None
+        assert claude["p99_latency_ms"] is None
+        assert models["gpt-4o"]["p95_latency_ms"] == pytest.approx(100.0)
+
     def test_dominant_provider_counts_bucket_requests(self, user):
         org = user.organization
         _log(org, provider="openai")
@@ -466,12 +601,14 @@ class TestAnalyticsViewsReadBuckets:
         assert float(cost.json()["result"]["total_cost"]) == pytest.approx(2.0)
         assert latency.json()["result"]["summary"]["total_requests"] == 4
         assert latency.json()["result"]["summary"]["avg_ms"] == pytest.approx(200.0)
+        assert latency.json()["result"]["summary"]["p95_ms"] is None
         assert errors.json()["result"]["total_requests"] == 4
         assert errors.json()["result"]["total_errors"] == 1
         model_rows = models.json()["result"]["models"]
         assert [(row["model"], row["request_count"]) for row in model_rows] == [
             ("gpt-4o", 4)
         ]
+        assert model_rows[0]["p95_latency_ms"] is None
 
     def test_api_key_filter_applies_to_buckets(self, auth_client, user):
         _bucket(user.organization, api_key_id="key-1", request_count=4)

@@ -57,6 +57,7 @@ interface ModelRow {
   provider: string;
   request_count: number;
   error_count: number;
+  p95_latency_ms: number | null;
 }
 
 test(
@@ -79,7 +80,7 @@ test(
       ],
       backendChecks: [
         "no request is stored in PG agentcc_request_log, and PG agentcc_request_metric_bucket counts the four requests, two errors and their cost for the model",
-        "cost-breakdown, error-breakdown and model-comparison return the model with its four requests, two errors and cost",
+        "cost-breakdown, error-breakdown and model-comparison return the model with its four requests, two errors and cost, and model-comparison gives it no P95 latency since none was stored",
         "error-breakdown grouped by error_category answers 200 with that grouping and counts the two errors as uncategorised; an unsupported group_by answers 400",
         "the Cost, Errors and Models rows of the model show the counts the API returns",
       ],
@@ -232,6 +233,7 @@ test(
           provider: "openai",
           request_count: REQUESTS,
           error_count: ERRORS,
+          p95_latency_ms: null,
         });
       });
 
