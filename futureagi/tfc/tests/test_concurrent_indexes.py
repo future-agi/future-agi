@@ -553,7 +553,9 @@ def _apply_non_atomic(
 ) -> ProjectState:
     conn = connections[alias]
     try:
-        return MigrationExecutor(conn).apply_migration(state, migration)
+        # MigrationExecutor.apply_migration mutates the ProjectState in place;
+        # clone it so callers can safely replay migrations against the same state.
+        return MigrationExecutor(conn).apply_migration(state.clone(), migration)
     finally:
         MigrationRecorder(conn).record_unapplied(APP, migration.name)
 
