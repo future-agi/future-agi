@@ -814,12 +814,6 @@ class EvidenceReviewCaseSerializer(serializers.Serializer):
 
     id = serializers.UUIDField()
     source_id = serializers.CharField()
-    simulated = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="True when this case came from a simulated conversation rather "
-        "than production traffic.",
-    )
     source_ref = serializers.CharField(
         allow_blank=True,
         help_text="What a person knows the source by: a transcript's own id or "

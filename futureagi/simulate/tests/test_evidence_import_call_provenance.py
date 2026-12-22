@@ -173,7 +173,7 @@ class TestVoiceProviderCallProvenance:
 
         # import_review stays strictly database-only with no Observe read.
         with patch(
-            "tracer.selectors.observe_evidence.observe_evidence",
+            "tracer.services.clickhouse.v2.get_reader",
             side_effect=AssertionError("import_review must not read Observe"),
         ):
             review = import_review(imp, epoch_blocker=None)
@@ -188,6 +188,8 @@ class TestVoiceProviderCallProvenance:
         # Review stays DB-only and keeps import-level provenance.
         assert review["simulated"] is False
         assert review["production"] is True
+        # Per-call provenance is only on reads that load evidence.
+        assert all("simulated" not in c for c in review["cases"])
 
         # Builder brief distinguishes simulated vs production calls per case.
         assert "Some of these calls are simulated and some are production" in doc

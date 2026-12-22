@@ -265,7 +265,6 @@ def import_review(
             {
                 "id": case.id,
                 "source_id": case.source_id,
-                "simulated": base_simulated,
                 "source_ref": case.source_ref,
                 "source_unit": case.source_unit,
                 "source_issue": (
