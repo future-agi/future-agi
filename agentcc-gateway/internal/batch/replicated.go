@@ -980,7 +980,7 @@ func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Le
 		result.Error = timeoutMessage
 	} else if err != nil {
 		result.Status = "error"
-		result.Error = itemErrorMessage(ctx, err)
+		result.Error = itemErrorMessage(ctx, err, result.CostKnown, cancelledRunningMessage)
 	} else {
 		result.Status = "success"
 		result.Response = resp
@@ -997,12 +997,14 @@ func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Le
 }
 
 // itemErrorMessage is the message of an item whose call failed with err. A
-// call that the batch's cancel cut off fails as if the provider could not be
-// reached, so it gets a message of its own; a provider's own answer is kept.
-func itemErrorMessage(batchCtx context.Context, err error) string {
+// call that the end of its batch cut off fails as if the provider could not be
+// reached, so it gets the batch's reason, stopped, instead. A provider's own
+// answer and a failure with a known charge (a refusal before the call) are kept.
+func itemErrorMessage(batchCtx context.Context, err error, chargeKnown bool, stopped string) string {
 	var apiErr *models.APIError
-	if errors.Is(batchCtx.Err(), context.Canceled) && !(errors.As(err, &apiErr) && apiErr.ProviderStatus > 0) {
-		return cancelledRunningMessage
+	answered := errors.As(err, &apiErr) && apiErr.ProviderStatus > 0
+	if errors.Is(batchCtx.Err(), context.Canceled) && !answered && !chargeKnown {
+		return stopped
 	}
 	return err.Error()
 }
