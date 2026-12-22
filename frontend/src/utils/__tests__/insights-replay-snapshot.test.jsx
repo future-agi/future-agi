@@ -32,7 +32,10 @@ let activeReplay = null;
 
 async function captureFullSnapshot(replay) {
   activeReplay = replay;
-  replay.afterAllSetup(fakeClient);
+  // In Vitest jsdom, @sentry/core's isBrowser() is false because process is
+  // defined, so afterAllSetup() returns early before creating _replay.
+  // Calling _setup() directly initializes the real bundled rrweb recorder.
+  replay._setup(fakeClient);
   replay.startBuffering();
   const raw = await replay._replay.eventBuffer.finish();
   const events = JSON.parse(raw);
