@@ -439,8 +439,8 @@
     },
     {
       "pattern": "futureagi/conftest.py",
-      "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup. Re-pinned after the owned session mode: FI_OWNED_SESSION_TESTS=1 refuses pytest -n, runs the owned-database preflight instead of the ClickHouse schema apply, and skips the legacy MV drop and score tenant column fixtures; without it the five owned session modules are left uncollected. It adds no statement and changes none.",
-      "sha256": "30240c23794243f7de558e0b5c2f47f25960f26810b54319857d9047b6f7c6a3"
+      "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup. Re-pinned after the owned session mode: FI_OWNED_SESSION_TESTS=1 refuses pytest -n, runs the owned-database preflight instead of the ClickHouse schema apply, and skips the legacy MV drop and score tenant column fixtures; without it the five owned session modules are left uncollected. It adds no statement and changes none. Re-pinned again after a session fixture that imports the URL conf before the first test; it has no ClickHouse statement.",
+      "sha256": "1629f46bfb5f5efc9add305e848c7f34e2e95597a26dc827ce0a983e94d33cd6"
     },
     {
       "pattern": "futureagi/tracer/services/clickhouse/v2/test_property_catalog_schema_contract.py",
