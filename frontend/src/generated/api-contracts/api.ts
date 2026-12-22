@@ -31695,9 +31695,14 @@ export type agentccWebhookLogsCreateResponse400 = {
   status: 400;
 };
 
+export type agentccWebhookLogsCreateResponse500 = {
+  data: AgentccErrorResponseApi;
+  status: 500;
+};
+
 export type agentccWebhookLogsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
 };
 
 export type agentccWebhookLogsCreateResponseSuccess =
@@ -31706,6 +31711,7 @@ export type agentccWebhookLogsCreateResponseSuccess =
   };
 export type agentccWebhookLogsCreateResponseError = (
   | agentccWebhookLogsCreateResponse400
+  | agentccWebhookLogsCreateResponse500
   | agentccWebhookLogsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -31744,9 +31750,14 @@ export type agentccWebhookShadowResultsCreateResponse400 = {
   status: 400;
 };
 
+export type agentccWebhookShadowResultsCreateResponse500 = {
+  data: AgentccErrorResponseApi;
+  status: 500;
+};
+
 export type agentccWebhookShadowResultsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
 };
 
 export type agentccWebhookShadowResultsCreateResponseSuccess =
@@ -31755,6 +31766,7 @@ export type agentccWebhookShadowResultsCreateResponseSuccess =
   };
 export type agentccWebhookShadowResultsCreateResponseError = (
   | agentccWebhookShadowResultsCreateResponse400
+  | agentccWebhookShadowResultsCreateResponse500
   | agentccWebhookShadowResultsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
