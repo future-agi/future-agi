@@ -3931,21 +3931,16 @@ _T = TypeVar("_T")
 def _run_async_bridge(
     coro_factory: Callable[[], Coroutine[Any, Any, _T]],
 ) -> _T:
-    """Run an async callable from sync code in both sync and async callers.
+    """Run an async callable from sync code on a dedicated bridge thread.
 
-    Uses ``asgiref.sync.async_to_sync`` directly when no event loop is active
-    in the current thread. When an event loop is already running (for example,
-    an async worker calling a synchronous evaluator), isolates execution on a
-    dedicated worker thread with a copied ``contextvars`` context and fresh
-    Django DB connections so ``async_to_sync`` does not raise ``RuntimeError``.
+    Always isolates execution via ``asgiref.sync.async_to_sync`` on a
+    non-daemon worker thread with a copied ``contextvars`` context and
+    ``close_old_connections()`` cleanup. Running on a dedicated thread ensures
+    callers invoked from an outer event loop, including ``sync_to_async(...,
+    thread_sensitive=False)`` worker threads, never schedule onto the outer
+    loop or share its cancellation and DB-connection lifecycle.
     """
     from asgiref.sync import async_to_sync
-
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return async_to_sync(coro_factory)()
-
     from django.db import close_old_connections
 
     outcome: list[_T] = []
@@ -3965,7 +3960,7 @@ def _run_async_bridge(
         target=ctx.run,
         args=(_worker,),
         name="agent-eval-async-bridge",
-        daemon=True,
+        daemon=False,
     )
     thread.start()
     thread.join()
