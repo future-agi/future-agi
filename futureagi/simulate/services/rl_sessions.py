@@ -75,6 +75,7 @@ from django.http import HttpRequest, HttpResponse, StreamingHttpResponse
 from django.http.request import split_domain_port
 from django.utils import timezone
 
+from accounts.stream_access import astream_while_member
 from simulate.models import (
     HarnessEnvironmentRelease,
     HarnessLockedVersion,
@@ -3813,6 +3814,7 @@ def relay(
     *,
     accept: str = "*/*",
     query: str = "",
+    request: Any = None,
 ) -> StreamingHttpResponse:
     """Forward a protocol call to the session's sandbox and stream its answer back as it
     comes, so a long tool call's SSE reaches the trainer chunk by chunk. A tool call's
@@ -3839,14 +3841,17 @@ def relay(
         def on_done(answer: bytes) -> None:
             record_prompt(session_id, answer)
 
+    content = _chunks(
+        upstream,
+        event_stream=event_stream,
+        on_done=on_done,
+        prefix=prefix,
+        prefix_eof=prefix_eof,
+    )
+    if request is not None:
+        content = astream_while_member(content, request, session.organization_id)
     response = StreamingHttpResponse(
-        _chunks(
-            upstream,
-            event_stream=event_stream,
-            on_done=on_done,
-            prefix=prefix,
-            prefix_eof=prefix_eof,
-        ),
+        content,
         status=upstream.status_code,
     )
     apply_relayed_response_headers(response, upstream.headers)
