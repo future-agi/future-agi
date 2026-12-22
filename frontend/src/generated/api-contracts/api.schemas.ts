@@ -50489,8 +50489,6 @@ export interface HarnessEnvironmentRenameApi {
    * @maxLength 255
    */
   session_id?: string;
-  /** Public hostnames allowed for outbound network access during agent runs. */
-  allowed_egress_domains?: string[];
 }
 
 export interface HarnessLockRefusalApi {
