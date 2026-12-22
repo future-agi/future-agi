@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import uuid
+from functools import lru_cache
 
 import structlog
 
@@ -435,10 +436,35 @@ def _file_text_tool_keys(tool_name: str) -> frozenset[str]:
     return frozenset(name for name in properties if name != "files")
 
 
+@lru_cache(maxsize=256)
+def _compiled_property_validator(schema_json: str):
+    """Compile and cache a Draft-7 validator for one tool argument schema.
+
+    Returns ``None`` when the schema itself is malformed so subsequent calls
+    fail closed without re-running ``check_schema`` on every audit record.
+    """
+    from jsonschema import Draft7Validator, FormatChecker
+    from jsonschema.exceptions import SchemaError
+
+    single = json.loads(schema_json)
+    try:
+        # check_schema turns a malformed keyword into SchemaError before any
+        # value is evaluated.
+        Draft7Validator.check_schema(single)
+    except SchemaError:
+        return None
+
+    format_checker = FormatChecker()
+
+    @format_checker.checks("uuid")
+    def _check_uuid(value: object) -> bool:
+        return not isinstance(value, str) or _is_uuid_string(value)
+
+    return Draft7Validator(single, format_checker=format_checker)
+
+
 def _schema_accepts(tool_name: str, key: str, value: object) -> bool:
     """Whether a value is valid for the tool's own schema of that argument."""
-    from jsonschema import Draft7Validator
-    from jsonschema.exceptions import SchemaError
     from referencing.exceptions import Unresolvable
 
     from mcp_server.generated_registry import registry
@@ -456,17 +482,17 @@ def _schema_accepts(tool_name: str, key: str, value: object) -> bool:
         "definitions": schema.get("definitions", {}),
     }
     try:
-        # check_schema turns a malformed keyword into SchemaError before any
-        # value is evaluated; a dangling $ref is Unresolvable during validation.
-        Draft7Validator.check_schema(single)
-        valid = Draft7Validator(single).is_valid({key: value})
-    except (SchemaError, Unresolvable):
-        # A schema that cannot be evaluated accepts nothing.
+        schema_json = json.dumps(single, sort_keys=True, separators=(",", ":"))
+    except TypeError:
         return False
-    if not valid:
+    validator = _compiled_property_validator(schema_json)
+    if validator is None:
         return False
-    # Format keywords are not enforced by the validator, so check uuids here.
-    return prop.get("format") != "uuid" or _is_uuid_string(value)
+    try:
+        # A dangling $ref raises Unresolvable during validation; fail closed.
+        return validator.is_valid({key: value})
+    except Unresolvable:
+        return False
 
 
 def _without_secrets(text: str) -> str:
