@@ -248,11 +248,7 @@ def reserve_call(
             ).only("cost_usd", "max_cost_usd")
             daily_committed = sum(
                 (
-                    (
-                        item.cost_usd
-                        if item.cost_usd is not None
-                        else item.max_cost_usd
-                    )
+                    (item.cost_usd if item.cost_usd is not None else item.max_cost_usd)
                     for item in daily_calls
                 ),
                 Decimal(0),
