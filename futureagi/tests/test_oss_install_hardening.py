@@ -586,6 +586,8 @@ if [ "$1" = "compose" ]; then
     case "$1" in
       -p) project_arg=$2; shift 2 ;;
       -f) shift 2 ;;
+      # The installers start the Distributed stack with `--ansi never up ...`.
+      --ansi) shift 2 ;;
       *) break ;;
     esac
   done
@@ -1524,6 +1526,11 @@ def test_power_shell_installer_prints_a_readiness_heartbeat_with_migration_progr
             'function Ok { param($m) Write-Host "OK: $m" }',
             'function Warn { param($m) Write-Host "WARN: $m" }',
             'function Die { param($m) Write-Host "DIE: $m"; exit 1 }',
+            # Defined before the bring-up section, which reads
+            # INSTALL_MIGRATION_TIMEOUT_SECONDS with it.
+            re.search(
+                r"(?ms)^function Get-BoundedEnvInt \{$.*?^\}$", _read(INSTALL_PS1)
+            ).group(0),
             # A clock that each 5 s sleep moves 5 s, so the wait runs in seconds
             # while the background plan job runs in real time.
             "$global:fakeNow = [datetime]'2026-01-01T00:00:00'",
@@ -5034,8 +5041,19 @@ class TestInstallersKeepAPinnedCollector:
         "frontend",
         "postgres",
     ]
-    UP_BUILD = ["up", "-d", "--build", "--wait", "--wait-timeout", "1200"]
-    UP_NO_BUILD = ["up", "-d", "--no-build", "--wait", "--wait-timeout", "1200"]
+    # Compose's own wait outlasts the installers' two bounds: the schema
+    # migrations' limit (INSTALL_MIGRATION_TIMEOUT_SECONDS, 14400 s unless .env
+    # sets it) plus the 1200 s the rest of the stack has after them.
+    UP_WAIT_TIMEOUT = str(14400 + 1200)
+    UP_BUILD = ["up", "-d", "--build", "--wait", "--wait-timeout", UP_WAIT_TIMEOUT]
+    UP_NO_BUILD = [
+        "up",
+        "-d",
+        "--no-build",
+        "--wait",
+        "--wait-timeout",
+        UP_WAIT_TIMEOUT,
+    ]
 
     def test_a_rerun_after_bin_update_pulls_the_pinned_collector_and_builds_nothing(
         self, tmp_path: Path
@@ -5163,10 +5181,18 @@ class TestInstallersKeepAPinnedCollector:
             "collector_image=$(awk -F'\\t' '$1 == \"fi-collector\" {print $2; exit}'"
             ' <<<"$SERVICE_IMAGES")' in shell
         )
-        assert '$DC up -d "$build_flag" --wait --wait-timeout 1200' in shell
-        assert "$collectorImage = @($serviceImages | Where-Object" in powershell
+        # The Distributed `up` runs in bin/lib/startup.sh / startup.ps1, which
+        # both installers load first; each passes its build flag through.
+        assert 'start_distributed_stack "$build_flag"' in shell
         assert (
-            "Invoke-Compose up -d $buildFlag --wait --wait-timeout 1200" in powershell
+            'up_args=(--ansi never up -d "$build_flag" --wait --wait-timeout'
+            in _read(INSTALL_LIB / "startup.sh")
+        )
+        assert "$collectorImage = @($serviceImages | Where-Object" in powershell
+        assert "Start-DistributedStack -BuildFlag $buildFlag" in powershell
+        assert (
+            "@('--ansi', 'never', 'up', '-d', $BuildFlag, '--wait', '--wait-timeout'"
+            in _read(INSTALL_LIB / "startup.ps1")
         )
         for installer in (shell, powershell):
             assert "--no-build" in installer
@@ -5218,6 +5244,9 @@ class TestInstallersKeepAPinnedCollector:
                 "function Invoke-Probe { param($Command) & $Command }",
                 "function Append-Log { param($Lines) }",
                 f". '{INSTALL_LIB / 'build-local.ps1'}'",
+                # install.ps1 loads it at the top: the bring-up section calls
+                # its Start-DistributedStack.
+                f". '{INSTALL_LIB / 'startup.ps1'}'",
                 "function Build-LocalImages { param($Distributed) }",
                 "function Step { param($m) }",
                 "function Say { param($m) Write-Output $m }",
