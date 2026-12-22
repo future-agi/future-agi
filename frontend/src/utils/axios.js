@@ -3281,6 +3281,14 @@ export const endpoints = {
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
     managedCredits: apiPath("/agentcc/managed-credits/"),
+    managedCreditEntries: apiPath("/agentcc/managed-credits/entries/"),
+    managedCreditStatement: apiPath("/agentcc/managed-credits/statement/"),
+    managedCreditCheckout: apiPath("/agentcc/managed-credits/checkout/"),
+    managedCreditCheckoutStatus: (sessionId) =>
+      apiPath("/agentcc/managed-credits/checkout/{session_id}/", {
+        session_id: sessionId,
+      }),
+    managedCreditSettings: apiPath("/agentcc/managed-credits/settings/"),
     providerCredentialTest: (id) =>
       apiPath("/agentcc/provider-credentials/{id}/test/", { id: id }),
     providerCredentialRotate: (id) =>

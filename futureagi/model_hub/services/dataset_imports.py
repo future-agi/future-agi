@@ -522,6 +522,33 @@ def skip_duplicates(dataset, items, dedupe):
     return kept, skipped
 
 
+OUTPUT_TEXT_ENVELOPE_KEYS = frozenset(
+    {"output", "response", "answer", "text", "content"}
+)
+
+
+def _is_output_column(name: str) -> bool:
+    lowered = name.lower()
+    return lowered in ("response", "output", "answer") or lowered.startswith("expected")
+
+
+def unwrap_text(value: object, column_name: str) -> object:
+    """Return the inner string for a single-key text envelope matching column_name."""
+    if _is_output_column(column_name):
+        if isinstance(value, dict) and len(value) == 1:
+            ((key, inner),) = value.items()
+            if (
+                isinstance(key, str)
+                and key.lower() in OUTPUT_TEXT_ENVELOPE_KEYS
+                and isinstance(inner, str)
+            ):
+                return inner
+        return value
+    from tracer.services.dataset_bulk import unwrap_single_key_text_envelope
+
+    return unwrap_single_key_text_envelope(value)
+
+
 def map_rows(rows, columns, data):
     mapping = {item["target"]: item["from"] for item in data.get("mapping", [])}
     if len(mapping) != len(data.get("mapping", [])) or set(mapping) - {
@@ -567,11 +594,7 @@ def map_rows(rows, columns, data):
                     "traces",
                     "sessions",
                 ):
-                    from tracer.services.dataset_bulk import (
-                        unwrap_single_key_text_envelope,
-                    )
-
-                    unwrapped = unwrap_single_key_text_envelope(value)
+                    unwrapped = unwrap_text(value, column.name)
                     value = (
                         unwrapped
                         if isinstance(unwrapped, str)
