@@ -3,13 +3,14 @@ from collections import defaultdict
 from typing import Any
 
 import structlog
-from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
 from django.db import InterfaceError, OperationalError
-from integrations.transformers.langfuse_transformer import LangfuseTransformer
-from model_hub.utils.workspace_scope import request_organization
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
+from integrations.transformers.langfuse_transformer import LangfuseTransformer
+from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiDetailErrorResponseSerializer

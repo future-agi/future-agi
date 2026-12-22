@@ -42,6 +42,7 @@ def test_dataset_optimization_initial_refuses_without_request_org():
         view.initial(request)
 
 
+@pytest.mark.django_db
 def test_dataset_optimization_create_refuses_without_request_org():
     view = DatasetOptimizationViewSet()
     view.action = "create"
