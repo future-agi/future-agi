@@ -179,11 +179,11 @@ describe("NG-16 / NG-17: tabs", () => {
     expect(JSON.stringify(STORED)).toBe(snapshot);
   });
 
-  it("points once to MCP's separate editor without adding another draft section", () => {
+  // The Sections panel already says MCP opens its own page; the editor
+  // does not repeat it on every tab.
+  it("does not repeat the MCP pointer under the tabs", () => {
     renderEditor();
-    expect(
-      screen.getAllByText("MCP settings are on the MCP page."),
-    ).toHaveLength(1);
+    expect(screen.queryByText("MCP settings are on the MCP page.")).toBeNull();
   });
 });
 

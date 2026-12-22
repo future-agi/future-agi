@@ -99,6 +99,11 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         for program in (reference.ROWS, reference.CHUNK, reference.VERIFY):
             self.assertNotIn('customer_cost_cents', program)
             self.assertNotIn('customer_cost_breakdown', program)
+        # The unreleased customer_call_id column (simulate 0204) is only in dev's
+        # reviewed shape: the fixture never seeds or reads it.
+        self.assertNotIn('customer_call_id', reference.SNAPSHOT_FIELDS)
+        for program in (reference.ROWS, reference.CHUNK, reference.VERIFY):
+            self.assertNotIn('customer_call_id', program)
         self.assertIn('mapped==columns', reference.PREPARE)
         self.assertIn('SET TRANSACTION READ ONLY', reference.VERIFY)
 

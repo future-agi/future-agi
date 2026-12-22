@@ -47,7 +47,7 @@ export function parseBudgetLink(params) {
         orgId,
         readOnly: true,
         notice:
-          "The console cannot raise an existing run ledger or a caller-supplied budget. Existing run limits can only decrease. Ask the run owner to review the caller budget and start a new run when appropriate; changing the organization ceiling does not unblock this run.",
+          "The console can't raise an existing run or caller budget; run limits only decrease. Ask the run owner to start a new run: raising the organization ceiling won't unblock this one.",
       };
     }
     return invalid(
@@ -94,7 +94,7 @@ export function resolveBudgetTarget(link, data) {
       period: data.budget_period,
       title: "Workspace agent key budget",
       notice:
-        "This policy applies separately to every agent key in this workspace. The period stays unchanged. A saved increase reaches live keys at the next gateway key sync, not immediately.",
+        "Applies to every agent key in this workspace; the period is unchanged. A saved increase reaches live keys at the next gateway key sync.",
     };
   }
   if (!data || typeof data !== "object")
@@ -115,7 +115,7 @@ export function resolveBudgetTarget(link, data) {
       title: "Organization run ceiling",
       period: "per new run",
       notice:
-        "This changes the organization ceiling for new runs, not an existing run ledger. Caller and runtime-token budgets can be lower. The gateway ignores higher limits for existing scopes.",
+        "Changes the ceiling for new runs only; existing runs keep their limits. Lower caller or runtime-token budgets still apply.",
       inactive:
         !budgetsEnabled(budgets) || budgets.admission_caps_enabled !== true,
     };
