@@ -440,7 +440,7 @@ def test_project_update_rejects_tags_on_patch_and_put(tag_endpoint) -> None:
         content_type="application/json",
     )
     assert patch_resp.status_code == 400
-    assert "/tracer/project/{id}/tags/" in patch_resp.json()["message"]
+    assert f"/tracer/project/{project.id}/tags/" in patch_resp.json()["message"]
 
     null_resp = client.patch(
         detail_url,
@@ -448,7 +448,7 @@ def test_project_update_rejects_tags_on_patch_and_put(tag_endpoint) -> None:
         content_type="application/json",
     )
     assert null_resp.status_code == 400
-    assert "/tracer/project/{id}/tags/" in null_resp.json()["message"]
+    assert f"/tracer/project/{project.id}/tags/" in null_resp.json()["message"]
 
     multipart_resp = client.patch(
         detail_url,
@@ -456,7 +456,7 @@ def test_project_update_rejects_tags_on_patch_and_put(tag_endpoint) -> None:
         format="multipart",
     )
     assert multipart_resp.status_code == 400
-    assert "/tracer/project/{id}/tags/" in multipart_resp.json()["message"]
+    assert f"/tracer/project/{project.id}/tags/" in multipart_resp.json()["message"]
 
     put_resp = client.put(
         detail_url,
@@ -471,7 +471,7 @@ def test_project_update_rejects_tags_on_patch_and_put(tag_endpoint) -> None:
         content_type="application/json",
     )
     assert put_resp.status_code == 400
-    assert "/tracer/project/{id}/tags/" in put_resp.json()["message"]
+    assert f"/tracer/project/{project.id}/tags/" in put_resp.json()["message"]
 
     project.refresh_from_db()
     assert project.tags == ["alpha", "beta"]

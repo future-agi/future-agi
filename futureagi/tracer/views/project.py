@@ -9,7 +9,12 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import (
+    NotFound,
+    ParseError,
+    PermissionDenied,
+    ValidationError,
+)
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
@@ -454,9 +459,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         return queryset.order_by(sort_query)
 
     def update(self, request, *args, **kwargs):
+        project = self.get_object()
         if isinstance(request.data, Mapping) and "tags" in request.data:
             return self._gm.bad_request(
-                "Use PATCH /tracer/project/{id}/tags/ to update project tags."
+                f"Use PATCH /tracer/project/{project.id}/tags/ to update project tags."
             )
         return super().update(request, *args, **kwargs)
 
@@ -617,6 +623,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             return self._gm.bad_request(serializer.errors)
 
+        except ParseError:
+            raise
         except IntegrityError:
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_PROJECT"))
         except Exception as e:
