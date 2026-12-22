@@ -26,6 +26,7 @@ def prefetch_version_detail(version: GraphVersion) -> GraphVersion:
             Prefetch(
                 "nodes",
                 queryset=Node.no_workspace_objects.select_related(
+                    "graph_version__graph",
                     "node_template",
                     "ref_graph_version__graph",
                     "prompt_template_node__prompt_template",
@@ -34,14 +35,16 @@ def prefetch_version_detail(version: GraphVersion) -> GraphVersion:
                     Prefetch(
                         "ports",
                         queryset=Port.no_workspace_objects.select_related(
-                            "ref_port__node"
+                            "node__graph_version__graph",
+                            "node__ref_graph_version__graph",
+                            "ref_port__node__graph_version__graph",
                         ).prefetch_related(
                             Prefetch(
                                 "incoming_edges",
                                 queryset=Edge.no_workspace_objects.select_related(
                                     "source_port__node__graph_version__graph",
                                     "source_port__node__ref_graph_version__graph",
-                                    "source_port__ref_port__node",
+                                    "source_port__ref_port__node__graph_version__graph",
                                 ),
                             ),
                         ),
