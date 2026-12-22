@@ -10,7 +10,7 @@ the System fields an organization's projects share.
 from __future__ import annotations
 
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 
@@ -19,6 +19,7 @@ from django.core.cache import cache
 
 from tfc.utils.general_methods import GeneralMethods
 from tracer.services import instant_eval_rows as rows_service
+from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.topics import scope
 
 START = datetime(2026, 12, 1, 9, 30, 15, tzinfo=UTC)
@@ -638,20 +639,78 @@ def org_ch(monkeypatch):
     """ClickHouse for E22, faked: each project's span rows in the window
     (``rows``, all in its first hour, or by hour), and the value rows each
     statement answers (``values``, by project). With a ``clock``, each
-    statement moves it by ``takes`` seconds."""
+    statement moves it by ``takes`` seconds.
+
+    The read over some of the hours is answered from the traces a project
+    sent (``traces``, by project: ``sent``), and its estimate with the rows of
+    those hours and ``blocks`` more for each run of them."""
     from tracer.services.clickhouse.v2 import query_service
 
     state = {"rows": {}, "values": {}, "asked": [], "clock": None, "takes": 0.0}
+    state |= {"traces": {}, "blocks": 0}
 
     class Result:
         def __init__(self, data):
             self.data = data
+
+    def estimate(params):
+        held = [state["rows"][pid] for pid in params["project_ids"]]
+        rows = sum(by_hour.get(hour, 0) for by_hour in held for hour in params["hours"])
+        hours = set(params["hours"])
+        runs = sum(1 for hour in hours if hour - timedelta(hours=1) not in hours)
+        return {
+            "database": "default",
+            "table": "spans",
+            "parts": 1,
+            "rows": rows + runs * state["blocks"],
+            "marks": 1,
+        }
+
+    def over_hours(params):
+        run = scope.ORG_RUN_HOURS * 3600
+        for pid in params["project_ids"]:
+            counts = defaultdict(Counter)
+            for traces in state["traces"].get(pid, []):
+                hours = traces["hours"] & set(params["hours"])
+                alone = bool(hours & set(params["alone"]))
+                full = hours & set(params["in_blocks"])
+                # Of a trace whose kinds of spans lie in as many blocks, one
+                # block in ``one_block_in`` of each is read.
+                k = params["one_block_in"]
+                share = 1 - (1 - 1 / k) ** traces["kinds"] if full else 0
+                spread = hours - full - set(params["alone"])
+                n = traces["n"] / params["one_in"]
+                known = n if alone else n * share
+                found = {
+                    "alone": n if alone else 0,
+                    "known": known,
+                    "n": n if alone or spread else known,
+                    "spread": n if spread else 0,
+                    "in_runs": n * len({hour.timestamp() // run for hour in spread}),
+                    "at_start": n * len(spread & set(params["starts"])),
+                }
+                if not found["n"]:
+                    continue
+                if not traces["given"]:
+                    counts["trace", "any"].update(found)
+                    if full:
+                        counts["trace", "root"].update(dict.fromkeys(found, n / k))
+                for field, v in traces["values"]:
+                    counts[field, v].update(found)
+            for (field, v), found in counts.items():
+                yield {"project_id": pid, "field": field, "v": v} | {
+                    name: round(seen) for name, seen in found.items()
+                }
 
     class Service:
         def execute_ch_query(self, sql, params, **kwargs):
             state["asked"].append((sql, params, kwargs))
             if state["clock"]:
                 state["clock"]["now"] += state["takes"]
+            if sql.startswith("EXPLAIN ESTIMATE"):
+                return Result([estimate(params)])
+            if sql == scope._ORG_HOURS_VALUES_SQL:
+                return Result(list(over_hours(params)))
             if sql == scope._ORG_ROWS_SQL:
                 first = params["first_hour"]
                 return Result(
@@ -772,6 +831,31 @@ def test_large_projects_are_read_over_a_sample_of_their_traces(org_ch):
     ]
 
 
+def sent(by_hour, *values, lasting=1, kinds=1, share=None):
+    """The traces of a project's ``by_hour`` rows, ten rows each, and the
+    ``values`` they carry; with a ``share``, that many of the traces already
+    given for those hours carry these too. A trace started in an hour runs
+    over ``lasting`` hours, and ``kinds`` kinds of its spans carry them."""
+    return [
+        {
+            "hours": {hour + timedelta(hours=i) for i in range(lasting)} & set(HOURS),
+            "n": n / 10 * (share or 1),
+            "given": share is not None,
+            "values": values,
+            "kinds": kinds,
+        }
+        for hour, n in by_hour.items()
+    ]
+
+
+def read_hours(org_ch, *projects):
+    """The counts of a read over some of the projects' hours, by value."""
+    rows = scope._read_org_system_values(list(projects), WINDOW)
+    assert all(row["about"] is True for row in rows)
+    assert {row["field"] for row in rows} <= scope.ORG_VALUE_FIELDS
+    return {row["v"]: row["n"] for row in rows}
+
+
 # Every row of the window was read whatever the project's size, so past about
 # three times the bench's no read ever fit its time, and the panel answered
 # 503 for good.
@@ -779,65 +863,227 @@ def test_a_larger_project_is_read_over_some_of_the_hours(org_ch):
     # The weekend is quiet: the counts are scaled by rows, not by hours.
     big = {hour: 100_000 if hour.weekday() >= 5 else 600_000 for hour in HOURS}
     org_ch["rows"] = {"big": big, "b": 600_000}
-    org_ch["values"] = {
-        "big": [value_row("big", "model", "gpt-5.1-mini", 1000)],
-        "b": [value_row("b", "model", "gpt-5.1-mini", 7)],
-    }
+    org_ch["traces"] = {"big": sent(big, ("model", "gpt-5.1-mini"))}
+    org_ch["values"] = {"b": [value_row("b", "model", "gpt-5.1-mini", 7)]}
     rows = scope._read_org_system_values(["big", "b"], WINDOW)
-    _, whole, sampled = org_ch["asked"]
+    _, whole, (estimate, _, _), (sql, params, _) = org_ch["asked"]
     assert whole[1]["project_ids"] == ("b",)
-    sql, params, _ = sampled
+    # What ClickHouse would read is asked of the very statement.
+    assert estimate == "EXPLAIN ESTIMATE" + sql
     assert sql == scope._ORG_HOURS_VALUES_SQL
-    condition = "      AND toStartOfHour(start_time) IN %(hours)s\n"
-    assert sql.replace(condition, "", 1) == scope._ORG_SAMPLED_VALUES_SQL
-    assert sql != scope._ORG_SAMPLED_VALUES_SQL
+    # The hours are asked for on the expression the primary key holds.
+    assert "      AND toStartOfHour(start_time) IN %(hours)s\n" in sql
     read = sum(big[hour] for hour in params["hours"])
     # Within the rows one read takes, and close to them.
     assert 0.9 * scope.ORG_SCAN_ROWS < read <= scope.ORG_SCAN_ROWS
     assert params["one_in"] == math.ceil(read / (scope.ORG_EXACT_ROWS / 2))
-    total = sum(big.values())
-    [about] = [row for row in rows if row.get("about")]
-    assert about["n"] == round(1000 * params["one_in"] * total / read)
     assert rows[0] == value_row("b", "model", "gpt-5.1-mini", 7)
+    [about] = [row for row in rows if row.get("about")]
+    assert about["n"] == pytest.approx(sum(big.values()) / 10, rel=0.01)
 
 
-def test_the_hours_a_larger_project_is_read_over(monkeypatch):
+# The hours were taken in turn until one did not fit: the busy one, as a rule.
+# None of the values sent only then was listed, and the others' counts were
+# scaled up to stand for it (27 times too high).
+@pytest.mark.parametrize("busy, other", [(21_000_000, 10_000), (15_000_000, 100_000)])
+def test_a_busy_hour_is_always_read_and_counted_apart(org_ch, busy, other):
+    for at in range(0, len(HOURS), 5):
+        by_hour = {**dict.fromkeys(HOURS, other), HOURS[at]: busy}
+        # Beside a project as large with no such hour.
+        for beside in ({}, {"b": dict.fromkeys(HOURS, 60_000)}):
+            hours = scope._org_hours({"a": by_hour, **beside}, scope.ORG_SCAN_ROWS)
+            assert HOURS[at] in hours.alone and hours.in_blocks == []
+            assert HOURS[at] not in hours.spread
+    quiet = {hour: n for hour, n in by_hour.items() if hour != HOURS[at]}
+    org_ch["rows"] = {"a": by_hour}
+    org_ch["traces"] = {
+        "a": sent({HOURS[at]: busy}, ("model", "import"))
+        + sent(quiet, ("model", "gpt-5.1-mini"))
+    }
+    counts = read_hours(org_ch, "a")
+    assert counts["import"] == pytest.approx(busy / 10, rel=0.01)
+    assert counts["gpt-5.1-mini"] == pytest.approx(sum(quiet.values()) / 10, rel=0.02)
+
+
+# Evenly spread hours left the newest one read two hours old as a rule, up to
+# seven: a model released since was missing from the panel.
+@pytest.mark.parametrize("an_hour", [600_000, 1_200_000, 6_000_000, 30_000_000])
+def test_the_newest_hours_are_always_read(org_ch, an_hour):
+    by_hour = dict.fromkeys(HOURS, an_hour)
+    org_ch["rows"] = {"a": by_hour}
+    org_ch["traces"] = {
+        "a": sent(by_hour, ("model", "gpt-5.1-mini"))
+        + sent({HOURS[-1]: an_hour}, ("model", "released"), share=1 / 5)
+    }
+    counts = read_hours(org_ch, "a")
+    assert set(HOURS[-2:]) <= set(org_ch["asked"][-1][1]["hours"])
+    # Counted for that hour alone, not for the ones left out.
+    assert counts["released"] == pytest.approx(an_hour / 50, rel=0.02)
+    assert counts["gpt-5.1-mini"] == pytest.approx(sum(by_hour.values()) / 10, rel=0.02)
+
+
+def test_the_hours_a_larger_project_is_read_over():
     even = dict.fromkeys(HOURS, 100_000)
     # Under the budget: every hour, and no condition on them.
-    assert scope._org_hours({"a": even}) is None
+    assert scope._org_hours({"a": even}, 20_000_000) is None
     # Two projects count together.
-    assert scope._org_hours({"a": even, "b": even}) is not None
-    for budget in (8_000_000, 4_000_000, 1_700_000, 800_000):
-        monkeypatch.setattr(scope, "ORG_SCAN_ROWS", budget)
-        picked = scope._org_hours({"a": even})
-        assert picked == sorted(picked) and set(picked) <= set(HOURS)
-        assert len(picked) == budget // 100_000
+    assert scope._org_hours({"a": even, "b": even}, 20_000_000) is not None
+    run = timedelta(hours=scope.ORG_RUN_HOURS)
+    for budget in (8_000_000, 4_000_000, 1_800_000):
+        hours = scope._org_hours({"a": even}, budget)
+        assert hours.alone == HOURS[-2:] and hours.in_blocks == []
+        picked = hours.spread
+        assert picked == sorted(picked) and set(picked) <= set(HOURS[:-2])
+        assert len(picked) == budget // 100_000 - 2
+        # In runs of adjacent hours, but for the window's ends and the last.
+        assert len(hours.starts) <= math.ceil(len(picked) / scope.ORG_RUN_HOURS) + 1
         # Spread over the window: no gap past three times the mean one.
-        edges = [HOURS[0], *picked, HOURS[-1]]
-        gaps = [(b - a).total_seconds() / 3600 for a, b in pairwise(edges)]
-        assert max(gaps) <= 3 * len(HOURS) / len(picked)
-        # And over the day: about as many in each six hours of it.
-        by_quarter = Counter(hour.hour // 6 for hour in picked)
-        assert max(by_quarter.values()) - min(by_quarter.values()) <= 3
-        assert len(by_quarter) == 4
+        edges = [HOURS[0], *hours.starts, HOURS[-1]]
+        gaps = [b - a for a, b in pairwise(edges)]
+        assert max(gaps) <= 3 * (HOURS[-1] - HOURS[0]) / len(hours.starts)
+        # And over the day.
+        assert len({start.hour // 8 for start in hours.starts}) == 3
         # An hour later, the hours both windows hold are nearly all kept.
         later = dict.fromkeys([*HOURS[1:], HOURS[-1] + timedelta(hours=1)], 100_000)
-        assert len(set(picked) - set(scope._org_hours({"a": later}))) <= 2
+        kept = scope._org_hours({"a": later}, budget).spread
+        assert len(set(picked) - set(kept)) * timedelta(hours=1) <= run
 
 
-def test_one_hour_fuller_than_the_budget_is_still_read(monkeypatch):
-    monkeypatch.setattr(scope, "ORG_SCAN_ROWS", 1_000_000)
-    assert len(scope._org_hours({"a": dict.fromkeys(HOURS, 5_000_000)})) == 1
-    # Projects that sent in an hour or two each: every one is read in one of
-    # its own, though the first hour taken fills the budget.
+# Each hour also cost a block of rows for every kind of span of every service:
+# 100M rows a week over 300 of those read 83M rows for hours that held 20M.
+def test_the_blocks_read_for_the_hours_are_counted_too(org_ch):
+    by_hour = dict.fromkeys(HOURS, 600_000)
+    org_ch["rows"] = {"a": by_hour}
+    org_ch["traces"] = {"a": sent(by_hour, ("model", "gpt-5.1-mini"))}
+    org_ch["blocks"] = 300 * scope.ORG_BLOCK_ROWS
+    counts = read_hours(org_ch, "a")
+    *_, (sql, params, _) = org_ch["asked"]
+    assert sql == scope._ORG_HOURS_VALUES_SQL
+    asked = scope._org_rows_to_read(params, ReadDeadline.start(1000))
+    most = scope.ORG_SCAN_SLACK * scope.ORG_SCAN_ROWS
+    assert most / 2 < asked <= most
+    assert counts["gpt-5.1-mini"] == pytest.approx(sum(by_hour.values()) / 10, rel=0.02)
+    # An estimate that can't be had is no reason to read nothing.
+    org_ch["blocks"] = None
+    assert scope._org_rows_to_read(params, ReadDeadline.start(1000)) == 0
+    assert read_hours(org_ch, "a").keys() == counts.keys()
+
+
+# An hour can't be narrowed by the primary key, and one of 60M rows ran out of
+# time every time.
+def test_an_hour_too_full_to_read_whole_is_read_over_some_of_its_blocks(org_ch):
+    full = {HOURS[100]: 60_000_000}
+    by_hour = {**dict.fromkeys(HOURS, 10_000), **full}
+    org_ch["rows"] = {"a": by_hour}
+    org_ch["traces"] = {
+        "a": [
+            # Carried by four kinds of a trace's spans, each in blocks of its
+            # own: seen more often than one block in ``one_block_in``.
+            *sent(by_hour, ("status", "OK"), kinds=4),
+            *sent(full, ("model", "import"), share=1),
+            *sent(by_hour, ("model", "gpt-5.1-mini"), share=1 / 2),
+        ]
+    }
+    counts = read_hours(org_ch, "a")
+    params = org_ch["asked"][-1][1]
+    assert params["in_blocks"] == (HOURS[100],) and params["one_block_in"] == 3
+    assert HOURS[100] in params["hours"] and HOURS[100] not in params["alone"]
+    assert counts["import"] == pytest.approx(6_000_000, rel=0.02)
+    assert counts["gpt-5.1-mini"] == pytest.approx(sum(by_hour.values()) / 20, rel=0.02)
+    # The root spans say how many traces there are.
+    assert counts["OK"] == pytest.approx(sum(by_hour.values()) / 10, rel=0.02)
+    # Several such hours: more of each one's blocks are left out.
+    hours = scope._org_hours({"a": dict.fromkeys(HOURS, 30_000_000)}, 20_000_000)
+    assert hours.in_blocks == HOURS and hours.spread == []
+    assert hours.one_block_in == math.ceil(len(HOURS) * 30 / 25)
+
+
+def test_every_project_is_read_in_an_hour_of_its_own():
+    # Projects that sent in an hour or two each: every one is read, though
+    # the first hour taken fills the budget.
     held = {
         "a": {HOURS[0]: 990_000},
         "b": {HOURS[2]: 900_000, HOURS[3]: 950_000},
         "c": {HOURS[9]: 980_000},
+        "d": dict.fromkeys(HOURS[20:], 40_000),
     }
-    picked = scope._org_hours(held)
-    assert HOURS[0] in picked and HOURS[9] in picked
-    assert {HOURS[2], HOURS[3]} & set(picked)
+    hours = scope._org_hours(held, 4_000_000, 1)
+    picked = {*hours.alone, *hours.in_blocks, *hours.spread}
+    for by_hour in held.values():
+        assert picked & by_hour.keys()
+
+
+# A trace is seen in any of the hours it runs over, so with one hour in five
+# read nearly every trace of an agent working for five hours was counted, then
+# multiplied by five: more traces than the project had.
+@pytest.mark.parametrize("an_hour", [600_000, 2_000_000])
+@pytest.mark.parametrize("lasting", [1, 2, 3, 5, 12, 48, 169])
+def test_traces_that_run_over_several_hours_are_counted_once(org_ch, lasting, an_hour):
+    by_hour = dict.fromkeys(HOURS, an_hour)
+    # As many start in each hour, those there when the window starts before it.
+    starts = {
+        HOURS[-1] - timedelta(hours=i): an_hour / lasting
+        for i in range(len(HOURS) + lasting - 1)
+    }
+    org_ch["rows"] = {"a": by_hour}
+    org_ch["traces"] = {
+        "a": sent(starts, ("status", "OK"), lasting=lasting)
+        + sent(starts, ("model", "claude"), lasting=lasting, share=1 / 4)
+        # Only the first of a trace's hours holds its root span.
+        + sent(starts, ("name", "run"), share=1)
+    }
+    total = sum(starts.values()) / 10
+    counts = read_hours(org_ch, "a")
+    assert counts["OK"] == pytest.approx(total, rel=0.15)
+    assert counts["claude"] == pytest.approx(total / 4, rel=0.15)
+    # The window holds the roots of the traces that start in it.
+    roots = len(HOURS) * an_hour / lasting / 10
+    assert counts["run"] == pytest.approx(roots, rel=0.15)
+
+
+# Nothing was learnt from a read that ran out of time: every one after it read
+# as much, and the panel answered 503 for good.
+def test_a_read_out_of_time_leaves_the_next_ones_fewer_rows(org_ch, monkeypatch):
+    by_hour = dict.fromkeys(HOURS, 600_000)
+    org_ch["rows"] = {"a": by_hour}
+    org_ch["traces"] = {"a": sent(by_hour, ("model", "gpt-5.1-mini"))}
+    real = scope._org_statement
+    slowest = {"rows": 0}
+    lives = {}
+    call = scope._cache_call
+
+    def statement(sql, params, deadline):
+        found = real(sql, params, deadline)
+        if sql == scope._ORG_HOURS_VALUES_SQL:
+            read = sum(by_hour[hour] for hour in params["hours"])
+            if read > slowest["rows"]:
+                raise scope.ScopeUnavailable(scope.ORG_TOO_SLOW)
+        return found
+
+    def cached(method, *args):
+        if method == "set":
+            lives[args[0]] = args[2]
+        return call(method, *args)
+
+    monkeypatch.setattr(scope, "_org_statement", statement)
+    monkeypatch.setattr(scope, "_cache_call", cached)
+    # A server that reads a quarter of the rows in time.
+    slowest["rows"] = scope.ORG_SCAN_ROWS / 4
+    for _ in range(2):
+        with pytest.raises(scope.ScopeUnavailable):
+            scope._read_org_system_values(["a"], WINDOW)
+    for _ in range(2):
+        [row] = scope._read_org_system_values(["a"], WINDOW)
+        assert row["n"] == pytest.approx(sum(by_hour.values()) / 10, rel=0.02)
+    assert lives[scope._org_slow_key(["a"])] == scope.ORG_FEWER_ROWS_S
+    # Other projects' reads are not held to it, and it has an end.
+    assert cache.get(scope._org_slow_key(["a"])) == 4
+    assert cache.get(scope._org_slow_key(["b"])) is None
+    slowest["rows"] = 0
+    for _ in range(5):
+        with pytest.raises(scope.ScopeUnavailable):
+            scope._read_org_system_values(["a"], WINDOW)
+    assert cache.get(scope._org_slow_key(["a"])) == scope.ORG_LEAST_ROWS
 
 
 def test_values_counted_in_a_sample_say_their_counts_are_about(org_rows):
@@ -1119,28 +1365,32 @@ def test_a_failed_read_answers_the_last_fields_of_nearly_the_same_window(org_rea
             scope.org_filter_fields_read("org", projects, window)
 
 
-# They were kept two days, though no window asked for after one could be
-# answered with them.
-def test_the_last_fields_are_kept_as_long_as_they_can_be_answered(org_reads, kept_for):
-    hour = timedelta(hours=1)
-    now = datetime(2026, 12, 8, 9, 30, tzinfo=UTC)
-    # The page's week, to its next whole hour: until a week ending a day
-    # after it is asked for. A sweep's, an hour further on, an hour longer.
-    for ahead in (hour / 2, 3 * hour / 2):
-        week = (now + ahead - timedelta(days=7), now + ahead)
-        life = timedelta(seconds=scope._org_last_life(week, now))
-        assert life == timedelta(hours=24) + ahead
-    # A day's: a quarter of it. A range that ended long ago: from the read.
-    day = (now - timedelta(days=1), now)
-    assert scope._org_last_life(day, now) == 6 * 3600
-    ended = (now - timedelta(days=60), now - timedelta(days=53))
-    assert scope._org_last_life(ended, now) == 24 * 3600
-    # That is how long the read keeps them.
-    end = datetime.now(UTC) + hour
-    week = (end - timedelta(days=7), end)
-    scope.org_filter_fields_read("org", ["a"], week)
-    key = scope.org_filter_fields_last_key("org", ["a"], week)
-    assert 24.9 * 3600 < kept_for[key] <= 25 * 3600
+# They were kept for a day past the window's end, and a caller may ask for a
+# window that ends weeks, or years, from now.
+@pytest.mark.parametrize(
+    "days, ahead, hours",
+    [
+        # The page's week, to its next whole hour, and the sweep's.
+        (7, timedelta(minutes=30), 24),
+        (7, timedelta(minutes=90), 24),
+        # A day's: a quarter of it.
+        (1, timedelta(0), 6),
+        # A range that ended long ago; ones that end long from now.
+        (7, timedelta(days=-53), 24),
+        (30, timedelta(days=29), 24),
+        (30, timedelta(days=3650), 24),
+    ],
+)
+def test_the_last_fields_are_kept_a_day_from_when_they_were_read(
+    org_reads, kept_for, days, ahead, hours
+):
+    end = datetime.now(UTC) + ahead
+    window = (end - timedelta(days=days), end)
+    scope.org_filter_fields_read("org", ["a"], window)
+    key = scope.org_filter_fields_last_key("org", ["a"], window)
+    assert kept_for[key] == hours * 3600
+    # No key of the read's outlives that, whatever the window.
+    assert max(kept_for.values()) == hours * 3600
 
 
 def test_a_short_window_takes_only_a_near_ones_last_fields(org_reads):
