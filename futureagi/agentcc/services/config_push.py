@@ -2610,7 +2610,7 @@ CONFIG_LEFT_OUT_OF_SYNC = (
 )
 
 
-def org_config_delivery(org_id: object) -> dict:
+def org_config_delivery(org_id: uuid.UUID | str) -> dict:
     """Whether the gateway skipped the org's active config, and why.
 
     The gateway pulls every org's config through the bulk sync, which leaves
