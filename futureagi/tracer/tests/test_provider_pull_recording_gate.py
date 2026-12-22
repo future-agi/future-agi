@@ -46,7 +46,9 @@ def _run_provider_pull(
     keeps_recordings: bool | Exception,
 ):
     project = SimpleNamespace(id="proj-1", organization_id="org-1")
-    provider = SimpleNamespace(provider="vapi", organization_id="org-1")
+    provider = SimpleNamespace(
+        provider="vapi", organization_id="org-1", project=project
+    )
     captured: list[dict] = []
 
     def _fake_normalize(_log, **_kwargs):
@@ -68,12 +70,14 @@ def _run_provider_pull(
 
     kept_patch = (
         patch(
-            "simulate.utils.recording_visibility.call_recordings_kept",
+            "simulate.utils.recording_visibility.linked_call_recordings_kept",
+            autospec=True,
             side_effect=keeps_recordings,
         )
         if isinstance(keeps_recordings, Exception)
         else patch(
-            "simulate.utils.recording_visibility.call_recordings_kept",
+            "simulate.utils.recording_visibility.linked_call_recordings_kept",
+            autospec=True,
             return_value=keeps_recordings,
         )
     )
@@ -111,7 +115,7 @@ def _run_provider_pull(
         ),
     ):
         outcome = process_and_store_logs(
-            project, provider, [{"id": "call-log-1"}], api_key="k"
+            [{"id": "call-log-1"}], provider, api_key="k"
         )
 
     assert outcome.stored == 1

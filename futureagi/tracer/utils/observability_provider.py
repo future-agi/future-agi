@@ -2240,7 +2240,9 @@ def _lookup_simulated_call_executions(project, logs: list) -> dict[str, str]:
 
 
 def _pulled_simulation_keeps_recordings(
-    matched_call_exec_id: Any, organization_id: str | None
+    matched_call_exec_id: Any,
+    organization_id: str | None,
+    memo: dict[Any, Any] | None = None,
 ) -> bool:
     """Return True only when the pulled simulation call belongs to a run that
     explicitly keeps call recordings (fail-closed otherwise)."""
@@ -2248,14 +2250,14 @@ def _pulled_simulation_keeps_recordings(
         return False
     from simulate.utils.recording_visibility import (
         RecordingLookupUnavailable,
-        call_recordings_kept,
+        linked_call_recordings_kept,
     )
 
     try:
-        return bool(call_recordings_kept(matched_call_exec_id, organization_id))
+        return bool(
+            linked_call_recordings_kept(matched_call_exec_id, organization_id, memo)
+        )
     except RecordingLookupUnavailable:
-        return False
-    except Exception:  # noqa: BLE001 - fail closed on unexpected lookup failure
         return False
 
 
@@ -2363,6 +2365,7 @@ def process_and_store_logs(
     malformed = 0
     export_failed = 0
     sim_call_executions = _lookup_simulated_call_executions(project, list(logs))
+    recording_memo: dict[Any, Any] = {}
 
     for log in logs:
         provider_log_id = None
@@ -2417,7 +2420,7 @@ def process_and_store_logs(
 
         if is_simulated:
             if not _pulled_simulation_keeps_recordings(
-                matched_call_exec_id, mirror_organization_id
+                matched_call_exec_id, mirror_organization_id, recording_memo
             ):
                 _withhold_pulled_simulation_recordings(normalized_data)
             span_attrs = normalized_data.get("span_attributes")
