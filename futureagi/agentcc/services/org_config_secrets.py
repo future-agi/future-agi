@@ -2235,6 +2235,9 @@ def encrypt_stored_org_config_secrets(
       created and nothing is pushed. The payload builder of the push and the
       bulk sync (``config_push._build_payload``) decrypts these leaves, so
       the gateway gets the same values.
+    - What it writes opens only with the integration encryption keys, and the
+      clear value is gone. ``integrations_reencrypt`` moves these leaves to
+      the newest key, so an old key may go only after it reports 0 left.
     - A release without that decryption sends the ciphertext to the gateway
       as it is. No upgrade step calls this: an operator runs it once no pod
       runs such a release and none will be rolled back to.

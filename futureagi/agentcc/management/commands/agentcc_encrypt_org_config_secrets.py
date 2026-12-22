@@ -20,6 +20,13 @@ alert channels that use them stop working. Run --apply only once every pod
 runs a release that has this command, and you will not go back to an earlier
 one.
 
+--apply replaces the clear values, so from then on they can be read only with
+the integration encryption keys. To rotate those keys, keep the old one
+configured until ``integrations_reencrypt`` from this release or a later one
+reports 0 remaining and 0 undecryptable (it checks the ``agentcc_org_config``
+columns; an earlier release's does not, and says nothing about them). A secret
+still under a removed key is lost and must be entered again.
+
 A save from the gateway console still stores a new secret in clear; run it
 again to encrypt those.
 """
@@ -46,7 +53,12 @@ class Command(BaseCommand):
         parser.add_argument(
             "--apply",
             action="store_true",
-            help="Encrypt the secrets found.",
+            help=(
+                "Encrypt the secrets found. They can then be read only with the "
+                "integration encryption keys: before removing an old key, run "
+                "integrations_reencrypt until it reports 0 remaining and 0 "
+                "undecryptable."
+            ),
         )
         parser.add_argument(
             "--batch-size",

@@ -358,6 +358,13 @@ earlier release sends the encrypted values to the gateway as they are, which
 breaks those integrations until you move forward again or enter each secret
 again.
 
+Encrypted org-config secrets, including those a config save encrypts, can be
+read only with the integration encryption keys. When you rotate those keys, keep
+the old key configured until `python manage.py integrations_reencrypt` reports
+0 remaining and 0 undecryptable and lists the `agentcc_org_config` columns among
+the columns it checked. Releases without `agentcc_encrypt_org_config_secrets`
+do not list or move them: with such a release, do not remove the old key.
+
 When upgrading from `v1.67.0` or earlier (`v1.68.0`+ reads `enc:v1:`), use
 `--wait`: `--wait` (and Argo CD / Flux health gating before `PostSync`) starts
 the Job after the updated pods are ready; old pods may still be finishing
