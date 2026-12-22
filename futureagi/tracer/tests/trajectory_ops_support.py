@@ -47,6 +47,8 @@ class FakeRedis:
         self.hashes: dict[str, dict[str, str]] = {}
         self.calls: list[str] = []
         self.closed = False
+        # The server clock TIME returns; None follows this process's clock.
+        self.clock: float | None = None
 
     def _all_keys(self) -> list[str]:
         return [*self.strings, *self.hashes]
@@ -100,6 +102,11 @@ class FakeRedis:
 
     def scan_iter(self, match="*", count=None):
         return iter([k for k in self._all_keys() if fnmatch.fnmatchcase(k, match)])
+
+    def time(self):
+        """Redis TIME: (seconds, microseconds). Not recorded in ``calls``."""
+        now = time.time() if self.clock is None else self.clock
+        return int(now), int((now % 1) * 1_000_000)
 
     def close(self):
         self.closed = True
