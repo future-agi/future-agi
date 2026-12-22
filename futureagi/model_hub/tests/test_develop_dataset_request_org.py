@@ -56,17 +56,26 @@ def test_develop_dataset_force_auth_user_only_binds_when_unset_and_authenticated
     unauth_request = SimpleNamespace(_force_auth_user=unauth_user, user=unauth_user)
     assert develop_dataset._request_organization(unauth_request) is None
 
-    forced_request = SimpleNamespace(_force_auth_user=force_user, user=force_user)
+    existing_workspace = SimpleNamespace(id="ws-1")
+    forced_request = SimpleNamespace(
+        _force_auth_user=force_user,
+        user=force_user,
+        workspace=existing_workspace,
+    )
 
-    def _bind(req, _user):
-        req.organization = org
-
-    with patch(
-        "accounts.authentication.APIKeyAuthentication._set_workspace_context",
-        side_effect=_bind,
-    ) as mock_set:
+    with (
+        patch(
+            "accounts.authentication.APIKeyAuthentication._resolve_organization",
+            return_value=org,
+        ) as mock_resolve,
+        patch(
+            "accounts.authentication.APIKeyAuthentication._set_workspace_context",
+        ) as mock_set,
+    ):
         assert develop_dataset._request_organization(forced_request) is org
-        mock_set.assert_called_once_with(forced_request, force_user)
+        mock_resolve.assert_called_once_with(forced_request, force_user)
+        mock_set.assert_not_called()
+        assert forced_request.workspace is existing_workspace
 
 
 def test_develop_dataset_has_no_active_user_organization_fallbacks():
