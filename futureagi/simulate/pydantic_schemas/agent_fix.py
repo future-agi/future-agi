@@ -576,6 +576,7 @@ class CandidateUpdate(BaseModel):
     candidate_id: UUID
     outcome: CandidateOutcome
     verdict: CandidateVerdict | None = None
+    pr_title: str | None = Field(default=None, max_length=200)
 
 
 class FixPlan(BaseModel):
@@ -616,6 +617,7 @@ class EngineReport(BaseModel):
     candidates: list[CandidateUpdate] = Field(default_factory=list)
     ending: Ending | None = None
     summary: str = ""
+    pr_title: str | None = Field(default=None, max_length=200)
     # With the failed ending: what failed and who can fix it.
     failure: CheckFailure | None = None
     winner_candidate_id: UUID | None = None

@@ -11,6 +11,7 @@ import pytest
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 from django.utils import timezone
 
 from model_hub.models.ai_model import AIModel
@@ -64,6 +65,12 @@ def _run(organization, workspace, **options) -> str:
         stdout=out,
         **options,
     )
+    # The seed's rows are uncommitted, so autovacuum never counts them. Without
+    # statistics the planner expects one row, and the readers' joins of facts
+    # to assignments take minutes as nested loops.
+    with connection.cursor() as cur:
+        cur.execute("ANALYZE tracer_topic_session_fact")
+        cur.execute("ANALYZE tracer_topic_assignment")
     return out.getvalue()
 
 

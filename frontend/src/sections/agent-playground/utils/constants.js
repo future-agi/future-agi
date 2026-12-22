@@ -70,10 +70,21 @@ export const CONDITIONAL_OPERATORS = [
   { value: "not_contains", label: "Does not contain" },
   { value: "is_empty", label: "Is empty" },
   { value: "is_not_empty", label: "Is not empty" },
+  { value: "is_null", label: "Is null" },
+  { value: "is_not_null", label: "Is not null" },
+  { value: "is_blank", label: "Is blank" },
+  { value: "is_not_blank", label: "Is not blank" },
   { value: "matches", label: "Matches regex" },
 ];
 
-export const CONDITIONAL_UNARY_OPERATORS = ["is_empty", "is_not_empty"];
+export const CONDITIONAL_UNARY_OPERATORS = [
+  "is_empty",
+  "is_not_empty",
+  "is_null",
+  "is_not_null",
+  "is_blank",
+  "is_not_blank",
+];
 
 export const CONDITIONAL_LOGICAL_OPERATORS = [
   { value: "and", label: "AND" },
