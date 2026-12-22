@@ -3409,11 +3409,28 @@ func (c *Config) validateShippedShellRefusals() error {
 		return fmt.Errorf("routing.scheduled.enabled must be false: scheduled jobs are not org-scoped, not billed and not attributed in this build")
 	}
 	for i, rule := range c.Guardrails.Rules {
+		if math.IsNaN(rule.Threshold) || math.IsInf(rule.Threshold, 0) || rule.Threshold < 0 || rule.Threshold > 1 {
+			return fmt.Errorf("guardrails.rules[%d] %q: threshold must be finite and in [0, 1]", i, rule.Name)
+		}
 		if err := validateFutureAGIAuth(rule.Config); err != nil {
 			return fmt.Errorf("guardrails.rules[%d] %q: %w", i, rule.Name, err)
 		}
 		if field := missingFutureAGIField(rule.Config); field != "" {
 			return fmt.Errorf("guardrails.rules[%d] %q (provider futureagi) is missing %s; a ${VAR} that is not set counts as missing", i, rule.Name, field)
+		}
+	}
+	for i, k := range c.Auth.Keys {
+		if k.Guardrails == nil {
+			continue
+		}
+		for j, ov := range k.Guardrails.Overrides {
+			if ov.Threshold == nil {
+				continue
+			}
+			t := *ov.Threshold
+			if math.IsNaN(t) || math.IsInf(t, 0) || t < 0 || t > 1 {
+				return fmt.Errorf("auth.keys[%d].guardrails.overrides[%d] %q: threshold must be finite and in [0, 1]", i, j, ov.Name)
+			}
 		}
 	}
 	return nil
