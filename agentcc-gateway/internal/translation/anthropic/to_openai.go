@@ -2,6 +2,7 @@
 package anthropic
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -153,6 +154,9 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	}
 
 	out.Messages = msgs
+	if asksForCitations(req.Messages) {
+		drops = append(drops, "citations_unsupported")
+	}
 
 	// Clean up Extra map if nothing was added.
 	if len(out.Extra) == 0 {
@@ -451,17 +455,60 @@ type oaiFilePart struct {
 	File oaiFileObj `json:"file"`
 }
 
+// textDocument is the text of a text document, after its title and context when
+// it has them.
+func textDocument(b ContentBlock) string {
+	var head string
+	if b.Title != "" {
+		head = "Title: " + b.Title + "\n"
+	}
+	if b.Context != "" {
+		head += "Context: " + b.Context + "\n"
+	}
+	if head != "" {
+		head += "\n"
+	}
+	return head + b.Source.Data
+}
+
+// asksForCitations reports whether a document in msgs turns citations on, which
+// the OpenAI format has no field for.
+func asksForCitations(msgs []AnthropicMsg) bool {
+	for _, m := range msgs {
+		if !bytes.Contains(m.Content, []byte(`"citations"`)) {
+			continue
+		}
+		var blocks []struct {
+			Type      string          `json:"type"`
+			Citations json.RawMessage `json:"citations"`
+		}
+		if json.Unmarshal(m.Content, &blocks) != nil {
+			continue
+		}
+		for _, b := range blocks {
+			var c struct {
+				Enabled bool `json:"enabled"`
+			}
+			if b.Type == "document" && json.Unmarshal(b.Citations, &c) == nil && c.Enabled {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // convertContentParts converts a slice of non-tool_result ContentBlocks into
 // an OpenAI content field. Returns a JSON string if there's only plain text;
 // returns a JSON array of content parts when any multimodal part is present.
-// Inline base64 document blocks map onto OpenAI file parts; URL-sourced
-// documents and other unconvertible blocks are left out, as before.
+// Inline base64 document blocks map onto OpenAI file parts, and text documents
+// onto text parts of their own. Documents with another source are left out: the
+// Messages handler refuses them before translation.
 func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 
 	// Check if we have any multimodal blocks that this translator converts.
 	hasMultimodal := false
 	for _, b := range blocks {
-		if b.Type == "image" || (b.Type == "document" && b.Source != nil && b.Source.Type == "base64") {
+		if b.Type == "image" || (b.Type == "document" && b.Source != nil && (b.Source.Type == "base64" || b.Source.Type == "text")) {
 			hasMultimodal = true
 			break
 		}
@@ -500,9 +547,17 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 			})
 		case "document":
 			// Inline base64 documents become OpenAI file parts, with the bytes
-			// in file_data as a data: URI. URL-sourced documents are left out,
-			// like the other block types this translator does not convert.
-			if b.Source == nil || b.Source.Type != "base64" {
+			// in file_data as a data: URI.
+			if b.Source == nil {
+				continue
+			}
+			if b.Source.Type == "text" {
+				if b.Source.Data != "" {
+					parts = append(parts, oaiTextPart{Type: "text", Text: textDocument(b)})
+				}
+				continue
+			}
+			if b.Source.Type != "base64" {
 				continue
 			}
 			filePart, err := documentSourceToFilePart(b.Source)

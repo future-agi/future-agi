@@ -307,11 +307,76 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         gw_cm = _by_kind_and_suffix(docs, "ConfigMap", "-agentcc-gateway")
         gw_cfg = yaml.safe_load(gw_cm["data"]["config.yaml"])
         self.assertEqual(gw_cfg["server"]["max_in_flight"], 1024)
+        self.assertEqual(gw_cfg["provider_defaults"]["queue_timeout"], "5s")
         self.assertEqual(gw_cfg["providers"]["openai"]["max_concurrent"], 1024)
         self.assertIs(gw_cfg["rate_limiting"]["enabled"], True)
+        self.assertEqual(gw_cfg["rate_limiting"]["global_rpm"], 600)
+        self.assertEqual(gw_cfg["rate_limiting"]["fair_share_rpm"], 10000)
+        self.assertNotIn("default_rpm", gw_cfg["rate_limiting"])
 
         # NetworkPolicies are enabled in the large profile.
         self.assertTrue(any(doc.get("kind") == "NetworkPolicy" for doc in docs))
+
+    def test_medium_and_default_gateway_rate_limit_and_queue_timeout_defaults(
+        self,
+    ) -> None:
+        default_docs = _render("-f", str(CHART / "examples" / "external.yaml"))
+        default_gw_cm = _by_kind_and_suffix(
+            default_docs, "ConfigMap", "-agentcc-gateway"
+        )
+        default_gw_cfg = yaml.safe_load(default_gw_cm["data"]["config.yaml"])
+        self.assertEqual(default_gw_cfg["provider_defaults"]["queue_timeout"], "5s")
+        self.assertIs(default_gw_cfg["rate_limiting"]["enabled"], True)
+        self.assertEqual(default_gw_cfg["rate_limiting"]["global_rpm"], 0)
+        self.assertEqual(default_gw_cfg["rate_limiting"]["fair_share_rpm"], 0)
+
+        medium_docs = _render(
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "-f",
+            str(CHART / "examples" / "sizes" / "medium.yaml"),
+        )
+        medium_gw_cm = _by_kind_and_suffix(medium_docs, "ConfigMap", "-agentcc-gateway")
+        medium_gw_cfg = yaml.safe_load(medium_gw_cm["data"]["config.yaml"])
+        self.assertEqual(medium_gw_cfg["server"]["max_in_flight"], 1024)
+        self.assertEqual(medium_gw_cfg["provider_defaults"]["queue_timeout"], "5s")
+        self.assertIs(medium_gw_cfg["rate_limiting"]["enabled"], True)
+        self.assertEqual(medium_gw_cfg["rate_limiting"]["global_rpm"], 300)
+        self.assertEqual(medium_gw_cfg["rate_limiting"]["fair_share_rpm"], 5000)
+        self.assertNotIn("default_rpm", medium_gw_cfg["rate_limiting"])
+
+        medium_gw_deploy = _by_kind_and_suffix(
+            medium_docs, "Deployment", "-agentcc-gateway"
+        )
+        medium_gw_container = medium_gw_deploy["spec"]["template"]["spec"][
+            "containers"
+        ][0]
+        self.assertEqual(str(medium_gw_container["resources"]["limits"]["cpu"]), "2")
+
+    def test_public_networkpolicy_excludes_code_executor_when_ingress_from_set(
+        self,
+    ) -> None:
+        docs = _render(
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "--set",
+            "codeExecutor.enabled=true",
+            "--set",
+            "networkPolicy.enabled=true",
+            "--set",
+            "networkPolicy.ingressFrom[0].namespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=ingress-nginx",
+        )
+        public_np = _by_kind_and_suffix(docs, "NetworkPolicy", "-public")
+        pod_peer = public_np["spec"]["ingress"][0]["from"][0]["podSelector"]
+        exprs = pod_peer.get("matchExpressions", [])
+        self.assertTrue(
+            any(
+                e["key"] == "app.kubernetes.io/component"
+                and e["operator"] == "NotIn"
+                and "code-executor" in e["values"]
+                for e in exprs
+            )
+        )
 
     def test_notes_warn_builtin_code_evals_disabled_by_default(self) -> None:
         notes_template = (CHART / "templates" / "NOTES.txt").read_text(encoding="utf-8")
