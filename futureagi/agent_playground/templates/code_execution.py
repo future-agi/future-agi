@@ -40,10 +40,10 @@ def code_node_enabled(organization: Any) -> bool:
     if org_id is None:
         return False
     allowed = {
-        str(item).strip()
+        str(item).strip().lower()
         for item in getattr(settings, "AGENT_PLAYGROUND_CODE_NODE_ORG_IDS", ())
     }
-    return ALL_ORGANIZATIONS in allowed or org_id in allowed
+    return ALL_ORGANIZATIONS in allowed or org_id.lower() in allowed
 
 
 # Ports and config_schema freeze on first seed: keep product limits

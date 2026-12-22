@@ -107,6 +107,8 @@ class TestCodeExecutionTemplate:
         assert code_node_enabled("org-a") is True
         assert code_node_enabled(types.SimpleNamespace(pk="org-a")) is True
         assert code_node_enabled("org-b") is False
+        settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({" ORG-A "})
+        assert code_node_enabled("org-a") is True
         assert code_node_enabled(None) is False
         assert code_node_enabled("") is False
         settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({"*"})
