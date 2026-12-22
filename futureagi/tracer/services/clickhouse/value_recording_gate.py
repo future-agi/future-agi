@@ -15,8 +15,13 @@ suggestions (``tracer.services.clickhouse.v2.property_catalog.value_reader``):
 - A value whose source traces are all withheld is dropped while keeping the
   check complete.
 - A value with no source trace found, or whose lookup / evidence read fails or
-  exceeds its deadline, is dropped and marks the verdict incomplete so callers
-  fail closed (503 or non-publishable snapshot).
+  exceeds its deadline (including a read-only ClickHouse lane where evidence
+  reads are refused), is reported as ``omitted`` and is never served.
+
+Callers drop ``omitted`` values exactly like withheld ones and keep the read
+complete: an unverified URL value is left out of the picker, detail snapshot,
+or breakdown, while every other value is still served, instead of failing the
+whole read with a 503, a 400, or an unpublishable snapshot.
 """
 
 from __future__ import annotations
@@ -310,7 +315,7 @@ def decide_url_values(
     - ``withheld`` values were found on source traces and every read source
       trace is withheld;
     - ``omitted`` values had no source trace found or could not be verified
-      (failing closed with ``complete == False``).
+      (``complete == False``); callers drop them like withheld values.
     """
     from tracer.services import simulation_recordings as recordings
 
