@@ -364,7 +364,7 @@ class ComposePosture(unittest.TestCase):
             with self.subTest(file=name):
                 services = self.load(name)["services"]
                 self.assertIn(
-                    "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:8080",
+                    "${FI_UI_BIND-127.0.0.1}:${FRONTEND_PORT:-3000}:8080",
                     services["frontend"]["ports"],
                 )
 
