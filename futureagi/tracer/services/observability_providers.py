@@ -111,10 +111,10 @@ def _vapi_call_missing_attributes(log: Any) -> bool:
         return False
     if str(log.get("status") or "").strip().lower() != "ended":
         return False
-    artifact = log.get("artifact") if isinstance(log.get("artifact"), dict) else {}
-    recording = (
-        artifact.get("recording") if isinstance(artifact.get("recording"), dict) else {}
-    )
+    raw_artifact = log.get("artifact")
+    artifact: dict[str, Any] = raw_artifact if isinstance(raw_artifact, dict) else {}
+    raw_recording = artifact.get("recording")
+    recording: dict[str, Any] = raw_recording if isinstance(raw_recording, dict) else {}
     has_messages = bool(
         log.get("messages") or artifact.get("messages") or artifact.get("transcript")
     )
