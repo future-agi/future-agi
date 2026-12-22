@@ -14,6 +14,7 @@ from model_hub.services.jury_versions import (
     require_jury_scope,
     select_composite_version,
 )
+from model_hub.utils.workspace_scope import request_organization, request_workspace
 
 
 def jury_input_keys(definition):
@@ -29,25 +30,27 @@ def jury_input_keys(definition):
 
 
 def prepare_jury_binding(request, dataset, payload, metric=None):
-    org = getattr(request, "organization", None) or request.user.organization
-    workspace = getattr(request, "workspace", None)
+    org = request_organization(request)
+    workspace = request_workspace(request)
     try:
         template_id = UUID(
             str(metric.template_id if metric else payload.get("template_id"))
         )
     except (ValueError, TypeError):
         return
-    template = (
-        metric.template
-        if metric
-        else EvalTemplate.no_workspace_objects.filter(
-            Q(owner=OwnerChoices.SYSTEM.value)
-            | Q(organization=org, workspace=workspace)
-            | Q(organization=org, workspace__isnull=True),
+    if metric:
+        template = metric.template
+    else:
+        scope_q = Q(owner=OwnerChoices.SYSTEM.value)
+        if org is not None:
+            scope_q |= Q(organization=org, workspace=workspace) | Q(
+                organization=org, workspace__isnull=True
+            )
+        template = EvalTemplate.no_workspace_objects.filter(
+            scope_q,
             id=template_id,
             deleted=False,
         ).first()
-    )
     if template is None or template.template_type != "composite":
         return
     config = deepcopy(payload.get("config", (metric.config if metric else {}) or {}))

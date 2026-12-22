@@ -27,12 +27,14 @@ from model_hub.serializers.contracts import MODEL_HUB_ERROR_RESPONSES
 from model_hub.services.composite_jury import validate_definition
 from model_hub.services.jury_dataset_reports import aggregate_run
 from model_hub.services.jury_versions import jury_definition, selected_jury_version
+from model_hub.utils.workspace_scope import request_organization, request_workspace
 from tfc.utils.api_contracts import validated_request
 
 
 def jury_scope(request):
-    org = getattr(request, "organization", None) or request.user.organization
-    workspace = getattr(request, "workspace", None)
+    """The caller's organization and workspace; 404 unless both are bound."""
+    org = request_organization(request)
+    workspace = request_workspace(request)
     if org is None or workspace is None or workspace.organization_id != org.id:
         raise NotFound("Workspace not found.")
     return org, workspace
