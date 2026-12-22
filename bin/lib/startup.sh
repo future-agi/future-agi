@@ -18,8 +18,9 @@
 
 STARTUP_BOOTSTRAP_SERVICE=postgres-schema-bootstrap
 
-# The clock and the pause between polls; the tests replace both.
-startup_now() { date +%s; }
+# The clock (seconds since this shell started) and the pause between polls; the
+# tests replace both.
+startup_now() { printf '%s' "$SECONDS"; }
 startup_sleep() { sleep "$1"; }
 
 # id|status|exit_code|started_at of SERVICE's container, or
