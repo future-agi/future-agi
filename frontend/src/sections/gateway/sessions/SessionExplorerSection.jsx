@@ -3,8 +3,8 @@ import PropTypes from "prop-types";
 import { useLocation, useSearchParams } from "react-router-dom";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
+import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
@@ -22,10 +22,11 @@ import {
   GatewayStatusChip,
 } from "../components/frame";
 import EventTime from "../components/EventTime";
-import CopyReference from "../logs/CopyReference";
 import { EVENT_TIME_CELL_STYLE } from "../utils/eventTime";
 import SegmentedFilter from "../components/SegmentedFilter";
-import FaIcon from "../providers/ui/FaIcon";
+import Iconify from "src/components/iconify";
+import { TablePaginationCustom } from "src/components/table";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import { formatMs } from "../logs/logStatus";
 import { EMPTY, costTotal } from "../utils/formatters";
 import { cleanCost } from "../utils/costNoise";
@@ -153,8 +154,9 @@ function closeItem(session) {
 
 function SessionActions({ session, onClose, busy, canWrite, disabledReason }) {
   const [anchor, setAnchor] = useState(null);
-  const item = closeItem(session);
-  if (!item) return null;
+  // A session that cannot be closed keeps the menu, with the item disabled.
+  const item = closeItem(session) || CLOSE_ITEM.active;
+  const closable = Boolean(closeItem(session));
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       <IconButton
@@ -166,7 +168,7 @@ function SessionActions({ session, onClose, busy, canWrite, disabledReason }) {
           setAnchor(event.currentTarget);
         }}
       >
-        <FaIcon name="more" />
+        <Iconify icon="solar:menu-dots-bold" width={16} />
       </IconButton>
       <Menu
         anchorEl={cardMenuAnchor(anchor)}
@@ -181,7 +183,7 @@ function SessionActions({ session, onClose, busy, canWrite, disabledReason }) {
       >
         <WhyDisabled reason={canWrite ? null : disabledReason} display="block">
           <MenuItem
-            disabled={busy || !canWrite}
+            disabled={busy || !canWrite || !closable}
             onClick={(event) => {
               event.stopPropagation();
               if (!canWrite) return;
@@ -190,6 +192,9 @@ function SessionActions({ session, onClose, busy, canWrite, disabledReason }) {
             }}
             sx={{ maxWidth: 320, whiteSpace: "normal" }}
           >
+            <ListItemIcon>
+              <Iconify icon="solar:close-circle-linear" width={16} />
+            </ListItemIcon>
             <ListItemText
               primary={item.primary}
               secondary={item.secondary}
@@ -243,7 +248,7 @@ export default function SessionExplorerSection() {
     }
   };
 
-  const { data, isLoading, error, refetch, isFetching } = useSessions({
+  const { data, isLoading, error, refetch } = useSessions({
     status,
     search: search.trim(),
     page,
@@ -272,7 +277,11 @@ export default function SessionExplorerSection() {
           }),
         onError: (err) => {
           const fallback = closeFailedMessage(session);
-          setCloseError(getInlineActionErrorMessage(err, fallback, { allowPermissionDenied: true }));
+          setCloseError(
+            getInlineActionErrorMessage(err, fallback, {
+              allowPermissionDenied: true,
+            }),
+          );
           enqueueSnackbar(getErrorMessage(err, fallback) || fallback, {
             variant: "error",
           });
@@ -291,25 +300,20 @@ export default function SessionExplorerSection() {
     () => [
       {
         // The session's own name; an auto-created one has only its id and
-        // reads "Unnamed session". The id itself is behind Copy session
-        // reference (1122 ruling, A6).
+        // reads "Unnamed session". The id is copied from the drawer.
         colId: "session",
         headerName: "Session",
         minWidth: 200,
         flex: 1.6,
         valueGetter: ({ data: s }) => ownName(s),
-        cellRenderer: ({ data: s, value }) => (
+        cellRenderer: ({ value }) => (
           <Stack
             direction="row"
-            spacing={0.5}
             alignItems="center"
             sx={{ height: 1, minWidth: 0 }}
           >
             <Box sx={{ minWidth: 0, flex: "0 1 auto" }}>
               <Clipped value={value || UNNAMED_SESSION} secondary={!value} />
-            </Box>
-            <Box sx={{ flexShrink: 0 }}>
-              <CopyReference value={s.session_id} noun="session" compact />
             </Box>
           </Stack>
         ),
@@ -498,6 +502,7 @@ export default function SessionExplorerSection() {
       )}
       {error ? (
         <GatewayEmptyState
+          variant="error"
           icon="alertCircle"
           title="Sessions could not be loaded"
           description={error.message || "The gateway API did not answer."}
@@ -533,7 +538,7 @@ export default function SessionExplorerSection() {
             updateQuery({ session: event.data.id }, false);
           }}
           rowStyle={{ cursor: "pointer" }}
-          rowHeight={36}
+          rowHeight={ROW_HEIGHT.default}
           emptyState={
             filtered
               ? {
@@ -555,30 +560,13 @@ export default function SessionExplorerSection() {
       )}
 
       {!error && pages > 1 && (
-        <Stack
-          direction="row"
-          spacing={1}
-          alignItems="center"
-          justifyContent="flex-end"
-        >
-          <Typography typography="s2" color="text.secondary">
-            {`Page ${page} of ${pages}`}
-          </Typography>
-          <Button
-            variant="outlined"
-            disabled={page <= 1 || isFetching}
-            onClick={() => updateQuery({ page: page - 1 })}
-          >
-            Previous
-          </Button>
-          <Button
-            variant="outlined"
-            disabled={page >= pages || isFetching}
-            onClick={() => updateQuery({ page: page + 1 })}
-          >
-            Next
-          </Button>
-        </Stack>
+        <TablePaginationCustom
+          count={total}
+          page={page - 1}
+          rowsPerPage={SESSIONS_PAGE_SIZE}
+          rowsPerPageOptions={[SESSIONS_PAGE_SIZE]}
+          onPageChange={(_event, next) => updateQuery({ page: next + 1 })}
+        />
       )}
 
       <SessionDetailDrawer

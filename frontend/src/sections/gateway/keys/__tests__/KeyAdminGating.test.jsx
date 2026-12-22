@@ -154,7 +154,7 @@ describe("API keys", () => {
       renderDrawer();
       expect(screen.getAllByText("prod key").length).toBeGreaterThan(0);
       expectAdminOnly(screen.getByRole("button", { name: "Edit" }));
-      expect(screen.queryByRole("button", { name: "Rotate" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
       expectAdminOnly(screen.getByRole("button", { name: "Revoke" }));
       expect(screen.getByRole("link", { name: /View logs/ })).toBeEnabled();
     },
@@ -166,7 +166,7 @@ describe("API keys", () => {
       mockOrgLevel = level;
       renderDrawer();
       expectEditable(screen.getByRole("button", { name: "Edit" }));
-      expect(screen.queryByRole("button", { name: "Rotate" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
       expectEditable(screen.getByRole("button", { name: "Revoke" }));
     },
   );

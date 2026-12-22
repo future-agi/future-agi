@@ -24,7 +24,7 @@ const list = (rows) => (
 describe("Providers list: gateway-routed platform calls", () => {
   it("does not render the retired direct-call bypass notice when providers exist", () => {
     render(list([{ ...row, status: "healthy", models: ["gpt-4o"] }]));
-    expect(screen.getByText("Prompts")).toBeInTheDocument();
+    expect(screen.getAllByTestId("ag-row")).toHaveLength(1);
     expect(screen.queryByTestId("providers-direct-call-notice")).toBeNull();
   });
 

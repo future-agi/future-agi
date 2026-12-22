@@ -25,7 +25,7 @@ from rest_framework.response import Response
 from rest_framework.test import APIClient
 
 from accounts.models import Organization
-from accounts.models.user import User
+from accounts.models.user import OrgApiKey, User
 from agentcc.models import (
     AgentccAPIKey,
     AgentccGuardrailPolicy,
@@ -57,6 +57,17 @@ def _assert_missing(response: Response, error_at: str) -> None:
     assert error["code"] == "missing_eval_id"
     assert error["attr"] == error_at
     assert error["details"] == {error_at: [MESSAGE]}
+
+
+@pytest.fixture(autouse=True)
+def _inherited_fi_system_key(organization: Organization) -> None:
+    OrgApiKey.no_workspace_objects.create(
+        organization=organization,
+        api_key="fi-system-key",
+        secret_key="fi-system-secret",
+        type="system",
+        enabled=True,
+    )
 
 
 def _active(organization: Organization) -> AgentccOrgConfig:

@@ -468,7 +468,7 @@ export const OMEGA_OAUTH_METADATA_LOADING =
   "# Loading this gateway's OAuth server metadata…";
 
 export const OMEGA_OAUTH_METADATA_NOTE =
-  "# Omega CLI OAuth needs this gateway's OAuth server metadata, which could not be loaded. Use the API Key / Scoped Token option, or ask your gateway administrator for the authorize URL, token URL and an OAuth client ID.";
+  "# Omega CLI OAuth needs this gateway's OAuth server metadata, which could not be loaded. Use the API key or scoped token option, or ask your gateway administrator for the authorize URL, token URL and an OAuth client ID.";
 
 export function omegaOAuthClientIdNote(registrationEndpoint) {
   const where = registrationEndpoint

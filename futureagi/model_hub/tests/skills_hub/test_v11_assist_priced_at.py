@@ -88,3 +88,35 @@ def test_a_proposal_claimed_after_a_price_change_runs_at_the_accepted_price(
 
     assert result["status"] == "completed", result
     provider_stub[0].assert_awaited_once()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "priced_at",
+    ["not-a-time", "2026-12-31T23:59:59", ""],
+    ids=["malformed", "naive", "empty"],
+)
+def test_a_claim_with_an_unreadable_pricing_instant_is_a_changed_plan(
+    accept_proposal,
+    assist_request,
+    assist_principal,
+    provider_stub,
+    pricing_clock,
+    priced_at,
+):
+    from model_hub.services.skills_hub.errors import SkillsHubError
+    from model_hub.services.skills_hub.v11.assist import generate_assist_proposal
+
+    proposal, _, _ = accept_proposal(assist_request)
+    proposal.input = {**proposal.input, "priced_at": priced_at}
+    proposal.save(update_fields=["input"])
+
+    with pytest.raises(SkillsHubError) as error:
+        async_to_sync(generate_assist_proposal)(
+            scope=assist_principal.scope, proposal_id=proposal.pk
+        )
+
+    assert error.value.code == "test_plan_changed"
+    assert error.value.status == 409
+    assert error.value.message == "The accepted plan's pricing instant cannot be read."
+    provider_stub[0].assert_not_awaited()

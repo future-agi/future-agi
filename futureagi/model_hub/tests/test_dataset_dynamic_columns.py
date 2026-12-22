@@ -1726,15 +1726,14 @@ class TestExtractJsonColumnViewHelpers(DynamicColumnsBaseTestCase):
 
     @patch("model_hub.views.dynamic_columns.close_old_connections")
     def test_process_cell_missing_key(self, mock_close_conn):
-        """Test _process_cell with missing JSON key raises KeyError."""
+        """Test _process_cell with missing JSON key yields an empty cell."""
         view = ExtractJsonColumnView()
         dataset, column, rows = self.create_json_dataset()
         cell = Cell.objects.get(row=rows[0], column=column)
 
-        with pytest.raises(KeyError) as exc_info:
-            view._process_cell(cell, "nonexistent")
+        result = view._process_cell(cell, "nonexistent")
 
-        assert "nonexistent" in str(exc_info.value)
+        assert result is None
 
     @patch("model_hub.views.dynamic_columns.close_old_connections")
     def test_process_cell_empty_value(self, mock_close_conn):

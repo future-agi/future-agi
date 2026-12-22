@@ -101,6 +101,15 @@ current phase, and the API answers `503` with
 with a summary of the configuration (setup, version, URLs, which integrations
 are on, telemetry) and ends with `Future AGI is ready in ...`.
 
+In Distributed, the schema migrations run in the one-shot
+`postgres-schema-bootstrap` job before the app services start. The installer
+prints a progress line at least once a minute while they run and waits up to
+`INSTALL_MIGRATION_TIMEOUT_SECONDS` (default 14400, 4 hours; 600 to 86400) set
+in `.env`; once they finish, the rest of the stack has 20 minutes to report
+healthy. If the limit passes, the installer stops waiting but the migrations
+keep running: follow them with `docker compose logs -f postgres-schema-bootstrap`
+and run the installer again once that job has exited with code 0.
+
 For production, do not rely on local-only defaults. See [Production hardening](#production-hardening).
 
 Useful flags:
@@ -1606,6 +1615,25 @@ When you upgrade from an earlier release, note these changes:
   `.env` sets `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote
   callers use the gateway on `:8090`) followed by `docker compose up -d`, or a
   reverse proxy on the host forwards to `127.0.0.1`.
+  - **Production Compose (`deploy/.env.production`).** `./bin/update
+    --production apply --stage` keeps the old binds, but `deploy/setup.sh` and
+    the manual upgrade in
+    [`deploy/README.md`](deploy/README.md#upgrading-a-production-install)
+    publish both ports on `127.0.0.1` only. On an existing file
+    `deploy/setup.sh` prints a notice naming each variable the file leaves
+    unset and writes neither; a new file it writes sets both to `127.0.0.1`.
+    The manual upgrade says nothing. Affected: a TLS proxy or
+    load balancer on another machine, a proxy container that reaches the host
+    port through the Docker bridge, and remote SDK or gateway callers on
+    `:8090`. A proxy on the host that forwards to `localhost:3000` keeps
+    working. To keep the old behaviour, add `FI_UI_BIND=0.0.0.0` (and
+    `FI_GATEWAY_BIND=0.0.0.0` for remote gateway callers) to
+    `deploy/.env.production` before the `up`.
+  - **Security.** `0.0.0.0` publishes plain HTTP on every interface, and
+    Docker's published ports bypass host firewalls such as `ufw`. Restrict
+    the ports to your proxy (cloud firewall, security group or the
+    `DOCKER-USER` chain) and keep them off the internet, or leave the
+    variables unset and put the proxy on the host.
 - An install with telemetry turned off sends nothing, no registration
   included. Earlier releases still sent one registration, without email
   addresses.
@@ -1860,13 +1888,19 @@ asks. Unless you want that (see [Reset a password](#reset-a-password)), delete
 the line from your `.env` and run `docker compose up -d`. `./bin/install`
 warns while the line is there.
 
-**Simulation environment versioning.** `HARNESS_VERSIONING_ENABLED` is off
-by default. Before you turn it on, give the environments you already have
-their first versions (in Standalone, use `app` in place of `backend`):
+**Simulation environment versioning.** When `HARNESS_VERSIONING_ENABLED=true`,
+`bin/install`, `bin/install.ps1`, manual `bin/update apply`, and Helm
+install/upgrade automatically run `harness_versions_backfill --auto` after
+readiness/bootstrap so existing environments receive their versions without a
+manual pre-upgrade step (scheduled automatic apply does not invoke it). When
+`HARNESS_VERSIONING_ENABLED` is off, `--auto` reports `off` and makes no
+writes. A failed backfill warns and can be retried; if progress still shows
+`not_started` or a previous attempt needs retrying, run the operator command
+below (in Standalone, use `app` in place of `backend`):
 
 ```bash
 docker compose exec backend python manage.py harness_versions_backfill --check
-docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py harness_versions_backfill
+docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py harness_versions_backfill --auto
 ```
 
 `--check` changes nothing and lists what the backfill would do; fix every
@@ -1874,12 +1908,10 @@ error it reports first. The backfill writes to the database, so it runs as a
 one-off operator process: the three variables apply to that process only, and
 the running services keep `NO_STARTUP_DB_MUTATIONS=true`.
 
-On Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- python manage.py harness_versions_backfill --check`, then `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py harness_versions_backfill`.
+On Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- python manage.py harness_versions_backfill --check`, then `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py harness_versions_backfill --auto`.
 
-Then set `HARNESS_VERSIONING_ENABLED=true` in `.env` and run
-`docker compose up -d` (on Helm, set it in `config.extraEnv` and run
-`helm upgrade`). The backfill is safe to run again later, for
-example for environments that were busy the first time. See the
+The backfill is safe to run again later, for example for environments that were
+busy the first time, and respects an explicit versioning-off setting. See the
 [configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)
 for the two flags that follow it.
 

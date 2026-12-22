@@ -321,9 +321,11 @@ describe("GetStartedView setup steps", () => {
 
     workspaceState.currentWorkspaceId = "ws-2";
     view.rerender(
-      <QueryClientProvider client={client}>
-        <GetStartedView />
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <GetStartedView />
+        </QueryClientProvider>
+      </MemoryRouter>,
     );
 
     expect(await screen.findByTestId("setup-steps")).toHaveTextContent(

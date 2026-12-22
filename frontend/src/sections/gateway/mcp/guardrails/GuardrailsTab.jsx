@@ -20,6 +20,7 @@ const GuardrailsTab = ({ gatewayId }) => {
   if (isError) {
     return (
       <GatewayEmptyState
+        variant="error"
         icon="monitoring"
         title="Organization MCP guardrails could not be loaded"
         description="The organization's gateway config did not load. Try again."

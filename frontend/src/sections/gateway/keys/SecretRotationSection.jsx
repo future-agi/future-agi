@@ -50,7 +50,7 @@ export default function SecretRotationSection({
         graceActive && canEndGrace ? (
           <Button
             size="small"
-            color="error"
+            variant="outlined"
             onClick={() => setConfirmOpen(true)}
           >
             End grace period now
