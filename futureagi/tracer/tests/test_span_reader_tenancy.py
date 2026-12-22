@@ -1126,14 +1126,15 @@ def _run_evaluation_setup(organization, workspace, custom_eval_config):
 
 @pytest.mark.django_db
 def test_run_evaluation_over_the_cap_is_refused_before_any_delete(
-    monkeypatch, auth_client, organization, workspace, custom_eval_config
+    monkeypatch, settings, auth_client, organization, workspace, custom_eval_config
 ):
     """A version with more spans than the cap gets a 400 naming the cap; no
     previous result is deleted and nothing is queued."""
     from tracer.views import custom_eval_config as view_module
 
     version = _run_evaluation_setup(organization, workspace, custom_eval_config)
-    monkeypatch.setattr(view_module, "RUN_EVALUATION_MAX_SPANS", 2)
+    # The cap is a setting (RUN_EVALUATION_MAX_SPANS in the environment).
+    settings.RUN_EVALUATION_MAX_SPANS = 2
     # Three ids: what LIMIT 3 returns for a version with more spans.
     reader = _CappedIdsReader(result=["span-1", "span-2", "span-3"])
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
@@ -1181,14 +1182,14 @@ def _record_deletes_and_queues(monkeypatch, view_module, custom_eval_config):
 
 @pytest.mark.django_db
 def test_run_evaluation_exactly_at_the_cap_runs_every_span(
-    monkeypatch, auth_client, organization, workspace, custom_eval_config
+    monkeypatch, settings, auth_client, organization, workspace, custom_eval_config
 ):
     """A version with exactly the cap's number of spans is not refused: every
     span's previous result is deleted and every span is queued."""
     from tracer.views import custom_eval_config as view_module
 
     version = _run_evaluation_setup(organization, workspace, custom_eval_config)
-    monkeypatch.setattr(view_module, "RUN_EVALUATION_MAX_SPANS", 2)
+    settings.RUN_EVALUATION_MAX_SPANS = 2
     # Two ids: LIMIT 3 found no third span.
     reader = _CappedIdsReader(result=["span-1", "span-2"])
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
@@ -1276,3 +1277,46 @@ def test_run_evaluation_deletes_then_dispatches_each_batch(
         ("delete", ["span-4"]),
         ("queue", "span-4"),
     ]
+
+
+@pytest.mark.django_db
+def test_run_evaluation_default_cap_reruns_an_experiment_sized_version(
+    monkeypatch, settings, auth_client, organization, workspace, custom_eval_config
+):
+    """With the default cap, a version of 1,500 spans (an experiment over
+    1,500 dataset rows) is re-run in full, as before the cap: every span's
+    previous result is deleted in batches and every span is queued once."""
+    from tracer.views import custom_eval_config as view_module
+
+    # The settings default and the view's fallback are the same number.
+    assert settings.RUN_EVALUATION_MAX_SPANS == view_module.RUN_EVALUATION_MAX_SPANS
+    max_spans, batch_size = view_module._run_evaluation_limits()
+    assert max_spans == settings.RUN_EVALUATION_MAX_SPANS
+    assert max_spans > 1_500
+    version = _run_evaluation_setup(organization, workspace, custom_eval_config)
+    span_ids = [f"span-{i}" for i in range(1_500)]
+    reader = _CappedIdsReader(result=span_ids)
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    events = _record_deletes_and_queues(monkeypatch, view_module, custom_eval_config)
+
+    response = _run_evaluation_post(auth_client, custom_eval_config, version)
+
+    assert response.status_code == 200, response.content
+    assert reader.calls[0][2]["limit"] == max_spans + 1
+    assert [event[1] for event in events if event[0] == "queue"] == span_ids
+    deleted = [event[1] for event in events if event[0] == "delete"]
+    assert [len(batch) for batch in deleted] == [batch_size] * (1_500 // batch_size)
+    assert [span_id for batch in deleted for span_id in batch] == span_ids
+
+
+def test_run_evaluation_cap_falls_back_to_the_view_default(settings):
+    """Without the setting, the view's own default applies; a cap below 1
+    is read as 1."""
+    from tracer.views import custom_eval_config as view_module
+
+    del settings.RUN_EVALUATION_MAX_SPANS
+    assert (
+        view_module._run_evaluation_limits()[0] == view_module.RUN_EVALUATION_MAX_SPANS
+    )
+    settings.RUN_EVALUATION_MAX_SPANS = 0
+    assert view_module._run_evaluation_limits()[0] == 1

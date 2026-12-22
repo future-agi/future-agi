@@ -6,6 +6,7 @@ from tracer.views.feed.list_view import FeedListView, FeedStatsView
 from tracer.views.feed.tab_views import (
     FeedDeepAnalysisView,
     FeedOverviewView,
+    FeedRcaTraceView,
     FeedRootCauseView,
     FeedSidebarView,
     FeedTracesView,
@@ -23,6 +24,7 @@ __all__ = [
     "FeedSidebarView",
     "FeedRootCauseView",
     "FeedDeepAnalysisView",
+    "FeedRcaTraceView",
     "CreateLinearIssueView",
     "LinearTeamsView",
 ]

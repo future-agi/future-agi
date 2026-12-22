@@ -19,7 +19,7 @@
       "budget_mb": 1187,
       "projected_mb": 882,
       "measured_mb": 1078.7,
-      "note": "The default, feature-complete variant (IMAGE_VARIANT=standard): the dependency set, uv, git, Debian ffmpeg, full NLTK data and untrimmed site-packages of the releases before the variants, projected at v1.42.0's 881.8 (amd64, from the registry: v1.41.3's 782.0 plus claude-agent-sdk, ~100 MB, now the `localizer` extra). TH-10230 adds the `pii` extra (Presidio, spaCy and the en_core_web_sm model): measured on a linux/amd64 build of one commit, with and without it, 1004.3 -> 1078.7 MB (+74.3; unpacked 3101.3 -> 3348.0 MB). Budget: 1078.7 + 10%. Distributed, Helm, the simulation runner and the EE and cloud builds use it."
+      "note": "The default, feature-complete variant (IMAGE_VARIANT=standard): the dependency set, uv, git, the minimal LGPL ffmpeg build (Debian ffmpeg in earlier releases), full NLTK data and untrimmed site-packages of the releases before the variants, projected at v1.42.0's 881.8 (amd64, from the registry: v1.41.3's 782.0 plus claude-agent-sdk, ~100 MB, now the `localizer` extra). TH-10230 adds the `pii` extra (Presidio, spaCy and the en_core_web_sm model): measured on a linux/amd64 build of one commit, with and without it, 1004.3 -> 1078.7 MB (+74.3; unpacked 3101.3 -> 3348.0 MB). Budget: 1078.7 + 10%. Distributed, Helm, the simulation runner and the EE and cloud builds use it."
     },
     {
       "image": "futureagi/future-agi",

@@ -65,11 +65,11 @@ vi.mock("../setup-steps/SetupStepsView", () => ({
 class FakeRequest {}
 
 const NO_DATASET_YET = {
-  keys: true,
+  keys: false,
   dataset: false,
   evaluation: false,
   experiment: false,
-  observe: false,
+  observe: true,
   invite: false,
 };
 

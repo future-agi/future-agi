@@ -1083,3 +1083,52 @@ describe("VersionBar", () => {
     expect(screen.getByText("0 scenarios")).toBeInTheDocument();
   });
 });
+
+describe("WorkspaceHeader locked delete gating", () => {
+  afterEach(() => {
+    versionsResponse.current = undefined;
+  });
+
+  it("disables Delete in the overflow menu with the unlock prerequisite when a version is locked", async () => {
+    versionsResponse.current = {
+      ...VERSIONS,
+      locked_versions: [
+        {
+          id: "lock-1",
+          label: "2026.11.1",
+          environment_version_id: "e2",
+          environment_label: "v2",
+          suite_version_id: "s3",
+          suite_label: "v3",
+          locked_at: "2026-11-25T08:00:00Z",
+          unlocked_at: null,
+          train: 10,
+          test: 4,
+        },
+      ],
+    };
+
+    const user = userEvent.setup();
+    render(
+      withRouter(
+        <WorkspaceHeader
+          env={VERSIONED_ENV}
+          envState={{ scenarios: [] }}
+          backed
+          canRun
+        />,
+      ),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: WORKSPACE_COPY.moreActions }),
+    );
+    const deleteItem = screen.getByRole("menuitem", {
+      name: /delete environment/i,
+    });
+    expect(deleteItem).toHaveAttribute("aria-disabled", "true");
+    expect(deleteItem).toHaveTextContent(
+      "Unlock all locked versions before deleting this environment.",
+    );
+  });
+});

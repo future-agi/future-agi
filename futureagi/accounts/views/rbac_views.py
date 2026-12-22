@@ -1928,9 +1928,18 @@ class MemberRemoveAPIView(APIView):
                         return gm.forbidden_response(
                             "You cannot manage a user at or above your own level."
                         )
-                    revoke_user_sessions_in_atomic(target_account.id)
+                    revoke_user_sessions_in_atomic(
+                        target_account.id,
+                        organization_id=organization.id,
+                        include_unscoped=True,
+                    )
                     transaction.on_commit(
-                        lambda: clear_user_redis_cache(target_account.id)
+                        partial(
+                            clear_user_redis_cache,
+                            target_account.id,
+                            organization_id=organization.id,
+                            include_unscoped=True,
+                        )
                     )
                     target_account.organization = None
                     target_account.save(update_fields=["organization"])
@@ -2006,9 +2015,18 @@ class MemberRemoveAPIView(APIView):
                         # Fail closed inside the transaction if session cache is
                         # unavailable, and re-clear on commit so any concurrent
                         # refill sees the committed membership changes.
-                        revoke_user_sessions_in_atomic(target_user.id)
+                        revoke_user_sessions_in_atomic(
+                            target_user.id,
+                            organization_id=organization.id,
+                            include_unscoped=True,
+                        )
                         transaction.on_commit(
-                            lambda: clear_user_redis_cache(target_user.id)
+                            partial(
+                                clear_user_redis_cache,
+                                target_user.id,
+                                organization_id=organization.id,
+                                include_unscoped=True,
+                            )
                         )
 
                     if not was_active and pending_invites.exists():

@@ -1007,24 +1007,27 @@ def assert_recording_slot_available(
     mapping_key, source_value, resolved_value, transcript_data
 ):
     """Raise an actionable error when an eval variable is mapped to a recording
-    the call has no audio for. Combined-only providers (e.g. Bland) produce no
-    stereo or per-channel track, so a stereo/assistant/customer mapping resolves
-    empty; without this the eval engine only reports an opaque "No input
-    received for '<var>'". Whole-conversation evals should map to
-    call.voice_recording (the combined recording).
+    the call has no audio for. Without this the eval engine only reports an
+    opaque "No input received for '<var>'".
     """
     if source_value not in _RECORDING_SOURCES or resolved_value:
         return
     available = sorted(k for k in _RECORDING_KEYS if transcript_data.get(k))
-    hint = (
-        f"Available recordings: {', '.join(available)}."
-        if available
-        else "This call has no recordings."
+    if not available:
+        raise EvalConfigError(
+            f"'{mapping_key}' is mapped to '{source_value}', but this call has no "
+            f"recordings. Choose an input that meets this eval's requirements."
+        )
+    reason = (
+        "this call only has a combined recording"
+        if available == ["voice_recording"]
+        else "this call's provider did not produce that recording track"
     )
+    hint = f"Available recordings: {', '.join(available)}."
     raise EvalConfigError(
         f"'{mapping_key}' is mapped to '{source_value}', but this call has no such "
-        f"recording — combined-only providers produce no stereo or per-channel "
-        f"audio. {hint} Choose a recording that meets this eval's input requirements."
+        f"recording ({reason}). {hint} Choose a recording that meets this eval's "
+        f"input requirements."
     )
 
 
@@ -1556,12 +1559,14 @@ def _run_single_evaluation(
             call_context_for,
             is_harness_call,
         )
+        from simulate.services.harness_evals import resolve_simulation_eval_model
 
+        effective_model = resolve_simulation_eval_model(
+            eval_config.model, eval_config.mapping
+        )
         if is_harness_call(call_execution):
             _call_context = (
-                call_context_for(
-                    call_execution, config, eval_template, eval_config.model
-                )
+                call_context_for(call_execution, config, eval_template, effective_model)
                 or _call_context
             )
 
@@ -1590,12 +1595,16 @@ def _run_single_evaluation(
                 mappings=updated_mapping,
                 template=eval_template,
                 org=organization,
-                model=eval_config.model,
+                model=effective_model,
                 kb_id=resolve_eval_config_kb_id(eval_config),
                 error_localizer=eval_config.error_localizer and not check_run,
                 workspace=call_execution.test_execution.run_test.workspace,
                 source=source,
                 call_context=_call_context,
+                usage_properties={
+                    "test_execution_id": str(call_execution.test_execution_id),
+                    "call_execution_id": str(call_execution.id),
+                },
                 on_billed=partial(
                     accrue_run_eval_cost, call_execution.test_execution_id
                 ),

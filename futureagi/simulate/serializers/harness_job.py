@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+import uuid
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any, get_args
@@ -166,6 +167,27 @@ class SecretReferenceSerializer(serializers.Serializer):
             "target_site_login",
         )
     )
+
+
+class HarnessAgentSecretReferenceSerializer(SecretReferenceSerializer):
+    manager = serializers.ChoiceField(
+        choices=("platform-vault", "platform-config", "harness_environment_file")
+    )
+
+    def validate(self, attrs):
+        if attrs.get("manager") == "harness_environment_file":
+            try:
+                uuid.UUID(str(attrs["key"]))
+            except (TypeError, ValueError):
+                raise serializers.ValidationError(
+                    {
+                        "key": (
+                            "uploaded credential file reference key must be a valid"
+                            " UUID"
+                        )
+                    }
+                ) from None
+        return attrs
 
 
 class WebsiteSourceSerializer(StrictInputSerializer):
@@ -605,7 +627,7 @@ class HarnessAgentSerializer(serializers.Serializer):
     # still requires an object and rejects secrets.
     config = serializers.JSONField(default=dict)
     secret_refs = serializers.DictField(
-        child=SecretReferenceSerializer(), required=False, default=dict
+        child=HarnessAgentSecretReferenceSerializer(), required=False, default=dict
     )
 
     def validate_config(self, value):
@@ -668,9 +690,13 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     f"runner-reserved environment-variable alias: {alias!r}"
                 )
-            if reference["manager"] != "platform-vault":
+            if reference["manager"] not in (
+                "platform-vault",
+                "harness_environment_file",
+            ):
                 raise serializers.ValidationError(
-                    "agent secret_refs only accept manager platform-vault"
+                    "agent secret_refs only accept manager platform-vault or "
+                    "harness_environment_file"
                 )
             if reference["purpose"] not in (
                 "target_provider",
@@ -2784,11 +2810,21 @@ class RunStopSerializer(serializers.Serializer):
         help_text="How a stop can be confirmed: our sandbox, the provider's calls, or"
         " never for an agent at its own URL.",
     )
-    provider = serializers.CharField(allow_null=True)
-    requested_at = serializers.DateTimeField()
-    confirmed_at = serializers.DateTimeField(allow_null=True)
+    provider = serializers.CharField(
+        allow_null=True,
+        help_text="Provider display name when kind is provider or LiveKit; null otherwise.",
+    )
+    requested_at = serializers.DateTimeField(
+        help_text="Timestamp when the stop was requested.",
+    )
+    confirmed_at = serializers.DateTimeField(
+        allow_null=True,
+        help_text="Timestamp when stop confirmation completed, or null while pending.",
+    )
     confirmed_by = serializers.ChoiceField(
-        choices=HostedHarnessJob.CancelConfirmation.choices, allow_null=True
+        choices=HostedHarnessJob.CancelConfirmation.choices,
+        allow_null=True,
+        help_text="Mechanism or outcome that settled the stop confirmation, or null while pending.",
     )
     reason = serializers.ChoiceField(
         choices=("no_key", "key_rejected", "no_target", "no_calls", "too_many_calls"),
