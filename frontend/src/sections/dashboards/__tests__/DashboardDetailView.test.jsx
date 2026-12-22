@@ -27,6 +27,7 @@ const h = vi.hoisted(() => ({
     canDelete: true,
     isReadOnly: false,
   },
+  role: "admin",
 }));
 
 const WRITER = {
@@ -69,6 +70,10 @@ vi.mock("../hooks/useCanEditDashboard", () => ({
   default: () => h.canEdit,
 }));
 
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ role: h.role }),
+}));
+
 vi.mock("../WidgetChart", () => ({
   default: (props) => {
     h.widgetChartProps = props;
@@ -99,6 +104,7 @@ const openWidgetDeleteDialog = () => {
 
 beforeEach(() => {
   h.dashboardId = "dash-1";
+  h.role = "admin";
 });
 
 describe("DashboardDetailView — delete confirmation", () => {
@@ -689,19 +695,19 @@ describe("DashboardDetailView — widget card height fills down to the chart", (
 describe("DashboardDetailView — create alert from widget", () => {
   const latencyWidget = {
     id: "w-lat",
-    name: "P95 Latency",
+    name: "Latency",
     position: 0,
     width: 12,
     query_config: {
       project_ids: ["proj-7"],
-      metrics: [{ id: "latency", type: "system_metric" }],
+      metrics: [{ id: "latency", type: "system_metric", aggregation: "avg" }],
       filters: [
         {
           column_id: "observation_type",
           filter_config: {
             filter_type: "text",
             filter_op: "equals",
-            filter_value: "LLM",
+            filter_value: "llm",
           },
         },
       ],
@@ -711,6 +717,7 @@ describe("DashboardDetailView — create alert from widget", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.canEdit = { ...WRITER };
+    h.role = "admin";
     h.widgets = [latencyWidget];
     h.dashboardData = { id: "dash-1", name: "My Dash" };
   });
@@ -726,9 +733,9 @@ describe("DashboardDetailView — create alert from widget", () => {
     expect(parsed.searchParams.get("create")).toBe("1");
     expect(parsed.searchParams.get("metric_type")).toBe("span_response_time");
     expect(parsed.searchParams.get("project")).toBe("proj-7");
-    expect(parsed.searchParams.get("name")).toBe("P95 Latency alert");
+    expect(parsed.searchParams.get("name")).toBe("Latency alert");
     expect(JSON.parse(parsed.searchParams.get("filters"))).toEqual({
-      observation_type: ["LLM"],
+      observation_type: ["llm"],
     });
   });
 
@@ -764,14 +771,15 @@ describe("DashboardDetailView — create alert from widget", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("allows read-only viewers to trigger Create alert while keeping write affordances hidden", () => {
+  it("hides Create alert when the user lacks ADD_TASKS_ALERTS permission (viewer)", () => {
     h.canEdit = { ...VIEWER };
+    h.role = "viewer";
     render(<DashboardDetailView />);
+    expect(
+      screen.queryByRole("button", { name: "Create alert" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /widget options/i }),
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Create alert" }));
-    expect(h.navigate).toHaveBeenCalledTimes(1);
-    expect(h.navigate.mock.calls[0][0]).toContain("/dashboard/alerts?create=1");
   });
 });

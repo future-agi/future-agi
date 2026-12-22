@@ -70,6 +70,8 @@ import {
 } from "./dashboardDateRange";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
 import TruncatedTooltipText from "./TruncatedTooltipText";
+import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
   buildWidgetAlertCreateUrl,
   canCreateAlertFromWidget,
@@ -504,6 +506,7 @@ function DraggableWidgetCard({
   navigate,
   onMenuOpen,
   onCreateAlert,
+  canCreateAlerts,
   globalDateRange,
   _isDragActive,
   rowHeight,
@@ -519,7 +522,8 @@ function DraggableWidgetCard({
     disabled: isReadOnly,
   });
   const description = widget.description?.trim();
-  const canCreateAlert = canCreateAlertFromWidget(widget);
+  const canCreateAlert =
+    Boolean(canCreateAlerts) && canCreateAlertFromWidget(widget);
 
   const widgetHeight =
     rowHeight ||
@@ -713,6 +717,7 @@ DraggableWidgetCard.propTypes = {
   navigate: PropTypes.func.isRequired,
   onMenuOpen: PropTypes.func.isRequired,
   onCreateAlert: PropTypes.func,
+  canCreateAlerts: PropTypes.bool,
   globalDateRange: PropTypes.object,
   _isDragActive: PropTypes.bool,
   rowHeight: PropTypes.number,
@@ -786,6 +791,10 @@ export default function DashboardDetailView() {
   const { enqueueSnackbar } = useSnackbar();
 
   const { canUpdate, isReadOnly } = useCanEditDashboard();
+  const { role } = useAuthContext();
+  const canCreateAlerts = Boolean(
+    RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role],
+  );
 
   const {
     data: dashboard,
@@ -1851,6 +1860,7 @@ export default function DashboardDetailView() {
                               navigate={navigate}
                               onMenuOpen={handleWidgetMenuOpen}
                               onCreateAlert={handleCreateWidgetAlert}
+                              canCreateAlerts={canCreateAlerts}
                               globalDateRange={globalDateRange}
                               isDragActive={!!activeWidget}
                               rowHeight={rowHeight}
@@ -1950,7 +1960,7 @@ export default function DashboardDetailView() {
           </ListItemIcon>
           <ListItemText>Edit</ListItemText>
         </MenuItem>
-        {canCreateAlertFromWidget(menuWidget) && (
+        {canCreateAlerts && canCreateAlertFromWidget(menuWidget) && (
           <MenuItem
             onClick={() => {
               if (menuWidget) {

@@ -18,25 +18,64 @@ describe("widgetAlertPrefill", () => {
     ).toBe(true);
   });
 
-  it("maps system, evaluation, and annotation metrics to alert metric types", () => {
+  it("maps trace metrics and records notices for aggregation, subset, source, and label differences", () => {
     expect(
-      mapWidgetMetricToAlertPrefill({ id: "latency", type: "system_metric" }),
-    ).toEqual({ metricType: "span_response_time", metric: "" });
-
-    expect(
-      mapWidgetMetricToAlertPrefill({ id: "error_rate", type: "system_metric" }),
-    ).toEqual({ metricType: "llm_api_failure_rates", metric: "" });
-
-    expect(
-      mapWidgetMetricToAlertPrefill({ id: "cost", type: "system_metric" }),
-    ).toEqual({ metricType: "daily_cost", metric: "" });
+      mapWidgetMetricToAlertPrefill({
+        id: "latency",
+        type: "system_metric",
+        aggregation: "p95",
+      }),
+    ).toMatchObject({
+      metricType: "span_response_time",
+      metric: "",
+      notices: [expect.stringMatching(/Aggregation \(p95\)/)],
+    });
 
     expect(
       mapWidgetMetricToAlertPrefill({
-        id: "total_tokens",
+        id: "error_rate",
         type: "system_metric",
       }),
-    ).toEqual({ metricType: "token_usage", metric: "" });
+    ).toMatchObject({
+      metricType: "llm_api_failure_rates",
+      metric: "",
+      notices: [expect.stringMatching(/LLM API failure rate/)],
+    });
+
+    expect(
+      mapWidgetMetricToAlertPrefill({
+        id: "cost",
+        type: "system_metric",
+        aggregation: "max",
+      }),
+    ).toMatchObject({
+      metricType: "daily_cost",
+      metric: "",
+      notices: [expect.stringMatching(/Aggregation \(max\)/)],
+    });
+
+    expect(
+      mapWidgetMetricToAlertPrefill({
+        id: "prompt_tokens",
+        type: "system_metric",
+      }),
+    ).toMatchObject({
+      metricType: "token_usage",
+      metric: "",
+      notices: [expect.stringMatching(/total token usage/)],
+    });
+
+    expect(
+      mapWidgetMetricToAlertPrefill({
+        id: "cost",
+        type: "system_metric",
+        source: "datasets",
+      }),
+    ).toMatchObject({
+      metricType: "",
+      metric: "",
+      notices: [expect.stringMatching(/Widget source \(datasets\)/)],
+    });
 
     expect(
       mapWidgetMetricToAlertPrefill({
@@ -45,7 +84,11 @@ describe("widgetAlertPrefill", () => {
         display_name: "Tone Check",
         type: "eval_metric",
       }),
-    ).toEqual({ metricType: "evaluation_metrics", metric: "Tone Check" });
+    ).toEqual({
+      metricType: "evaluation_metrics",
+      metric: "Tone Check",
+      notices: [],
+    });
 
     expect(
       mapWidgetMetricToAlertPrefill({
@@ -53,14 +96,11 @@ describe("widgetAlertPrefill", () => {
         name: "Helpfulness",
         type: "annotation_metric",
       }),
-    ).toEqual({ metricType: "annotation_score", metric: "" });
-
-    expect(
-      mapWidgetMetricToAlertPrefill({
-        id: "trace_count",
-        type: "system_metric",
-      }),
-    ).toEqual({ metricType: "", metric: "" });
+    ).toMatchObject({
+      metricType: "annotation_score",
+      metric: "",
+      notices: [expect.stringMatching(/Feedback label \(Helpfulness\)/)],
+    });
   });
 
   it("resolves a single project id and leaves multi-project widgets unset", () => {
@@ -84,7 +124,7 @@ describe("widgetAlertPrefill", () => {
     ).toBe("dash-proj-1");
   });
 
-  it("extracts observation_type and span_attributes_filters from widget and metric filters", () => {
+  it("carries include span types + unary/valued attribute filters, never inverts negated span types, and reports dropped filters", () => {
     const widget = {
       query_config: {
         metrics: [
@@ -96,8 +136,8 @@ describe("widgetAlertPrefill", () => {
                 column_id: "span.kind",
                 filter_config: {
                   filter_type: "text",
-                  filter_op: "equals",
-                  filter_value: ["LLM", "CHAIN"],
+                  filter_op: "not_equals",
+                  filter_value: "llm",
                 },
               },
             ],
@@ -105,16 +145,25 @@ describe("widgetAlertPrefill", () => {
         ],
         filters: [
           {
+            column_id: "observation_type",
+            filter_config: {
+              filter_type: "text",
+              filter_op: "in",
+              filter_value: ["llm", "chain"],
+            },
+          },
+          {
             column_id: "attributes.env",
             filter_config: {
               filter_type: "text",
-              filter_op: "equals",
-              filter_value: "prod",
+              filter_op: "is_set",
+              filter_value: "",
               col_type: "SPAN_ATTRIBUTE",
             },
           },
           {
             column_id: "model",
+            display_name: "Model",
             filter_config: {
               filter_type: "text",
               filter_op: "equals",
@@ -126,36 +175,51 @@ describe("widgetAlertPrefill", () => {
       },
     };
 
-    expect(extractWidgetAlertFilters(widget)).toEqual({
-      observation_type: ["LLM", "CHAIN"],
+    const { filters, droppedFilters } = extractWidgetAlertFilters(widget);
+    expect(filters).toEqual({
+      observation_type: ["llm", "chain"],
       span_attributes_filters: [
         {
           column_id: "attributes.env",
           filter_config: {
             filter_type: "text",
-            filter_op: "equals",
-            filter_value: "prod",
+            filter_op: "is_not_null",
+            filter_value: "",
             col_type: "SPAN_ATTRIBUTE",
           },
         },
       ],
     });
+    expect(droppedFilters).toEqual(["Model", "span.kind (not_equals)"]);
   });
 
-  it("builds a pre-filled alert creation URL with metric, project, name, and filters", () => {
+  it("builds a pre-filled alert creation URL with notices for multi-metric, breakdown, and dropped filters", () => {
     const url = buildWidgetAlertCreateUrl({
       id: "w-1",
       name: "P95 Latency",
       query_config: {
         project_ids: ["proj-9"],
-        metrics: [{ id: "latency", type: "system_metric" }],
+        metrics: [
+          { id: "latency", type: "system_metric", aggregation: "p95" },
+          { id: "cost", type: "system_metric", aggregation: "sum" },
+        ],
+        breakdowns: [{ id: "model", display_name: "Model" }],
         filters: [
           {
             column_id: "observation_type",
             filter_config: {
               filter_type: "text",
               filter_op: "equals",
-              filter_value: "LLM",
+              filter_value: "llm",
+            },
+          },
+          {
+            column_id: "model",
+            display_name: "Model",
+            filter_config: {
+              filter_type: "text",
+              filter_op: "equals",
+              filter_value: "gpt-4o",
             },
           },
         ],
@@ -169,7 +233,16 @@ describe("widgetAlertPrefill", () => {
     expect(parsed.searchParams.get("project")).toBe("proj-9");
     expect(parsed.searchParams.get("name")).toBe("P95 Latency alert");
     expect(JSON.parse(parsed.searchParams.get("filters"))).toEqual({
-      observation_type: ["LLM"],
+      observation_type: ["llm"],
     });
+    const notices = JSON.parse(parsed.searchParams.get("prefill_notice"));
+    expect(notices).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/Aggregation \(p95\)/),
+        expect.stringMatching(/Only the first metric/),
+        expect.stringMatching(/Breakdown \(Model\)/),
+        expect.stringMatching(/Filter not carried over: Model/),
+      ]),
+    );
   });
 });

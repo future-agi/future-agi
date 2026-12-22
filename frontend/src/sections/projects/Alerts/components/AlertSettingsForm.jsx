@@ -129,6 +129,7 @@ export default function AlertSettingsForm({
     setPrefillMetric,
     prefillName,
     prefillFilters,
+    prefillNotices,
     handleChangeAlertType,
     handleCloseCreateAlert,
     openSheetView,
@@ -612,6 +613,25 @@ export default function AlertSettingsForm({
           Create alert to get notification
         </Typography>
       </Stack>
+      {!openSheetView && prefillNotices?.length > 0 && (
+        <Alert
+          severity="info"
+          data-testid="alert-prefill-notice"
+          sx={{ mt: 2 }}
+        >
+          <Typography variant="caption" fontWeight="fontWeightSemiBold">
+            Some chart settings could not be carried over — review before
+            saving:
+          </Typography>
+          <Box component="ul" sx={{ m: 0, pl: 2, mt: 0.5 }}>
+            {prefillNotices.map((notice) => (
+              <li key={notice}>
+                <Typography variant="caption">{notice}</Typography>
+              </li>
+            ))}
+          </Box>
+        </Alert>
+      )}
       <form noValidate onSubmit={handleSubmit(handleCreateAlert)}>
         <Box
           sx={{

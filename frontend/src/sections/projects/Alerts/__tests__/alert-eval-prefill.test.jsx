@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchPrefillEvaluation } from "../components/AlertSettingsForm";
-import { parsePrefillFilters } from "../AlertsView";
+import { parsePrefillFilters, parsePrefillNotices } from "../AlertsView";
 import {
   resetAlertStoreState,
   useAlertStore,
@@ -206,9 +206,9 @@ describe("Alerts main page URL prefill ordering", () => {
     });
   });
 
-  it("opens CreateAlertsDrawer directly with project, metric_type, name, and filters from dashboard widgets", () => {
+  it("opens CreateAlertsDrawer directly with project, metric_type, name, filters, and notices from dashboard widgets", () => {
     const filters = JSON.stringify({
-      observation_type: ["LLM"],
+      observation_type: ["llm"],
       span_attributes_filters: [
         {
           column_id: "attributes.env",
@@ -221,10 +221,11 @@ describe("Alerts main page URL prefill ordering", () => {
         },
       ],
     });
+    const notices = JSON.stringify(["Filter not carried over: Model."]);
     render(
       <MemoryRouter
         initialEntries={[
-          `/dashboard/alerts?create=1&metric_type=span_response_time&project=proj-9&name=P95+Latency+alert&filters=${encodeURIComponent(filters)}`,
+          `/dashboard/alerts?create=1&metric_type=span_response_time&project=proj-9&name=Latency+alert&filters=${encodeURIComponent(filters)}&prefill_notice=${encodeURIComponent(notices)}`,
         ]}
       >
         <Routes>
@@ -240,9 +241,10 @@ describe("Alerts main page URL prefill ordering", () => {
       currentTab: 1,
       alertType: "span_response_time",
       prefillMetricType: "span_response_time",
-      prefillName: "P95 Latency alert",
+      prefillName: "Latency alert",
+      prefillNotices: ["Filter not carried over: Model."],
       prefillFilters: {
-        observation_type: ["LLM"],
+        observation_type: ["llm"],
         span_attributes_filters: [
           {
             column_id: "attributes.env",
@@ -294,9 +296,47 @@ describe("Alerts main page URL prefill ordering", () => {
     });
   });
 
-  it("ignores malformed filters query params safely", () => {
+  it("drops malformed or unsafe filter entries and caps prefill notices safely", () => {
     expect(parsePrefillFilters("{not-json")).toBeNull();
     expect(parsePrefillFilters("[]")).toBeNull();
     expect(parsePrefillFilters("{}")).toBeNull();
+    expect(
+      parsePrefillFilters(
+        JSON.stringify({
+          observation_type: [{ bad: true }, null, "unknown_type", "LLM"],
+          span_attributes_filters: [
+            null,
+            {},
+            { column_id: "env", filter_config: null },
+            {
+              column_id: "env",
+              filter_config: {
+                filter_type: "text",
+                filter_op: "equals",
+                filter_value: "prod",
+              },
+            },
+          ],
+        }),
+      ),
+    ).toEqual({
+      observation_type: ["llm"],
+      span_attributes_filters: [
+        {
+          column_id: "env",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "equals",
+            filter_value: "prod",
+            col_type: "SPAN_ATTRIBUTE",
+          },
+        },
+      ],
+    });
+
+    expect(parsePrefillNotices("{bad")).toEqual([]);
+    expect(parsePrefillNotices(JSON.stringify(["ok", 123, null, ""]))).toEqual([
+      "ok",
+    ]);
   });
 });

@@ -112,6 +112,7 @@ export const useAlertStore = create((set, get) => ({
   prefillMetric: "",
   prefillName: "",
   prefillFilters: null,
+  prefillNotices: [],
   hasData: true,
   currentPageAlertList: [],
   columnDefs: initialColumnDefs,
@@ -158,6 +159,13 @@ export const useAlertStore = create((set, get) => ({
           : null,
     }),
 
+  setPrefillNotices: (notices) =>
+    set({
+      prefillNotices: Array.isArray(notices)
+        ? notices.filter((item) => typeof item === "string" && item.trim())
+        : [],
+    }),
+
   handleStartCreatingAlerts: () => {
     const { selectedProject, mainPage, openSheetView } = get();
     if (mainPage && !selectedProject && !openSheetView) {
@@ -179,6 +187,7 @@ export const useAlertStore = create((set, get) => ({
       prefillMetric: "",
       prefillName: "",
       prefillFilters: null,
+      prefillNotices: [],
     });
   },
 
@@ -410,6 +419,7 @@ export const resetAlertStoreState = () => {
     prefillMetric: "",
     prefillName: "",
     prefillFilters: null,
+    prefillNotices: [],
     hasData: true,
     currentPageAlertList: [],
     columnDefs: initialColumnDefs,
