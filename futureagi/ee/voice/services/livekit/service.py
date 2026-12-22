@@ -1482,7 +1482,7 @@ class LivekitService(VoiceServiceBlueprint):
                 )
                 if prepared.error:
                     return prepared
-                pending = prepared.provider_call_data[PROVIDER_KEY]
+                pending = (prepared.provider_call_data or {})[PROVIDER_KEY]
                 if pending.get("recording_cleanup_success") == _CleanupConfirmation(
                     **identity, recording=complete
                 ):
@@ -1522,7 +1522,7 @@ class LivekitService(VoiceServiceBlueprint):
             restored = await persist()
             if restored.error:
                 return restored
-            return await cleanup(restored.provider_call_data[PROVIDER_KEY])
+            return await cleanup((restored.provider_call_data or {})[PROVIDER_KEY])
 
         # 1. Stop egress (it stays ACTIVE until explicitly stopped), then poll
         lkapi = self._create_api()
@@ -1672,7 +1672,9 @@ class LivekitService(VoiceServiceBlueprint):
                 code=result.error["code"],
             )
         else:
-            result = await cleanup(result.provider_call_data[PROVIDER_KEY], object_key)
+            result = await cleanup(
+                (result.provider_call_data or {})[PROVIDER_KEY], object_key
+            )
 
         logger.info(
             "livekit_recordings_processed",
