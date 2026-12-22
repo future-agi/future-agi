@@ -189,8 +189,10 @@ def test_listing_class_reads_the_payload_once():
         with_listing_class,
     )
 
-    listed = with_listing_class(environment_jobs()).filter(
-        list_class__in=LISTED_CLASSES
+    listed = (
+        with_listing_class(environment_jobs())
+        .filter(list_class__in=LISTED_CLASSES)
+        .values("id")
     )
     sql, _ = listed.query.sql_with_params()
 
