@@ -756,6 +756,50 @@ describe("useConfigPatch", () => {
     );
   });
 
+  it("sends the version the patch was made from", async () => {
+    post.mockResolvedValue({ data: { result: { version: 10 } } });
+    const { result } = renderHook(() => useConfigPatch(), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        gatewayId: "gw-1",
+        patch: { tool_policy: { deny: ["a"] } },
+        saved: { version: 9, tool_policy: { deny: [] } },
+      });
+    });
+
+    expect(post.mock.calls[0][1]).toEqual({
+      tool_policy: { deny: ["a"] },
+      expected_version: 9,
+    });
+  });
+
+  it("says why a save on changed settings was refused, and reads them again", async () => {
+    const refusal =
+      "These settings changed after you opened them, so nothing was saved. Reload the page, then make your change again.";
+    post.mockRejectedValue({ statusCode: 409, result: refusal });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useConfigPatch(), { wrapper });
+
+    await act(async () => {
+      await result.current
+        .mutateAsync({
+          gatewayId: "gw-1",
+          patch: { tool_policy: { deny: ["a"] } },
+          saved: { version: 9 },
+        })
+        .catch(() => {});
+    });
+
+    expect(snackbar).toHaveBeenCalledWith(
+      refusal,
+      expect.objectContaining({ variant: "error" }),
+    );
+    expect(invalidate.mock.calls.map(([arg]) => arg.queryKey[0])).toContain(
+      "agentcc-org-config",
+    );
+  });
+
   it("does not post an empty patch, which update-config rejects", async () => {
     const { result } = renderHook(() => useConfigPatch(), { wrapper });
 

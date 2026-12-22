@@ -5,7 +5,7 @@
 // is derived from what the UI actually sent and can never be invented by a
 // hand-written mock response.
 export const ACTIVE_URL = "/agentcc/org-configs/active/";
-export const CREATE_URL = "/agentcc/org-configs/";
+export const UPDATE_URL = "/agentcc/gateways/gw-1/update-config/";
 export const KEYS_URL = "/agentcc/api-keys/";
 
 const IDENTITY = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}$/;
@@ -22,6 +22,26 @@ const BUDGET_ALIASES = [
   ["fail_mode", "failMode"],
   ["no_max_tokens", "noMaxTokens"],
 ];
+// The panel and the editor both save through update-config; the note tells
+// their saves apart.
+export const isCapSave = (url, body) =>
+  url === UPDATE_URL && /admission caps$/.test(body?.change_description || "");
+// The server's deep merge: null deletes, objects merge, the rest replaces.
+export function merge(base, patch) {
+  const result = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete result[key];
+    else if (
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      typeof result[key] === "object" &&
+      result[key] !== null
+    )
+      result[key] = merge(result[key], value);
+    else result[key] = value;
+  }
+  return result;
+}
 const has = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 
 // Pydantic AliasChoices: the first spelling PRESENT (even as null) wins and
@@ -125,20 +145,32 @@ export function createFakeBackend({
       throw new Error(`unexpected GET ${url}`);
     },
     post: async (url, body, options = {}) => {
-      state.posts.push({ url, body, options });
-      if (url !== CREATE_URL) throw new Error(`unexpected POST ${url}`);
+      if (url !== UPDATE_URL) throw new Error(`unexpected POST ${url}`);
       // Work on a copy: the recorded request must stay exactly as sent.
       const sent = JSON.parse(JSON.stringify(body));
       const stored = canonical(state.config?.budgets || {}, BUDGET_ALIASES);
       const current = stored.policy_revision ?? 0;
-      const budgets = canonical(sent.budgets || {}, BUDGET_ALIASES);
-      const expected = budgets.policy_revision ?? 0;
-      if (expected !== current)
-        return refuse(409, {
-          code: "cap_policy_revision_conflict",
-          policy_revision: current,
-        });
-      const routing = { ...sent.routing };
+      const merged = {
+        budgets: merge(state.config?.budgets || {}, sent.budgets || {}),
+        routing: merge(state.config?.routing || {}, sent.routing || {}),
+      };
+      // `body` is what the patch leaves stored, `sent` the patch itself.
+      state.posts.push({
+        url,
+        body: {
+          ...merged,
+          budgets: {
+            ...merged.budgets,
+            policy_revision: merged.budgets.policy_revision ?? current,
+          },
+        },
+        sent,
+        options,
+      });
+      if (sent.expected_version !== state.config?.version)
+        return refuse(409, { message: "These settings changed" });
+      const budgets = canonical(merged.budgets, BUDGET_ALIASES);
+      const routing = { ...merged.routing };
       if (routing.agents)
         routing.agents = canonical(routing.agents, AGENT_ALIASES);
       if (budgets.admission_caps_enabled === true) {
@@ -153,6 +185,7 @@ export function createFakeBackend({
         }
       }
       state.config = {
+        ...state.config,
         organization,
         version: (state.config?.version ?? 0) + 1,
         created_by: "creator-not-activator",
@@ -162,12 +195,7 @@ export function createFakeBackend({
       return {
         data: {
           status: true,
-          result: {
-            ...state.config,
-            policy_revision: revision,
-            gateway_synced: true,
-            warnings: [],
-          },
+          result: { version: state.config.version, gateway_synced: true },
         },
       };
     },

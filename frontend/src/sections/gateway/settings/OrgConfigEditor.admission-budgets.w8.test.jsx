@@ -4,8 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import OrgConfigEditor from "./OrgConfigEditor";
 import {
-  CREATE_URL,
+  UPDATE_URL,
   createFakeBackend,
+  isCapSave,
 } from "../budgets/admission/testing/serverFake";
 
 const { get, post, context, budgetForm, stub } = vi.hoisted(() => ({
@@ -70,7 +71,6 @@ vi.mock("./BudgetsConfigTab", async (importOriginal) => {
   };
 });
 
-const UPDATE_URL = "/agentcc/gateways/gw-1/update-config/";
 const ACTIVE_POLICIES = [
   ["canonical", { admission_caps_enabled: true, policy_revision: 3 }],
   ["alias-only", { admissionCapsEnabled: true, policyRevision: 3 }],
@@ -118,7 +118,7 @@ function openEditor(policy, enabled = true) {
   backend = createFakeBackend({ config });
   get.mockImplementation(backend.get);
   post.mockImplementation((url, body, options) =>
-    url === UPDATE_URL
+    !isCapSave(url, body)
       ? Promise.resolve({ data: { result: { gateway_synced: true } } })
       : backend.post(url, body, options),
   );
@@ -216,10 +216,9 @@ describe("Org Config enforcement-off dependency", () => {
       await screen.findByText("Daily caps inactive");
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
-        CREATE_URL,
+        UPDATE_URL,
         expect.objectContaining({
           budgets: expect.objectContaining({
-            enabled: true,
             admission_caps_enabled: false,
             policy_revision: 3,
           }),

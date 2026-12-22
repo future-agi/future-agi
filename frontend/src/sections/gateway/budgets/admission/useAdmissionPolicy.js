@@ -25,6 +25,7 @@ export default function useAdmissionPolicy(
   canEdit,
   onApplied,
   onRead,
+  gatewayId,
 ) {
   const queryClient = useQueryClient();
   const latestOnRead = useRef(onRead);
@@ -113,6 +114,7 @@ export default function useAdmissionPolicy(
         state.config,
         draft,
         activate,
+        gatewayId,
       );
       if (!alive.current) return undefined;
       setNotice({

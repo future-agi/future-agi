@@ -417,7 +417,12 @@ const ScopedOrgConfigEditor = ({
     setSaveUnconfirmed(false);
     const submittedDraft = draft;
     saveConfig.mutate(
-      { gatewayId, patch, saved, changeDescription: changeNote },
+      {
+        gatewayId,
+        patch,
+        saved: { ...saved, version: savedVersion },
+        changeDescription: changeNote,
+      },
       {
         onSuccess: (result) => {
           if (!active.current) return;
@@ -765,6 +770,7 @@ const ScopedOrgConfigEditor = ({
                 }}
               >
                 <AdmissionCapEditor
+                  gatewayId={gatewayId}
                   panelRef={admissionPanelRef}
                   headingRef={admissionHeadingRef}
                   blocked={admissionBlocked}
@@ -842,23 +848,19 @@ const ScopedOrgConfigEditor = ({
               : "Turn budgets back on to fix the alert threshold."}
           </Typography>
         )}
-        {canEdit &&
-          !budgetAlert.blocksSave &&
-          guardrailCredentialsInvalid && (
-            <Alert
-              severity="error"
-              data-testid="org-config-guardrail-missing-credentials"
-              sx={{ mx: 3, mb: 1.5 }}
-            >
-              Configure required credentials before saving:{" "}
-              {missingGuardrailCredentials
-                .map(
-                  (item) => `${item.label} (${item.missingLabels.join(", ")})`,
-                )
-                .join("; ")}
-              .
-            </Alert>
-          )}
+        {canEdit && !budgetAlert.blocksSave && guardrailCredentialsInvalid && (
+          <Alert
+            severity="error"
+            data-testid="org-config-guardrail-missing-credentials"
+            sx={{ mx: 3, mb: 1.5 }}
+          >
+            Configure required credentials before saving:{" "}
+            {missingGuardrailCredentials
+              .map((item) => `${item.label} (${item.missingLabels.join(", ")})`)
+              .join("; ")}
+            .
+          </Alert>
+        )}
         {canEdit && !budgetAlert.blocksSave && cacheThresholdInvalid && (
           <Typography
             variant="caption"

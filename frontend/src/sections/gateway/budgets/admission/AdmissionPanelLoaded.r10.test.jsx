@@ -16,6 +16,7 @@ vi.mock("src/utils/axios", () => ({
   default: { get, post },
   endpoints: {
     gateway: {
+      updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
       orgConfig: {
         active: "/agentcc/org-configs/active/",
         create: "/agentcc/org-configs/",
@@ -84,7 +85,7 @@ function panel(config, keys = KEYS) {
   post.mockImplementation(backend.post);
   render(
     <QueryClientProvider client={queryClient}>
-      <AdmissionCapEditor />
+      <AdmissionCapEditor gatewayId="gw-1" />
     </QueryClientProvider>,
   );
   return screen.findByTestId("admission-policy-current");
@@ -158,7 +159,7 @@ describe.each([
     post.mockImplementation(backend.post);
     render(
       <QueryClientProvider client={queryClient}>
-        <AdmissionCapEditor />
+        <AdmissionCapEditor gatewayId="gw-1" />
       </QueryClientProvider>,
     );
     const summary = await screen.findByTestId("admission-policy-current");

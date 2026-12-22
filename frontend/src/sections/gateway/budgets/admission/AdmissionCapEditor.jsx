@@ -70,6 +70,7 @@ DraftNavigationNotice.propTypes = {
 
 function ScopedEditor({
   organizationId,
+  gatewayId,
   canEdit,
   blocked,
   onApplied,
@@ -77,7 +78,13 @@ function ScopedEditor({
   onActivityChange,
   draftNoticeId,
 }) {
-  const policy = useAdmissionPolicy(organizationId, canEdit, onApplied, onRead);
+  const policy = useAdmissionPolicy(
+    organizationId,
+    canEdit,
+    onApplied,
+    onRead,
+    gatewayId,
+  );
   const [draft, setDraft] = useState(null);
   const draftOpen = Boolean(draft);
   const editButtonRef = useRef(null);
@@ -403,6 +410,7 @@ function ScopedEditor({
 }
 ScopedEditor.propTypes = {
   organizationId: PropTypes.string.isRequired,
+  gatewayId: PropTypes.string,
   canEdit: PropTypes.bool.isRequired,
   blocked: PropTypes.bool,
   onApplied: PropTypes.func,

@@ -466,7 +466,8 @@ function reportSaved(result, successMessage) {
 }
 
 // Saves a patch built with buildConfigPatch through update-config; `saved` is
-// the config the patch was taken against. An empty patch is not sent:
+// the config the patch was taken against, and its version goes with the patch so
+// a section someone else changed since is refused (409). An empty patch is not sent:
 // update-config rejects it. A new guardrail credential in clear text is
 // refused here, failing closed, until update-config encrypts it the way
 // POST org-configs/ did. The hook reports the outcome itself, so the app-wide
@@ -498,7 +499,11 @@ export function useConfigPatch({
       }
       const note =
         typeof changeDescription === "string" ? changeDescription.trim() : "";
-      const body = note ? { ...patch, change_description: note } : patch;
+      const body = {
+        ...patch,
+        ...(note ? { change_description: note } : {}),
+        ...(saved?.version > 0 ? { expected_version: saved.version } : {}),
+      };
       return postConfigPatch(gatewayId, body, action);
     },
     onSuccess: (result) => {
@@ -509,10 +514,13 @@ export function useConfigPatch({
       reportSaved(result, successMessage);
       return refreshAfterConfigSave(queryClient);
     },
-    onError: (err) =>
+    onError: (err) => {
       enqueueSnackbar(saveErrorMessage(err, "Failed to save config"), {
         variant: "error",
-      }),
+      });
+      if ((err?.response?.status ?? err?.statusCode) === 409)
+        refreshAfterConfigSave(queryClient);
+    },
     meta: { errorHandled: true },
   });
 }
