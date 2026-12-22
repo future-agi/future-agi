@@ -181,6 +181,11 @@ class ShadowResultWebhookView(APIView):
         try:
             count = self._ingest_shadow_results(results)
             return self._gm.success_response({"ingested": count})
+        except ValueError as e:
+            logger.warning(
+                "shadow_webhook_payload_rejected", error_type=type(e).__name__
+            )
+            return self._gm.bad_request("Invalid shadow webhook payload")
         except Exception as e:
             logger.exception(
                 "shadow_webhook_ingestion_error", error_type=type(e).__name__

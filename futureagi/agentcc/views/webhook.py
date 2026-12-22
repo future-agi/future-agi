@@ -83,6 +83,9 @@ class GatewayWebhookView(APIView):
         try:
             count = ingest_request_logs(logs)
             return self._gm.success_response({"ingested": count})
+        except ValueError as e:
+            logger.warning("webhook_payload_rejected", error_type=type(e).__name__)
+            return self._gm.bad_request("Invalid webhook payload")
         except Exception as e:
             logger.exception("webhook_ingestion_error", error_type=type(e).__name__)
             return self._gm.internal_server_error_response(
