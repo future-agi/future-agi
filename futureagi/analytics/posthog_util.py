@@ -8,23 +8,51 @@ logger = structlog.get_logger(__name__)
 _token_warning_logged = False
 
 
+def _error_http_status(error) -> int | None:
+    """Extract an integer HTTP status code from an upload error, if present."""
+    response = getattr(error, "response", None)
+    candidates = (
+        getattr(error, "status", None),
+        getattr(error, "status_code", None),
+        getattr(response, "status_code", None) if response is not None else None,
+    )
+    for candidate in candidates:
+        if isinstance(candidate, bool):
+            continue
+        if isinstance(candidate, int):
+            if 100 <= candidate <= 599:
+                return candidate
+            continue
+        if isinstance(candidate, str) and candidate.strip().isdigit():
+            parsed = int(candidate.strip())
+            if 100 <= parsed <= 599:
+                return parsed
+    return None
+
+
 def _log_upload_failure(error, batch=None):
     """``on_error`` callback for the PostHog client.
 
     The SDK calls it on its consumer thread for a batch it has dropped after
-    its own retries. Log only counts and the error class: the batch holds event
-    and person properties (including email), and the error text can repeat
-    request details. Never raises, so it cannot disturb the consumer thread.
+    its own retries. Log only counts, the error class, and any integer HTTP
+    status: the batch holds event and person properties (including email), and
+    the error text can repeat request details. Never raises, so it cannot
+    disturb the consumer thread.
     """
     try:
         try:
             batch_size = len(batch) if batch is not None else 0
         except TypeError:
             batch_size = None
+        extra = {}
+        status_code = _error_http_status(error)
+        if status_code is not None:
+            extra["status_code"] = status_code
         logger.warning(
             "posthog_upload_failed",
             error_class=type(error).__name__,
             batch_size=batch_size,
+            **extra,
         )
     except Exception:  # noqa: BLE001, S110 - consumer-thread callback; must never raise
         pass

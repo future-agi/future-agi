@@ -15,6 +15,7 @@ from itertools import islice
 from typing import Any, get_args
 
 import structlog
+from django.core.cache import cache
 from django.db.models import Count, Max, Q, QuerySet
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -81,6 +82,7 @@ from simulate.serializers.response.run_test import (
     RunVersionLabelSerializer,
 )
 from simulate.serializers.run_dashboard_v3 import RunDashboardV3Serializer
+from simulate.serializers.run_resume import RunResumeSerializer
 from simulate.serializers.test_execution import CallExecutionDetailSerializer
 from simulate.serializers.trial_pass import TrialPassFieldsSerializer, TrialSerializer
 from simulate.services.browser_surface import build_visual_evidence
@@ -131,10 +133,13 @@ from simulate.services.run_results_v3_page import (
 )
 from simulate.services.run_results_v3_queries import (
     GROUP_FIELDS,
+    TRIAL_SCOPES,
+    RunTrialScope,
     apply_run_call_query,
     build_run_analytics,
     build_run_reliability,
     facet_level_labels,
+    filter_finished_trial_calls,
     run_call_facets,
     run_call_rows_queryset,
     run_calls_queryset,
@@ -225,6 +230,7 @@ class RunCallFiltersSerializer(serializers.Serializer):
             "actor_not",
             "goal_outcome",
             "call_execution_id",
+            "trial_scope",
         }
         unknown = set(value) - allowed
         if unknown:
@@ -255,6 +261,11 @@ class RunCallFiltersSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Unsupported goal outcomes: "
                 f"{', '.join(sorted(invalid_goal_outcomes))}."
+            )
+        invalid_trial_scopes = set(value.get("trial_scope", [])) - set(TRIAL_SCOPES)
+        if invalid_trial_scopes:
+            raise serializers.ValidationError(
+                f"Unsupported trial scopes: {', '.join(sorted(invalid_trial_scopes))}."
             )
         for call_id in value.get("call_execution_id", []):
             try:
@@ -427,21 +438,6 @@ class RunFixRunSerializer(serializers.Serializer):
     # The engine's name for the run ("baseline", "c2-target").
     label = serializers.CharField(allow_blank=True)
     source_execution_id = serializers.UUIDField(allow_null=True, required=False)
-
-
-class RunResumeEntrySerializer(serializers.Serializer):
-    at = serializers.DateTimeField()
-    by = serializers.UUIDField(allow_null=True)
-    calls = serializers.IntegerField()
-
-
-class RunResumeSerializer(serializers.Serializer):
-    # True when the run's job stopped or failed with a call left unfinished.
-    resumable = serializers.BooleanField()
-    # Calls that finished and calls that did not; null unless the run can resume.
-    finished = serializers.IntegerField(allow_null=True)
-    unfinished = serializers.IntegerField(allow_null=True)
-    history = RunResumeEntrySerializer(many=True)
 
 
 class RunRegradeEvalChangeSerializer(serializers.Serializer):
@@ -656,6 +652,7 @@ class RunCallSerializer(serializers.Serializer):
     harness_outcome_status = serializers.CharField(allow_null=True)
     source_scenario_key = serializers.CharField(allow_null=True)
     trial_index = serializers.IntegerField(allow_null=True)
+    attempt_number = serializers.IntegerField(default=1)
     outcome = serializers.ChoiceField(choices=list(OUTCOME_LABELS))
     required_evals_failed = serializers.ListField(
         child=serializers.CharField(),
@@ -1224,6 +1221,29 @@ def must_pass_failures(execution: TestExecution) -> list[str]:
 _UNSET: Any = object()
 
 
+def _cached_connected_calls(
+    execution: TestExecution,
+    *,
+    total: int | None = None,
+    watermark: Any = None,
+) -> int:
+    """Return ``connected_call_count(execution)``, cached for settled runs."""
+    facets_key, timeout = facets_cache_spec(
+        execution,
+        total=total,
+        watermark=watermark,
+    )
+    if facets_key is None:
+        return connected_call_count(execution)
+    cache_key = f"{facets_key}:connected_calls"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return int(cached)
+    count = connected_call_count(execution)
+    cache.set(cache_key, count, timeout)
+    return count
+
+
 def _execution_capacity_queue(job: Any) -> dict[str, Any] | None:
     if job is None:
         return None
@@ -1319,7 +1339,7 @@ def _execution_payload(
             else connected_calls
         ),
         "seed": str(job.seed) if job is not None else None,
-        "resume": asdict(resume or resume_state(execution)),
+        "resume": asdict(resume or resume_state(execution, job)),
         "summary": summary,
         "fix_run": fix_run,
         "must_pass_failed": must_pass_failures(execution),
@@ -1383,31 +1403,53 @@ def _facet_rows(
     execution: TestExecution,
     call_ids: list[str] | None,
     live_evals: LiveEvals,
+    *,
+    finished_only: bool = False,
 ) -> list[dict[str, Any]]:
-    """The run's call values, narrowed to a hand-off's calls.
+    """The run's call values, narrowed to a hand-off's calls or finished trials.
 
     Cached page rows can lag the calls, so facets scan them unless this
     request already read them.
     """
+    scoped_ids: set[str] | None = (
+        {str(uuid.UUID(call_id)) for call_id in call_ids} if call_ids else None
+    )
+    if finished_only:
+        finished_ids = {
+            str(call_id)
+            for call_id in filter_finished_trial_calls(
+                CallExecution.objects.filter(test_execution=execution)
+            ).values_list("id", flat=True)
+        }
+        scoped_ids = (
+            finished_ids & scoped_ids if scoped_ids is not None else finished_ids
+        )
+        if not scoped_ids:
+            return []
+
     if not calls_page["execution_rows_fresh"]:
         return scan_call_values(
             execution,
             [],
             live_evals=live_evals,
-            call_ids=call_ids or None,
+            call_ids=list(scoped_ids) if scoped_ids is not None else None,
             scoring=False,
         )
     rows = calls_page["execution_rows"]
-    if not call_ids:
+    if scoped_ids is None:
         return rows
-    scoped = {str(uuid.UUID(call_id)) for call_id in call_ids}
-    return [row for row in rows if row["id"] in scoped]
+    return [row for row in rows if row["id"] in scoped_ids]
 
 
 def _facet_calls(
-    execution: TestExecution, call_ids: list[str] | None
+    execution: TestExecution,
+    call_ids: list[str] | None,
+    *,
+    finished_only: bool = False,
 ) -> QuerySet[CallExecution]:
     calls = CallExecution.objects.filter(test_execution=execution)
+    if finished_only:
+        calls = filter_finished_trial_calls(calls)
     return calls.filter(id__in=call_ids) if call_ids else calls
 
 
@@ -1480,16 +1522,24 @@ class RunCallsV3View(APIView):
         # Facets span the whole run so filter options never vanish, except under
         # a hand-off of specific calls, which scopes the counts too. The key carries
         # the grading rules version, so a rules change misses cached facets.
-        call_ids = (query.get("filters") or {}).get("call_execution_id")
-        if not call_ids:
+        filters = query.get("filters") or {}
+        call_ids = filters.get("call_execution_id")
+        finished_only = RunTrialScope.FINISHED in (filters.get("trial_scope") or [])
+        if not call_ids and not finished_only:
             facets_cache_key, facets_timeout = facets_cache_spec(
                 execution,
                 total=calls_page["execution_summary"]["total"],
                 watermark=calls_page.get("watermark"),
             )
         facets = run_call_facets(
-            lambda: _facet_rows(calls_page, execution, call_ids, live_evals),
-            lambda: _facet_calls(execution, call_ids),
+            lambda: _facet_rows(
+                calls_page,
+                execution,
+                call_ids,
+                live_evals,
+                finished_only=finished_only,
+            ),
+            lambda: _facet_calls(execution, call_ids, finished_only=finished_only),
             facets_cache_key,
             timeout=facets_timeout,
         )
@@ -1499,11 +1549,17 @@ class RunCallsV3View(APIView):
             if is_coding_agent
             else regrade_drift_for_execution(execution, live_evals=live_evals)
         )
+        connected_calls = _cached_connected_calls(
+            execution,
+            total=calls_page["execution_summary"]["total"],
+            watermark=calls_page.get("watermark"),
+        )
         response = {
             "execution": {
                 **_execution_payload(
                     execution,
                     calls_page["execution_summary"],
+                    connected_calls=connected_calls,
                     coding_agent=is_coding_agent,
                     regrade_available=regrade_available,
                 ),
@@ -1701,9 +1757,13 @@ def _withhold_call_detail(
     hold themselves. The fields the detail builds beyond the serializer's own
     (``added``: read from the call's metadata, provider data, eval results and
     earlier attempts) and the merged eval metrics are served with no URL at
-    all (``without_urls``), as is every field with ``every_url``. Changes
-    ``data`` in place.
+    all (``without_urls``), as is every field with ``every_url``. Phase 2
+    graded/visual replay panels (``document_grade``, ``geo_replay``,
+    ``proof_trace``, ``aesthetic_verdict``) are stripped whenever recordings
+    are withheld. Changes ``data`` in place.
     """
+    from simulate.services.browser_surface import VISUAL_EVIDENCE_WITHHOLD_KEYS
+
     source = {
         **call_recording_source(call),
         # Read from the prefetch both callers make.
@@ -1720,6 +1780,10 @@ def _withhold_call_detail(
     for key in (*added, "eval_metrics"):
         if key in data:
             data[key] = without_urls(data[key])
+    visual_evidence = data.get("visual_evidence")
+    if isinstance(visual_evidence, dict):
+        for panel_key in VISUAL_EVIDENCE_WITHHOLD_KEYS:
+            visual_evidence.pop(panel_key, None)
     if every_url:
         withhold_every_url(data)
 

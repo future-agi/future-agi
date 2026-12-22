@@ -50,6 +50,7 @@ from agent_playground.services.engine.output_sink import (
     OutputSinkContext,
     register_sink,
 )
+from tfc.temporal.testing import temporal_test_server_options  # noqa: F401
 
 # =============================================================================
 # Mock Node Runners
@@ -188,16 +189,23 @@ def register_mock_sinks(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def cleanup_db_connections():
+def cleanup_db_connections(django_db_blocker):
     """Close stale DB connections after each test.
 
     Temporal activities run in threads that open their own DB connections.
     After the workflow completes, those connections may still be held open,
     which prevents Django's test DB flush from succeeding. Closing old
     connections here ensures clean state between tests.
+
+    Tests without database access run here too (the replay and launch-once
+    tests). When an earlier database test in the same worker left this
+    thread's connection open, the close checks its autocommit, which
+    pytest-django blocks, and the test errors at teardown. Allow access for
+    the close only: it drops a stale connection and never opens one.
     """
     yield
-    close_old_connections()
+    with django_db_blocker.unblock():
+        close_old_connections()
 
 
 # =============================================================================

@@ -623,7 +623,7 @@ class TestExperimentV2DetailResultsProjection:
         dataset, _version = _make_dataset_and_version(
             organization, workspace, user, name_prefix="stats-iso"
         )
-        # Snapshot-less experiment returns 400 (matches v2 stats contract)
+        # Snapshot-less legacy experiment falls back to v1 stats and returns 200
         no_snap_exp = ExperimentsTable.no_workspace_objects.create(
             name=f"no-snap-{uuid.uuid4().hex[:6]}",
             dataset=dataset,
@@ -633,7 +633,10 @@ class TestExperimentV2DetailResultsProjection:
         no_snap_resp = auth_client.get(
             f"/model-hub/experiments/v2/{no_snap_exp.id}/stats/"
         )
-        assert no_snap_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert no_snap_resp.status_code == status.HTTP_200_OK
+        no_snap_result = no_snap_resp.json()["result"]
+        assert "column_config" in no_snap_result
+        assert "table_data" in no_snap_result
 
         # Soft-deleted experiment returns 404
         exp, _snap = _make_experiment_with_snapshot(

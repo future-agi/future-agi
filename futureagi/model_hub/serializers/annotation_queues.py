@@ -610,6 +610,40 @@ class QueueItemSerializer(serializers.ModelSerializer):
         read_only_fields = ["queue", "source_a", "source_b"]
         list_serializer_class = QueueItemListSerializer
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return
+        scoped_users = self._scoped_user_queryset()
+        if scoped_users is None:
+            return
+        for field_name in ("assigned_to", "reserved_by", "reviewed_by"):
+            field = self.fields.get(field_name)
+            if isinstance(field, serializers.PrimaryKeyRelatedField):
+                field.queryset = scoped_users
+
+    def _scoped_user_queryset(self):
+        instance = self.instance
+        if isinstance(instance, QueueItem) and getattr(instance, "queue", None):
+            return annotation_queue_scope_users(instance.queue)
+        request = self.context.get("request")
+        if request is None:
+            return None
+        user = getattr(request, "user", None)
+        organization = getattr(request, "organization", None) or getattr(
+            user, "organization", None
+        )
+        if organization is None:
+            return User.objects.none()
+        workspace = getattr(request, "workspace", None)
+        scope = SimpleNamespace(
+            organization_id=(
+                workspace.organization_id if workspace else organization.id
+            ),
+            workspace_id=workspace.id if workspace else None,
+        )
+        return annotation_queue_scope_users(scope)
+
     @swagger_serializer_method(
         serializer_or_field=QueueItemAssignedUserSerializer(many=True)
     )

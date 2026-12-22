@@ -101,7 +101,13 @@ class _GitHub:
         if url.endswith("/installation/repositories"):
             if self.fail_repositories:
                 return _response(502, {})
-            return _response(200, {"repositories": self.repositories})
+            params = kwargs.get("params") or {}
+            page = int(params.get("page", 1))
+            per_page = int(params.get("per_page", len(self.repositories) or 100))
+            start = (page - 1) * per_page
+            return _response(
+                200, {"repositories": self.repositories[start : start + per_page]}
+            )
         if url.endswith("/branches"):
             return _response(200, [{"name": name} for name in self.branches])
         raise AssertionError(f"unexpected GitHub call {method} {url}")
@@ -169,6 +175,8 @@ def _handoff(api_client, state, **params):
     saved by nobody yet."""
     query = {"state": state, "setup_action": "install", **params}
     response = api_client.get("/integrations/github/callback/", query)
+    # The popup that ran the install must stay linked to the page that opened it.
+    assert response["Cross-Origin-Opener-Policy"] == "unsafe-none"
     landed = parse_qs(urlparse(response["Location"]).query)
     assert landed.get("github") == ["complete"], landed
     return {key: values[0] for key, values in landed.items() if key != "github"}
@@ -733,6 +741,7 @@ class TestGitHubInstall:
 
         assert response.status_code == 302
         assert parse_qs(urlparse(response["Location"]).query) == {"github": ["error"]}
+        assert response["Cross-Origin-Opener-Policy"] == "unsafe-none"
         assert not IntegrationConnection.no_workspace_objects.exists()
         assert github.calls == []
 
@@ -779,6 +788,90 @@ class TestSourceListing:
                 "private": True,
             }
         ]
+
+    def test_repositories_search_and_paging_reach_private_repos_beyond_1000(
+        self, auth_client, github, github_connection
+    ):
+        github.repositories = [
+            _repository(index, f"acme/public-{index:04d}", private=False)
+            for index in range(1, 1001)
+        ] + [
+            _repository(index, f"acme/private-{index:04d}", private=True)
+            for index in range(1001, 1056)
+        ]
+
+        search = auth_client.get(
+            self._repositories_url(github_connection), {"q": "private-1055"}
+        ).json()["result"]
+        page_21 = auth_client.get(
+            self._repositories_url(github_connection), {"page": 21}
+        ).json()["result"]
+        page_22 = auth_client.get(
+            self._repositories_url(github_connection), {"page": 22}
+        ).json()["result"]
+
+        assert search["repositories"] == [
+            {
+                "id": 1055,
+                "full_name": "acme/private-1055",
+                "default_branch": "main",
+                "private": True,
+            }
+        ]
+        assert search["next_page"] is None
+        assert len(page_21["repositories"]) == 50
+        assert page_21["repositories"][0]["full_name"] == "acme/private-1001"
+        assert page_21["next_page"] == 22
+        assert len(page_22["repositories"]) == 5
+        assert page_22["repositories"][-1]["full_name"] == "acme/private-1055"
+        assert page_22["next_page"] is None
+        assert github.count("/installation/repositories") == 11
+        assert github_app.installation_has_repository("42", repository_id=1055)
+
+    def test_repositories_follow_link_next_and_ignore_off_origin_links(
+        self, auth_client, github_connection
+    ):
+        page_1_url = f"{github_app.API_URL}/installation/repositories"
+        page_2_url = f"{github_app.API_URL}/installation/repositories?after=cursor-2"
+        seen_urls = []
+
+        def fake_send(method, url, **kwargs):
+            seen_urls.append(url)
+            if url.endswith("/access_tokens"):
+                return _response(201, {"token": "installation-token"})
+            if url.endswith("/installation/token"):
+                return _response(204, None)
+            if url == page_1_url:
+                resp = _response(
+                    200,
+                    {"repositories": [_repository(1, "acme/first", private=True)]},
+                )
+                resp.links = {"next": {"url": page_2_url, "rel": "next"}}
+                return resp
+            if url == page_2_url:
+                resp = _response(
+                    200,
+                    {"repositories": [_repository(2, "acme/second", private=True)]},
+                )
+                resp.links = {
+                    "next": {"url": "https://evil.example/steal", "rel": "next"}
+                }
+                return resp
+            raise AssertionError(f"unexpected GitHub call {method} {url}")
+
+        with (
+            patch("integrations.services.github_app._send", side_effect=fake_send),
+            patch("integrations.services.github_app._app_jwt", return_value="app-jwt"),
+        ):
+            result = auth_client.get(self._repositories_url(github_connection)).json()[
+                "result"
+            ]
+
+        assert [r["full_name"] for r in result["repositories"]] == [
+            "acme/first",
+            "acme/second",
+        ]
+        assert "https://evil.example/steal" not in seen_urls
 
     def test_repositories_are_read_from_github_once_per_cache_window(
         self, auth_client, github, github_connection

@@ -97,6 +97,7 @@ from model_hub.utils.json_path_resolver import (  # noqa: E402
     parse_json_safely,
     resolve_json_path,
 )
+from model_hub.utils.workspace_scope import request_organization
 from sdk.utils.helpers import (
     _ROUTABLE_TURING_MODELS,
     _emit_jev_usage,
@@ -287,7 +288,7 @@ def _holds_usage_limit_error(value_infos):
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -312,15 +313,23 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
 
 def _request_eval_template_queryset(request):
     organization = _request_organization(request)
+    if organization is None:
+        return EvalTemplate.no_workspace_objects.filter(
+            deleted=False,
+            owner=OwnerChoices.SYSTEM.value,
+        )
     return EvalTemplate.no_workspace_objects.filter(deleted=False).filter(
         models.Q(owner=OwnerChoices.SYSTEM.value)
         | (
@@ -1147,6 +1156,7 @@ class EvaluationRunner:
         self.base_column = None  # Base column for "output" resolution in base evals
         self.eval_template = None
         self.eval_class = None
+        self.eval_instance = None
         self.optimize = optimize
         self.replace_column_id = None
         self.is_only_eval = is_only_eval
@@ -2926,7 +2936,9 @@ class EvaluationRunner:
         """The selected-base-plus-overlay map used by every dataset consumer."""
         return self._effective_choice_config()["choice_scores"]
 
-    def format_output(self, result_data, row=None, eval_template=None):
+    def format_output(
+        self, result_data, row=None, eval_template=None, *, multi_choice=None
+    ):
         if not self.eval_template:
             self.eval_template = self._prepare_template(eval_template)
 
@@ -2934,7 +2946,18 @@ class EvaluationRunner:
         if row is None:
             from evaluations.engine.formatting import format_eval_value
 
-            return format_eval_value(result_data, self.eval_template)
+            if multi_choice is None:
+                from evaluations.engine.runner import _resolve_effective_multi_choice
+
+                multi_choice = _resolve_effective_multi_choice(
+                    getattr(self, "eval_instance", None),
+                    self.eval_template,
+                )
+            return format_eval_value(
+                result_data,
+                self.eval_template,
+                multi_choice=multi_choice,
+            )
         output_type = result_data.get("output")
         # If choice_scores exist, force choices processing
         if (
@@ -3564,7 +3587,8 @@ class EvaluationRunner:
             }
         instance, criteria = create_eval_instance(**create_kwargs)
 
-        # Preserve side effects that dataset path reads via self
+        # Preserve side effects that dataset path and format_output read via self
+        self.eval_instance = instance
         if criteria:
             self.criteria = criteria
 
@@ -5547,15 +5571,14 @@ class CustomEvalTemplateCreateView(CreateAPIView):
     )
     def post(self, request):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             validated_data = request.validated_data
             if (
                 EvalTemplate.objects.filter(
                     name=validated_data.get("name"),
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     deleted=False,
                 ).exists()
                 or EvalTemplate.no_workspace_objects.filter(
@@ -5670,9 +5693,9 @@ class EvalTemplateCreateView(CreateAPIView):
     )
     def post(self, request):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             workspace = getattr(request, "workspace", None)
             validated_data = request.validated_data
             owner = validated_data.get("owner", OwnerChoices.USER.value)

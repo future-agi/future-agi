@@ -24,6 +24,7 @@ import { copyToClipboard } from "src/utils/utils";
 import SvgColor from "src/components/svg-color";
 import { handleError } from "src/utils/queryErrorHandler";
 import { replayBlockProps } from "src/utils/replay-block";
+import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import { expiresAtFromDate } from "./keyExpiry";
 
 // KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
@@ -37,6 +38,7 @@ const CreateApiKey = ({
   refreshGrid,
   onCreated,
   showAccess = true,
+  source = "keys_page",
 }) => {
   const [keyName, setKeyName] = useState("");
   const [expiryDate, setExpiryDate] = useState(null);
@@ -76,7 +78,7 @@ const CreateApiKey = ({
     },
     onSuccess: (response) => {
       setShowKeys(true);
-      // trackEvent(Events.saveApiClicked, { [PropertyName.click]: true });
+      trackPostHogEvent("api_key_created", { source });
       const result = response?.data?.result || {};
       const apiKey = result.api_key || result.apiKey || "";
       const secretKey = result.secret_key || result.secretKey || "";
@@ -343,4 +345,5 @@ CreateApiKey.propTypes = {
   refreshGrid: PropTypes.func,
   onCreated: PropTypes.func,
   showAccess: PropTypes.bool,
+  source: PropTypes.oneOf(["get_started", "keys_page"]),
 };

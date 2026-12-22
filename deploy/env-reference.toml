@@ -147,9 +147,9 @@ what breaks.
 
     [[part.section.row]]
     keys = ["SECRET_KEY"]
-    default = "`local-dev-only-not-for-production-replace-me`"
+    default = "generated on `secrets-data` volume in Distributed (`SECRET_KEY_FILE`), `local-dev-only-not-for-production-replace-me` in Standalone"
     setups = ["S", "D", "H"]
-    text = "Signs logins, tokens and password-reset links. Changing it signs everyone out. With `ENV_TYPE` other than `local`, the app refuses to start on Django's built-in default."
+    text = "Signs logins, tokens and password-reset links. Changing it signs everyone out. In Distributed Compose, when unset, bootstrap generates a persistent 32-byte key on the shared `secrets-data` volume and Django reads it via `SECRET_KEY_FILE`; an explicit `SECRET_KEY` always overrides it. With `ENV_TYPE` other than `local`, the app refuses to start on Django's built-in default."
 
     [[part.section.row]]
     keys = ["PG_PASSWORD"]
@@ -1014,6 +1014,36 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "`false`"
     setups = ["S", "D", "H"]
     text = "`true` starts a build from the reading stored on its agent version instead of reading the agent again. Turn it on after `HARNESS_AGENT_READING_ENABLED`, once the sandbox template carries an agent-learning-kit release that takes `--seed-contract`; a version with no stored reading is still read in the build."
+
+    [[part.section.row]]
+    keys = ["SIMULATE_LIVE_VIEW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` enables the Simulation Live View experience (`simulate.liveView` capability), live read/events/trial/cost/resume-plan/share/run-group endpoints, and WebSocket push updates for all organizations. `false` keeps the existing polling run page unchanged."
+
+    [[part.section.row]]
+    keys = ["SIMULATE_LIVE_VIEW_ORG_IDS"]
+    default = "Empty"
+    setups = ["S", "D", "H"]
+    text = "Optional comma-separated list of organization UUIDs enabled for Simulation Live View (`simulate.liveView`) while `SIMULATE_LIVE_VIEW_ENABLED` is `false`."
+
+    [[part.section.row]]
+    keys = ["LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` publishes multi-event Simulation Live View commits as a single internal `live_run.event_batch` Channels group message (unpacked to identical per-event WebSocket wire frames). `false` publishes individual `live_run.event` messages so older ASGI workers without `live_run_event_batch` stay compatible during rolling deploys and rollbacks. Turn it on only after every ASGI pod carries `LiveRunConsumer.live_run_event_batch`."
+
+    [[part.section.row]]
+    keys = ["LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES"]
+    default = "`.vapi.ai`"
+    setups = ["S", "D", "H"]
+    text = "Comma-separated host suffixes accepted for Vapi `call_monitor` `listen_url` WebSocket endpoints. Production allows only `wss://` URLs whose hostname matches a configured suffix."
+
+    [[part.section.row]]
+    keys = ["LIVE_VIEW_EVENT_RETENTION_DAYS"]
+    default = "`14`"
+    setups = ["S", "D", "H"]
+    text = "Number of days to retain `heartbeat` and `scenario_turn` rows in `simulate_hosted_harness_event` for terminal hosted harness jobs before scheduled pruning."
 
     [[part.section.row]]
     keys = ["HARNESS_DESIGN_REVIEW_ENABLED"]
@@ -2506,7 +2536,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["TRACE_RETENTION_DAYS"]
     default = "`0`: keep every trace"
     setups = ["S", "D", "H"]
-    text = "Days of ClickHouse trace data to keep, 1 to 3650. Nothing is deleted automatically: `python manage.py ch_trace_retention` prints what would go, and only `--apply` drops whole partitions older than this window plus `TRACE_RETENTION_GRACE_DAYS`. Deleted data cannot be recovered, so back ClickHouse up first. Helm: `config.extraEnv`."
+    text = "Days of ClickHouse trace data to keep, 1 to 3650. Nothing is deleted automatically: `python manage.py ch_trace_retention` prints what would go, and only `--apply` drops whole partitions older than this window plus `TRACE_RETENTION_GRACE_DAYS`. Run `--apply` as a one-shot operator process: `SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py ch_trace_retention --apply`. Deleted data cannot be recovered, so back ClickHouse up first. Helm: `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["TRACE_RETENTION_GRACE_DAYS"]
@@ -2540,7 +2570,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["PRIVATE_STORAGE_BUCKET"]
-    default = "`futureagi-private` in both compose files and bundled Helm; external S3/MinIO: unset falls back to `UPLOAD_BUCKET_NAME` for one release with an error log; external GCS: required (fails closed)"
+    default = "empty in both compose files (passes your `.env` value through; empty = unset); the app defaults to `futureagi-private` on bundled MinIO, and bundled Helm sets `futureagi-private`; external S3/MinIO: unset falls back to `UPLOAD_BUCKET_NAME` for one release with an error log; external GCS: required (fails closed)"
     setups = ["S", "D", "H"]
     text = "Dedicated private object-storage bucket with no public or anonymous access for agent source archives, harness artifacts, knowledge-base documents, Falcon attachments and RL logs. Must differ from `UPLOAD_BUCKET_NAME`. Bundled MinIO creates this bucket privately on startup. Helm: `objectStorage.privateBucket`."
 
@@ -2945,12 +2975,6 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Skip start-up checks in the backend containers."
 
     [[part.section.row]]
-    keys = ["TEMPORAL_TEST_EXECUTION_ENABLED"]
-    default = "`true`"
-    setups = ["S", "D", "H"]
-    text = "Run test executions as Temporal workflows."
-
-    [[part.section.row]]
     keys = ["PROMPT_SIM_MAX_CONCURRENT_PER_ORG"]
     default = "`10`"
     setups = ["S", "D", "H"]
@@ -3164,6 +3188,12 @@ container start (or when its image is built).
     default = "`https://api.typesafe.ai`"
     setups = ["S", "D", "H"]
     text = "TypeSafe's API, for `JEV_TRANSPORT=direct` only (a sandbox or a proxy in front of TypeSafe). With the default `gateway` transport the gateway calls TypeSafe and this is not read."
+
+    [[part.section.row]]
+    keys = ["RUN_EVALUATION_MAX_SPANS"]
+    default = "`10000`"
+    setups = ["S", "D", "H"]
+    text = "Most spans one re-run of an eval over a project version (Re-run in Run insights, Run in trace error localization) queues. A version with more spans of the eval's span type is refused before any result is deleted. At least `1`."
 
     [[part.section.row]]
     keys = ["INSTANT_EVAL_MAX_ROWS"]
