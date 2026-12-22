@@ -536,7 +536,7 @@ describe("AudioCellPlayer", () => {
   });
 
   // The ▶ always shows (every other audio player in the app does); with no
-  // peaks, a soundwave icon replaces the flat dashed line.
+  // peaks, a progress track of the waveform's width replaces the flat line.
   it("shows the play button at rest, not only on hover", () => {
     render(
       <AudioCellPlayer
@@ -552,7 +552,7 @@ describe("AudioCellPlayer", () => {
     expect(window.getComputedStyle(play).opacity).not.toBe("0");
   });
 
-  it("shows a soundwave icon, not a flat line, when there are no peaks", () => {
+  it("shows a progress track, not a flat line, when there are no peaks", () => {
     const { container } = render(
       <AudioCellPlayer
         mediaRef={{
@@ -562,7 +562,15 @@ describe("AudioCellPlayer", () => {
         }}
       />,
     );
-    expect(container.querySelector('[data-audio-wave="icon"]')).not.toBeNull();
+    const track = container.querySelector('[data-audio-wave="track"]');
+    expect(track).not.toBeNull();
+    expect(track).toHaveStyle({ width: "80px" });
+    expect(
+      container.querySelector("[data-audio-progress]").style.width ||
+        window.getComputedStyle(
+          container.querySelector("[data-audio-progress]"),
+        ).width,
+    ).toBe("0%");
     expect(container.querySelector("[data-mini-waveform]")).toBeNull();
   });
 
@@ -578,6 +586,6 @@ describe("AudioCellPlayer", () => {
       />,
     );
     expect(container.querySelector("[data-mini-waveform] rect")).not.toBeNull();
-    expect(container.querySelector('[data-audio-wave="icon"]')).toBeNull();
+    expect(container.querySelector('[data-audio-wave="track"]')).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 // An audio value in a grid cell: ▶ + MiniWaveform + duration. The ▶ always
 // shows (quiet at rest, like every other player in the app); with no peaks
-// to draw, a soundwave icon stands in for the waveform instead of a flat
-// line. Plays on click only, never on hover; one audio at a time app-wide
+// to draw, a progress track of the waveform's width stands in (it fills as
+// the audio plays) instead of a flat dashed line. Plays on click only, never on hover; one audio at a time app-wide
 // through audioBus; leaving the page (unmount) stops it.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
@@ -298,14 +298,37 @@ export default function AudioCellPlayer({
       ) : !hasPeaks ? (
         <Box
           onClick={toggle}
-          data-audio-wave="icon"
-          sx={{ cursor: "pointer", flexShrink: 0, display: "inline-flex" }}
+          data-audio-wave="track"
+          sx={{
+            cursor: "pointer",
+            flexShrink: 0,
+            width,
+            py: 1,
+            display: "flex",
+            alignItems: "center",
+          }}
         >
-          <Iconify
-            icon="solar:soundwave-linear"
-            width={16}
-            sx={{ color: playing ? "primary.main" : "text.secondary" }}
-          />
+          <Box
+            sx={{
+              position: "relative",
+              width: "100%",
+              height: 4,
+              borderRadius: 2,
+              overflow: "hidden",
+              bgcolor: "divider",
+            }}
+          >
+            <Box
+              data-audio-progress=""
+              sx={{
+                position: "absolute",
+                inset: 0,
+                width: `${Math.round(progress * 100)}%`,
+                bgcolor: "primary.main",
+                transition: "width 0.25s linear",
+              }}
+            />
+          </Box>
         </Box>
       ) : (
         <Box onClick={toggle} sx={{ cursor: "pointer", flexShrink: 0 }}>
