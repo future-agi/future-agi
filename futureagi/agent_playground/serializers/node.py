@@ -485,6 +485,13 @@ class TestNodeResponseSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=["SUCCESS", "FAILED"])
     outputs = serializers.JSONField()
     error = serializers.CharField(allow_null=True)
+def _validate_config_object(value: Any) -> dict[str, Any]:
+    # Reached only by fields that allow null: a null config is stored as {}.
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise serializers.ValidationError("config must be an object")
+    return value
 
 
 class NodeWriteSerializer(serializers.Serializer):
@@ -522,9 +529,7 @@ class NodeWriteSerializer(serializers.Serializer):
         return value
 
     def validate_config(self, value: Any) -> dict[str, Any]:
-        if not isinstance(value, dict):
-            raise serializers.ValidationError("config must be an object")
-        return value
+        return _validate_config_object(value)
 
     def validate_position(self, value: Any) -> Any:
         return _validate_node_position(value)
@@ -583,13 +588,13 @@ class CreateNodeSerializer(serializers.Serializer):
         required=False, allow_null=True, default=None
     )
     position = serializers.JSONField(required=False, default=dict)
+    config = serializers.JSONField(required=False, default=dict)
     source_node_id = serializers.UUIDField(
         required=False, allow_null=True, default=None
     )
     prompt_template = PromptTemplateDataSerializer(
         required=False, allow_null=True, default=None
     )
-    config = serializers.JSONField(required=False, default=dict)
     ports = PortCreateSerializer(many=True, required=False, default=list)
     input_mappings = InputMappingSerializer(
         many=True,
@@ -606,11 +611,7 @@ class CreateNodeSerializer(serializers.Serializer):
         return value
 
     def validate_config(self, value: Any) -> dict[str, Any]:
-        if value is None:
-            return {}
-        if not isinstance(value, dict):
-            raise serializers.ValidationError("config must be an object")
-        return value
+        return _validate_config_object(value)
 
     def validate_input_mappings(self, value):
         """Ensure all keys are unique in the list."""
@@ -648,8 +649,8 @@ class UpdateNodeSerializer(serializers.Serializer):
 
     name = serializers.CharField(required=False, max_length=255)
     position = serializers.JSONField(required=False)
-    prompt_template = PromptTemplateDataSerializer(required=False, allow_null=True)
     config = serializers.JSONField(required=False, allow_null=True)
+    prompt_template = PromptTemplateDataSerializer(required=False, allow_null=True)
     ref_graph_version_id = serializers.UUIDField(required=False, allow_null=True)
     input_mappings = InputMappingSerializer(
         many=True,
@@ -670,11 +671,7 @@ class UpdateNodeSerializer(serializers.Serializer):
         return value
 
     def validate_config(self, value: Any) -> dict[str, Any]:
-        if value is None:
-            return {}
-        if not isinstance(value, dict):
-            raise serializers.ValidationError("config must be an object")
-        return value
+        return _validate_config_object(value)
 
     def validate_input_mappings(self, value):
         """Ensure all keys are unique in the list."""

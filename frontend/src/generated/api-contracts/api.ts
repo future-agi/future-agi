@@ -171,7 +171,6 @@ import type {
   AgentPlaygroundGraphsVersionsNodesPossibleEdgeMappingsParams,
   AgentPlaygroundGraphsVersionsRead200,
   AgentPlaygroundGraphsVersionsReadParams,
-  AgentPlaygroundNodeTemplatesList200,
   AgentPlaygroundNodeTemplatesListParams,
   AgentPromptOptimiserGraphResponseApi,
   AgentPromptOptimiserRunApi,
@@ -735,6 +734,8 @@ import type {
   DeploymentInfoResponseApi,
   DeploymentRegistrationApi,
   DeploymentRegistrationResponseApi,
+  DerivePortsRequestApi,
+  DerivePortsResponseApi,
   DerivedMetricApi,
   DerivedMetricCommittedResultPageApi,
   DerivedMetricContributorPageApi,
@@ -1721,6 +1722,7 @@ import type {
   NodeExecutionDetailResponseApi,
   NodeReadApi,
   NodeTemplateDetailApi,
+  NodeTemplateListResponseApi,
   OAuthClientCreateRequestApi,
   OAuthClientListResponseApi,
   OAuthClientResponseApi,
@@ -14253,7 +14255,7 @@ export const agentPlaygroundGraphsVersionsPortsPartialUpdate = async (
 };
 
 export type agentPlaygroundNodeTemplatesListResponse200 = {
-  data: AgentPlaygroundNodeTemplatesList200;
+  data: NodeTemplateListResponseApi;
   status: 200;
 };
 
@@ -14317,8 +14319,10 @@ export const getAgentPlaygroundNodeTemplatesListUrl = (
 };
 
 /**
- * Returns lightweight representation: id, name, display_name, description, icon, categories.
- * @summary List all node templates.
+ * Each entry carries the builder contract (presentation, form, ports,
+availability) from the code registry, ordered by palette_order, then
+display_name.
+ * @summary List all node templates, disabled ones included.
  */
 export const agentPlaygroundNodeTemplatesList = async (
   params?: AgentPlaygroundNodeTemplatesListParams,
@@ -14393,6 +14397,75 @@ export const agentPlaygroundNodeTemplatesRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse200 = {
+  data: DerivePortsResponseApi;
+  status: 200;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse400 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 400;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse404 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 404;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse500 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 500;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponseSuccess =
+  agentPlaygroundNodeTemplatesDerivePortsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponseError = (
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponse400
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponse404
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponse500
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentPlaygroundNodeTemplatesDerivePortsCreateResponse =
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponseSuccess
+  | agentPlaygroundNodeTemplatesDerivePortsCreateResponseError;
+
+export const getAgentPlaygroundNodeTemplatesDerivePortsCreateUrl = (
+  name: string,
+) => {
+  return `/agent-playground/node-templates/${name}/derive-ports/`;
+};
+
+/**
+ * Preview the ports a config would give a node of this template. Stateless:
+takes no node, graph or version ids and writes nothing.
+ * @summary POST /agent-playground/node-templates/{name}/derive-ports/
+ */
+export const agentPlaygroundNodeTemplatesDerivePortsCreate = async (
+  name: string,
+  derivePortsRequestApi: DerivePortsRequestApi,
+  options?: RequestInit,
+): Promise<agentPlaygroundNodeTemplatesDerivePortsCreateResponse> => {
+  return apiMutator<agentPlaygroundNodeTemplatesDerivePortsCreateResponse>(
+    getAgentPlaygroundNodeTemplatesDerivePortsCreateUrl(name),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(derivePortsRequestApi),
     },
   );
 };
