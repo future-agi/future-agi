@@ -24,6 +24,7 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
 )
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
+from agentcc.services.provider_key_hint import strip_key_hint
 from integrations.services.credentials import CredentialManager
 from model_hub.utils.custom_model_credentials import (
     valid_google_service_account_endpoints,
@@ -104,7 +105,7 @@ class AgentccProviderCredentialSerializer(serializers.ModelSerializer):
         # A row saved before secrets were refused there can hold one in
         # extra_config; it is never shown.
         data["extra_config"] = mask_secret_keys(
-            data.get("extra_config"), MASKED_PLACEHOLDER
+            strip_key_hint(data.get("extra_config")), MASKED_PLACEHOLDER
         )
         return data
 
